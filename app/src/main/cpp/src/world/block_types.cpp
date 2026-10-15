@@ -27,7 +27,7 @@ constexpr const char* KEYS[BLOCK_COUNT] = {
     "prop_barrel", "prop_crate", "prop_sack", "prop_bucket", "prop_hearth", "prop_books",
     "prop_dishes", "prop_candle", "prop_herbs", "prop_tool_rack",
     "prop_sheaf", "prop_log_stack", "prop_ore_basket", "prop_pelts",
-    "prop_iron_bars", "prop_chain", "prop_cobweb", "prop_bones", "prop_coffin",
+    "prop_grate", "prop_chain", "prop_cobweb", "prop_bones", "prop_coffin",
     "dungeon_brick", "mossy_brick", "basalt",
 };
 static_assert(sizeof(KEYS) / sizeof(KEYS[0]) == BLOCK_COUNT, "у каждого блока — свой ключ");
@@ -191,7 +191,7 @@ void registerBlockTypes() {
     reg(PROP_LOG_STACK,"Log Stack",    propIsFurniture(PROP_LOG_STACK), true, L::None, false, 0, bcolor(196,156,100), bcolor(112, 80, 50), bcolor( 96, 68, 42));
     reg(PROP_ORE_BASKET,"Ore Basket",  propIsFurniture(PROP_ORE_BASKET), true, L::None, false, 0, bcolor(120,112,104), bcolor(170,130, 80), bcolor(130, 96, 58));
     reg(PROP_PELTS,    "Stretched Hide", propIsFurniture(PROP_PELTS), true, L::None, false, 0, bcolor(170,128, 88), bcolor(140,102, 62), bcolor(110, 78, 46));
-    reg(PROP_IRON_BARS,"Iron Bars",    propIsFurniture(PROP_IRON_BARS), true, L::None, false, 0, bcolor( 96,100,110), bcolor( 78, 82, 92), bcolor( 64, 66, 74));
+    reg(PROP_GRATE,    "Prison Grate", propIsFurniture(PROP_GRATE), true, L::None, false, 0, bcolor( 96,100,110), bcolor( 78, 82, 92), bcolor( 64, 66, 74));
     reg(PROP_CHAIN,    "Chains",       propIsFurniture(PROP_CHAIN), true, L::None, false, 0, bcolor(104,106,114), bcolor( 84, 86, 94), bcolor( 70, 72, 80));
     reg(PROP_COBWEB,   "Cobweb",       propIsFurniture(PROP_COBWEB), true, L::None, false, 0, bcolor(222,222,226), bcolor(206,206,212), bcolor(190,190,196));
     reg(PROP_BONES,    "Bones",        propIsFurniture(PROP_BONES), true, L::None, false, 0, bcolor(222,212,186), bcolor(196,186,160), bcolor(170,160,136));
@@ -356,7 +356,7 @@ void registerBlockTypes() {
                 inst.get(id).isSolid ? Tool::Axe : Tool::None, 0);
     harvest(PROP_HEARTH, 4.0f, Tool::Pickaxe, 1);
     // Решётка — железо: не топором и не кремнём. Паутину рвут рукой.
-    harvest(PROP_IRON_BARS, 6.0f, Tool::Pickaxe, 2);
+    harvest(PROP_GRATE, 6.0f, Tool::Pickaxe, 2);
     harvest(PROP_COBWEB,    0.3f, Tool::None,    0);
     // Порода: только киркой.
     harvest(STONE,     4.0f, Tool::Pickaxe, 1);

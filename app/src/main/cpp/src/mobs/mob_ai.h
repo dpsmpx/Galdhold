@@ -164,6 +164,13 @@ struct BossFight {
 /// для проверок. @return рухнула ли.
 bool breakArenaPillar(world::ChunkManager& world, BossFight& bf, const glm::vec3& at);
 
+/// Тревога: у точки `at` что-то нашумело (порвали паутину, hazards::
+/// tearWebs). Враждебные твари ближе `radius` блоков, ещё не занятые
+/// боем, берут в цель `who` и идут к нему — как на удар. Хозяин зала
+/// стоит на своём месте: его будит только его профиль. @return сколько
+/// тварей встревожено
+u32 raiseAlarm(ecs::Registry& reg, ecs::Entity who, const glm::vec3& at, f32 radius);
+
 /// Такт встречи с боссом `boss` (фаза по здоровью, отдых тарана,
 /// обвал по меткам) с целью `target` в `targetPos`. Зовёт updateMobs
 /// каждый такт для боссов с BossFight; открыто для проверок.

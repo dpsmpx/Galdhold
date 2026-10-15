@@ -166,10 +166,10 @@ u32 propQuarter(VoxelFn&& voxel, u16 block, i32 x, i32 y, i32 z) {
     constexpr i32 SIDE[4][2] = { { 0, -1 }, { -1, 0 }, { 0, 1 }, { 1, 0 } };
     // Решётка — плоскостью вдоль ряда: держится за соседа по X (такую
     // же решётку или стену) — вдоль X, иначе за соседа по Z — вдоль Z.
-    if (block == PROP_IRON_BARS) {
+    if (block == PROP_GRATE) {
         auto holds = [&](i32 dx, i32 dz) {
             const u16 b = voxel(x + dx, y, z + dz);
-            return b == PROP_IRON_BARS ||
+            return b == PROP_GRATE ||
                    (b != UNKNOWN && b != AIR && !isPropBlock(b) && blocks().get(b).isSolid);
         };
         if (holds(-1, 0) || holds(1, 0)) return 0;

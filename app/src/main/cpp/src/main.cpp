@@ -573,6 +573,9 @@ struct Engine final : platform::App {
     bool      haveFinitePlayerPos_ = false;
     i32  cachedHostiles_   = 0;
     bool cachedBossFight_ = false;
+    /// Порванная за такт паутина (hazards::tearWebs и рука игрока) —
+    /// тревога тварям рядом.
+    std::vector<hazards::WebTear> webTears_;
     bool cachedUnderground_= false;
 
     /// Последний известный размер окна. В нём приходят касания и в
@@ -3242,9 +3245,20 @@ struct Engine final : platform::App {
         // Лава жжёт тех, кто в ней, — до огня: обожжённый в этот такт
         // уже горит, и пламя на нём видно сразу.
         hazards::burnInLava(*world, registry, dt);
-        // Паутина — после статусов: замедление, погашенное тактом
-        // статусов к концу срока, она ставит заново, пока тело в ней.
-        hazards::slowInWebs(*world, registry);
+        // Паутина — сторожевая нить: задевший её участник рвёт её, а
+        // сорванная рукой — тот же шум; твари рядом идут на звук.
+        webTears_.clear();
+        hazards::tearWebs(*world, participants_, webTears_);
+        for (const hazards::WebTear& t : webTears_) {
+            audio::events().blockBreak(world::PROP_COBWEB, t.at);
+            world::blockBreakBurst(glm::ivec3(glm::floor(t.at)), world::PROP_COBWEB);
+        }
+        if (player && player->webTorn) {
+            webTears_.push_back({ player->webTornAt, player->entity() });
+            player->webTorn = false;
+        }
+        for (const hazards::WebTear& t : webTears_)
+            mobs::raiseAlarm(registry, t.by, t.at, hazards::webRules().alarm);
         // Огонь — после статусов: погасший в этот кадр не должен
         // пылать ещё кадр. Дождь гасит открытое пламя, снег — нет.
         world::fires().update(*world, registry,

@@ -77,10 +77,9 @@ bool loadHazards(const platform::Assets& assets, data::Errors& err) {
     WebRules w;
     data::Table web = root.table("cobweb", err);
     if (web.valid()) {
-        w.slow = web.number("slow", err);
-        w.hold = web.number("hold", err);
-        if (!(w.slow > 0.f && w.slow <= 0.9f)) web.fail(err, "slow", "от 0 до 0.9: паутина вязкая, но не стена");
-        if (!(w.hold >= 0.f && w.hold <= 5.f)) web.fail(err, "hold", "от 0 до 5 секунд");
+        w.alarm = web.number("alarm", err);
+        if (!(w.alarm >= 4.f && w.alarm <= 24.f))
+            web.fail(err, "alarm", "от 4 до 24 блоков: слышно в комнате, а не во всём подземелье");
         web.finish(err);
     }
     root.finish(err);
@@ -97,27 +96,21 @@ bool bodyInLava(world::ChunkManager& world, const glm::vec3& feet, f32 halfHeigh
     return bodyTouches(world, feet, halfHeight, world::LAVA);
 }
 
-u32 slowInWebs(world::ChunkManager& world, ecs::Registry& reg) {
-    const WebRules& r = webRules();
-    if (r.slow <= 0.f) return 0;
-    u32 stuck = 0;
-    auto& pool = reg.pool<combat::StatusEffects>();
-    for (usize i = 0; i < pool.size(); ++i) {
-        const ecs::Entity e = pool.entityAt((u32)i);
-        auto* se = pool.get(e);
-        const auto* tf = reg.get<ecs::Transform>(e);
-        const auto* hp = reg.get<ecs::Health>(e);
-        if (!se || !tf || !hp || hp->current <= 0.f) continue;
-        const auto* col = reg.get<ecs::Collider>(e);
-        if (!bodyTouches(world, tf->position, col ? col->halfExtents.y : 0.9f, world::PROP_COBWEB))
-            continue;
-        // Такт статусов гасит замедление к концу срока; паутина ставит
-        // его заново каждый такт, пока тело в ней, — и ещё `hold` после.
-        se->slowTime   = std::max(se->slowTime, r.hold);
-        se->slowAmount = std::max(se->slowAmount, r.slow);
-        ++stuck;
+u32 tearWebs(world::ChunkManager& world, sim::Participants who, std::vector<WebTear>& out) {
+    u32 torn = 0;
+    for (const sim::ParticipantView& p : who) {
+        if (!p.entity.valid()) continue;
+        // Ноги, пояс и голова героя — три клетки столба над ступнями.
+        const i32 x = (i32)std::floor(p.position.x), z = (i32)std::floor(p.position.z);
+        const i32 y0 = (i32)std::floor(p.position.y + 0.05f);
+        for (i32 y = y0; y <= y0 + 1; ++y) {
+            if (world.getVoxel(x, y, z) != world::PROP_COBWEB) continue;
+            world.setVoxel(x, y, z, world::AIR);
+            out.push_back({ glm::vec3((f32)x + 0.5f, (f32)y + 0.5f, (f32)z + 0.5f), p.entity });
+            ++torn;
+        }
     }
-    return stuck;
+    return torn;
 }
 
 u32 burnInLava(world::ChunkManager& world, ecs::Registry& reg, f32 dt) {

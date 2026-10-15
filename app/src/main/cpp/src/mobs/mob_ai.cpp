@@ -1472,6 +1472,34 @@ bool breakArenaPillar(world::ChunkManager& world, BossFight& bf, const glm::vec3
     return breakPillar(world, bf, at);
 }
 
+u32 raiseAlarm(ecs::Registry& reg, ecs::Entity who, const glm::vec3& at, f32 radius) {
+    if (!who.valid() || !reg.alive(who)) return 0;
+    u32 n = 0;
+    auto& pool = reg.pool<MobAI>();
+    for (usize i = 0; i < pool.size(); ++i) {
+        const ecs::Entity e = pool.entityAt((u32)i);
+        auto* ai = pool.get(e);
+        auto* agent = reg.get<AIAgent>(e);
+        const auto* tf = reg.get<Transform>(e);
+        const auto* tag = reg.get<MobTag>(e);
+        if (!ai || !agent || !tf || !tag) continue;
+        const MobDef& def = mobRegistry().get(tag->id);
+        if (!def.hostile || def.isBoss) continue;
+        if (agent->state != AIAgent::Idle && agent->state != AIAgent::Patrol) continue;
+        if (glm::length(tf->position - at) > radius) continue;
+        // Как на удар (ответ на lastAttacker в updateMobs): цель — тот,
+        // кто нашумел; погоня — сразу, без выжидания.
+        ai->target = who;
+        ai->targetCooldown = 1.5f;
+        agent->state = AIAgent::Chase;
+        ai->stateTime = 0.f;
+        ai->repathCooldown = 0.f;
+        ai->holdLeft = 0.f;
+        ++n;
+    }
+    return n;
+}
+
 void tickBossEncounter(ecs::Registry& reg, sim::Participants who, ecs::Entity boss, f32 dt,
                        ecs::Entity target, const glm::vec3& targetPos) {
     auto* ai = reg.get<MobAI>(boss);

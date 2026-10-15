@@ -1836,7 +1836,7 @@ VoxelModel propPelts() {
 /// (world::propQuarter). Ржавчина — пятном на пруте, а не по вокселю:
 /// прут остаётся несколькими длинными гранями, и модель укладывается
 /// в бюджет квадов вещи (testFloraModels).
-VoxelModel propIronBars() {
+VoxelModel propGrate() {
     VoxelModel m = make(32, 32, 4, false);
     B b{ m, 0xBA25u };
     const u32 iron = rgb(78, 82, 92), band = rgb(96, 100, 110), rust = rgb(122, 84, 60);
@@ -1998,7 +1998,7 @@ struct PropModels {
         m[PROP_LOG_STACK - PROP_TABLE]  = toWall(propLogStack());
         m[PROP_ORE_BASKET - PROP_TABLE] = propOreBasket();
         m[PROP_PELTS - PROP_TABLE]      = toWall(propPelts());
-        m[PROP_IRON_BARS - PROP_TABLE]  = propIronBars();
+        m[PROP_GRATE - PROP_TABLE]  = propGrate();
         m[PROP_CHAIN - PROP_TABLE]      = toWall(propChain());
         m[PROP_COBWEB - PROP_TABLE]     = propCobweb();
         m[PROP_BONES - PROP_TABLE]      = propBones();

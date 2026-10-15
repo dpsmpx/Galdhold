@@ -113,9 +113,9 @@ enum BlockId : u16 {
     PROP_ORE_BASKET,   ///< корзина с рудой — рудокоп
     PROP_PELTS,        ///< шкура на распорке — охотник
     // Подземелье (ROADMAP 3.2.10): темница, склеп, запустение.
-    PROP_IRON_BARS,    ///< решётка: твёрдая, сквозь неё видно
+    PROP_GRATE,    ///< решётка: твёрдая, сквозь неё видно
     PROP_CHAIN,        ///< цепи с кандалами на стене
-    PROP_COBWEB,       ///< паутина: сквозная, вязнут в ней (hazards::slowInWebs)
+    PROP_COBWEB,       ///< паутина: сквозная, рвётся с шумом (hazards::tearWebs)
     PROP_BONES,        ///< кости на полу
     PROP_COFFIN,       ///< гроб
 

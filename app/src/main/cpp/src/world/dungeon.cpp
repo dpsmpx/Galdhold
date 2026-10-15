@@ -424,7 +424,7 @@ void dungeonBlocks(BuildingPlan& p, const DungeonLayout& L, u32 seed) {
     for (i32 t = -1; t <= 1; ++t) {
         const glm::ivec2 g = L.gateAlongX ? glm::ivec2{ H.x + L.gateSide * HALL_WALL, H.y + t }
                                           : glm::ivec2{ H.x + t, H.y + L.gateSide * HALL_WALL };
-        p.put({ g.x, y0 + DUNGEON_PATH_HEIGHT - 1, g.y }, PROP_IRON_BARS);
+        p.put({ g.x, y0 + DUNGEON_PATH_HEIGHT - 1, g.y }, PROP_GRATE);
     }
 
     // ---- 4. Лава поперёк хода в комнате ----
@@ -612,10 +612,10 @@ void dungeonFurnish(BuildingPlan& p, const DungeonLayout& L, u32 seed) {
                 // ведро.
                 const i32 side = roll(seed, k + 7, 2) ? 1 : -1;
                 if (ha >= 4) {
-                    for (i32 t = -hi; t <= hi; ++t) place(at(t, side * (ha - 2)), PROP_IRON_BARS);
+                    for (i32 t = -hi; t <= hi; ++t) place(at(t, side * (ha - 2)), PROP_GRATE);
                     // Перегородка между клетками.
-                    place(at(0, side * (ha - 1)), PROP_IRON_BARS);
-                    place(at(0, side * ha), PROP_IRON_BARS);
+                    place(at(0, side * (ha - 1)), PROP_GRATE);
+                    place(at(0, side * ha), PROP_GRATE);
                 }
                 place(at(-2, side * ha), PROP_CHAIN);
                 place(at(2, side * ha), PROP_CHAIN);

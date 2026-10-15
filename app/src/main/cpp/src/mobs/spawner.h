@@ -12,6 +12,7 @@
 #include "../sim/participants.h"
 #include "../content/living_range.h"
 #include <functional>
+#include <algorithm>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -119,6 +120,13 @@ public:
     /// настроек не зависит (DECISIONS.md, Р23).
     static constexpr u32 perChunkCap(bool lair) {
         return lair ? MAX_MOBS_PER_LAIR_CHUNK : MAX_MOBS_PER_CHUNK;
+    }
+    /// Больше всего тварей, поставленных в одном чанке вокруг участников
+    /// (счёт спавна, а не кто где сейчас): густоту проверяют им.
+    u32 maxSpawnedInChunk() const {
+        u32 m = 0;
+        for (const auto& kv : perChunk_) m = std::max<u32>(m, kv.second);
+        return m;
     }
 
     /// ---- Боссы ----

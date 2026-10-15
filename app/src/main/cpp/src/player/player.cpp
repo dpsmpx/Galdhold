@@ -1302,6 +1302,10 @@ void Player::harvest(world::ChunkManager& world, const physics::RayHit& hit,
     // У дерева рубится весь ствол разом (ChunkManager::setVoxel), и
     // древесины выходит по блоку ствола.
     const u32 felled = world.setVoxel(hit.block.x, hit.block.y, hit.block.z, world::AIR);
+    if (hit.blockType == world::PROP_COBWEB) {
+        webTorn = true;
+        webTornAt = glm::vec3(hit.block) + glm::vec3(0.5f);
+    }
 
     // Добычу роняем на землю, а не кладём прямо в сумку: так же
     // поступают мобы, и полный инвентарь не съедает добытое молча.

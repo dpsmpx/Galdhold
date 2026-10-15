@@ -925,6 +925,7 @@ void testLairHoldsOneBeast() {
     // в широком (128) живёт. Общий предел — под большую площадь, а
     // густота на чанк та же: баланс от настроек не зависит (Р23).
     {
+        char m3a[200];
         check(!spawner.wide() && spawner.spawnRadius() == 40.f && spawner.despawnRadius() == 64.f &&
                   spawner.maxMobsTotal() == 60,
               "по умолчанию — обычный круг и предел");
@@ -936,6 +937,14 @@ void testLairHoldsOneBeast() {
         check(spawner.perChunkCap(false) == capField && spawner.perChunkCap(true) == capLair &&
                   capField == 3 && capLair == 6,
               "густота на чанк с тумблером та же: в поле 3, в логове 6 (Р23)");
+        // Поведением, а не числом: та же земля логова, пять минут
+        // широкого круга — ни в одном чанке не встаёт больше предела
+        // логова (прежде тумблер давал вдвое — 12).
+        for (int i = 0; i < 500; ++i)
+            spawner.update(world, nextTick(reg), sim::one({ ecs::Entity{}, playerPos }), day, SEED, 0.6f);
+        std::snprintf(m3a, sizeof(m3a), "широкий круг: в чанке поставлено не больше %u (предел логова %u)",
+                      spawner.maxSpawnedInChunk(), capLair);
+        check(spawner.maxSpawnedInChunk() <= capLair && spawner.maxSpawnedInChunk() > 0, m3a);
         ecs::Entity probe{};
         glm::vec3 at{ 0.f };
         {
@@ -1421,7 +1430,7 @@ void testTreeSpells() {
 // «где лечь узелку» и «последняя опора»: в лаве можно было стоять
 // сколько угодно.
 void testLavaBurns() {
-    group("лава жжёт: ожог раз в срок, горение после, предмет сгорает; паутина держит");
+    group("лава жжёт: ожог раз в срок, горение после, предмет сгорает; паутина рвётся и будит");
 
     world::blocks();
     items::items();
@@ -1531,18 +1540,46 @@ void testLavaBurns() {
         if (reg.alive(bag)) reg.destroy(bag);
     }
 
-    // ---- 5. Паутина: сквозная, но в ней вязнут ----
+    // ---- 5. Паутина: сквозная, рвётся и будит ----
+    //
+    // Своя нить, а не вязкая паутина соседних игр (CLAUDE.md,
+    // «Оригинальность»): не держит, но задевший её герой её рвёт, и
+    // твари рядом идут на звук.
     {
         const hazards::WebRules& w = hazards::webRules();
-        std::snprintf(m, sizeof(m), "паутина отнимает %.0f%% скорости", (double)(w.slow * 100.f));
-        check(w.slow > 0.f && w.slow <= 0.9f, m);
-        world.setVoxel(cell.x, cell.y, cell.z, world::PROP_COBWEB);
+        std::snprintf(m, sizeof(m), "порванную паутину слышно в %.0f блоках", (double)w.alarm);
+        check(w.alarm >= 4.f && w.alarm <= 24.f, m);
+        // Тварь рядом стоит, как стояла; другая — далеко.
+        auto idleMob = [&](const glm::vec3& at) {
+            const ecs::Entity e = reg.create();
+            reg.add(e, ecs::Transform{ at });
+            mobs::MobTag tag;
+            tag.id = mobs::MOB_SKELETON;
+            reg.add(e, tag);
+            reg.add(e, mobs::MobAI{});
+            reg.add(e, ecs::AIAgent{});
+            return e;
+        };
+        const ecs::Entity nearMob = idleMob(feet + glm::vec3(w.alarm * 0.5f, 0.f, 0.f));
+        const ecs::Entity farMob  = idleMob(feet + glm::vec3(w.alarm * 2.f, 0.f, 0.f));
+        world.setVoxel(cell.x, cell.y + 1, cell.z, world::PROP_COBWEB);
         se->slowTime = 0.f;
-        se->slowAmount = 0.f;
-        check(hazards::slowInWebs(world, reg) == 1, "вошёл в паутину — вяз");
-        check(se->slowTime > 0.f && se->slowAmount >= w.slow * 0.99f, "замедлен на долю паутины");
-        world.setVoxel(cell.x, cell.y, cell.z, world::AIR);
-        check(hazards::slowInWebs(world, reg) == 0, "вне паутины — не держит");
+        const sim::ParticipantView pv{ t, feet };
+        std::vector<hazards::WebTear> torn;
+        check(hazards::tearWebs(world, sim::one(pv), torn) == 1 && torn.size() == 1 && torn[0].by == t,
+              "задел паутину головой — порвал");
+        check(world.getVoxel(cell.x, cell.y + 1, cell.z) == world::AIR, "паутины на месте нет");
+        check(se->slowTime == 0.f, "и она не держит: замедления нет");
+        const u32 woke = torn.empty() ? 0u : mobs::raiseAlarm(reg, t, torn[0].at, w.alarm);
+        const auto* na = reg.get<ecs::AIAgent>(nearMob);
+        const auto* nai = reg.get<mobs::MobAI>(nearMob);
+        std::snprintf(m, sizeof(m), "на звук идёт %u тварь: ближняя — в погоне за героем, дальняя стоит", woke);
+        check(woke == 1 && na && na->state == ecs::AIAgent::Chase && nai && nai->target == t &&
+              reg.get<ecs::AIAgent>(farMob)->state == ecs::AIAgent::Idle, m);
+        std::vector<hazards::WebTear> again;
+        check(hazards::tearWebs(world, sim::one(pv), again) == 0, "второй раз рвать нечего");
+        reg.destroy(nearMob);
+        reg.destroy(farMob);
     }
 
     world.setVoxel(cell.x, cell.y, cell.z, world::AIR);

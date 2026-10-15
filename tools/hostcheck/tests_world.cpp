@@ -7068,7 +7068,7 @@ void testDungeonLayout() {
             // Решётка — в верхнем ряду ворот, под ней — проход.
             const i32 gx = L.gateAlongX ? L.gateSide * (DUNGEON_HALL_HALF + 1) : 0;
             const i32 gz = L.gateAlongX ? 0 : L.gateSide * (DUNGEON_HALL_HALF + 1);
-            good &= at(gx, y0 + DUNGEON_PATH_HEIGHT - 1, gz) == PROP_IRON_BARS &&
+            good &= at(gx, y0 + DUNGEON_PATH_HEIGHT - 1, gz) == PROP_GRATE &&
                     at(gx, y0, gz) == AIR && at(gx, y0 + 2, gz) == AIR;
             ok += good;
             for (u32 i = 0; i < L.roomCount; ++i) {
@@ -7093,7 +7093,7 @@ void testDungeonLayout() {
             switch (u) {
                 case DungeonRoomUse::Crypt:   return PROP_COFFIN;
                 case DungeonRoomUse::Guard:   return PROP_TOOL_RACK;
-                case DungeonRoomUse::Prison:  return PROP_IRON_BARS;
+                case DungeonRoomUse::Prison:  return PROP_GRATE;
                 case DungeonRoomUse::Storage: return PROP_CRATE;
                 case DungeonRoomUse::Shrine:  return PROP_CANDLE;
                 case DungeonRoomUse::Collapsed: return GRAVEL;
@@ -7186,15 +7186,15 @@ void testDungeonBlocks() {
     };
 
     // ---- Ключи и реестр ----
-    const u16 all[] = { DUNGEON_BRICK, MOSSY_BRICK, BASALT, PROP_IRON_BARS, PROP_CHAIN,
+    const u16 all[] = { DUNGEON_BRICK, MOSSY_BRICK, BASALT, PROP_GRATE, PROP_CHAIN,
                         PROP_COBWEB, PROP_BONES, PROP_COFFIN };
     for (u16 b : all) {
         std::snprintf(m, sizeof(m), "«%s» — ключ туда и обратно, имя есть", blockKey(b));
         check(blockByKey(blockKey(b)) == b && blocks().get(b).name && blocks().get(b).name[0], m);
     }
-    check(isPropBlock(PROP_IRON_BARS) && isPropBlock(PROP_COFFIN) && !isPropBlock(DUNGEON_BRICK),
+    check(isPropBlock(PROP_GRATE) && isPropBlock(PROP_COFFIN) && !isPropBlock(DUNGEON_BRICK),
           "решётка, цепи, паутина, кости и гроб — вещи; кладка — блок");
-    check(blocks().get(PROP_IRON_BARS).isSolid && blocks().get(PROP_COFFIN).isSolid,
+    check(blocks().get(PROP_GRATE).isSolid && blocks().get(PROP_COFFIN).isSolid,
           "решётка и гроб твёрдые: сквозь решётку не пройти");
     check(!blocks().get(PROP_CHAIN).isSolid && !blocks().get(PROP_COBWEB).isSolid &&
           !blocks().get(PROP_BONES).isSolid, "цепи, паутина и кости — сквозные");
@@ -7224,19 +7224,20 @@ void testDungeonBlocks() {
         check(ir.blockToItem(DUNGEON_BRICK) == items::ITEM_BRICK &&
               ir.blockToItem(MOSSY_BRICK) == items::ITEM_BRICK, "кладка разбирается кирпичом");
         check(ir.blockToItem(BASALT) == items::ITEM_STONE, "застывшая лава колется камнем");
-        check(ir.blockToItem(PROP_IRON_BARS) == items::ITEM_IRON_INGOT, "решётка — железным слитком");
+        check(ir.blockToItem(PROP_GRATE) == items::ITEM_IRON_INGOT, "решётка — железным слитком");
         check(ir.blockToItem(PROP_BONES) == items::ITEM_BONE, "кости — костью");
         check(ir.blockToItem(PROP_COFFIN) == items::ITEM_WOOD, "гроб — деревом");
-        check(ir.blockToItem(PROP_COBWEB) != items::ITEM_NONE, "паутина скатывается в нить");
-        check(items::harvestSeconds(PROP_IRON_BARS, items::ITEM_NONE) < 0.f &&
-              items::harvestSeconds(PROP_IRON_BARS, items::ITEM_FLINT_PICKAXE) < 0.f &&
-              items::harvestSeconds(PROP_IRON_BARS, items::ITEM_STONE_PICKAXE) > 0.f,
+        check(ir.blockToItem(PROP_COBWEB) == items::ITEM_NONE,
+              "паутина рвётся без добычи — своя нить, а не нить соседних игр");
+        check(items::harvestSeconds(PROP_GRATE, items::ITEM_NONE) < 0.f &&
+              items::harvestSeconds(PROP_GRATE, items::ITEM_FLINT_PICKAXE) < 0.f &&
+              items::harvestSeconds(PROP_GRATE, items::ITEM_STONE_PICKAXE) > 0.f,
               "решётку не взять рукой и кремнём, каменной киркой — можно");
         check(items::harvestSeconds(PROP_COBWEB, items::ITEM_NONE) >= 0.f, "паутину рвут рукой");
     }
 
     // ---- Модели ----
-    for (u16 b = PROP_IRON_BARS; b <= PROP_COFFIN; ++b) {
+    for (u16 b = PROP_GRATE; b <= PROP_COFFIN; ++b) {
         std::snprintf(m, sizeof(m), "у «%s» есть модель", blockKey(b));
         const auto& cells = items::propModel(b).cells;
         check(std::any_of(cells.begin(), cells.end(), [](u32 c) { return c != 0u; }), m);
@@ -7247,16 +7248,16 @@ void testDungeonBlocks() {
         // Ряд вдоль X между стенами, ряд вдоль Z и одиночная.
         auto alongX = [](i32 x, i32, i32 z) -> u16 {
             if (z != 0) return AIR;
-            return x == -1 || x == 3 ? STONE : (x >= 0 && x <= 2 ? PROP_IRON_BARS : AIR);
+            return x == -1 || x == 3 ? STONE : (x >= 0 && x <= 2 ? PROP_GRATE : AIR);
         };
         auto alongZ = [](i32 x, i32, i32 z) -> u16 {
             if (x != 0) return AIR;
-            return z == -1 || z == 3 ? STONE : (z >= 0 && z <= 2 ? PROP_IRON_BARS : AIR);
+            return z == -1 || z == 3 ? STONE : (z >= 0 && z <= 2 ? PROP_GRATE : AIR);
         };
-        check(propQuarter(alongX, PROP_IRON_BARS, 1, 0, 0) == 0 &&
-              propQuarter(alongX, PROP_IRON_BARS, 0, 0, 0) == 0, "ряд вдоль X — решётка вдоль X");
-        check(propQuarter(alongZ, PROP_IRON_BARS, 0, 0, 1) == 1 &&
-              propQuarter(alongZ, PROP_IRON_BARS, 0, 0, 2) == 1, "ряд вдоль Z — решётка вдоль Z");
+        check(propQuarter(alongX, PROP_GRATE, 1, 0, 0) == 0 &&
+              propQuarter(alongX, PROP_GRATE, 0, 0, 0) == 0, "ряд вдоль X — решётка вдоль X");
+        check(propQuarter(alongZ, PROP_GRATE, 0, 0, 1) == 1 &&
+              propQuarter(alongZ, PROP_GRATE, 0, 0, 2) == 1, "ряд вдоль Z — решётка вдоль Z");
     }
 }
 

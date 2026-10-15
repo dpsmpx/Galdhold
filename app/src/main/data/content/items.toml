@@ -207,7 +207,7 @@ rarity = "uncommon"
 stack = 64
 value = 25
 icon = 20
-also_from = ["prop_iron_bars"]
+also_from = ["prop_grate"]
 
 [gold_ingot]
 name = "Gold Ingot"
@@ -264,13 +264,11 @@ kind = "material"
 stack = 64
 value = 1
 
-# Сорванная паутина скатывается в нить.
 [twine]
 name = "Twine"
 kind = "material"
 stack = 64
 value = 2
-also_from = ["prop_cobweb"]
 
 # Цветы — сырьё алхимии: по цвету — своё зелье.
 [flower_red]
