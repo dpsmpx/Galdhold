@@ -16,7 +16,13 @@
  *   ./tools/isocheck/run.sh --all-views --no-nature
  *   ./tools/isocheck/run.sh --at village --size 120   # ближайшая деревня
  *   ./tools/isocheck/run.sh --at tree --size 80       # дерево-подземелье
+ *   ./tools/isocheck/run.sh --at dungeon --size 96    # подземелье в разрезе
+ *   ./tools/isocheck/run.sh --at dungeon --cut 20     # разрез на высоте 20
  *
+ * Разрез (--cut Y; у --at dungeon — по умолчанию на четыре блока выше
+ * пола подземелья): всё выше Y в области становится воздухом, и сверху
+ * видно, что под землёй — комнаты, обстановка, ход. Растения над
+ * разрезом теряют опору, и снимок их не рисует.
  * Растения и мелкие природные вещи рисуются по умолчанию, тем же
  * путём, что в игре. --no-nature выключает их: такой снимок обязан
  * совпасть байт в байт с голым ландшафтом прежних версий — этим и
@@ -28,6 +34,8 @@
 #include "world/flora.h"
 #include "world/chunk_manager.h"
 #include "world/block_types.h"
+#include "world/features.h"
+#include "world/dungeon.h"
 #include "platform/dir_assets.h"
 #include "render/flora_models.h"
 #include "core/job_system.h"
@@ -101,6 +109,8 @@ int main(int argc, char** argv) {
     // середина области — ближайшая к началу мира деревня (колодец) или
     // дерево-подземелье, по тем же запросам, что у игры.
     const char* at = nullptr;
+    // Разрез: выше этой высоты в области — воздух; −1 — без разреза.
+    i32 cutY = -1;
 
     for (int i = 1; i < argc; ++i) {
         auto next = [&](const char* d) { return i + 1 < argc ? argv[++i] : d; };
@@ -117,11 +127,13 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--no-nature")) nature = false;
         else if (!std::strcmp(argv[i], "--world-preview")) worldPreview = true;
         else if (!std::strcmp(argv[i], "--at")) at = next("");
+        else if (!std::strcmp(argv[i], "--cut")) cutY = std::atoi(next("-1"));
     }
     if (at) {
         const bool village = !std::strcmp(at, "village"), tree = !std::strcmp(at, "tree");
-        if (!village && !tree) {
-            std::printf("isocheck: --at — village или tree, а не «%s»\n", at);
+        const bool dungeon = !std::strcmp(at, "dungeon");
+        if (!village && !tree && !dungeon) {
+            std::printf("isocheck: --at — village, tree или dungeon, а не «%s»\n", at);
             return 1;
         }
         const world::TerrainGenerator gen(seed);
@@ -135,6 +147,27 @@ int main(int argc, char** argv) {
                         const world::VillageSite v = world::villageAt(a, b, seed, &gen);
                         found = v.exists;
                         c = v.center;
+                    } else if (dungeon) {
+                        // Подземелье под землёй (ROADMAP 3.2.10): середина
+                        // снимка — между залом и колодцем входа, разрез —
+                        // по пояс над полом.
+                        const world::DungeonSite d = world::dungeonAt(a, b, seed);
+                        found = d.exists;
+                        if (found) {
+                            const world::DungeonLayout L =
+                                world::dungeonLayout(d.center.x, d.center.z, d.seed);
+                            c = { (L.hall.x + L.entrance.x) / 2, L.floorY,
+                                  (L.hall.y + L.entrance.y) / 2 };
+                            if (cutY < 0) cutY = L.floorY + 3;
+                            std::printf("isocheck: подземелье ячейки (%d, %d)%s: зал (%d, %d), "
+                                        "пол %d, вход (%d, %d), комнат %u:",
+                                        a, b, d.slice ? " среза" : "", L.hall.x, L.hall.y,
+                                        L.floorY, L.entrance.x, L.entrance.y, L.roomCount);
+                            for (u32 k = 0; k < L.roomCount; ++k)
+                                std::printf(" %s%s", world::dungeonRoomUseName(L.rooms[k].use),
+                                            L.rooms[k].lava ? "+лава" : "");
+                            std::printf("\n");
+                        }
                     } else {
                         const world::DungeonSite t = world::treeDungeonAt(a, b, seed, &gen);
                         found = t.exists;
@@ -227,6 +260,38 @@ int main(int argc, char** argv) {
     }
 
     const glm::vec3 player{ posX, 70.f, posZ };
+
+    // ---- Разрез ----
+    //
+    // Чанки области дожидаются генерации, потом всё выше cutY в
+    // области становится воздухом — правкой мира, как у игрока. Снимок
+    // мешует чанки сам из вокселей и видит их уже разрезанными.
+    if (cutY >= 0 && !worldPreview) {
+        const render::iso::Area A = render::iso::areaAround(player, size);
+        const render::iso::ChunkRange cr = render::iso::chunkRange(A, world::CHUNK_SIZE, 0);
+        bool all = false;
+        for (int guard = 0; !all && guard < 200000; ++guard) {
+            world->update(player);
+            all = true;
+            for (i32 cz = cr.z0; cz <= cr.z1; ++cz)
+                for (i32 cx = cr.x0; cx <= cr.x1; ++cx) {
+                    auto ch = world->getChunk(cx, cz);
+                    if (!ch || !ch->generated.load(std::memory_order_acquire)) all = false;
+                }
+            if (!all) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        if (!all) {
+            std::printf("isocheck: разрез — чанки области не построились\n");
+            return 1;
+        }
+        u32 cleared = 0;
+        for (i32 z = A.z0; z < A.z1(); ++z)
+            for (i32 x = A.x0; x < A.x1(); ++x)
+                for (i32 y = world::CHUNK_SIZE_Y - 1; y > cutY; --y)
+                    if (world->getVoxel(x, y, z) != world::AIR)
+                        cleared += world->setVoxel(x, y, z, world::AIR);
+        std::printf("isocheck: разрез на высоте %d — убрано блоков %u\n", cutY, cleared);
+    }
 
     if (worldPreview) {
         // Те же числа, что в main.cpp: WORLD_PREVIEW_*.

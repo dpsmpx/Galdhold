@@ -65,7 +65,7 @@ void testBossPhases() {
 // зала, с третьей фазы — обвал по меткам. Прежде любой бой с боссом
 // был «сбить полоску»: фазы меняли только числа.
 void testHollowEncounter() {
-    group("встреча с Полым Владыкой: колонна рушится под тараном, обвал по меткам");
+    group("встреча с Полым Владыкой: колонна рушится под тараном, обвал по меткам, павший — лава остывает");
     world::blocks();
     items::items();
     mobs::mobRegistry();
@@ -227,6 +227,38 @@ void testHollowEncounter() {
             std::snprintf(m, sizeof(m), "в десяти блоках спит (сдвинулся на %.2f), в пяти — проснулся %d",
                           (double)glm::length(moved), !reg.get<mobs::BossFight>(boss)->asleep);
             check(slept && !reg.get<mobs::BossFight>(boss)->asleep, m);
+        }
+    }
+
+    // ---- 5. Хозяин пал: лава зала остывает, весть уходит один раз ----
+    {
+        auto lavaInHall = [&] {
+            u32 n = 0;
+            for (i32 z = L.hall.y - world::DUNGEON_HALL_HALF; z <= L.hall.y + world::DUNGEON_HALL_HALF; ++z)
+                for (i32 x = L.hall.x - world::DUNGEON_HALL_HALF; x <= L.hall.x + world::DUNGEON_HALL_HALF; ++x)
+                    n += mgr.getVoxel(x, L.floorY - 1, z) == world::LAVA;
+            return n;
+        };
+        const u32 lavaBefore = lavaInHall();
+        ecs::Registry reg;
+        mobs::Spawner sp;
+        world::DayCycle day;
+        day.reset(0.5f, 0);
+        const sim::ParticipantView pv{ ecs::Entity{}, mid };
+        for (i32 i = 0; i < 12; ++i) sp.update(mgr, nextTick(reg), sim::one(pv), day, SEED, 0.5f);
+        ecs::Entity boss{};
+        if (auto& pool = reg.pool<mobs::BossFight>(); pool.size() > 0) boss = pool.entityAt(0);
+        check(boss.valid(), "хозяина зала поставил спавнер");
+        check(sp.takeSlainHalls().empty(), "пока хозяин жив — вести нет");
+        if (boss.valid()) {
+            if (auto* ag = reg.get<ecs::AIAgent>(boss)) ag->state = ecs::AIAgent::Dead;
+            sp.update(mgr, nextTick(reg), sim::one(pv), day, SEED, 0.016f);
+            const std::vector<mobs::SlainBoss> slain = sp.takeSlainHalls();
+            const u32 lavaAfter = lavaInHall();
+            std::snprintf(m, sizeof(m), "лавы в канавах зала до %u, после %u; вестей %zu",
+                          lavaBefore, lavaAfter, slain.size());
+            check(lavaBefore > 0 && lavaAfter == 0 && slain.size() == 1 && slain[0].hall == bf.hall, m);
+            check(sp.takeSlainHalls().empty(), "весть уходит один раз");
         }
     }
     jobs::gJobs.stop();
