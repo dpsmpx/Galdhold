@@ -471,8 +471,15 @@ windup        = 0.80
 attack_shape  = "chop"
 weapon        = "Iron Axe"
 
-# Босс: Полый Владыка. Две фазы: во второй резко ускоряется и бьёт
-# сериями. Удара по площади нет — берёт скоростью.
+# Босс: Полый Владыка — хозяин подземелья среза (решение автора
+# 15 октября 2026, ROADMAP 3.2.10). Удара по площади нет — берёт
+# скоростью и залом:
+#   - вблизи — серия из трёх быстрых ударов, после неё передышка — окно;
+#   - с разбега — таран через зал (роль charger): роет пол, бросается
+#     по прямой; увернулся — он врезается в колонну, оглушён, и колонна
+#     рушится; между таранами — отдых, со второй фазы короче;
+#   - с третьей фазы — обвал: камни падают с потолка по меткам пыли на
+#     полу, первая метка — под тобой; и ярость.
 [boss_hollow]
 name          = "Hollow Lord"
 category      = "hostile"
@@ -488,10 +495,30 @@ eye_height    = 2.3
 hostile       = true
 xp            = 2800
 boss          = true
-phases        = 2
-enrage_mult   = 2.0
+phases        = 3
+enrage_mult   = 1.6
 # Владыка берёт скоростью: замах вдвое короче, чем у Стража, и на
 # последней фазе укорачивается ещё.
 windup        = 0.42
 attack_shape  = "slash"
 weapon        = "Iron Sword"
+series        = 3
+series_gap    = 0.3
+series_pause  = 1.8
+style         = "charger"
+charge_min    = 5.0
+charge_max    = 13.0
+charge_prep   = 1.0
+charge_speed  = 13.0
+charge_time   = 1.4
+charge_turn   = 1.0
+charge_stun   = 2.4
+charge_overshoot = 4.0
+charge_rest      = 4.0
+charge_rest_late = 2.5
+rock_phase    = 3
+rock_count    = 3
+rock_every    = 3.2
+rock_warn     = 1.3
+rock_damage   = 26
+rock_radius   = 1.4

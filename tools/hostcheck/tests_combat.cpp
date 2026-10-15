@@ -5,6 +5,7 @@
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.
 // ============================================================
 #include "tests_common.h"
+#include "world/dungeon.h"
 
 // ------------------------------------------------------------
 // Фазы боя с боссом
@@ -48,8 +49,138 @@ void testBossPhases() {
     }
 
     const auto& hollow = mobs::mobRegistry().get(mobs::MOB_BOSS_HOLLOW);
-    check(hollow.isBoss && hollow.phaseCount == 2, "Полый Владыка — босс с двумя фазами");
+    // Три фазы — встреча среза (ROADMAP 3.2.10): серия, таран в
+    // колонны, с третьей — обвал.
+    check(hollow.isBoss && hollow.phaseCount == 3, "Полый Владыка — босс с тремя фазами");
+    check(hollow.series >= 2 && hollow.style.role == mobs::CombatRole::Charger &&
+          hollow.rockPhase == 3 && hollow.rockDamage > 0.f,
+          "у Владыки серия, таран и обвал с третьей фазы");
     check(hollow.enrageMult > 1.f, "на последней фазе босс усиливается");
+}
+
+// ------------------------------------------------------------
+// Встреча с Полым Владыкой (ROADMAP 3.2.10, С2): таран рушит колонну
+// зала, с третьей фазы — обвал по меткам. Прежде любой бой с боссом
+// был «сбить полоску»: фазы меняли только числа.
+void testHollowEncounter() {
+    group("встреча с Полым Владыкой: колонна рушится под тараном, обвал по меткам");
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+    char m[200];
+    const mobs::MobDef& def = mobs::mobRegistry().get(mobs::MOB_BOSS_HOLLOW);
+
+    if (!jobs::gJobs.running()) jobs::gJobs.start(2);
+    constexpr u64 SEED = 0x4011Cull;
+    world::ChunkManager mgr(SEED, 2);
+    world::DungeonSite site;
+    for (i32 r = 0; r < 12 && !site.exists; ++r)
+        for (i32 a = -r; a <= r && !site.exists; ++a)
+            for (i32 b = -r; b <= r && !site.exists; ++b)
+                if (std::max(std::abs(a), std::abs(b)) == r) site = world::dungeonAt(a, b, SEED);
+    check(site.exists, "подземелье для встречи нашлось");
+    if (!site.exists) { jobs::gJobs.stop(); return; }
+    const glm::vec3 mid{ (f32)site.center.x + 0.5f, (f32)site.center.y, (f32)site.center.z + 0.5f };
+    bool ready = false;
+    for (i32 i = 0; i < 900 && !ready; ++i) {
+        mgr.update(mid);
+        ready = mgr.isReadyAt(site.center.x, site.center.z) && mgr.pendingJobs() == 0;
+        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    check(ready, "зал построен");
+    if (!ready) { jobs::gJobs.stop(); return; }
+    const world::DungeonLayout L = world::dungeonLayout(site.center.x, site.center.z, site.seed);
+
+    mobs::BossFight bf;
+    bf.hall = { site.center.x, site.center.z };
+    bf.floorY = site.center.y;
+    bf.siteSeed = site.seed;
+    bf.layout = true;
+
+    // ---- 1. Таран рушит колонну, вторая попытка — нет ----
+    check(L.pillarCount >= 3, "в зале три-четыре колонны");
+    if (L.pillarCount > 0) {
+        const glm::ivec2 c = L.pillars[0];
+        const glm::vec3 hit{ (f32)c.x + 0.5f, (f32)L.floorY + 1.f, (f32)c.y + 0.5f };
+        check(world::blocks().get(mgr.getVoxel(c.x, L.floorY + 4, c.y)).isSolid, "колонна стоит");
+        const bool broke = mobs::breakArenaPillar(mgr, bf, hit);
+        const bool again = mobs::breakArenaPillar(mgr, bf, hit);
+        std::snprintf(m, sizeof(m), "рухнула %d, второй раз %d, рухнувших %u", broke, again, bf.pillarsDown);
+        check(broke && !again && bf.pillarsDown == 1, m);
+        check(mgr.getVoxel(c.x, L.floorY + 4, c.y) == world::AIR &&
+              mgr.getVoxel(c.x + 1, L.floorY + 2, c.y + 1) == world::AIR &&
+              mgr.getVoxel(c.x, L.floorY, c.y) == world::GRAVEL,
+              "от колонны — щебень у основания, выше — пусто");
+        // Мимо колонны — ничего не рушит.
+        check(!mobs::breakArenaPillar(mgr, bf, mid + glm::vec3(0.f, 1.f, 0.f)),
+              "посреди зала колонн нет — рушить нечего");
+    }
+
+    // ---- 2. Обвал: с третьей фазы, первая метка — под целью ----
+    auto makeBoss = [&](ecs::Registry& reg, f32 healthFrac) {
+        const ecs::Entity e = reg.create();
+        reg.add(e, ecs::Transform{ mid });
+        reg.add(e, ecs::Health{ def.maxHealth * healthFrac, def.maxHealth, 0.f, 0.f });
+        mobs::MobTag tag;
+        tag.id = mobs::MOB_BOSS_HOLLOW;
+        reg.add(e, tag);
+        reg.add(e, mobs::MobAI{});
+        reg.add(e, bf);
+        return e;
+    };
+    auto makeTarget = [&](ecs::Registry& reg, const glm::vec3& at) {
+        const ecs::Entity t = reg.create();
+        reg.add(t, ecs::Transform{ at });
+        reg.add(t, ecs::Health{ 500.f, 500.f, 0.f, 0.f });
+        reg.add(t, ecs::Collider{ glm::vec3(0.3f, 0.9f, 0.3f) });
+        reg.add(t, combat::Combatant{});
+        reg.add(t, combat::StatusEffects{});
+        return t;
+    };
+    const glm::vec3 spot = mid + glm::vec3(-3.f, 0.f, 2.f);
+    {
+        ecs::Registry reg;
+        const ecs::Entity boss = makeBoss(reg, 0.9f);
+        const ecs::Entity t = makeTarget(reg, spot);
+        const sim::ParticipantView pv{ t, spot };
+        for (i32 i = 0; i < 60; ++i) mobs::tickBossEncounter(nextTick(reg), sim::one(pv), boss, 0.1f, t, spot);
+        u32 marks = 0;
+        for (const auto& r : reg.get<mobs::BossFight>(boss)->rocks) marks += r.timer >= 0.f;
+        check(marks == 0 && reg.get<ecs::Health>(t)->current == 500.f, "в первой фазе обвала нет");
+    }
+    auto rockRun = [&](std::vector<glm::vec3>& out, f32& hurt) {
+        ecs::Registry reg;
+        const ecs::Entity boss = makeBoss(reg, 0.2f);
+        const ecs::Entity t = makeTarget(reg, spot);
+        const sim::ParticipantView pv{ t, spot };
+        mobs::tickBossEncounter(nextTick(reg), sim::one(pv), boss, 0.05f, t, spot);
+        out.clear();
+        for (const auto& r : reg.get<mobs::BossFight>(boss)->rocks)
+            if (r.timer >= 0.f) out.push_back(r.at);
+        for (f32 time = 0.f; time < def.rockWarn + 0.2f; time += 0.05f)
+            mobs::tickBossEncounter(nextTick(reg), sim::one(pv), boss, 0.05f, t, spot);
+        hurt = 500.f - reg.get<ecs::Health>(t)->current;
+        return reg.get<mobs::MobAI>(boss)->bossPhase;
+    };
+    std::vector<glm::vec3> a, b;
+    f32 hurtA = 0.f, hurtB = 0.f;
+    const u8 phase = rockRun(a, hurtA);
+    rockRun(b, hurtB);
+    bool inHall = true, sameRun = a.size() == b.size();
+    for (usize i = 0; i < a.size(); ++i) {
+        inHall &= std::fabs(a[i].x - mid.x) <= (f32)world::DUNGEON_HALL_HALF &&
+                  std::fabs(a[i].z - mid.z) <= (f32)world::DUNGEON_HALL_HALF;
+        if (sameRun) sameRun = glm::length(a[i] - b[i]) < 1e-4f;
+    }
+    std::snprintf(m, sizeof(m), "третья фаза (%u): меток %zu, первая под целью %d, в зале %d, "
+                  "камень снял %.0f", (unsigned)phase + 1, a.size(),
+                  !a.empty() && glm::length(glm::vec2(a[0].x - spot.x, a[0].z - spot.z)) < 1e-3f,
+                  inHall, (double)hurtA);
+    check(phase == 2 && a.size() == def.rockCount && !a.empty() &&
+          glm::length(glm::vec2(a[0].x - spot.x, a[0].z - spot.z)) < 1e-3f && inHall &&
+          hurtA >= def.rockDamage * 0.99f, m);
+    check(sameRun && hurtA == hurtB, "тот же бой — те же метки и тот же урон");
+    jobs::gJobs.stop();
 }
 
 // ------------------------------------------------------------

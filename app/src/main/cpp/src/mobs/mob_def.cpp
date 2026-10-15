@@ -202,6 +202,44 @@ MobDef readMob(data::Table& t, std::string& name, data::Errors& err) {
     d.slamDamage     = t.number("slam_damage", d.slamDamage, err);
     d.slamWindupMult = t.number("slam_windup_mult", d.slamWindupMult, err);
 
+    // Встреча с боссом (ROADMAP 3.2.10): серия, отдых тарана, обвал.
+    {
+        const i64 n = t.integer("series", d.series, err);
+        if (n < 0 || n > 6) t.fail(err, "series", "от 0 до 6 ударов");
+        d.series = (u8)std::clamp<i64>(n, 0, 6);
+    }
+    d.seriesGap      = t.number("series_gap", d.seriesGap, err);
+    d.seriesPause    = t.number("series_pause", d.seriesPause, err);
+    if (d.series >= 2 && (d.seriesGap < 0.1f || d.seriesGap > 1.5f))
+        t.fail(err, "series_gap", "от 0.1 до 1.5 секунды");
+    if (d.series >= 2 && (d.seriesPause < 0.5f || d.seriesPause > 5.f))
+        t.fail(err, "series_pause", "от 0.5 до 5 секунд: передышка — окно для ответа");
+    d.chargeRest     = t.number("charge_rest", d.chargeRest, err);
+    d.chargeRestLate = t.number("charge_rest_late", d.chargeRest, err);
+    if (d.chargeRest < 0.f || d.chargeRest > 20.f) t.fail(err, "charge_rest", "от 0 до 20 секунд");
+    if (d.chargeRestLate < 0.f || d.chargeRestLate > d.chargeRest)
+        t.fail(err, "charge_rest_late", "от 0 до charge_rest: со второй фазы — не реже");
+    {
+        const i64 ph = t.integer("rock_phase", d.rockPhase, err);
+        if (ph < 0 || ph > d.phaseCount) t.fail(err, "rock_phase", "от 0 до числа фаз");
+        d.rockPhase = (u8)std::clamp<i64>(ph, 0, 8);
+        const i64 rc = t.integer("rock_count", d.rockCount, err);
+        if (rc < 1 || rc > 6) t.fail(err, "rock_count", "от 1 до 6 камней");
+        d.rockCount = (u8)std::clamp<i64>(rc, 1, 6);
+    }
+    d.rockEvery  = t.number("rock_every", d.rockEvery, err);
+    d.rockWarn   = t.number("rock_warn", d.rockWarn, err);
+    d.rockDamage = t.number("rock_damage", d.rockDamage, err);
+    d.rockRadius = t.number("rock_radius", d.rockRadius, err);
+    if (d.rockPhase > 0) {
+        if (d.rockWarn < 0.6f || d.rockWarn > 3.f)
+            t.fail(err, "rock_warn", "от 0.6 до 3 секунд: метку должно быть видно до удара");
+        if (d.rockEvery < d.rockWarn + 0.5f || d.rockEvery > 15.f)
+            t.fail(err, "rock_every", "от rock_warn + 0.5 до 15 секунд");
+        if (d.rockDamage <= 0.f) t.fail(err, "rock_damage", "больше нуля");
+        if (d.rockRadius < 0.6f || d.rockRadius > 3.f) t.fail(err, "rock_radius", "от 0.6 до 3 блоков");
+    }
+
     d.poisonDps  = t.number("poison_dps", d.poisonDps, err);
     d.poisonTime = t.number("poison_time", d.poisonTime, err);
     d.healAmount = t.number("heal_amount", d.healAmount, err);

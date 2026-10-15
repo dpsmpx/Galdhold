@@ -403,6 +403,9 @@ void Spawner::updateBosses(world::ChunkManager& world, ecs::Registry& reg,
         // заметное строение в мире было единственным, где никого
         // не было.
         world::DungeonSite site = world::dungeonAt(cx, cz, worldSeed);
+        // Зал подземелья под землёй — из раскладки (world::dungeonLayout):
+        // босс знает свои колонны.
+        const bool laidOut = site.exists;
         if (!site.exists)
             site = world::treeDungeonAt(cx, cz, worldSeed, &world.generator());
         if (!site.exists) {
@@ -431,6 +434,12 @@ void Spawner::updateBosses(world::ChunkManager& world, ecs::Registry& reg,
 
         const u16 bossId = bossForDungeon(site.seed);
         if (const ecs::Entity boss = spawnMob(world, reg, bossId, pos); boss.valid()) {
+            BossFight bf;
+            bf.hall     = { site.center.x, site.center.z };
+            bf.floorY   = site.center.y;
+            bf.siteSeed = site.seed;
+            bf.layout   = laidOut;
+            reg.add(boss, bf);
             bossAlive_[key] = boss;
             ++mobCount_;
             LOGI("Босс %s размещён в подземелье (%d, %d)",

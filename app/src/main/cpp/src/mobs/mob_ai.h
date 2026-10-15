@@ -114,6 +114,45 @@ struct MobAI {
     bool      watched   = false;
 };
 
+/// Встреча с боссом в его зале (ROADMAP 3.2.10): где зал, что из
+/// приёмов в ходу. Ставит Spawner::updateBosses вместе с боссом; у
+/// подземелья под землёй есть раскладка (world::dungeonLayout) — по
+/// ней босс знает свои колонны.
+struct BossFight {
+    glm::ivec2 hall{ 0 };      ///< середина зала
+    i32        floorY = 0;     ///< пол зала
+    u32        siteSeed = 0;   ///< зерно подземелья (DungeonSite::seed)
+    bool       layout = false; ///< зал — из раскладки подземелья (колонны есть)
+    /// Сколько ударов осталось в начатой серии (MobDef::series).
+    u8         seriesLeft = 0;
+    /// До следующего тарана, секунды (MobDef::chargeRest).
+    f32        chargeRest = 0.f;
+    /// Обвал: до следующего раунда и сколько раундов было.
+    f32        rockCooldown = 0.f;
+    u32        rockRound = 0;
+    /// Метка камня: куда упадёт и сколько ещё ждать; timer < 0 — нет.
+    struct Rock {
+        glm::vec3 at{ 0.f };
+        f32       timer = -1.f;
+        f32       dust = 0.f;   ///< до следующей горсти пыли с потолка
+    };
+    static constexpr u32 ROCKS = 6;
+    Rock       rocks[ROCKS];
+    /// Сколько колонн зала обрушено тараном.
+    u8         pillarsDown = 0;
+};
+
+/// Таран врезался у точки `at`: колонна зала рядом, если цела, рушится
+/// до основания (правка мира). Зовёт ИИ при оглушении тарана; открыто
+/// для проверок. @return рухнула ли.
+bool breakArenaPillar(world::ChunkManager& world, BossFight& bf, const glm::vec3& at);
+
+/// Такт встречи с боссом `boss` (фаза по здоровью, отдых тарана,
+/// обвал по меткам) с целью `target` в `targetPos`. Зовёт updateMobs
+/// каждый такт для боссов с BossFight; открыто для проверок.
+void tickBossEncounter(ecs::Registry& reg, sim::Participants who, ecs::Entity boss, f32 dt,
+                       ecs::Entity target, const glm::vec3& targetPos);
+
 /// Откат твари между ударами, секунды: от попадания до начала
 /// следующего замаха. Полный такт удара — откат плюс замах
 /// (MobDef::windupTime); по нему и считается, насколько тварь опасна.
