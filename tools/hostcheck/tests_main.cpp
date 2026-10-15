@@ -209,6 +209,7 @@ void testQuestTemplatesHaveOneShape();
 void testTreeDungeonIsClimbable();
 void testShurikenFliesAndHits();
 void testTreeSpells();
+void testLavaBurns();
 void testDashMovesForward();
 void testAbilitiesAreEarned();
 void testNoFinisherInFirstFight();
@@ -593,6 +594,7 @@ int main(int argc, char** argv) {
     RUN(testTreeDungeonIsClimbable);
     RUN(testShurikenFliesAndHits);
     RUN(testTreeSpells);
+    RUN(testLavaBurns);
     RUN(testDashMovesForward);
     RUN(testAbilitiesAreEarned);
     RUN(testNoFinisherInFirstFight);

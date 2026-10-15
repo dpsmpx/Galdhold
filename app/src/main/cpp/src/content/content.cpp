@@ -21,6 +21,7 @@
 #include "../settlement/profession.h"
 #include "../settlement/stocks.h"
 #include "../world/block_types.h"
+#include "../world/hazards.h"
 #include "../world/prop_catalog.h"
 #include <string>
 
@@ -36,6 +37,8 @@ bool registerAll(const platform::Assets& assets) {
     // имени; предметы — до всего, что ссылается на них по ключу.
     combat::WeaponRegistry::load(assets, err);
     combat::loadFinishers(assets, err);
+    // Числа опасностей мира (лава) — ни на что не ссылаются.
+    hazards::loadHazards(assets, err);
     // Вещи интерьеров сверяются с блоками — после них.
     world::PropRegistry::load(assets, err);
     items::ItemRegistry::load(assets, err);

@@ -1,10 +1,13 @@
 /**
  * @file hazards.cpp
- * @brief Мир: ловушки в подземельях и замках.
+ * @brief Мир: ловушки в подземельях и замках, лава.
  */
 #include "hazards.h"
+#include "block_types.h"
 #include "features.h"
 #include "terrain.h"
+#include "../core/log.h"
+#include "../data/toml.h"
 #include "../ecs/components.h"
 #include "../combat/status_effects.h"
 #include "../items/item_pickup.h"
@@ -13,6 +16,7 @@
 #include "../audio/audio_events.h"
 #include <cmath>
 #include <algorithm>
+#include <utility>
 #include <vector>
 
 namespace hazards {
@@ -27,7 +31,89 @@ inline u64 trapKey(i32 sx, i32 sz, u32 idx) {
     return ((u64)(u32)sx << 40) ^ ((u64)(u32)sz << 16) ^ (u64)idx;
 }
 
+LavaRules& mutableLava() {
+    static LavaRules r;
+    return r;
+}
+
 } // namespace
+
+const LavaRules& lavaRules() { return mutableLava(); }
+
+bool loadHazards(const platform::Assets& assets, data::Errors& err) {
+    const usize before = err.count();
+    data::Document doc;
+    if (!doc.load(assets, "content/hazards.toml", err)) return false;
+    data::Table root = doc.root();
+
+    LavaRules r;
+    data::Table lava = root.table("lava", err);
+    if (lava.valid()) {
+        r.damage   = lava.number("damage", err);
+        r.interval = lava.number("interval", err);
+        r.burnTime = lava.number("burn_time", err);
+        r.burnDps  = lava.number("burn_dps", err);
+        if (!(r.damage > 0.f))    lava.fail(err, "damage", "больше нуля: лава жжёт");
+        if (!(r.interval >= 0.1f && r.interval <= 5.f))
+            lava.fail(err, "interval", "от 0.1 до 5 секунд");
+        if (!(r.burnTime >= 0.f)) lava.fail(err, "burn_time", "не меньше нуля");
+        if (!(r.burnDps >= 0.f))  lava.fail(err, "burn_dps", "не меньше нуля");
+        lava.finish(err);
+    }
+    root.finish(err);
+
+    const bool ok = err.count() == before;
+    if (ok) mutableLava() = r;
+    LOGI("Hazards: из %s — лава %.0f за %.1f с, горение %.0f/с на %.1f с%s",
+         doc.name().c_str(), lavaRules().damage, lavaRules().interval,
+         lavaRules().burnDps, lavaRules().burnTime, ok ? "" : ", с ошибками — прежние числа");
+    return ok;
+}
+
+bool bodyInLava(world::ChunkManager& world, const glm::vec3& feet, f32 halfHeight) {
+    const i32 x = (i32)std::floor(feet.x), z = (i32)std::floor(feet.z);
+    return world.getVoxel(x, (i32)std::floor(feet.y + 0.05f), z) == world::LAVA ||
+           world.getVoxel(x, (i32)std::floor(feet.y + halfHeight), z) == world::LAVA;
+}
+
+u32 burnInLava(world::ChunkManager& world, ecs::Registry& reg, f32 dt) {
+    const LavaRules& r = lavaRules();
+    if (r.damage <= 0.f) return 0;
+
+    // Сперва собрать, потом жечь: урон убивает, а смерть меняет реестр.
+    std::vector<std::pair<ecs::Entity, glm::vec3>> burnt;
+    auto& pool = reg.pool<combat::StatusEffects>();
+    for (usize i = 0; i < pool.size(); ++i) {
+        const ecs::Entity e = pool.entityAt((u32)i);
+        auto* se = pool.get(e);
+        const auto* tf = reg.get<ecs::Transform>(e);
+        const auto* hp = reg.get<ecs::Health>(e);
+        if (!se || !tf || !hp || hp->current <= 0.f) continue;
+        if (se->lavaHurt > 0.f) se->lavaHurt -= dt;
+
+        const auto* col = reg.get<ecs::Collider>(e);
+        const f32 half = col ? col->halfExtents.y : 0.9f;
+        if (!bodyInLava(world, tf->position, half)) continue;
+        if (se->lavaHurt > 0.f) continue;
+        se->lavaHurt = r.interval;
+        burnt.emplace_back(e, tf->position + glm::vec3(0.f, half, 0.f));
+    }
+
+    for (const auto& [e, mid] : burnt) {
+        combat::DamageInstance d{};
+        d.amount       = r.damage;
+        d.type         = combat::DamageType::Fire;
+        d.burnTime     = r.burnTime;
+        d.burnDps      = r.burnDps;
+        d.targetEntity = (u32)e;
+        d.sourceName   = "Lava";
+        combat::applyDamage(reg, e, d);
+        // Шипит при каждом ожоге: в лаве по колено её не всегда видно
+        // из-за тела, а звук говорит, отчего уходит здоровье.
+        audio::events().spellHit(mid, (u8)combat::DamageType::Fire);
+    }
+    return (u32)burnt.size();
+}
 
 void trapPointsNear(const glm::vec3& around, u64 worldSeed,
                     const world::TerrainGenerator& terrain,

@@ -1,6 +1,6 @@
 /**
  * @file hazards.h
- * @brief Мир: ловушки в подземельях и замках.
+ * @brief Мир: ловушки в подземельях и замках, лава.
  */
 #pragma once
 #include "../core/types.h"
@@ -9,6 +9,9 @@
 #include "../sim/participants.h"
 #include <vector>
 #include <glm/glm.hpp>
+
+namespace platform { class Assets; }
+namespace data { class Errors; }
 
 namespace hazards {
 
@@ -94,5 +97,34 @@ private:
 /// @return сколько урона нанесено за этот кадр (0 — никто не попался)
 f32 tickTraps(ecs::Registry& reg, ecs::Entity victim,
               const glm::vec3& victimPos, f32 dt);
+
+/// ---- Лава ----
+///
+/// Лава жжёт (ROADMAP 3.2.10, слово автора 15 октября 2026: «сейчас
+/// она вообще не наносит урон»): тело, у которого ноги или середина в
+/// лаве, получает ожог раз в `interval` секунд и горит после него —
+/// горение то же, что от огня (StatusEffects::burnTime), и вода его
+/// гасит. Числа — content/hazards.toml (DECISIONS, Р8).
+struct LavaRules {
+    f32 damage   = 0.f;    ///< урон одного ожога
+    f32 interval = 0.5f;   ///< ожог — раз в столько секунд, пока тело в лаве
+    f32 burnTime = 0.f;    ///< сколько горит тело после ожога, сек
+    f32 burnDps  = 0.f;    ///< урон горения в секунду
+};
+const LavaRules& lavaRules();
+
+/// Читает content/hazards.toml. При ошибке прежние числа остаются (до
+/// первого чтения — нули: лава не жжёт).
+bool loadHazards(const platform::Assets& assets, data::Errors& err);
+
+/// В лаве ли тело: ноги (`feet` — низ тела) или середина на высоте
+/// `halfHeight` над ними — тот же досмотр, что у контроллера игрока
+/// (physics::CharacterState::inLava).
+bool bodyInLava(world::ChunkManager& world, const glm::vec3& feet, f32 halfHeight);
+
+/// Такт лавы: каждое живое тело со статусами (StatusEffects) в лаве —
+/// ожог, если срок прошлого вышел (StatusEffects::lavaHurt).
+/// @return сколько тел обожжено за этот такт
+u32 burnInLava(world::ChunkManager& world, ecs::Registry& reg, f32 dt);
 
 } // namespace hazards

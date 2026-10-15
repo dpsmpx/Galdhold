@@ -3201,6 +3201,9 @@ struct Engine final : platform::App {
         combat::updateProjectiles(*world, registry, dt);
         combat::updateHitFx(registry, dt);
         combat::tickStatuses(registry, dt);
+        // Лава жжёт тех, кто в ней, — до огня: обожжённый в этот такт
+        // уже горит, и пламя на нём видно сразу.
+        hazards::burnInLava(*world, registry, dt);
         // Огонь — после статусов: погасший в этот кадр не должен
         // пылать ещё кадр. Дождь гасит открытое пламя, снег — нет.
         world::fires().update(*world, registry,

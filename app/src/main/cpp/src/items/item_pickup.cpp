@@ -9,6 +9,7 @@
 #include "../ecs/components.h"
 #include "../physics/raycast.h"
 #include "../world/block_types.h"
+#include "../world/particles.h"
 #include "../progression/progression.h"
 #include "../core/log.h"
 #include <algorithm>
@@ -94,6 +95,29 @@ void updatePickups(world::ChunkManager& world,
 
         if (p->lifeRemaining < 5.f) {
             p->blinkTimer += dt * 8.f;
+        }
+
+        // Упавшее в лаву сгорает (ROADMAP 3.2.10): в ней и под ней
+        // предмет не лежит. Узелок павшего героя ждёт там, где тот
+        // стоял в последний раз, — не в лаве, — и его это не касается.
+        if (!p->waits) {
+            const i32 x = (i32)std::floor(tf->position.x), z = (i32)std::floor(tf->position.z);
+            if (world.getVoxel(x, (i32)std::floor(tf->position.y), z) == world::LAVA ||
+                world.getVoxel(x, (i32)std::floor(tf->position.y - 0.05f), z) == world::LAVA) {
+                world::Burst b;
+                b.origin  = tf->position + glm::vec3(0.f, 0.2f, 0.f);
+                b.count   = 6;
+                b.speed   = 1.6f;
+                b.spread  = 0.6f;
+                b.size    = 0.07f;
+                b.life    = 0.5f;
+                b.gravity = -2.f;
+                b.color   = 0xF0782AFFu;
+                b.color2  = 0x4A4642B4u;
+                world::particles().emit(b);
+                toRemove.push_back(e);
+                continue;
+            }
         }
 
         // ---- Притяжение ----

@@ -1051,6 +1051,128 @@ void testTreeSpells() {
 }
 
 // ------------------------------------------------------------
+// Лава жжёт (ROADMAP 3.2.10, слово автора 15 октября 2026: «сейчас она
+// вообще не наносит урон»). Прежде `inLava` контроллера читали только
+// «где лечь узелку» и «последняя опора»: в лаве можно было стоять
+// сколько угодно.
+void testLavaBurns() {
+    group("лава жжёт: ожог раз в срок, горение после, предмет сгорает");
+
+    world::blocks();
+    items::items();
+    char m[200];
+
+    const hazards::LavaRules& r = hazards::lavaRules();
+    std::snprintf(m, sizeof(m), "числа из content/hazards.toml: ожог %.1f раз в %.2f с, "
+                  "горение %.1f/с на %.1f с", (double)r.damage, (double)r.interval,
+                  (double)r.burnDps, (double)r.burnTime);
+    check(r.damage > 0.f && r.interval > 0.f && r.burnTime > 0.f && r.burnDps > 0.f, m);
+
+    jobs::gJobs.start(2);
+    world::ChunkManager world(0x1A7A, 2);
+    if (!spellWorldReady(world)) {
+        check(false, "мир построен");
+        jobs::gJobs.stop();
+        return;
+    }
+    const f32 air = (f32)world.generator().surfaceHeight(8, 8) + 20.f;
+    ecs::Registry reg;
+
+    // ---- 1. Ноги в лаве — ожог и горение ----
+    const glm::vec3 feet{ 8.5f, air, 8.5f };
+    const glm::ivec3 cell{ 8, (i32)std::floor(air), 8 };
+    const ecs::Entity t = spellTarget(reg, feet);
+    auto* hp = reg.get<ecs::Health>(t);
+    auto* se = reg.get<combat::StatusEffects>(t);
+    check(!hazards::bodyInLava(world, feet, 0.9f), "до лавы тело не в лаве");
+    check(hazards::burnInLava(world, reg, 1.f / 30.f) == 0 && hp->current == hp->max,
+          "вне лавы — не жжёт");
+
+    world.setVoxel(cell.x, cell.y, cell.z, world::LAVA);
+    check(hazards::bodyInLava(world, feet, 0.9f), "ноги в лаве — тело в лаве");
+    const f32 h0 = hp->current;
+    check(hazards::burnInLava(world, reg, 1.f / 30.f) == 1, "ступил в лаву — ожог сразу");
+    std::snprintf(m, sizeof(m), "ожог снял %.1f", (double)(h0 - hp->current));
+    check(hp->current < h0, m);
+    check(se->burnTime > 0.f && se->burnDps > 0.f, "и тело горит");
+
+    // Не каждый такт: ожог — раз в срок.
+    const f32 h1 = hp->current;
+    check(hazards::burnInLava(world, reg, 1.f / 30.f) == 0 && hp->current == h1,
+          "следующий такт — без второго ожога");
+    u32 burns = 0;
+    for (f32 time = 0.f; time < r.interval * 4.f + 0.01f; time += 1.f / 30.f)
+        burns += hazards::burnInLava(world, reg, 1.f / 30.f);
+    std::snprintf(m, sizeof(m), "за %.2f с в лаве — ожогов %u", (double)(r.interval * 4.f), burns);
+    check(burns >= 3 && burns <= 5, m);
+
+    // Середина в лаве — тоже в лаве (нырнул с головой).
+    world.setVoxel(cell.x, cell.y, cell.z, world::AIR);
+    const glm::ivec3 mid{ 8, (i32)std::floor(air + 0.9f), 8 };
+    world.setVoxel(mid.x, mid.y, mid.z, world::LAVA);
+    check(hazards::bodyInLava(world, feet, 0.9f), "середина тела в лаве — в лаве");
+    world.setVoxel(mid.x, mid.y, mid.z, world::AIR);
+
+    // ---- 2. Вышел — догорает, но лава больше не жжёт ----
+    {
+        se->lavaHurt = 0.f;
+        const f32 h2 = hp->current;
+        check(hazards::burnInLava(world, reg, 1.f / 30.f) == 0 && hp->current == h2,
+              "вышел из лавы — ожогов нет");
+        check(se->burnTime > 0.f, "но тело ещё горит");
+        combat::tickStatuses(reg, 0.5f);
+        check(hp->current < h2, "и горение отнимает здоровье");
+    }
+
+    // ---- 3. Мёртвых лава не жжёт ----
+    {
+        const ecs::Entity dead = spellTarget(reg, feet);
+        reg.get<ecs::Health>(dead)->current = 0.f;
+        world.setVoxel(cell.x, cell.y, cell.z, world::LAVA);
+        se->lavaHurt = 1000.f;   // живого держим в сроке — считаем только мёртвого
+        check(hazards::burnInLava(world, reg, 1.f / 30.f) == 0, "мёртвое тело не обжигается");
+        reg.destroy(dead);
+    }
+
+    // ---- 4. В лаву путь не ведёт ----
+    {
+        // Твёрдое дно, на нём — лава по колено: без правила поиск пути
+        // считал бы клетку полом.
+        const i32 gx = 12, gz = 12;
+        const i32 gy = world.generator().surfaceHeight(gx, gz) + 30;
+        world.setVoxel(gx, gy - 1, gz, world::STONE);
+        for (i32 y = gy; y < gy + 3; ++y) world.setVoxel(gx, y, gz, world::AIR);
+        world::VoxelReader rd(world);
+        world::ai::MoveParams mp;
+        check(world::ai::isStandable(rd, gx, gy, gz, mp), "на камне стоят");
+        world.setVoxel(gx, gy, gz, world::LAVA);
+        world::VoxelReader rd2(world);
+        check(!world::ai::isStandable(rd2, gx, gy, gz, mp), "в лаве по колено — не стоят: путь её обходит");
+        world.setVoxel(gx, gy, gz, world::AIR);
+    }
+
+    // ---- 4. Предмет в лаве сгорает, узелок павшего — нет ----
+    {
+        items::ItemStack st;
+        st.itemId = items::ITEM_IRON_INGOT;
+        st.count  = 1;
+        const ecs::Entity drop = items::spawnPickup(reg, feet + glm::vec3(0.f, 0.3f, 0.f), st);
+        const ecs::Entity bag  = items::spawnPickup(reg, feet + glm::vec3(0.f, 0.3f, 0.f), st);
+        if (auto* pk = reg.get<items::ItemPickup>(bag)) pk->waits = true;
+        items::updatePickups(world, reg, sim::Participants{}, 1.f / 30.f);
+        check(!reg.alive(drop), "слиток, упавший в лаву, сгорел");
+        check(reg.alive(bag) && reg.get<items::ItemPickup>(bag) != nullptr,
+              "узелок павшего героя ждёт — его лава не трогает");
+        if (reg.alive(bag)) reg.destroy(bag);
+    }
+
+    world.setVoxel(cell.x, cell.y, cell.z, world::AIR);
+    reg.destroy(t);
+    world::particles().reset();
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
 // Удар начинается раньше, чем попадает.
 //
 // Так выглядел удар твари до этой ревизии, дословно: откат истёк —
