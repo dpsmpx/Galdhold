@@ -270,6 +270,7 @@ u32 situationNode(const settlement::Situation& s, bool trader) {
     if (s.needLevel >= 1 && needLine()) return needLine();
     if (s.trend == Trend::Growing) return 7;
     if (s.trend == Trend::Declining) return 8;
+    if (s.plenty) return 10;
     return 0;
 }
 

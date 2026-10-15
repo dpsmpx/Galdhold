@@ -145,6 +145,9 @@ Situation situationOf(const Settlement& s, const world::TerrainGenerator* terrai
         }
     }
 
+    // ---- Достаток: еды не меньше полутора норм, и ни в чём нужды ----
+    out.plenty = out.need == Need::None && foodWanted > 0 && food * 2 >= foodWanted * 3;
+
     // ---- Угроза: насилие, дороги, звери — по силе ----
     u64 killed = 0, lost = 0, left = 0, arrived = 0, starved = 0;
     for (const Event& e : s.journal) {

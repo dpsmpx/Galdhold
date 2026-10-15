@@ -158,12 +158,12 @@ constexpr u32 MEMORY_NODES = 13;
 /// деревня сейчас (settlement::situationOf; ROADMAP, «Уникальность мест
 /// и встреч», шаг 3).
 inline constexpr const char* SITUATION_DIALOGUE = "situation";
-constexpr u32 SITUATION_NODES = 9;
+constexpr u32 SITUATION_NODES = 10;
 
 /// Узел реплики в SITUATION_DIALOGUE по обстоятельствам; 0 — говорить
 /// не о чем. Торговец (`trader`) при нужде в еде или товаре говорит о
 /// пустом прилавке. Сильное — угроза, потом нужда; слабое — так же;
-/// потом рост или упадок.
+/// потом рост или упадок; последним — полные закрома (3.2.9).
 u32 situationNode(const settlement::Situation& s, bool trader);
 
 /// Чем житель здоровается. Случившееся с соседом весит больше
