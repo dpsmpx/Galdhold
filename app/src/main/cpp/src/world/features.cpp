@@ -7,6 +7,7 @@
 #include "../core/det_math.h"
 STRICT_FP_BEGIN
 #include "features.h"
+#include "dungeon.h"
 #include "earthworks.h"
 #include "interiors.h"
 #include "building_plan.h"
@@ -2647,51 +2648,18 @@ BuildingPlan altarPlan(const TerrainGenerator& terrain, i32 cx, i32 cz) {
     return p;
 }
 
-// Подземелье: зал и комнаты на глубине 10–17 блоков, коридор в
-// случайном направлении, вход — колодец с винтовой лестницей у дальнего
-// конца коридора и сторожка над ним.
+// Подземелье: зал босса, комнаты и ходы на глубине 10–17 блоков по
+// раскладке (world/dungeon.h, ROADMAP 3.2.10), вход — колодец с
+// винтовой лестницей и сторожка над ним.
 BuildingPlan dungeonPlan(const TerrainGenerator& terrain, i32 cx, i32 cz, u32 seed) {
     BuildingPlan p;
-    const i32 y0 = 10 + (i32)(seed % 8);
+    const DungeonLayout layout = dungeonLayout(cx, cz, seed);
+    const i32 y0 = layout.floorY;
+    // Площадка под колодцем — высотой с прежние залы: лестница
+    // спускается в неё последними витками.
     const i32 y1 = y0 + 8;
     p.floorY = y0;
-
-    // Коридор: длинный туннель в случайном направлении.
-    f32 dx, dz;
-    i32 length;
-    dungeon::corridor(seed, dx, dz, length);
-    auto at = [&](i32 step) { return glm::ivec2{ cx + (i32)(dx * step), cz + (i32)(dz * step) }; };
-
-    // Сперва комнаты — каждые 10 шагов, со стенами; потом коридор
-    // поверх них, и только потом свет. Прежде всё шло одним проходом:
-    // комната вырезалась вместе с каменной стеной ПОВЕРХ уже
-    // прорезанного коридора, и её стена перекрывала коридор со стороны
-    // зала. Подземелье было цепочкой замурованных отрезков — пока в
-    // него не было входа, этого никто не видел.
-    //
-    // До комнат — пол коридора там, где под ним пусто: пещеры
-    // вырезаются раньше построек, и прошедшая под коридором пещера
-    // оставляла в нём яму вглубь. Внутри комнат этот пол снимут сами
-    // комнаты — у них свой, на блок ниже.
-    for (i32 step = 0; step < length; ++step) {
-        const glm::ivec2 c = at(step);
-        p.fillAir({ c.x - 1, y0 - 1, c.y - 1 }, { c.x + 1, y0 - 1, c.y + 1 }, STONE);
-    }
-    for (i32 step = 0; step < length; step += 10) {
-        const glm::ivec2 c = at(step);
-        p.fill({ c.x - 4, y0 - 2, c.y - 4 }, { c.x + 4, y1 + 2, c.y + 4 }, STONE);
-        p.fill({ c.x - 3, y0 - 1, c.y - 3 }, { c.x + 3, y1 + 1, c.y + 3 }, AIR);
-    }
-    // Коридор, 3x3.
-    for (i32 step = 0; step < length; ++step) {
-        const glm::ivec2 c = at(step);
-        p.fill({ c.x - 1, y0, c.y - 1 }, { c.x + 1, y1, c.y + 1 }, AIR);
-    }
-    // Сундук-имитация: LAVA как "свет" (в Phase 10 будет реальный)
-    for (i32 step = 0; step < length; step += 10) {
-        const glm::ivec2 c = at(step);
-        p.put({ c.x, y0 - 1, c.y }, LAVA);
-    }
+    dungeonBlocks(p, layout, seed);
 
     // ---- Вход: колодец с винтовой лестницей и сторожка над ним ----
     //
@@ -2802,9 +2770,8 @@ DungeonSite dungeonAt(i32 superX, i32 superZ, u64 worldSeed) {
 
     site.exists = true;
     site.seed   = L.seed;
-    // Зал босса — на дне первой комнаты коридора, там же, где
-    // stampDungeon вырезает пол.
-    const i32 y0 = 10 + (i32)(L.seed % 8);
+    // Зал босса — пол раскладки подземелья (dungeonLayout).
+    const i32 y0 = dungeonFloorY(L.seed);
     site.center = {
         (L.minBlock.x + L.maxBlock.x) / 2,
         y0,

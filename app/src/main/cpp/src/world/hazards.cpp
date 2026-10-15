@@ -4,6 +4,7 @@
  */
 #include "hazards.h"
 #include "block_types.h"
+#include "dungeon.h"
 #include "features.h"
 #include "terrain.h"
 #include "../core/log.h"
@@ -170,29 +171,19 @@ void trapPointsNear(const glm::vec3& around, u64 worldSeed,
         for (i32 dx = -1; dx <= 1; ++dx) {
             const i32 sx = sc0x + dx, sz = sc0z + dz;
 
-            // ---- Подземелье: ловушки в коридоре ----
+            // ---- Подземелье: ловушки в ходах ----
             //
-            // Коридор идёт из середины в ту же сторону, что и у
-            // dungeonPlan: тот же вызов от того же зерна
-            // (world::dungeonCorridor). Своя копия расчёта здесь
-            // расходилась с генератором: он считается строго
-            // (STRICT_FP_BEGIN), а этот файл — с -ffast-math.
+            // Из той же раскладки, по которой генератор кладёт ходы
+            // (world::dungeonLayout): за два шага до проёма комнаты и
+            // зала со стороны колодца и посреди хода ветви — в коридоре,
+            // где её не видно, а не в комнате, где видно.
             const world::DungeonSite d = world::dungeonAt(sx, sz, worldSeed);
             if (d.exists) {
-                f32 ax = 0.f, az = 0.f;
-                i32 corridorLen = 0;
-                world::dungeonCorridor(d.seed, ax, az, corridorLen);
-                // Через каждые десять шагов dungeonPlan вырезает
-                // комнату — ловушку ставим на подходе к ней, в
-                // коридоре, а не в самой комнате: в комнате её
-                // видно, в коридоре — нет.
-                for (u32 i = 1; i <= 3; ++i) {
-                    const i32 step = (i32)(i * 10) - 3;
+                const world::DungeonLayout L = world::dungeonLayout(d.center.x, d.center.z, d.seed);
+                for (u32 i = 0; i < L.trapCount; ++i) {
                     TrapPoint p;
-                    p.pos = { d.center.x + (i32)(ax * (f32)step),
-                              d.center.y,
-                              d.center.z + (i32)(az * (f32)step) };
-                    p.key = trapKey(sx, sz, i);
+                    p.pos = L.traps[i];
+                    p.key = trapKey(sx, sz, i + 1);
                     out.push_back(p);
                 }
             }
