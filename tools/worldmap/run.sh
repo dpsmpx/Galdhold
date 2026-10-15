@@ -32,7 +32,7 @@ mkdir -p "$OUT"
     -isystem "$TP/glm" -isystem "$TP/Vulkan-Headers/include" \
     -o "$OUT/worldmap" \
     "$PROJ/tools/worldmap/worldmap.cpp" \
-    "$SRC"/world/{chunk,block,block_types,terrain,biome,noise,features,earthworks,building_plan,interiors,slice,hydrology,landform,flora,gen_layers}.cpp \
+    "$SRC"/world/{chunk,block,block_types,terrain,biome,noise,features,earthworks,building_plan,dungeon,interiors,slice,hydrology,landform,flora,gen_layers}.cpp \
     "$SRC"/render/iso_png.cpp \
     "$SRC"/save/zlib_util.cpp \
     "$SRC"/config/settings.cpp "$SRC"/config/graphics.cpp \

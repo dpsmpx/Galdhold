@@ -39,10 +39,17 @@ struct PlanOp {
         /// Коробка lo..hi одним блоком — только там, где воздух: пол
         /// коридора подземелья под пещерой, а не поверх породы.
         FillAir,
+        /// Коробка lo..hi блоком `block`, а в `altPct` клетках из
+        /// ста — блоком `alt`: какие клетки — по их месту и `salt`
+        /// (feat_util::hashXYZ). Кладка с мхом, пол со щебнем.
+        Masonry,
     };
     Kind       kind  = Kind::Fill;
     glm::ivec3 lo{ 0 }, hi{ 0 };
     u16        block = 0;
+    u16        alt = 0;
+    u8         altPct = 0;
+    u32        salt = 0;
 };
 
 /// Комната постройки и её назначение: план отдаёт её обстановке
@@ -68,6 +75,10 @@ struct BuildingPlan {
     void put(const glm::ivec3& at, u16 block) { fill(at, at, block); }
     void fillAir(const glm::ivec3& lo, const glm::ivec3& hi, u16 block) {
         ops.push_back({ PlanOp::Kind::FillAir, lo, hi, block });
+    }
+    /// Коробка блоком `block` с вкраплениями `alt` — `pct` клеток из ста.
+    void masonry(const glm::ivec3& lo, const glm::ivec3& hi, u16 block, u16 alt, u8 pct, u32 salt) {
+        ops.push_back({ PlanOp::Kind::Masonry, lo, hi, block, alt, pct, salt });
     }
     /// Кольцо шириной в блок — стороны квадрата полуширины r вокруг
     /// (cx, cz) на высотах y0..y1.

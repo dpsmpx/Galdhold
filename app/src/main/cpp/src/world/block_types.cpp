@@ -27,6 +27,8 @@ constexpr const char* KEYS[BLOCK_COUNT] = {
     "prop_barrel", "prop_crate", "prop_sack", "prop_bucket", "prop_hearth", "prop_books",
     "prop_dishes", "prop_candle", "prop_herbs", "prop_tool_rack",
     "prop_sheaf", "prop_log_stack", "prop_ore_basket", "prop_pelts",
+    "prop_grate", "prop_chain", "prop_cobweb", "prop_bones", "prop_coffin",
+    "dungeon_brick", "mossy_brick", "basalt",
 };
 static_assert(sizeof(KEYS) / sizeof(KEYS[0]) == BLOCK_COUNT, "у каждого блока — свой ключ");
 }
@@ -189,6 +191,21 @@ void registerBlockTypes() {
     reg(PROP_LOG_STACK,"Log Stack",    propIsFurniture(PROP_LOG_STACK), true, L::None, false, 0, bcolor(196,156,100), bcolor(112, 80, 50), bcolor( 96, 68, 42));
     reg(PROP_ORE_BASKET,"Ore Basket",  propIsFurniture(PROP_ORE_BASKET), true, L::None, false, 0, bcolor(120,112,104), bcolor(170,130, 80), bcolor(130, 96, 58));
     reg(PROP_PELTS,    "Stretched Hide", propIsFurniture(PROP_PELTS), true, L::None, false, 0, bcolor(170,128, 88), bcolor(140,102, 62), bcolor(110, 78, 46));
+    reg(PROP_GRATE,    "Prison Grate", propIsFurniture(PROP_GRATE), true, L::None, false, 0, bcolor( 96,100,110), bcolor( 78, 82, 92), bcolor( 64, 66, 74));
+    reg(PROP_CHAIN,    "Chains",       propIsFurniture(PROP_CHAIN), true, L::None, false, 0, bcolor(104,106,114), bcolor( 84, 86, 94), bcolor( 70, 72, 80));
+    reg(PROP_COBWEB,   "Cobweb",       propIsFurniture(PROP_COBWEB), true, L::None, false, 0, bcolor(222,222,226), bcolor(206,206,212), bcolor(190,190,196));
+    reg(PROP_BONES,    "Bones",        propIsFurniture(PROP_BONES), true, L::None, false, 0, bcolor(222,212,186), bcolor(196,186,160), bcolor(170,160,136));
+    reg(PROP_COFFIN,   "Coffin",       propIsFurniture(PROP_COFFIN), true, L::None, false, 0, bcolor( 98, 70, 50), bcolor( 78, 56, 40), bcolor( 62, 44, 32));
+
+    // Подземелье. Кладка темнее и холоднее деревенской (BRICK): по
+    // светлоте её отличают и от скалы, и от постройки наверху; в
+    // темноте хода факел выхватывает её из черноты, а не сливает с
+    // породой. Мшистая — той же светлоты, зеленее, крапчатая: сырость
+    // разнородна. Застывшая лава — самое тёмное в игре после коренной
+    // породы, с рыжиной: видно, чем она была.
+    reg(DUNGEON_BRICK,"Dark Masonry",  true,  false, L::None, false, 0, bcolor(104,102,112),   bcolor( 90, 88, 98),   bcolor( 78, 76, 86), 1);
+    reg(MOSSY_BRICK,  "Mossy Masonry", true,  false, L::None, false, 0, bcolor( 92,112, 80),   bcolor( 86,100, 82),   bcolor( 76, 84, 72), 2);
+    reg(BASALT,       "Cooled Lava",   true,  false, L::None, false, 0, bcolor( 70, 56, 54),   bcolor( 58, 50, 50),   bcolor( 50, 44, 44), 2);
 
     // Щебень — между камнем и землёй и по цвету, и по светлоте:
     // осыпь под скалой обязана читаться переходом, а не пятном.
@@ -270,7 +287,9 @@ void registerBlockTypes() {
     };
     footing({ STONE, DIRT, GRASS, SAND, SNOW, ICE, IRON_ORE, GOLD_ORE,
               BEDROCK, GRAVEL, DRY_GRASS }, Footing::Ground);
-    footing({ WOOD, PLANK, THATCH, GLASS, LANTERN, BRICK }, Footing::Built);
+    footing({ BASALT }, Footing::Ground);
+    footing({ WOOD, PLANK, THATCH, GLASS, LANTERN, BRICK, DUNGEON_BRICK, MOSSY_BRICK },
+            Footing::Built);
 
     // Ствол дерева и кактуса держится целиком: тронули один блок —
     // уходит весь столб, а с ним и модель дерева.
@@ -336,9 +355,15 @@ void registerBlockTypes() {
         harvest(id, inst.get(id).isSolid ? 1.5f : 0.2f,
                 inst.get(id).isSolid ? Tool::Axe : Tool::None, 0);
     harvest(PROP_HEARTH, 4.0f, Tool::Pickaxe, 1);
+    // Решётка — железо: не топором и не кремнём. Паутину рвут рукой.
+    harvest(PROP_GRATE, 6.0f, Tool::Pickaxe, 2);
+    harvest(PROP_COBWEB,    0.3f, Tool::None,    0);
     // Порода: только киркой.
     harvest(STONE,     4.0f, Tool::Pickaxe, 1);
     harvest(BRICK,     5.0f, Tool::Pickaxe, 1);
+    harvest(DUNGEON_BRICK, 5.0f, Tool::Pickaxe, 1);
+    harvest(MOSSY_BRICK,   4.5f, Tool::Pickaxe, 1);
+    harvest(BASALT,        6.0f, Tool::Pickaxe, 2);
     harvest(ICE,       2.0f, Tool::Pickaxe, 1);
     harvest(IRON_ORE,  6.0f, Tool::Pickaxe, 2);
     harvest(GOLD_ORE,  7.5f, Tool::Pickaxe, 3);

@@ -92,6 +92,7 @@ constexpr ItemKey KEYS[] = {
     { ITEM_IRON_BOOTS, "iron_boots" },
     { ITEM_GOLD_RING, "gold_ring" },
     { ITEM_BONE_AMULET, "bone_amulet" },
+    { ITEM_HOLLOW_BELL, "hollow_bell" },
     { ITEM_RUNE_ICE_NEEDLES, "rune_ice_needles" },
     { ITEM_RUNE_FLAME, "rune_flame" },
     { ITEM_POTION_HEALTH_SMALL, "potion_health_small" },
@@ -170,6 +171,9 @@ ItemDef readItem(data::Table& t, std::string& name, data::Errors& err) {
     d.equip.dodge     = t.number("dodge", 0.f, err);
     d.equip.maxHealth = t.number("max_health", 0.f, err);
     d.equip.manaRegen = t.number("mana_regen", 0.f, err);
+    d.equip.resonanceHold = t.number("resonance_hold", 0.f, err);
+    if (d.equip.resonanceHold < 0.f || d.equip.resonanceHold > 10.f)
+        t.fail(err, "resonance_hold", "от 0 до 10 секунд");
 
     d.restoreHealth  = t.number("heal", 0.f, err);
     d.restoreMana    = t.number("mana", 0.f, err);
@@ -220,7 +224,11 @@ bool ItemRegistry::load(const platform::Assets& assets, data::Errors& err) {
     // Файл заменяет всё прежнее: перечитанный реестр не хранит
     // предметов, которых в файле больше нет.
     ItemRegistry& r = mutableInstance();
-    for (u16 i = 0; i < ITEM_MAX_DEFS; ++i) { r.defs_[i] = ItemDef{}; r.names_[i].clear(); }
+    for (u16 i = 0; i < ITEM_MAX_DEFS; ++i) {
+        r.defs_[i] = ItemDef{};
+        r.names_[i].clear();
+        r.stories_[i].clear();
+    }
     for (u16& b : r.blockToItem_) b = ITEM_NONE;
 
     bool described[KEY_COUNT] = {};
@@ -242,6 +250,11 @@ bool ItemRegistry::load(const platform::Assets& assets, data::Errors& err) {
             r.blockToItem_[d.payload.blockId] != ITEM_NONE)
             t.fail(err, "block", "этот блок уже даёт другой предмет");
         define(KEYS[at].id, d, std::move(name));
+        // История предмета (предметы с историей, ROADMAP 3.2.10, Q8):
+        // короткие строки через перевод строки — их и показывает
+        // карточка предмета, и переводит словарь целиком.
+        r.stories_[KEYS[at].id] = t.string("story", "", err);
+        r.defs_[KEYS[at].id].description = r.stories_[KEYS[at].id].c_str();
         // Блоки без своего предмета: щебень рассыпается кремнём,
         // ствол рубится древесиной.
         for (const std::string& b : t.strings("also_from", err)) {

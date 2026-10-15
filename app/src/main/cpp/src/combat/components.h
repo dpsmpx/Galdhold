@@ -79,6 +79,10 @@ struct StatusEffects {
 
     f32 flashTimer  = 0.f;
 
+    /// Сколько до следующего ожога лавой (hazards::burnInLava): пока
+    /// тело в лаве, ожог — раз в LavaRules::interval, а не каждый такт.
+    f32 lavaHurt    = 0.f;
+
     /// Phase 9: последний, кто нанёс урон — для награды XP
     /// при смерти от DoT (burn/poison).
     u32 lastAttacker = 0;

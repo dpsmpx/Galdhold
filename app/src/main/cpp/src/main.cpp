@@ -84,6 +84,7 @@
 
 #include "mobs/spawner.h"
 #include "world/hazards.h"
+#include "settlement/situation.h"
 #include "world/fire.h"
 #include "world/spawn.h"
 #include "world/start_marker.h"
@@ -96,6 +97,7 @@
 #include "world/world_spec.h"
 #include "save/save_export.h"
 #include "mobs/mob_ai.h"
+#include "mobs/boss_profile.h"
 
 #include "combat/projectile.h"
 #include "combat/status_effects.h"
@@ -570,6 +572,10 @@ struct Engine final : platform::App {
     glm::vec3 lastFinitePlayerPos_{ 0.f };
     bool      haveFinitePlayerPos_ = false;
     i32  cachedHostiles_   = 0;
+    bool cachedBossFight_ = false;
+    /// Порванная за такт паутина (hazards::tearWebs и рука игрока) —
+    /// тревога тварям рядом.
+    std::vector<hazards::WebTear> webTears_;
     bool cachedUnderground_= false;
 
     /// Последний известный размер окна. В нём приходят касания и в
@@ -1163,6 +1169,7 @@ struct Engine final : platform::App {
             // Спавнер помнит побеждённых боссов — сюжет спрашивает его,
             // жив ли ещё босс подземелья, куда он посылает (quests/story.cpp).
             registry.setService<mobs::Spawner>(spawner.get());
+            wireBossWrath();
             trapSpawner    = std::make_unique<hazards::TrapSpawner>();
             registry.setService<settlement::Settlements>(nullptr);
             npcSpawner     = std::make_unique<npc::NpcSpawner>();
@@ -1717,6 +1724,7 @@ struct Engine final : platform::App {
         // Спавнер помнит побеждённых боссов — сюжет спрашивает его,
         // жив ли ещё босс подземелья, куда он посылает (quests/story.cpp).
         registry.setService<mobs::Spawner>(spawner.get());
+        wireBossWrath();
         trapSpawner    = std::make_unique<hazards::TrapSpawner>();
         registry.setService<settlement::Settlements>(nullptr);
         npcSpawner     = std::make_unique<npc::NpcSpawner>();
@@ -2870,6 +2878,27 @@ struct Engine final : platform::App {
         return count;
     }
 
+    /// Идёт ли бой с хозяином подземелья (ROADMAP 3.2.10): босс рядом
+    /// гонится или бьёт. Своя музыка — у встречи, а не у каждой драки.
+    bool bossFightNearby() const {
+        if (!player) return false;
+        const glm::vec3 ppos = player->controller.state().position;
+        auto& reg = const_cast<ecs::Registry&>(registry);
+        auto& pool = reg.pool<mobs::BossFight>();
+        for (usize i = 0; i < pool.size(); ++i) {
+            const ecs::Entity e = pool.entityAt((u32)i);
+            const auto* agent = reg.get<ecs::AIAgent>(e);
+            const auto* tf = reg.get<ecs::Transform>(e);
+            const auto* hp = reg.get<ecs::Health>(e);
+            if (!agent || !tf || !hp || hp->current <= 0.f) continue;
+            if (agent->state != ecs::AIAgent::Chase && agent->state != ecs::AIAgent::Attack) continue;
+            const glm::vec3 d = tf->position - ppos;
+            const f32 r = mobs::bossMusicRadius();
+            if (glm::dot(d, d) < r * r) return true;
+        }
+        return false;
+    }
+
     /// Под землёй ли игрок: есть ли над головой непрозрачное
     /// перекрытие. Определяет выбор музыкального трека.
     bool isUnderground(const glm::vec3& pos) const {
@@ -3154,6 +3183,18 @@ struct Engine final : platform::App {
             spawner->setWide(wide);
             spawner->update(*world, registry, participants_, dayCycle, worldSeed, dt);
             mobs::updateMobs(*world, registry, participants_, dt);
+            // Хозяин подземелья пал (ROADMAP 3.2.10, след в мире): весть
+            // — в деревни ячейки зала и восьми соседних; жители о ней
+            // помнят и говорят.
+            for (const mobs::SlainBoss& sb : spawner->takeSlainHalls()) {
+                if (!npcSpawner) continue;
+                const i32 sx = (i32)std::floor((f32)sb.hall.x / (f32)world::SUPER_CHUNK_BLOCKS);
+                const i32 sz = (i32)std::floor((f32)sb.hall.y / (f32)world::SUPER_CHUNK_BLOCKS);
+                for (i32 dz = -1; dz <= 1; ++dz)
+                    for (i32 dx = -1; dx <= 1; ++dx)
+                        npcSpawner->settlements().bossSlain(settlement::settlementId(sx + dx, sz + dz),
+                                                            sb.by, sb.siteKey);
+            }
         }
         lap(dbg::SimMobsMs);
         if (npcSpawner) {
@@ -3201,6 +3242,23 @@ struct Engine final : platform::App {
         combat::updateProjectiles(*world, registry, dt);
         combat::updateHitFx(registry, dt);
         combat::tickStatuses(registry, dt);
+        // Лава жжёт тех, кто в ней, — до огня: обожжённый в этот такт
+        // уже горит, и пламя на нём видно сразу.
+        hazards::burnInLava(*world, registry, dt);
+        // Паутина — сторожевая нить: задевший её участник рвёт её, а
+        // сорванная рукой — тот же шум; твари рядом идут на звук.
+        webTears_.clear();
+        hazards::tearWebs(*world, participants_, webTears_);
+        for (const hazards::WebTear& t : webTears_) {
+            audio::events().blockBreak(world::PROP_COBWEB, t.at);
+            world::blockBreakBurst(glm::ivec3(glm::floor(t.at)), world::PROP_COBWEB);
+        }
+        if (player && player->webTorn) {
+            webTears_.push_back({ player->webTornAt, player->entity() });
+            player->webTorn = false;
+        }
+        for (const hazards::WebTear& t : webTears_)
+            mobs::raiseAlarm(registry, t.by, t.at, hazards::webRules().alarm);
         // Огонь — после статусов: погасший в этот кадр не должен
         // пылать ещё кадр. Дождь гасит открытое пламя, снег — нет.
         world::fires().update(*world, registry,
@@ -3252,6 +3310,30 @@ struct Engine final : platform::App {
         // тактов нажатий не теряет — они ждут следующего.
         evJump_ = evBreak_ = evPlace_ = evAttack_ = evFinish_ =
             evInteract_ = evUseItem_ = evDash_ = evBlock_ = false;
+    }
+
+    /// Беда деревень рядом с залом босса (ROADMAP 3.2.10, профиль
+    /// встречи): недавно убили жителя или пропал караван — хозяин зала
+    /// злее. Поселения ведёт игра — спавнер спрашивает её. Смотрим
+    /// ячейку зала и восемь соседних: деревня, из которой ходят в это
+    /// подземелье, рядом, но не в той же ячейке.
+    void wireBossWrath() {
+        spawner->setBossWrath([this](glm::ivec2 hall) -> u8 {
+            const auto* all = registry.service<settlement::Settlements>();
+            if (!all || !world) return 0;
+            const i32 sx = (i32)std::floor((f32)hall.x / (f32)world::SUPER_CHUNK_BLOCKS);
+            const i32 sz = (i32)std::floor((f32)hall.y / (f32)world::SUPER_CHUNK_BLOCKS);
+            u8 worst = 0;
+            for (i32 dz = -1; dz <= 1; ++dz)
+                for (i32 dx = -1; dx <= 1; ++dx) {
+                    const settlement::Settlement* st = all->find(settlement::settlementId(sx + dx, sz + dz));
+                    if (!st) continue;
+                    const settlement::Situation sit = settlement::situationOf(*st, &world->generator());
+                    if (sit.threat == settlement::Threat::Violence || sit.threat == settlement::Threat::Roads)
+                        worst = std::max(worst, sit.threatLevel);
+                }
+            return worst;
+        });
     }
 
     /// Список участников — по их нынешним положениям.
@@ -3780,6 +3862,7 @@ struct Engine final : platform::App {
             if (ambienceTimer_ >= 0.25f) {
                 ambienceTimer_ = 0.f;
                 cachedHostiles_    = hostilesNearby();
+                cachedBossFight_   = bossFightNearby();
                 cachedUnderground_ = isUnderground(player->controller.state().position);
                 if (world) {
                     const auto pp = player->controller.state().position;
@@ -3803,6 +3886,7 @@ struct Engine final : platform::App {
             // кадр их считать незачем.
             musicCtx.biome = cachedBiome_;
             musicCtx.underground = cachedUnderground_;
+            musicCtx.bossFight = cachedBossFight_;
 
             if (auto* hp = registry.get<ecs::Health>(player->entity()))
                 musicCtx.playerHealthPct = hp->max > 0.f ? hp->current / hp->max : 1.f;

@@ -1840,9 +1840,11 @@ void testContentFiles() {
               wolf[0].minCount == 1 && wolf[0].maxCount == 2 && wolf[0].chance == 0.8f,
               "добыча с волка прочитана из content/loot.toml");
         const auto& boss = items::loot().get(mobs::MOB_BOSS_HOLLOW).entries;
-        check(boss.size() == 2 && boss[0].itemId == items::ITEM_DEEP_HEART &&
-              boss[0].chance == 1.f,
-              "с хозяина подземелья сердце падает всегда");
+        // Сердце, золото и колокольчик — предмет с историей (ROADMAP 3.2.10).
+        check(boss.size() == 3 && boss[0].itemId == items::ITEM_DEEP_HEART &&
+              boss[0].chance == 1.f && boss[2].itemId == items::ITEM_HOLLOW_BELL &&
+              boss[2].chance == 1.f,
+              "с хозяина подземелья сердце и колокольчик падают всегда");
         check(items::loot().get(mobs::MOB_WITCH).entries.empty(),
               "вид без раздела не роняет ничего");
     }

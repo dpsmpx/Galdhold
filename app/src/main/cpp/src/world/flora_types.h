@@ -157,12 +157,24 @@ i32 torchWall(SolidFn&& solid, i32 x, i32 y, i32 z) {
 /// Куда повёрнута вещь интерьера. Блок поворота не хранит — его дают
 /// соседи, как факелу: модель вещи стоит спиной в −Z (кровать
 /// изголовьем, полка и стойка — к стене, стул — спинкой), четверть —
-/// как у torchWall. Стул и лавка — лицом к соседнему столу; прочее —
+/// как у torchWall. Решётка — плоскостью вдоль ряда (четверть 0 —
+/// вдоль X, 1 — вдоль Z). Стул и лавка — лицом к соседнему столу; прочее —
 /// спиной к первой твёрдой стене (не вещи) в порядке −Z, −X, +Z, +X;
 /// ни того ни другого — четверть 0.
 template <class VoxelFn>
 u32 propQuarter(VoxelFn&& voxel, u16 block, i32 x, i32 y, i32 z) {
     constexpr i32 SIDE[4][2] = { { 0, -1 }, { -1, 0 }, { 0, 1 }, { 1, 0 } };
+    // Решётка — плоскостью вдоль ряда: держится за соседа по X (такую
+    // же решётку или стену) — вдоль X, иначе за соседа по Z — вдоль Z.
+    if (block == PROP_GRATE) {
+        auto holds = [&](i32 dx, i32 dz) {
+            const u16 b = voxel(x + dx, y, z + dz);
+            return b == PROP_GRATE ||
+                   (b != UNKNOWN && b != AIR && !isPropBlock(b) && blocks().get(b).isSolid);
+        };
+        if (holds(-1, 0) || holds(1, 0)) return 0;
+        return (holds(0, -1) || holds(0, 1)) ? 1u : 0u;
+    }
     if (block == PROP_CHAIR || block == PROP_BENCH)
         for (u32 q = 0; q < 4; ++q)
             if (voxel(x + SIDE[q][0], y, z + SIDE[q][1]) == PROP_TABLE) return (q + 2u) & 3u;

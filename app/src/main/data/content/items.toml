@@ -46,14 +46,15 @@
 # Ставятся в мир. Станки носят по одному-два, стоят они как собранный
 # инструмент.
 
-# Очаг интерьера — сложен из камня, им и разбирается.
+# Очаг интерьера — сложен из камня, им и разбирается; застывшая лава
+# подземелья (ROADMAP 3.2.10) колется камнем.
 [stone]
 name = "Stone"
 kind = "block"
 stack = 64
 value = 1
 block = "stone"
-also_from = ["prop_hearth"]
+also_from = ["prop_hearth", "basalt"]
 
 [dirt]
 name = "Dirt"
@@ -87,7 +88,8 @@ stack = 64
 value = 2
 block = "wood"
 also_from = ["trunk", "prop_table", "prop_chair", "prop_bench", "prop_bed", "prop_chest",
-             "prop_shelf", "prop_barrel", "prop_crate", "prop_tool_rack", "prop_log_stack"]
+             "prop_shelf", "prop_barrel", "prop_crate", "prop_tool_rack", "prop_log_stack",
+             "prop_coffin"]
 
 # Листья — материал, а не блок: крона в руки не идёт (решение автора,
 # 3 октября 2026). С листвы и срубленного дерева падают листья и палки
@@ -138,12 +140,14 @@ value = 2
 block = "cactus"
 also_from = ["cactus_core"]
 
+# Кладка подземелья (ROADMAP 3.2.10) разбирается тем же кирпичом.
 [brick]
 name = "Brick"
 kind = "block"
 stack = 64
 value = 3
 block = "brick"
+also_from = ["dungeon_brick", "mossy_brick"]
 
 # Факел. Стопка большая: в пещеру их берут пачками.
 [torch]
@@ -195,6 +199,7 @@ block = "enchant_altar"
 
 # ============ Материалы ============
 
+# Решётка подземелья — кованое железо: сломанная, отдаёт слиток.
 [iron_ingot]
 name = "Iron Ingot"
 kind = "material"
@@ -202,6 +207,7 @@ rarity = "uncommon"
 stack = 64
 value = 25
 icon = 20
+also_from = ["prop_grate"]
 
 [gold_ingot]
 name = "Gold Ingot"
@@ -224,6 +230,7 @@ kind = "material"
 stack = 64
 value = 5
 icon = 23
+also_from = ["prop_bones"]
 
 [cloth]
 name = "Cloth"
@@ -574,6 +581,18 @@ value = 60
 slot = "amulet"
 magic = 0.06
 mana_regen = 1.0
+
+# Предмет с историей (ROADMAP 3.2.10, Q8: «один — от босса», связан с
+# Резонансом): только с Полого Владыки. Резонанс держится дольше после
+# последнего удара — серию не обязательно вести без передышки.
+[hollow_bell]
+name = "Hollow Lord's Bell"
+kind = "armor"
+rarity = "epic"
+value = 320
+slot = "amulet"
+resonance_hold = 3.0
+story = "A cracked iron bell the Hollow Lord\nwore on a chain. It still hums\nafter every blow, and the echo\nwill not fade."
 
 # ============ Руны заклинаний ============
 #

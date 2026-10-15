@@ -8,6 +8,7 @@
 #include "../entity/mob_rigs.h"
 #include "mob_def.h"
 #include "mob_ai.h"
+#include "boss_profile.h"
 #include "../ecs/components.h"
 #include "../combat/components.h"
 #include "../world/block_types.h"
@@ -15,8 +16,11 @@
 #include "../sim/entity_key.h"
 #include "../content/random_streams.h"
 #include "../content/identity.h"
+#include "../world/dungeon.h"
+#include "../world/particles.h"
 #include "../world/slice.h"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <vector>
 
@@ -275,6 +279,62 @@ void Spawner::updateGarrison(world::ChunkManager& world, ecs::Registry& reg,
         const u64 key = ((u64)(u32)cx << 32) | (u32)cz;
         if (garrisonPlaced_.count(key)) continue;
 
+        // Подземелье под землёй — по комнатам его раскладки
+        // (world::dungeonLayout, ROADMAP 3.2.10): кто в комнате живёт,
+        // решает её назначение. Ключ — ячейка и номер комнаты: комната,
+        // чей чанк ещё не готов, ждёт своей очереди, а не пропадает.
+        if (const world::DungeonSite ds = world::dungeonAt(cx, cz, worldSeed); ds.exists) {
+            const world::DungeonLayout L = world::dungeonLayout(ds.center.x, ds.center.z, ds.seed);
+            for (u32 i = 0; i < L.roomCount; ++i) {
+                const world::DungeonRoom& r = L.rooms[i];
+                const u64 roomKey = key ^ ((u64)(i + 1) << 56);
+                if (garrisonPlaced_.count(roomKey)) continue;
+                u16 kinds[2] = { MOB_NONE, MOB_NONE };
+                switch (r.use) {
+                    case world::DungeonRoomUse::Guard:     kinds[0] = MOB_SKELETON; kinds[1] = MOB_BANDIT; break;
+                    case world::DungeonRoomUse::Crypt:     kinds[0] = MOB_SKELETON; break;
+                    case world::DungeonRoomUse::Prison:    kinds[0] = MOB_GOBLIN; break;
+                    case world::DungeonRoomUse::Storage:   kinds[0] = MOB_GOBLIN; break;
+                    case world::DungeonRoomUse::Shrine:    kinds[0] = MOB_WITCH; break;
+                    case world::DungeonRoomUse::Collapsed: kinds[0] = MOB_SLIME; break;
+                    default: break;
+                }
+                const glm::vec3 mid{ (f32)r.c.x + 0.5f, (f32)L.floorY, (f32)r.c.y + 0.5f };
+                if (sim::nearestParticipantDist2(who, mid) > GARRISON_ROOM_RADIUS * GARRISON_ROOM_RADIUS)
+                    continue;
+                // Чанк в карте бывает и до генерации: место в нём «не
+                // твёрдое», и комната ждёт, а не помечается пустой.
+                const auto chunk = world.findChunk(r.c.x >> 5, r.c.y >> 5);
+                if (!chunk || !chunk->generated.load(std::memory_order_acquire)) continue;
+                u32 wanted = 0, stood = 0;
+                for (u32 n = 0; n < 2; ++n) {
+                    if (kinds[n] == MOB_NONE) continue;
+                    // Не на оси хода: в стороне от середины, по диагонали.
+                    const i32 wx = r.c.x + (n ? 1 : -1), wz = r.c.y + (n ? -1 : 1);
+                    const i32 y = L.floorY;
+                    if (!blocks.isSolid(rd.at(wx, y - 1, wz)) || rd.at(wx, y, wz) != world::AIR ||
+                        rd.at(wx, y + 1, wz) != world::AIR)
+                        continue;
+                    const glm::vec3 pos{ (f32)wx + 0.5f, (f32)y, (f32)wz + 0.5f };
+                    const u64 who64 = sim::mix64(((u64)ds.seed << 20) ^ ((u64)i << 4) ^ n);
+                    ++wanted;
+                    if (const ecs::Entity g = spawnMob(world, reg, kinds[n], pos,
+                                                       content::creatureIdentity(worldSeed, who64));
+                        g.valid()) {
+                        ++mobCount_;
+                        ++stood;
+                        roomOf_[entityKey(g)] = roomKey;
+                    }
+                }
+                // Пустая по назначению комната (тайник) — сразу; иначе —
+                // только если гарнизон встал, а не потерялся.
+                if (stood > 0 || (kinds[0] == MOB_NONE && kinds[1] == MOB_NONE) ||
+                    (wanted == 0 && kinds[0] != MOB_NONE))
+                    garrisonPlaced_.insert(roomKey);
+            }
+            continue;
+        }
+
         // Где стоит постройка и как высоко её внутренность.
         glm::ivec3 at{0};
         i32 top = 0;
@@ -360,6 +420,9 @@ void Spawner::updateBosses(world::ChunkManager& world, ecs::Registry& reg,
         // заметное строение в мире было единственным, где никого
         // не было.
         world::DungeonSite site = world::dungeonAt(cx, cz, worldSeed);
+        // Зал подземелья под землёй — из раскладки (world::dungeonLayout):
+        // босс знает свои колонны.
+        const bool laidOut = site.exists;
         if (!site.exists)
             site = world::treeDungeonAt(cx, cz, worldSeed, &world.generator());
         if (!site.exists) {
@@ -386,12 +449,25 @@ void Spawner::updateBosses(world::ChunkManager& world, ecs::Registry& reg,
         if (world.getVoxel(site.center.x, site.center.y - 1, site.center.z)
             == world::AIR) continue;
 
-        const u16 bossId = bossForDungeon(site.seed);
+        const u16 bossId = bossForDungeon(site.seed, site.slice);
         if (const ecs::Entity boss = spawnMob(world, reg, bossId, pos); boss.valid()) {
+            BossFight bf;
+            bf.hall     = { site.center.x, site.center.z };
+            bf.floorY   = site.center.y;
+            bf.siteSeed = site.seed;
+            bf.layout   = laidOut;
+            // Профиль встречи — по ключу места и беде ближней деревни.
+            const u8 wrath = wrathAt_ ? wrathAt_(bf.hall) : 0;
+            applyBossProfile(bf, content::encounterIdentity(worldSeed, key), wrath);
+            reg.add(boss, bf);
             bossAlive_[key] = boss;
             ++mobCount_;
-            LOGI("Босс %s размещён в подземелье (%d, %d)",
-                 mobRegistry().get(bossId).name, site.center.x, site.center.z);
+            {
+                const BossFight* placed = reg.get<BossFight>(boss);
+                LOGI("Босс %s размещён в подземелье (%d, %d), профиль %d%s",
+                     mobRegistry().get(bossId).name, site.center.x, site.center.z,
+                     placed ? placed->profile : -1, placed && placed->wrath ? ", злой" : "");
+            }
         }
     }
 }
@@ -584,7 +660,7 @@ void Spawner::setDefeatedBosses(std::vector<u64> keys) {
     bossDefeated_ = std::move(keys);
 }
 
-void Spawner::watchBosses(ecs::Registry& reg) {
+void Spawner::watchBosses(world::ChunkManager& world, ecs::Registry& reg) {
     // Каждый кадр: смерть длится полторы секунды до удаления тела, и
     // таймер расстановки (раз в три секунды) её бы пропускал.
     for (auto it = bossAlive_.begin(); it != bossAlive_.end();) {
@@ -594,6 +670,30 @@ void Spawner::watchBosses(ecs::Registry& reg) {
             const auto pos = std::lower_bound(bossDefeated_.begin(), bossDefeated_.end(), it->first);
             if (pos == bossDefeated_.end() || *pos != it->first)
                 bossDefeated_.insert(pos, it->first);
+            // След в мире (ROADMAP 3.2.10): лава канав зала остывает —
+            // правкой мира, как колонна под тараном, и остаётся
+            // остывшей после загрузки.
+            if (const auto* bf = reg.get<BossFight>(e)) {
+                if (bf->layout) {
+                    const world::DungeonLayout L = world::dungeonLayout(bf->hall.x, bf->hall.y, bf->siteSeed);
+                    glm::ivec2 trench[world::DUNGEON_TRENCH_CELLS];
+                    const u32 n = world::dungeonHallTrench(L, trench);
+                    u32 cooled = 0;
+                    for (u32 k = 0; k < n; ++k) {
+                        const glm::ivec2 c = trench[k];
+                        if (world.getVoxel(c.x, L.floorY - 1, c.y) != world::LAVA) continue;
+                        world.setVoxel(c.x, L.floorY - 1, c.y, world::BASALT);
+                        ++cooled;
+                    }
+                    LOGI("Зал (%d, %d): хозяин пал, лава канав остыла (%u)", bf->hall.x, bf->hall.y, cooled);
+                }
+                SlainBoss sb;
+                sb.hall = bf->hall;
+                sb.siteKey = it->first;
+                if (const auto* se = reg.get<combat::StatusEffects>(e); se && se->lastAttacker != 0)
+                    sb.by = reg.stableId(reg.fromId(se->lastAttacker));
+                slain_.push_back(sb);
+            }
             it = bossAlive_.erase(it);
         } else if (!agent) {
             it = bossAlive_.erase(it);
@@ -651,6 +751,34 @@ u32 spawnGroup(world::ChunkManager& world,
     return placed;
 }
 
+void Spawner::raiseBossHelpers(world::ChunkManager& world, ecs::Registry& reg, u64 worldSeed) {
+    for (const auto& [key, boss] : bossAlive_) {
+        auto* bf = reg.get<BossFight>(boss);
+        if (!bf || bf->helpersDue == 0 || bf->helperMob == MOB_NONE) continue;
+        // Встают у колонн по углам зала — из костей у их подножия.
+        constexpr i32 R = world::DUNGEON_HALL_RING;
+        constexpr i32 SPOT[4][2] = { { R, 0 }, { -R, 0 }, { 0, R }, { 0, -R } };
+        world::VoxelReader rd(world);
+        const auto& blocks = world::blocks();
+        u32 raised = 0;
+        for (u32 k = 0; k < 4 && raised < bf->helpersDue; ++k) {
+            const i32 x = bf->hall.x + SPOT[k][0], z = bf->hall.y + SPOT[k][1], y = bf->floorY;
+            if (!blocks.isSolid(rd.at(x, y - 1, z)) || rd.at(x, y, z) != world::AIR ||
+                rd.at(x, y + 1, z) != world::AIR)
+                continue;
+            const glm::vec3 pos{ (f32)x + 0.5f, (f32)y, (f32)z + 0.5f };
+            const u64 who64 = sim::mix64(key ^ ((u64)(k + 1) << 52));
+            if (spawnMob(world, reg, bf->helperMob, pos, content::creatureIdentity(worldSeed, who64)).valid()) {
+                world::blockBreakBurst({ x, y, z }, world::GRAVEL);
+                ++raised;
+                ++mobCount_;
+            }
+        }
+        LOGI("Хозяин зала поднял помощников: %u", raised);
+        bf->helpersDue = 0;
+    }
+}
+
 void Spawner::update(world::ChunkManager& world,
                      ecs::Registry& reg,
                      sim::Participants who,
@@ -658,7 +786,8 @@ void Spawner::update(world::ChunkManager& world,
                      u64 worldSeed,
                      f32 dt)
 {
-    watchBosses(reg);
+    watchBosses(world, reg);
+    raiseBossHelpers(world, reg, worldSeed);
     watchRaid(reg);
     updateBosses(world, reg, who, worldSeed, dt);
     updateGarrison(world, reg, who, worldSeed, dt);
@@ -810,7 +939,19 @@ void Spawner::update(world::ChunkManager& world,
                 toRemove.push_back(e);
             }
         }
-        for (auto e : toRemove) reg.destroy(e);
+        for (auto e : toRemove) {
+            // Гарнизон комнаты ушёл, а не пал: комната поставит его
+            // снова, когда участник вернётся.
+            if (const auto it = roomOf_.find(entityKey(e)); it != roomOf_.end()) {
+                garrisonPlaced_.erase(it->second);
+                roomOf_.erase(it);
+            }
+            reg.destroy(e);
+        }
+        // Павших из гарнизона забыть: их комната помечена и остаётся.
+        std::erase_if(roomOf_, [&](const auto& kv) {
+            return !reg.alive(ecs::Entity{ (u32)(kv.first & 0xFFFFFFFFu), (u32)(kv.first >> 32) });
+        });
 
         // Счёт по чанкам забывается там, где нет никого: дальше десяти
         // чанков от всех участников.

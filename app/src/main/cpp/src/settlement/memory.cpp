@@ -31,6 +31,9 @@ constexpr Weight WEIGHTS[(u32)MemoryKind::Count] = {
     { 25,  7 },    // Arrived
     { 60,  0 },    // Hunger — пока голод
     { 35,  20 },   // SiteGone
+    // Добрая весть помнится не дольше беды: месяц говорят, потом
+    // забывают. Слабее убийства своего, сильнее пропавшего каравана.
+    { 50,  30 },   // BossSlain
 };
 
 /// Во сколько раз связь усиливает событие.
@@ -134,6 +137,9 @@ Memory recall(const Settlement& s, u64 key, u64 today) {
             case EventType::Arrived:
                 consider(MemoryKind::Arrived, bondOf(s, key, e.target), e.day, e.target, e.id);
                 break;
+            case EventType::BossSlain:
+                consider(MemoryKind::BossSlain, Bond::None, e.day, 0, e.id);
+                break;
             case EventType::SiteExhausted: {
                 // Опустело место его работы — это о нём самом.
                 const bool mine = self && professions().get(self->job).site == (SiteKind)e.target;
@@ -178,6 +184,7 @@ const char* memoryKindName(MemoryKind k) {
         case MemoryKind::Arrived:     return "arrived";
         case MemoryKind::Hunger:      return "hunger";
         case MemoryKind::SiteGone:    return "site_gone";
+        case MemoryKind::BossSlain:   return "boss_slain";
         default:                      return "?";
     }
 }

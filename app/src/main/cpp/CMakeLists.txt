@@ -187,6 +187,7 @@ add_library(native-lib SHARED
     src/world/features.cpp
     src/world/earthworks.cpp
     src/world/building_plan.cpp
+    src/world/dungeon.cpp
     src/world/interiors.cpp
     src/world/slice.cpp
     src/world/village_deeds.cpp
@@ -248,6 +249,7 @@ add_library(native-lib SHARED
     src/entity/showcase.cpp
     src/mobs/mob_def.cpp
     src/mobs/spawner.cpp
+    src/mobs/boss_profile.cpp
 
     # Бой
     src/combat/combat_controller.cpp

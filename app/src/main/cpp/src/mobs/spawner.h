@@ -11,8 +11,11 @@
 #include "../world/features.h"
 #include "../sim/participants.h"
 #include "../content/living_range.h"
+#include <functional>
+#include <algorithm>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 #include <glm/glm.hpp>
 
@@ -66,6 +69,13 @@ u32 spawnGroup(world::ChunkManager& world,
                f32 minDist = 0.f,
                std::vector<ecs::Entity>* placed = nullptr);
 
+/// Павший хозяин подземелья: его зал и кто добил.
+struct SlainBoss {
+    glm::ivec2 hall{ 0 };
+    u64        by = 0;
+    u64        siteKey = 0;
+};
+
 class Spawner {
 public:
     /// day — игровые сутки: от них зависит, какие мобы появятся.
@@ -80,19 +90,44 @@ public:
 
     u32 mobCount() const { return mobCount_; }
 
+    /// Хозяин подземелья пал (ROADMAP 3.2.10, след в мире): где его зал
+    /// и кто добил — устойчивый номер (ecs::StableId), 0 — неизвестно.
+    /// Лава зала к этому мгновению уже остыла (Spawner::update); весть
+    /// в деревни несёт игра — поселения ведёт она.
+    std::vector<SlainBoss> takeSlainHalls() { return std::exchange(slain_, {}); }
+
+    /// Беда деревни рядом с залом босса — сила 0..3 (ROADMAP 3.2.10,
+    /// профиль встречи): недавно убили жителя или пропал караван —
+    /// хозяин зала злее (mobs::BossWrath). Поселения ведёт игра, а не
+    /// спавнер, — она и даёт ответ; не задано — беды нет.
+    void setBossWrath(std::function<u8(glm::ivec2 hall)> fn) { wrathAt_ = std::move(fn); }
+
     /// ---- «Шире живой мир» (тяжёлая нагрузка, ROADMAP 3.5.3) ----
     ///
     /// Круг, в котором твари появляются и живут, — в WIDE_SCALE раз
     /// шире; общий предел — под во столько же раз большую в квадрате
-    /// площадь, густота на чанк — в WIDE_SCALE раз. Решения те же и по
-    /// тем же ключам (DECISIONS.md, раздел 4): шире — только круг и
-    /// пределы. Выключил — лишние уходят обычным деспавном.
+    /// площадь. Густота на чанк — та же: баланс от настроек не зависит
+    /// (DECISIONS.md, Р23), и тварей рядом с игроком столько же, сколько
+    /// без тумблера. Решения те же и по тем же ключам (раздел 4).
+    /// Выключил — лишние уходят обычным деспавном.
     static constexpr u32 WIDE_SCALE = content::WIDE_WORLD_SCALE;
     void setWide(bool on) { wide_ = on; }
     bool wide() const     { return wide_; }
     f32 spawnRadius() const   { return SPAWN_RADIUS * (wide_ ? (f32)WIDE_SCALE : 1.f); }
     f32 despawnRadius() const { return DESPAWN_RADIUS * (wide_ ? (f32)WIDE_SCALE : 1.f); }
     u32 maxMobsTotal() const  { return MAX_MOBS_TOTAL * (wide_ ? WIDE_SCALE * WIDE_SCALE : 1u); }
+    /// Предел тварей на чанк (в логове и Чёрном лесу — свой): от
+    /// настроек не зависит (DECISIONS.md, Р23).
+    static constexpr u32 perChunkCap(bool lair) {
+        return lair ? MAX_MOBS_PER_LAIR_CHUNK : MAX_MOBS_PER_CHUNK;
+    }
+    /// Больше всего тварей, поставленных в одном чанке вокруг участников
+    /// (счёт спавна, а не кто где сейчас): густоту проверяют им.
+    u32 maxSpawnedInChunk() const {
+        u32 m = 0;
+        for (const auto& kv : perChunk_) m = std::max<u32>(m, kv.second);
+        return m;
+    }
 
     /// ---- Боссы ----
     ///
@@ -169,9 +204,6 @@ private:
                   DESPAWN_RADIUS * WIDE_SCALE < (f32)(COUNT_FORGET_CHUNKS * world::CHUNK_SIZE),
                   "шире живой мир — в пределах выбора чанка и счёта по чанкам");
     bool wide_ = false;
-    u32 perChunkCap(bool lair) const {
-        return (lair ? MAX_MOBS_PER_LAIR_CHUNK : MAX_MOBS_PER_CHUNK) * (wide_ ? WIDE_SCALE : 1u);
-    }
 
     /// ---- Засады ----
     ///
@@ -223,10 +255,28 @@ private:
     /// (упал за мир, реестр очищен) будет поставлен снова.
     std::unordered_map<u64, ecs::Entity> bossAlive_;
     std::vector<u64> bossDefeated_;
-    void watchBosses(ecs::Registry& reg);
+    void watchBosses(world::ChunkManager& world, ecs::Registry& reg);
+    /// Залы, чей хозяин пал с прошлого вопроса (takeSlainHalls).
+    std::vector<SlainBoss> slain_;
     /// Ячейки, чей гарнизон уже поставлен: второй раз он
     /// набивал бы дерево тварями до отказа.
     std::unordered_set<u64> garrisonPlaced_;
+    /// Комната подземелья ставит гарнизон, только когда участник ближе
+    /// этого — внутри круга, где твари живут и без тумблера «Шире живой
+    /// мир» (DESPAWN_RADIUS): поставленный дальше уходил бы обычным
+    /// деспавном раньше встречи, а с тумблером доживал бы до неё — и
+    /// настройка меняла бы бой (DECISIONS.md, Р23).
+    static constexpr f32 GARRISON_ROOM_RADIUS = DESPAWN_RADIUS - 8.f;
+    /// Гарнизон комнат подземелья: тварь — ключ её комнаты. Ушла
+    /// деспавном (участник далеко) — комната снова ждёт гарнизон и
+    /// поставит его, когда участник вернётся; убитая отметку не снимает.
+    std::unordered_map<u64, u64> roomOf_;
+    static u64 entityKey(ecs::Entity e) { return ((u64)e.gen << 32) | e.id; }
+    std::function<u8(glm::ivec2)> wrathAt_;
+    /// Помощники босса со второй фазы (BossFight::helpersDue): ставятся
+    /// здесь, а не в ходе ИИ — посреди обхода тварей сущности не
+    /// заводят.
+    void raiseBossHelpers(world::ChunkManager& world, ecs::Registry& reg, u64 worldSeed);
     f32 garrisonTimer_ = 0.f;
 
     /// Track per-chunk mob count (координаты чанка → счётчик)

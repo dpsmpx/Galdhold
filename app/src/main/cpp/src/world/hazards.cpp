@@ -1,10 +1,14 @@
 /**
  * @file hazards.cpp
- * @brief Мир: ловушки в подземельях и замках.
+ * @brief Мир: ловушки в подземельях и замках, лава.
  */
 #include "hazards.h"
+#include "block_types.h"
+#include "dungeon.h"
 #include "features.h"
 #include "terrain.h"
+#include "../core/log.h"
+#include "../data/toml.h"
 #include "../ecs/components.h"
 #include "../combat/status_effects.h"
 #include "../items/item_pickup.h"
@@ -13,6 +17,7 @@
 #include "../audio/audio_events.h"
 #include <cmath>
 #include <algorithm>
+#include <utility>
 #include <vector>
 
 namespace hazards {
@@ -27,7 +32,125 @@ inline u64 trapKey(i32 sx, i32 sz, u32 idx) {
     return ((u64)(u32)sx << 40) ^ ((u64)(u32)sz << 16) ^ (u64)idx;
 }
 
+LavaRules& mutableLava() {
+    static LavaRules r;
+    return r;
+}
+
+WebRules& mutableWeb() {
+    static WebRules r;
+    return r;
+}
+
+/// Тело задевает блок `block` ногами или серединой.
+bool bodyTouches(world::ChunkManager& world, const glm::vec3& feet, f32 halfHeight, u16 block) {
+    const i32 x = (i32)std::floor(feet.x), z = (i32)std::floor(feet.z);
+    return world.getVoxel(x, (i32)std::floor(feet.y + 0.05f), z) == block ||
+           world.getVoxel(x, (i32)std::floor(feet.y + halfHeight), z) == block;
+}
+
 } // namespace
+
+const LavaRules& lavaRules() { return mutableLava(); }
+const WebRules& webRules() { return mutableWeb(); }
+
+bool loadHazards(const platform::Assets& assets, data::Errors& err) {
+    const usize before = err.count();
+    data::Document doc;
+    if (!doc.load(assets, "content/hazards.toml", err)) return false;
+    data::Table root = doc.root();
+
+    LavaRules r;
+    data::Table lava = root.table("lava", err);
+    if (lava.valid()) {
+        r.damage   = lava.number("damage", err);
+        r.interval = lava.number("interval", err);
+        r.burnTime = lava.number("burn_time", err);
+        r.burnDps  = lava.number("burn_dps", err);
+        if (!(r.damage > 0.f))    lava.fail(err, "damage", "больше нуля: лава жжёт");
+        if (!(r.interval >= 0.1f && r.interval <= 5.f))
+            lava.fail(err, "interval", "от 0.1 до 5 секунд");
+        if (!(r.burnTime >= 0.f)) lava.fail(err, "burn_time", "не меньше нуля");
+        if (!(r.burnDps >= 0.f))  lava.fail(err, "burn_dps", "не меньше нуля");
+        lava.finish(err);
+    }
+    WebRules w;
+    data::Table web = root.table("cobweb", err);
+    if (web.valid()) {
+        w.alarm = web.number("alarm", err);
+        if (!(w.alarm >= 4.f && w.alarm <= 24.f))
+            web.fail(err, "alarm", "от 4 до 24 блоков: слышно в комнате, а не во всём подземелье");
+        web.finish(err);
+    }
+    root.finish(err);
+
+    const bool ok = err.count() == before;
+    if (ok) mutableLava() = r, mutableWeb() = w;
+    LOGI("Hazards: из %s — лава %.0f за %.1f с, горение %.0f/с на %.1f с%s",
+         doc.name().c_str(), lavaRules().damage, lavaRules().interval,
+         lavaRules().burnDps, lavaRules().burnTime, ok ? "" : ", с ошибками — прежние числа");
+    return ok;
+}
+
+bool bodyInLava(world::ChunkManager& world, const glm::vec3& feet, f32 halfHeight) {
+    return bodyTouches(world, feet, halfHeight, world::LAVA);
+}
+
+u32 tearWebs(world::ChunkManager& world, sim::Participants who, std::vector<WebTear>& out) {
+    u32 torn = 0;
+    for (const sim::ParticipantView& p : who) {
+        if (!p.entity.valid()) continue;
+        // Ноги, пояс и голова героя — три клетки столба над ступнями.
+        const i32 x = (i32)std::floor(p.position.x), z = (i32)std::floor(p.position.z);
+        const i32 y0 = (i32)std::floor(p.position.y + 0.05f);
+        for (i32 y = y0; y <= y0 + 1; ++y) {
+            if (world.getVoxel(x, y, z) != world::PROP_COBWEB) continue;
+            world.setVoxel(x, y, z, world::AIR);
+            out.push_back({ glm::vec3((f32)x + 0.5f, (f32)y + 0.5f, (f32)z + 0.5f), p.entity });
+            ++torn;
+        }
+    }
+    return torn;
+}
+
+u32 burnInLava(world::ChunkManager& world, ecs::Registry& reg, f32 dt) {
+    const LavaRules& r = lavaRules();
+    if (r.damage <= 0.f) return 0;
+
+    // Сперва собрать, потом жечь: урон убивает, а смерть меняет реестр.
+    std::vector<std::pair<ecs::Entity, glm::vec3>> burnt;
+    auto& pool = reg.pool<combat::StatusEffects>();
+    for (usize i = 0; i < pool.size(); ++i) {
+        const ecs::Entity e = pool.entityAt((u32)i);
+        auto* se = pool.get(e);
+        const auto* tf = reg.get<ecs::Transform>(e);
+        const auto* hp = reg.get<ecs::Health>(e);
+        if (!se || !tf || !hp || hp->current <= 0.f) continue;
+        if (se->lavaHurt > 0.f) se->lavaHurt -= dt;
+
+        const auto* col = reg.get<ecs::Collider>(e);
+        const f32 half = col ? col->halfExtents.y : 0.9f;
+        if (!bodyInLava(world, tf->position, half)) continue;
+        if (se->lavaHurt > 0.f) continue;
+        se->lavaHurt = r.interval;
+        burnt.emplace_back(e, tf->position + glm::vec3(0.f, half, 0.f));
+    }
+
+    for (const auto& [e, mid] : burnt) {
+        combat::DamageInstance d{};
+        d.amount       = r.damage;
+        d.type         = combat::DamageType::Fire;
+        d.burnTime     = r.burnTime;
+        d.burnDps      = r.burnDps;
+        d.targetEntity = (u32)e;
+        d.sourceName   = "Lava";
+        combat::applyDamage(reg, e, d);
+        // Шипит при каждом ожоге: в лаве по колено её не всегда видно
+        // из-за тела, а звук говорит, отчего уходит здоровье.
+        audio::events().spellHit(mid, (u8)combat::DamageType::Fire);
+    }
+    return (u32)burnt.size();
+}
 
 void trapPointsNear(const glm::vec3& around, u64 worldSeed,
                     const world::TerrainGenerator& terrain,
@@ -41,29 +164,19 @@ void trapPointsNear(const glm::vec3& around, u64 worldSeed,
         for (i32 dx = -1; dx <= 1; ++dx) {
             const i32 sx = sc0x + dx, sz = sc0z + dz;
 
-            // ---- Подземелье: ловушки в коридоре ----
+            // ---- Подземелье: ловушки в ходах ----
             //
-            // Коридор идёт из середины в ту же сторону, что и у
-            // dungeonPlan: тот же вызов от того же зерна
-            // (world::dungeonCorridor). Своя копия расчёта здесь
-            // расходилась с генератором: он считается строго
-            // (STRICT_FP_BEGIN), а этот файл — с -ffast-math.
+            // Из той же раскладки, по которой генератор кладёт ходы
+            // (world::dungeonLayout): за два шага до проёма комнаты и
+            // зала со стороны колодца и посреди хода ветви — в коридоре,
+            // где её не видно, а не в комнате, где видно.
             const world::DungeonSite d = world::dungeonAt(sx, sz, worldSeed);
             if (d.exists) {
-                f32 ax = 0.f, az = 0.f;
-                i32 corridorLen = 0;
-                world::dungeonCorridor(d.seed, ax, az, corridorLen);
-                // Через каждые десять шагов dungeonPlan вырезает
-                // комнату — ловушку ставим на подходе к ней, в
-                // коридоре, а не в самой комнате: в комнате её
-                // видно, в коридоре — нет.
-                for (u32 i = 1; i <= 3; ++i) {
-                    const i32 step = (i32)(i * 10) - 3;
+                const world::DungeonLayout L = world::dungeonLayout(d.center.x, d.center.z, d.seed);
+                for (u32 i = 0; i < L.trapCount; ++i) {
                     TrapPoint p;
-                    p.pos = { d.center.x + (i32)(ax * (f32)step),
-                              d.center.y,
-                              d.center.z + (i32)(az * (f32)step) };
-                    p.key = trapKey(sx, sz, i);
+                    p.pos = L.traps[i];
+                    p.key = trapKey(sx, sz, i + 1);
                     out.push_back(p);
                 }
             }
@@ -166,8 +279,54 @@ u32 TreasureKeeper::update(world::ChunkManager& world, ecs::Registry& reg,
     const i32 sc0z = (i32)std::floor(playerPos.z / (f32)SUPER_BLOCKS);
 
     u32 spilled = 0;
+    auto spill = [&](const glm::vec3& at, const std::vector<items::ItemStack>& haul) {
+        u32 n = 0;
+        for (const auto& st : haul)
+            if (items::spawnPickup(reg, at + glm::vec3(0.f, 0.6f, 0.f), st,
+                                   glm::vec3(0.f, 2.f, 0.f)).valid())
+                ++n;
+        return n;
+    };
     for (i32 dz = -1; dz <= 1; ++dz)
         for (i32 dx = -1; dx <= 1; ++dx) {
+            // ---- Тайники в тупиках ветвей подземелья ----
+            //
+            // Из той же раскладки, по которой генератор их построил
+            // (world::dungeonLayout, ROADMAP 3.2.10): дошедший до
+            // середины тупика получает всё разом, как в камере под
+            // руиной, но меньше — тупик стерегут ловушка и паутина, а
+            // не свод.
+            if (const world::DungeonSite ds = world::dungeonAt(sc0x + dx, sc0z + dz, worldSeed);
+                ds.exists) {
+                const world::DungeonLayout L = world::dungeonLayout(ds.center.x, ds.center.z, ds.seed);
+                for (u32 i = 0; i < L.cacheCount; ++i) {
+                    const glm::ivec3 c = L.caches[i];
+                    const u64 key = (((u64)(u32)c.x << 32) ^ (u32)c.z) ^ (0xCA5Eull << 48);
+                    if (std::binary_search(opened_.begin(), opened_.end(), key)) continue;
+                    const glm::vec3 mid{ (f32)c.x + 0.5f, (f32)c.y, (f32)c.z + 0.5f };
+                    if (glm::distance(mid, playerPos) > REACH) continue;
+                    const u32 h = ds.seed ^ (i * 0x9E3779B9u);
+                    std::vector<items::ItemStack> haul;
+                    auto add = [&](u16 id, u16 n) {
+                        items::ItemStack st;
+                        st.itemId = id;
+                        st.count  = n;
+                        haul.push_back(st);
+                    };
+                    add(items::ITEM_GOLD_COIN, (u16)(20 + h % 41u));
+                    add(items::ITEM_POTION_HEALTH_SMALL, (u16)(1 + (h >> 8) % 2u));
+                    if ((h >> 12) % 3u == 0) add(items::ITEM_IRON_INGOT, 2);
+                    else if ((h >> 12) % 3u == 1) add(items::ITEM_BANDAGE, 3);
+                    const u32 n = spill(mid, haul);
+                    if (n > 0) {
+                        spilled += n;
+                        opened_.push_back(key);
+                        std::sort(opened_.begin(), opened_.end());
+                        audio::events().uiClick();
+                    }
+                }
+            }
+
             const world::TreasureSite t = world::treasureAt(
                 sc0x + dx, sc0z + dz, worldSeed, &world.generator());
             if (!t.exists) continue;

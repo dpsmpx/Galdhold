@@ -705,6 +705,70 @@ void genDungeonMusic(Sound& s, u32 sr) {
     }
 }
 
+/// Бой с хозяином зала (ROADMAP 3.2.10): тяжелее и медленнее общего
+/// боя — гул в полутон, который не разрешается, удар сердца по
+/// полтора такта и нисходящий ход баса, возвращающийся на круг.
+void genBossMusic(Sound& s, u32 sr) {
+    const f32 dur = 12.f;
+    const u32 n = (u32)(sr * dur);
+    s.samples.assign(n, 0.f);
+    s.frames = n;
+    s.sampleRate = sr;
+    s.looping = true;
+    s.defaultGain = 0.6f;
+
+    // Гул: низ и полутон над ним, медленная волна громкости.
+    for (u32 i = 0; i < n; ++i) {
+        const f32 t = (f32)i / (f32)sr;
+        const f32 swell = 0.75f + 0.25f * std::sin(t * 6.2831853f / 6.f);
+        f32 v = std::sin(t * 46.25f * 6.2831853f) * 0.26f;
+        v += std::sin(t * 49.00f * 6.2831853f) * 0.18f;
+        v += std::sin(t * 92.50f * 6.2831853f) * 0.08f;
+        s.samples[i] += v * swell;
+    }
+    // Бас: четыре ноты вниз по две секунды, потом снова.
+    const f32 bass[6] = { 73.42f, 69.30f, 65.41f, 61.74f, 65.41f, 69.30f };
+    for (int k = 0; k < 6; ++k) {
+        const f32 t0 = (f32)k * 2.f;
+        const u32 start = (u32)(t0 * sr);
+        const u32 nf = (u32)(1.9f * sr);
+        for (u32 j = 0; j < nf; ++j) {
+            const u32 idx = start + j;
+            if (idx >= n) break;
+            const f32 t = (f32)j / (f32)sr;
+            const f32 env = std::min(1.f, t * 8.f) * std::exp(-t * 0.9f);
+            s.samples[idx] += std::sin(t * bass[k] * 6.2831853f) * env * 0.22f;
+        }
+    }
+    // Удары: двойной «тук-тук» раз в полтора такта.
+    for (f32 t = 0.f; t < dur - 0.2f; t += 1.5f) {
+        addKick(s, sr, t, 0.8f);
+        addKick(s, sr, t + 0.22f, 0.5f);
+    }
+    // Металлический отзвук раз в шесть секунд — как цепь о камень.
+    Rng r(0xB055u);
+    for (f32 t0 = 2.75f; t0 < dur - 1.f; t0 += 6.f) {
+        const f32 f = 1400.f + (f32)(r.next() % 300);
+        const u32 start = (u32)(t0 * sr);
+        const u32 nf = (u32)(1.4f * sr);
+        for (u32 j = 0; j < nf; ++j) {
+            const u32 idx = start + j;
+            if (idx >= n) break;
+            const f32 t = (f32)j / (f32)sr;
+            const f32 env = std::exp(-t * 4.f);
+            s.samples[idx] += (std::sin(t * f * 6.2831853f) + 0.5f * std::sin(t * f * 2.76f * 6.2831853f)) *
+                              env * 0.05f;
+        }
+    }
+
+    f32 maxAmp = 0.f;
+    for (f32 v : s.samples) maxAmp = std::max(maxAmp, std::abs(v));
+    if (maxAmp > 0.f) {
+        const f32 k = 0.9f / maxAmp;
+        for (f32& v : s.samples) v *= k;
+    }
+}
+
 void genCombatMusic(Sound& s, u32 sr) {
     f32 dur = 8.f;
     u32 n = (u32)(sr * dur);
@@ -916,6 +980,7 @@ void SoundRegistry::init(u32 sampleRate) {
     genExploreMusic(sounds_[SOUND_MUSIC_EXPLORE], MUSIC_RATE);
     genCombatMusic (sounds_[SOUND_MUSIC_COMBAT],  MUSIC_RATE);
     genDungeonMusic(sounds_[SOUND_MUSIC_DUNGEON], MUSIC_RATE);
+    genBossMusic   (sounds_[SOUND_MUSIC_BOSS],    MUSIC_RATE);
 
     // По дорожке на биом и на уклад деревни.
     {

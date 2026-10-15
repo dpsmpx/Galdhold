@@ -137,6 +137,9 @@ struct DungeonSite {
     bool       exists = false;
     glm::ivec3 center{0};   ///< центр зала босса в мировых координатах
     u32        seed = 0;
+    /// Подземелье среза у начала пути (slice.h): его хозяин — всегда
+    /// Полый Владыка (mobs::bossForDungeon, ROADMAP 3.2.10).
+    bool       slice = false;
 };
 
 /// Подземелье в супер-чанке (sx, sz), если оно там сгенерировано.

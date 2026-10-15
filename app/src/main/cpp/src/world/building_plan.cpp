@@ -626,6 +626,15 @@ void stampPlan(Chunk& c, const FeatureContext& ctx, const BuildingPlan& plan) {
                         for (i32 x = x0; x <= x1; ++x) putWorld(c, x, y, z, op.block, over);
                 break;
             }
+            case PlanOp::Kind::Masonry: {
+                for (i32 y = op.lo.y; y <= op.hi.y; ++y)
+                    for (i32 z = z0; z <= z1; ++z)
+                        for (i32 x = x0; x <= x1; ++x) {
+                            const bool spot = feat_util::hashXYZ(x, y, z, op.salt) % 100u < op.altPct;
+                            putWorld(c, x, y, z, spot ? op.alt : op.block, true);
+                        }
+                break;
+            }
         }
     }
 }

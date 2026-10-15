@@ -627,7 +627,21 @@ void UiSystem::drawItemDetails(player::Player& player, const Rect& cell, const R
         add(cfg::tr("Dodge +%.0f%%"),       e.dodge * 100.f);
         add(cfg::tr("Health +%.0f"),        e.maxHealth);
         add(cfg::tr("Mana +%.1f/s"),        e.manaRegen);
+        add(cfg::tr("Resonance holds +%.0f s"), e.resonanceHold);
         if (n > 0) lines.push_back({ line, theme::TEXT_LABEL, theme::TextPrimary });
+    }
+    // История предмета — строками, как записана (предметы с историей,
+    // ROADMAP 3.2.10): длинная строка растянула бы карточку на весь экран.
+    if (def.description && def.description[0]) {
+        const std::string story = cfg::tr(def.description);
+        usize from = 0;
+        while (from <= story.size()) {
+            const usize nl = story.find('\n', from);
+            const std::string part = story.substr(from, nl == std::string::npos ? std::string::npos : nl - from);
+            if (!part.empty()) lines.push_back({ part, theme::TEXT_LABEL, theme::TextSecondary });
+            if (nl == std::string::npos) break;
+            from = nl + 1;
+        }
     }
     if (st.enchant.id != combat::EnchantmentId::None) {
         if (const char* en = combat::enchantmentName(st.enchant.id))

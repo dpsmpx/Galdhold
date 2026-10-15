@@ -49,6 +49,11 @@ struct ResonanceState {
     /// считающий множитель от заполнения, бьёт сильнее.
     f32  maxValue           = RESONANCE_MAX;
 
+    /// Сколько секунд заряд держится после удара сверх
+    /// RESONANCE_DECAY_DELAY — от надетого (колокольчик Полого Владыки,
+    /// ROADMAP 3.2.10). Ставит бой каждый такт из производных.
+    f32  holdBonus          = 0.f;
+
     i32  stack              = 0;
     f32  timeSinceHit       = 999.f;
     f32  finisherCooldown   = 0.f;

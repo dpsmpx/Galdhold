@@ -6,7 +6,13 @@
 // ============================================================
 #include "tests_common.h"
 #include "world/earthworks.h"
+#include "world/dungeon.h"
+#include <deque>
 #include <functional>
+#include <map>
+#include <set>
+#include <string>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -967,7 +973,7 @@ void testSliceAroundStartVillage() {
         // логова, босс подземелья и ночные твари земли среза.
         std::set<u16> hostile;
         if (l.exists) { hostile.insert(lairMob(l.kind)); lairKinds.insert(lairMob(l.kind)); }
-        if (d.exists) hostile.insert(mobs::bossForDungeon(d.seed));
+        if (d.exists) hostile.insert(mobs::bossForDungeon(d.seed, d.slice));
         for (const auto* s2 : { &sv, &nv, &tw, &ru })
             for (u32 r = 0; r < 64; ++r) {
                 const u16 id = mobs::mobIdForBiome(gen.biomeAt(s2->center.x, s2->center.z), true,
@@ -1136,14 +1142,36 @@ void testSliceAroundStartVillage() {
         const quests::Quest* q5 = next();
         const auto d = world::dungeonAt(p.at(SliceRole::Dungeon).cell.x,
                                         p.at(SliceRole::Dungeon).cell.y, seed);
-        ok &= q5 && q5->tmpl.targetLocation == d.center &&
-              q5->tmpl.targetMobId == mobs::bossForDungeon(d.seed) && q5->tmpl.requiredCount == 1 &&
+        // Глава 5 ведёт к Полому Владыке в любом мире (ROADMAP 3.2.10,
+        // шаг 9): подземелье среза помечено, и босс по пометке тот же.
+        ok &= q5 && d.slice && q5->tmpl.targetLocation == d.center &&
+              q5->tmpl.targetMobId == mobs::bossForDungeon(d.seed, d.slice) &&
+              q5->tmpl.targetMobId == mobs::MOB_BOSS_HOLLOW && q5->tmpl.requiredCount == 1 &&
               mobs::mobRegistry().get(q5->tmpl.targetMobId).isBoss;
         if (ok) ++chains;
     }
     std::snprintf(m, sizeof(m), "главы 1–5 от стартовой деревни: соседи, башня, клад под руиной, "
-                  "логово, босс подземелья — по срезу в %d мирах из 3", chains);
+                  "логово, Полый Владыка в подземелье среза — по срезу в %d мирах из 3", chains);
     check(chains == 3, m);
+
+    // Вне среза хозяин — по зерну, как был: пометки среза там нет, и
+    // встречаются оба (шаг 9 не делает Владыкой каждого).
+    {
+        std::set<u16> outside;
+        i32 marked = 0, found = 0;
+        for (i32 sz = -12; sz <= 12; ++sz)
+            for (i32 sx = -12; sx <= 12; ++sx) {
+                if (world::inSliceArea(sx, sz)) continue;
+                const auto d = world::dungeonAt(sx, sz, 0xD00Du);
+                if (!d.exists) continue;
+                ++found;
+                marked += d.slice;
+                outside.insert(mobs::bossForDungeon(d.seed, d.slice));
+            }
+        std::snprintf(m, sizeof(m), "вне среза: подземелий %d, помечено срезом %d, видов хозяев %zu",
+                      found, marked, outside.size());
+        check(found > 0 && marked == 0 && outside.size() == 2, m);
+    }
 
     // ---- 5. Побеждённого босса глава не заказывает ----
     {
@@ -2176,17 +2204,19 @@ void testFallsTrapsAndAmbushes() {
                 hazards::trapPointsNear(
                     { (f32)d.center.x, (f32)d.center.y, (f32)d.center.z },
                     SEED, world.generator(), pts);
-                int mine = 0;
-                for (const auto& p : pts) {
-                    const i32 dd = std::abs(p.pos.x - d.center.x) +
-                                   std::abs(p.pos.z - d.center.z);
-                    if (dd < 40) ++mine;
+                // Ловушки — из раскладки подземелья (world::dungeonLayout,
+                // ROADMAP 3.2.10): каждая её ловушка заведена, и все — на
+                // полу хода, а не в стене.
+                const world::DungeonLayout L = world::dungeonLayout(d.center.x, d.center.z, d.seed);
+                int mine = 0, floor = 0;
+                for (u32 i = 0; i < L.trapCount; ++i) {
+                    for (const auto& p : pts) if (p.pos == L.traps[i]) { ++mine; break; }
+                    floor += world::dungeonHollow(L, L.traps[i].x, L.traps[i].y, L.traps[i].z);
                 }
-                char m[120];
-                std::snprintf(m, sizeof(m), "у подземелья ловушек %d из %d рядом",
-                              mine, (int)pts.size());
-                check(true, m);
-                check(mine >= 3, "в подземелье есть ловушки");
+                char m[160];
+                std::snprintf(m, sizeof(m), "у подземелья ловушек %u, заведено %d, на полу хода %d",
+                              L.trapCount, mine, floor);
+                check(L.trapCount >= 2 && mine == (int)L.trapCount && floor == (int)L.trapCount, m);
             }
 
             // А в чистом поле — ни одной.
@@ -5188,6 +5218,17 @@ std::map<std::tuple<i32, i32, i32>, u16> planBlocks(const world::BuildingPlan& p
                     const i32 sh = gen.surfaceHeight(x, z);
                     for (i32 y = op.lo.y; y < sh; ++y) whole[{ x, y, z }] = world::AIR;
                     for (i32 y = sh; y < op.lo.y; ++y) whole[{ x, y, z }] = world::DIRT;
+                } else if (op.kind == world::PlanOp::Kind::FillAir) {
+                    // Только в воздух — как stampPlan (put без перезаписи).
+                    for (i32 y = op.lo.y; y <= op.hi.y; ++y) {
+                        const auto it = whole.find({ x, y, z });
+                        if (it == whole.end() || it->second == world::AIR) whole[{ x, y, z }] = op.block;
+                    }
+                } else if (op.kind == world::PlanOp::Kind::Masonry) {
+                    // Кладка: какие клетки другим блоком — по их месту.
+                    for (i32 y = op.lo.y; y <= op.hi.y; ++y)
+                        whole[{ x, y, z }] = world::feat_util::hashXYZ(x, y, z, op.salt) % 100u < op.altPct
+                                               ? op.alt : op.block;
                 } else {
                     for (i32 y = op.lo.y; y <= op.hi.y; ++y) whole[{ x, y, z }] = op.block;
                 }
@@ -6880,6 +6921,346 @@ void testGenLayers() {
 // говорит. Столкновение — у блока: мир один, загружено содержимое или
 // нет; каталог с ним сверяется.
 // ------------------------------------------------------------
+// ------------------------------------------------------------
+// Подземелье — раскладкой по зерну (ROADMAP 3.2.10, шаг 3; слово автора
+// 15 октября 2026: «не просто нагромождением коробок из камней»).
+// Прежде — прямой коридор и одинаковые комнаты 7 × 7 через каждые
+// десять шагов с лавой посреди пола.
+void testDungeonLayout() {
+    group("подземелье: раскладка по зерну — комнаты по назначению, ветви, зал с колоннами");
+    using namespace world;
+    char m[220];
+
+    auto same = [](const DungeonLayout& a, const DungeonLayout& b) {
+        bool ok = a.floorY == b.floorY && a.hall == b.hall && a.entrance == b.entrance &&
+                  a.roomCount == b.roomCount && a.pathCount == b.pathCount &&
+                  a.trapCount == b.trapCount && a.pillarCount == b.pillarCount &&
+                  a.gateAlongX == b.gateAlongX && a.gateSide == b.gateSide;
+        for (u32 i = 0; ok && i < a.roomCount; ++i)
+            ok = a.rooms[i].c == b.rooms[i].c && a.rooms[i].use == b.rooms[i].use &&
+                 a.rooms[i].lava == b.rooms[i].lava;
+        for (u32 i = 0; ok && i < a.trapCount; ++i) ok = a.traps[i] == b.traps[i];
+        return ok;
+    };
+
+    i32 det = 0, entrance = 0, reach = 0, distinct = 0, onFloor = 0, inside = 0, apartOk = 0;
+    i32 twoRooms = 0, lava = 0, branches = 0;
+    std::set<std::string> sequences;
+    constexpr i32 N = 300;
+    for (i32 k = 0; k < N; ++k) {
+        const u32 seed = (u32)(k + 1) * 2654435761u ^ 0x7E57u;
+        const i32 cx = 300 * (k % 17) - 2000, cz = -250 * (k % 13) + 1500;
+        const DungeonLayout L = dungeonLayout(cx, cz, seed);
+        det += same(L, dungeonLayout(cx, cz, seed));
+        entrance += L.entrance == dungeonEntrance({ cx, L.floorY, cz }, seed) &&
+                    L.floorY == dungeonFloorY(seed);
+
+        // От колодца до зала — по пустоте раскладки.
+        {
+            std::set<std::pair<i32, i32>> seen{ { L.entrance.x, L.entrance.y } };
+            std::deque<std::pair<i32, i32>> q{ { L.entrance.x, L.entrance.y } };
+            bool ok = false;
+            while (!q.empty() && !ok) {
+                const auto [x, z] = q.front();
+                q.pop_front();
+                ok = x == L.hall.x && z == L.hall.y;
+                static const i32 D4[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+                for (const auto& d : D4) {
+                    const i32 nx = x + d[0], nz = z + d[1];
+                    if (std::abs(nx - cx) > 80 || std::abs(nz - cz) > 80) continue;
+                    if (!dungeonHollow(L, nx, L.floorY, nz)) continue;
+                    if (seen.insert({ nx, nz }).second) q.push_back({ nx, nz });
+                }
+            }
+            reach += ok;
+        }
+
+        // Назначения на ходу — разные; последовательности по мирам — разные.
+        std::string seq;
+        bool uniq = true;
+        u32 mainRooms = 0;
+        bool hasLava = false;
+        for (u32 i = 0; i < L.roomCount; ++i) {
+            if (L.rooms[i].use == DungeonRoomUse::Cache) continue;
+            ++mainRooms;
+            hasLava |= L.rooms[i].lava;
+            for (u32 j = 0; j < i; ++j) uniq &= L.rooms[j].use != L.rooms[i].use;
+            seq += (char)('a' + (int)L.rooms[i].use);
+        }
+        distinct += uniq;
+        sequences.insert(seq);
+        twoRooms += mainRooms >= 2;
+        lava += hasLava;
+        branches += L.cacheCount > 0;
+
+        // Ловушки и тайники — на полу хода.
+        bool floor = true;
+        for (u32 i = 0; i < L.trapCount; ++i)
+            floor &= L.traps[i].y == L.floorY && dungeonHollow(L, L.traps[i].x, L.floorY, L.traps[i].z);
+        for (u32 i = 0; i < L.cacheCount; ++i)
+            floor &= dungeonHollow(L, L.caches[i].x, L.floorY, L.caches[i].z);
+        onFloor += floor;
+
+        // Всё — в следе подземелья (±72 от зала: structs::halfOf), и
+        // комнаты не налезают ни на зал, ни друг на друга.
+        bool in = true, ap = true;
+        for (u32 i = 0; i < L.roomCount; ++i) {
+            const DungeonRoom& r = L.rooms[i];
+            in &= std::abs(r.c.x - cx) + r.hx + 1 <= 72 && std::abs(r.c.y - cz) + r.hz + 1 <= 72;
+            const i32 hw = DUNGEON_HALL_HALF + 1;
+            ap &= std::abs(r.c.x - cx) > hw + r.hx + 1 || std::abs(r.c.y - cz) > hw + r.hz + 1;
+            for (u32 j = 0; j < i; ++j) {
+                const DungeonRoom& o = L.rooms[j];
+                ap &= std::abs(r.c.x - o.c.x) > r.hx + o.hx + 2 ||
+                      std::abs(r.c.y - o.c.y) > r.hz + o.hz + 2;
+            }
+        }
+        inside += in;
+        apartOk += ap;
+    }
+    std::snprintf(m, sizeof(m), "%d миров: тот же — то же %d, вход прежний %d, от колодца до зала %d",
+                  N, det, entrance, reach);
+    check(det == N && entrance == N && reach == N, m);
+    std::snprintf(m, sizeof(m), "назначения разные %d из %d, последовательностей %zu; "
+                  "две комнаты и больше %d, лава %d, ветвь %d",
+                  distinct, N, sequences.size(), twoRooms, lava, branches);
+    check(distinct == N && sequences.size() >= 60, m);
+    check(twoRooms * 100 >= N * 90, "на ходу — не меньше двух комнат почти всегда");
+    check(lava * 100 >= N * 55 && lava * 100 <= N * 90, "лава поперёк хода — не в каждом подземелье");
+    check(branches * 100 >= N * 95, "ветвь с тайником — почти в каждом");
+    std::snprintf(m, sizeof(m), "ловушки и тайники на полу хода %d, в следе ±72 %d, комнаты врозь %d",
+                  onFloor, inside, apartOk);
+    check(onFloor == N && inside == N && apartOk == N, m);
+
+    // ---- По вокселям плана: колонны, лава зала, мост, ворота ----
+    {
+        // План без рельефа: Fill и Masonry, ровно как stampPlan.
+        i32 ok = 0, bridged = 0, lavaRooms = 0;
+        for (i32 k = 0; k < 40; ++k) {
+            const u32 seed = (u32)(k + 7) * 0x9E3779B1u;
+            const DungeonLayout L = dungeonLayout(0, 0, seed);
+            BuildingPlan p;
+            dungeonBlocks(p, L, seed);
+            std::map<std::tuple<i32, i32, i32>, u16> vox;
+            for (const PlanOp& op : p.ops)
+                for (i32 y = op.lo.y; y <= op.hi.y; ++y)
+                    for (i32 z = op.lo.z; z <= op.hi.z; ++z)
+                        for (i32 x = op.lo.x; x <= op.hi.x; ++x) {
+                            u16 b = op.block;
+                            if (op.kind == PlanOp::Kind::Masonry &&
+                                feat_util::hashXYZ(x, y, z, op.salt) % 100u < op.altPct)
+                                b = op.alt;
+                            if (op.kind == PlanOp::Kind::FillAir && vox.count({ x, y, z })) continue;
+                            vox[{ x, y, z }] = b;
+                        }
+            auto at = [&](i32 x, i32 y, i32 z) {
+                const auto it = vox.find({ x, y, z });
+                return it == vox.end() ? (u16)UNKNOWN : it->second;
+            };
+            const i32 y0 = L.floorY;
+            bool good = blocks().get(at(0, y0 - 1, 0)).isSolid && at(0, y0, 0) == AIR &&
+                        at(0, y0 + DUNGEON_HALL_HEIGHT - 1, 0) == AIR;
+            for (u32 i = 0; i < L.pillarCount; ++i)
+                good &= blocks().get(at(L.pillars[i].x, y0 + 4, L.pillars[i].y)).isSolid;
+            // Канавы лавы — у двух стен, параллельных входу.
+            const i32 lx = L.gateAlongX ? 0 : DUNGEON_HALL_HALF, lz = L.gateAlongX ? DUNGEON_HALL_HALF : 0;
+            good &= at(lx, y0 - 1, lz) == LAVA && at(-lx, y0 - 1, -lz) == LAVA;
+            // Решётка — в верхнем ряду ворот, под ней — проход.
+            const i32 gx = L.gateAlongX ? L.gateSide * (DUNGEON_HALL_HALF + 1) : 0;
+            const i32 gz = L.gateAlongX ? 0 : L.gateSide * (DUNGEON_HALL_HALF + 1);
+            good &= at(gx, y0 + DUNGEON_PATH_HEIGHT - 1, gz) == PROP_GRATE &&
+                    at(gx, y0, gz) == AIR && at(gx, y0 + 2, gz) == AIR;
+            ok += good;
+            for (u32 i = 0; i < L.roomCount; ++i) {
+                const DungeonRoom& r = L.rooms[i];
+                if (!r.lava) continue;
+                ++lavaRooms;
+                const glm::ivec2 across{ r.in.y != 0 ? 1 : 0, r.in.x != 0 ? 1 : 0 };
+                const glm::ivec2 bridge = r.c + r.in * 2, side = bridge + across;
+                bridged += blocks().get(at(bridge.x, y0 - 1, bridge.y)).isSolid &&
+                           at(side.x, y0 - 1, side.y) == LAVA;
+            }
+        }
+        std::snprintf(m, sizeof(m), "по вокселям: зал с колоннами, лавой и воротами %d из 40; "
+                      "мост через лаву %d из %d", ok, bridged, lavaRooms);
+        check(ok == 40 && bridged == lavaRooms && lavaRooms > 0, m);
+    }
+
+    // ---- Обстановка: у каждого назначения — свои вещи, ход свободен ----
+    {
+        // Знак назначения: без него комната — та же коробка.
+        auto signOf = [](DungeonRoomUse u) -> u16 {
+            switch (u) {
+                case DungeonRoomUse::Crypt:   return PROP_COFFIN;
+                case DungeonRoomUse::Guard:   return PROP_TOOL_RACK;
+                case DungeonRoomUse::Prison:  return PROP_GRATE;
+                case DungeonRoomUse::Storage: return PROP_CRATE;
+                case DungeonRoomUse::Shrine:  return PROP_CANDLE;
+                case DungeonRoomUse::Collapsed: return GRAVEL;
+                case DungeonRoomUse::Cache:   return PROP_CHEST;
+                default: return AIR;
+            }
+        };
+        i32 rooms = 0, signed_ = 0, blocked = 0;
+        for (i32 k = 0; k < 60; ++k) {
+            const u32 seed = (u32)(k + 3) * 0x85EBCA6Bu;
+            const DungeonLayout L = dungeonLayout(0, 0, seed);
+            BuildingPlan p;
+            dungeonBlocks(p, L, seed);
+            std::map<std::tuple<i32, i32, i32>, u16> vox;
+            for (const PlanOp& op : p.ops)
+                for (i32 y = op.lo.y; y <= op.hi.y; ++y)
+                    for (i32 z = op.lo.z; z <= op.hi.z; ++z)
+                        for (i32 x = op.lo.x; x <= op.hi.x; ++x) vox[{ x, y, z }] = op.block;
+            for (u32 i = 0; i < L.roomCount; ++i) {
+                const DungeonRoom& r = L.rooms[i];
+                ++rooms;
+                bool has = false;
+                for (i32 z = r.c.y - r.hz; z <= r.c.y + r.hz && !has; ++z)
+                    for (i32 x = r.c.x - r.hx; x <= r.c.x + r.hx && !has; ++x) {
+                        const auto it = vox.find({ x, L.floorY, z });
+                        has = it != vox.end() && it->second == signOf(r.use);
+                    }
+                signed_ += has;
+            }
+            // Ось каждого отрезка хода на полу — без мебели и без лавы.
+            for (u32 i = 0; i < L.pathCount; ++i) {
+                const DungeonPath& q = L.paths[i];
+                const glm::ivec2 step{ (q.b.x > q.a.x) - (q.b.x < q.a.x), (q.b.y > q.a.y) - (q.b.y < q.a.y) };
+                for (glm::ivec2 c = q.a;; c += step) {
+                    const auto it = vox.find({ c.x, L.floorY, c.y });
+                    const auto fl = vox.find({ c.x, L.floorY - 1, c.y });
+                    const bool wall = it != vox.end() && it->second != AIR &&
+                                      blocks().get(it->second).isSolid;
+                    const bool hot = fl != vox.end() && fl->second == LAVA;
+                    blocked += wall || hot;
+                    if (c == q.b) break;
+                }
+            }
+        }
+        std::snprintf(m, sizeof(m), "комнат со своим знаком %d из %d; клеток оси хода под мебелью или "
+                      "над лавой %d", signed_, rooms, blocked);
+        check(signed_ * 100 >= rooms * 95 && blocked == 0, m);
+    }
+
+    // ---- Тайник ветви высыпается один раз ----
+    {
+        constexpr u64 SEED = 0xD0C5ull;
+        world::ChunkManager mgr(SEED, 1);
+        world::DungeonSite d;
+        DungeonLayout L;
+        for (i32 sz = -8; sz <= 8 && !L.cacheCount; ++sz)
+            for (i32 sx = -8; sx <= 8 && !L.cacheCount; ++sx) {
+                d = world::dungeonAt(sx, sz, SEED);
+                if (d.exists) L = dungeonLayout(d.center.x, d.center.z, d.seed);
+            }
+        check(L.cacheCount > 0, "подземелье с тайником найдено");
+        if (L.cacheCount > 0) {
+            ecs::Registry reg;
+            hazards::TreasureKeeper keeper;
+            const glm::vec3 at{ (f32)L.caches[0].x + 0.5f, (f32)L.caches[0].y, (f32)L.caches[0].z + 0.5f };
+            const u32 far = keeper.update(mgr, reg, at + glm::vec3(6.f, 0.f, 0.f), SEED);
+            const u32 first = keeper.update(mgr, reg, at, SEED);
+            const u32 again = keeper.update(mgr, reg, at, SEED);
+            std::snprintf(m, sizeof(m), "в шести шагах — %u, у тайника — %u предметов, второй раз — %u",
+                          far, first, again);
+            check(far == 0 && first >= 2 && again == 0 && keeper.openedCount() == 1, m);
+        }
+    }
+}
+
+// ------------------------------------------------------------
+// Блоки подземелья (ROADMAP 3.2.10, шаг 2): своя кладка, решётка,
+// цепи, паутина, кости, гроб и застывшая лава — каждый с именем,
+// цветом по правилу светлоты, добычей и моделью.
+void testDungeonBlocks() {
+    group("блоки подземелья: кладка, решётка, паутина, кости, гроб, застывшая лава");
+    using namespace world;
+    char m[200];
+    blocks();
+    items::items();
+
+    auto lum = [](BlockColor c) {
+        const u32 r = (c >> 24) & 255u, g = (c >> 16) & 255u, b = (c >> 8) & 255u;
+        return (r * 3u + g * 6u + b) / 10u;
+    };
+
+    // ---- Ключи и реестр ----
+    const u16 all[] = { DUNGEON_BRICK, MOSSY_BRICK, BASALT, PROP_GRATE, PROP_CHAIN,
+                        PROP_COBWEB, PROP_BONES, PROP_COFFIN };
+    for (u16 b : all) {
+        std::snprintf(m, sizeof(m), "«%s» — ключ туда и обратно, имя есть", blockKey(b));
+        check(blockByKey(blockKey(b)) == b && blocks().get(b).name && blocks().get(b).name[0], m);
+    }
+    check(isPropBlock(PROP_GRATE) && isPropBlock(PROP_COFFIN) && !isPropBlock(DUNGEON_BRICK),
+          "решётка, цепи, паутина, кости и гроб — вещи; кладка — блок");
+    check(blocks().get(PROP_GRATE).isSolid && blocks().get(PROP_COFFIN).isSolid,
+          "решётка и гроб твёрдые: сквозь решётку не пройти");
+    check(!blocks().get(PROP_CHAIN).isSolid && !blocks().get(PROP_COBWEB).isSolid &&
+          !blocks().get(PROP_BONES).isSolid, "цепи, паутина и кости — сквозные");
+
+    // ---- Светлота: кладка подземелья — не скала и не деревенский кирпич ----
+    {
+        const u32 dark = lum(blocks().get(DUNGEON_BRICK).colorSide);
+        std::snprintf(m, sizeof(m), "тёмная кладка %u: темнее камня %u и кирпича %u, светлее коренной %u",
+                      dark, lum(blocks().get(STONE).colorSide), lum(blocks().get(BRICK).colorSide),
+                      lum(blocks().get(BEDROCK).colorSide));
+        check(dark + 20 < lum(blocks().get(STONE).colorSide) &&
+              dark + 20 < lum(blocks().get(BRICK).colorSide) &&
+              dark > lum(blocks().get(BEDROCK).colorSide) + 10, m);
+        check(lum(blocks().get(BASALT).colorSide) < dark,
+              "застывшая лава темнее кладки — видно, что это не стена");
+    }
+
+    // ---- На чём рождаются ----
+    check(blocks().get(DUNGEON_BRICK).footing == Footing::Built &&
+          blocks().get(MOSSY_BRICK).footing == Footing::Built,
+          "на кладке подземелья рождаются только под сводом");
+    check(blocks().get(BASALT).footing == Footing::Ground, "застывшая лава — земля");
+
+    // ---- Добыча: не из воздуха и не в воздух ----
+    {
+        const items::ItemRegistry& ir = items::items();
+        check(ir.blockToItem(DUNGEON_BRICK) == items::ITEM_BRICK &&
+              ir.blockToItem(MOSSY_BRICK) == items::ITEM_BRICK, "кладка разбирается кирпичом");
+        check(ir.blockToItem(BASALT) == items::ITEM_STONE, "застывшая лава колется камнем");
+        check(ir.blockToItem(PROP_GRATE) == items::ITEM_IRON_INGOT, "решётка — железным слитком");
+        check(ir.blockToItem(PROP_BONES) == items::ITEM_BONE, "кости — костью");
+        check(ir.blockToItem(PROP_COFFIN) == items::ITEM_WOOD, "гроб — деревом");
+        check(ir.blockToItem(PROP_COBWEB) == items::ITEM_NONE,
+              "паутина рвётся без добычи — своя нить, а не нить соседних игр");
+        check(items::harvestSeconds(PROP_GRATE, items::ITEM_NONE) < 0.f &&
+              items::harvestSeconds(PROP_GRATE, items::ITEM_FLINT_PICKAXE) < 0.f &&
+              items::harvestSeconds(PROP_GRATE, items::ITEM_STONE_PICKAXE) > 0.f,
+              "решётку не взять рукой и кремнём, каменной киркой — можно");
+        check(items::harvestSeconds(PROP_COBWEB, items::ITEM_NONE) >= 0.f, "паутину рвут рукой");
+    }
+
+    // ---- Модели ----
+    for (u16 b = PROP_GRATE; b <= PROP_COFFIN; ++b) {
+        std::snprintf(m, sizeof(m), "у «%s» есть модель", blockKey(b));
+        const auto& cells = items::propModel(b).cells;
+        check(std::any_of(cells.begin(), cells.end(), [](u32 c) { return c != 0u; }), m);
+    }
+
+    // ---- Решётка — плоскостью вдоль ряда ----
+    {
+        // Ряд вдоль X между стенами, ряд вдоль Z и одиночная.
+        auto alongX = [](i32 x, i32, i32 z) -> u16 {
+            if (z != 0) return AIR;
+            return x == -1 || x == 3 ? STONE : (x >= 0 && x <= 2 ? PROP_GRATE : AIR);
+        };
+        auto alongZ = [](i32 x, i32, i32 z) -> u16 {
+            if (x != 0) return AIR;
+            return z == -1 || z == 3 ? STONE : (z >= 0 && z <= 2 ? PROP_GRATE : AIR);
+        };
+        check(propQuarter(alongX, PROP_GRATE, 1, 0, 0) == 0 &&
+              propQuarter(alongX, PROP_GRATE, 0, 0, 0) == 0, "ряд вдоль X — решётка вдоль X");
+        check(propQuarter(alongZ, PROP_GRATE, 0, 0, 1) == 1 &&
+              propQuarter(alongZ, PROP_GRATE, 0, 0, 2) == 1, "ряд вдоль Z — решётка вдоль Z");
+    }
+}
+
 void testPropCatalog() {
     group("вещи интерьеров: каталог props.toml, модель, поворот, добыча");
     using namespace world;

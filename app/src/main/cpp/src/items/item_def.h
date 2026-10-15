@@ -58,10 +58,15 @@ struct EquipBonus {
     f32 dodge     = 0.f;   ///< прибавка к шансу уворота
     f32 maxHealth = 0.f;   ///< прибавка к запасу здоровья
     f32 manaRegen = 0.f;   ///< маны в секунду сверх обычного
+    /// Сколько секунд Резонанс держится после последнего удара сверх
+    /// обычного, прежде чем угасать (ROADMAP 3.2.10: колокольчик Полого
+    /// Владыки — предмет с историей, связанный с Резонансом).
+    f32 resonanceHold = 0.f;
 
     EquipBonus& operator+=(const EquipBonus& o) {
         physical += o.physical; magic += o.magic; crit += o.crit;
         dodge += o.dodge; maxHealth += o.maxHealth; manaRegen += o.manaRegen;
+        resonanceHold += o.resonanceHold;
         return *this;
     }
 };
@@ -259,6 +264,9 @@ enum ItemId : u16 {
     ITEM_IRON_BOOTS       = 177,
     ITEM_GOLD_RING        = 178,
     ITEM_BONE_AMULET      = 179,
+    /// Колокольчик Полого Владыки — предмет с историей, только с него
+    /// (ROADMAP 3.2.10, Q8: «один — от босса»).
+    ITEM_HOLLOW_BELL      = 180,
 
     // --- Руны заклинаний Древа ---
     ITEM_RUNE_ICE_NEEDLES = 160,
@@ -364,6 +372,8 @@ private:
     /// Неописанный номер — пустой: name == nullptr.
     ItemDef defs_[ITEM_MAX_DEFS]{};
     std::string names_[ITEM_MAX_DEFS];
+    /// История предмета (поле story): строки через перевод строки.
+    std::string stories_[ITEM_MAX_DEFS];
 
     /// Таблица block → item: свой блок предмета-блока и also_from.
     u16 blockToItem_[world::BLOCK_COUNT] = {};

@@ -64,7 +64,7 @@ void ResonanceState::update(f32 dt) {
         recentHitFlash = std::max(0.f, recentHitFlash - dt);
     }
 
-    if (timeSinceHit > RESONANCE_DECAY_DELAY) {
+    if (timeSinceHit > RESONANCE_DECAY_DELAY + holdBonus) {
         value = std::max(0.f, value - RESONANCE_DECAY_RATE * dt);
         const f32 perStack = RESONANCE_MAX / (f32)RESONANCE_MAX_STACKS;
         i32 newStack = (i32)(value / perStack);

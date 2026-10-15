@@ -63,6 +63,16 @@ bool isStandable(world::VoxelReader& rd, i32 x, i32 y, i32 z, const MoveParams& 
     // Тело должно помещаться
     if (!columnFree(rd, x, z, y, mp.bodyHeight)) return false;
 
+    // В лаву путь не ведёт: она жжёт (hazards::burnInLava), и клетка,
+    // где тело по колено в ней, — не место, где стоят. Мелкая лава на
+    // твёрдом дне иначе была бы для поиска пути обычным полом.
+    {
+        const auto& reg = world::blocks();
+        const i32 yTop = y + (i32)std::ceil(mp.bodyHeight);
+        for (i32 yy = y; yy < yTop; ++yy)
+            if (reg.get(rd.at(x, yy, z)).liquid == world::Liquid::Lava) return false;
+    }
+
     // Опора снизу
     if (groundSolid(rd, x, z, y)) return true;
 

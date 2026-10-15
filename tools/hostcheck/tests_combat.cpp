@@ -5,6 +5,9 @@
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.
 // ============================================================
 #include "tests_common.h"
+#include "world/dungeon.h"
+#include "mobs/boss_profile.h"
+#include "content/identity.h"
 
 // ------------------------------------------------------------
 // Фазы боя с боссом
@@ -48,8 +51,365 @@ void testBossPhases() {
     }
 
     const auto& hollow = mobs::mobRegistry().get(mobs::MOB_BOSS_HOLLOW);
-    check(hollow.isBoss && hollow.phaseCount == 2, "Полый Владыка — босс с двумя фазами");
+    // Три фазы — встреча среза (ROADMAP 3.2.10): серия, таран в
+    // колонны, с третьей — обвал.
+    check(hollow.isBoss && hollow.phaseCount == 3, "Полый Владыка — босс с тремя фазами");
+    check(hollow.series >= 2 && hollow.style.role == mobs::CombatRole::Charger &&
+          hollow.rockPhase == 3 && hollow.rockDamage > 0.f,
+          "у Владыки серия, таран и обвал с третьей фазы");
     check(hollow.enrageMult > 1.f, "на последней фазе босс усиливается");
+}
+
+// ------------------------------------------------------------
+// Встреча с Полым Владыкой (ROADMAP 3.2.10, С2): таран рушит колонну
+// зала, с третьей фазы — обвал по меткам. Прежде любой бой с боссом
+// был «сбить полоску»: фазы меняли только числа.
+void testHollowEncounter() {
+    group("встреча с Полым Владыкой: колонна рушится под тараном, обвал по меткам, павший — лава остывает");
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+    char m[200];
+    const mobs::MobDef& def = mobs::mobRegistry().get(mobs::MOB_BOSS_HOLLOW);
+
+    if (!jobs::gJobs.running()) jobs::gJobs.start(2);
+    constexpr u64 SEED = 0x4011Cull;
+    world::ChunkManager mgr(SEED, 2);
+    world::DungeonSite site;
+    for (i32 r = 0; r < 12 && !site.exists; ++r)
+        for (i32 a = -r; a <= r && !site.exists; ++a)
+            for (i32 b = -r; b <= r && !site.exists; ++b)
+                if (std::max(std::abs(a), std::abs(b)) == r) site = world::dungeonAt(a, b, SEED);
+    check(site.exists, "подземелье для встречи нашлось");
+    if (!site.exists) { jobs::gJobs.stop(); return; }
+    const glm::vec3 mid{ (f32)site.center.x + 0.5f, (f32)site.center.y, (f32)site.center.z + 0.5f };
+    bool ready = false;
+    for (i32 i = 0; i < 900 && !ready; ++i) {
+        mgr.update(mid);
+        ready = mgr.isReadyAt(site.center.x, site.center.z) && mgr.pendingJobs() == 0;
+        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    check(ready, "зал построен");
+    if (!ready) { jobs::gJobs.stop(); return; }
+    const world::DungeonLayout L = world::dungeonLayout(site.center.x, site.center.z, site.seed);
+
+    mobs::BossFight bf;
+    bf.hall = { site.center.x, site.center.z };
+    bf.floorY = site.center.y;
+    bf.siteSeed = site.seed;
+    bf.layout = true;
+
+    // ---- 1. Таран рушит колонну, вторая попытка — нет ----
+    check(L.pillarCount >= 3, "в зале три-четыре колонны");
+    if (L.pillarCount > 0) {
+        const glm::ivec2 c = L.pillars[0];
+        const glm::vec3 hit{ (f32)c.x + 0.5f, (f32)L.floorY + 1.f, (f32)c.y + 0.5f };
+        check(world::blocks().get(mgr.getVoxel(c.x, L.floorY + 4, c.y)).isSolid, "колонна стоит");
+        const bool broke = mobs::breakArenaPillar(mgr, bf, hit);
+        const bool again = mobs::breakArenaPillar(mgr, bf, hit);
+        std::snprintf(m, sizeof(m), "рухнула %d, второй раз %d, рухнувших %u", broke, again, bf.pillarsDown);
+        check(broke && !again && bf.pillarsDown == 1, m);
+        check(mgr.getVoxel(c.x, L.floorY + 4, c.y) == world::AIR &&
+              mgr.getVoxel(c.x + 1, L.floorY + 2, c.y + 1) == world::AIR &&
+              mgr.getVoxel(c.x, L.floorY, c.y) == world::GRAVEL,
+              "от колонны — щебень у основания, выше — пусто");
+        // Мимо колонны — ничего не рушит.
+        check(!mobs::breakArenaPillar(mgr, bf, mid + glm::vec3(0.f, 1.f, 0.f)),
+              "посреди зала колонн нет — рушить нечего");
+    }
+
+    // ---- 2. Обвал: с третьей фазы, первая метка — под целью ----
+    auto makeBoss = [&](ecs::Registry& reg, f32 healthFrac) {
+        const ecs::Entity e = reg.create();
+        reg.add(e, ecs::Transform{ mid });
+        reg.add(e, ecs::Health{ def.maxHealth * healthFrac, def.maxHealth, 0.f, 0.f });
+        mobs::MobTag tag;
+        tag.id = mobs::MOB_BOSS_HOLLOW;
+        reg.add(e, tag);
+        reg.add(e, mobs::MobAI{});
+        reg.add(e, bf);
+        return e;
+    };
+    auto makeTarget = [&](ecs::Registry& reg, const glm::vec3& at) {
+        const ecs::Entity t = reg.create();
+        reg.add(t, ecs::Transform{ at });
+        reg.add(t, ecs::Health{ 500.f, 500.f, 0.f, 0.f });
+        reg.add(t, ecs::Collider{ glm::vec3(0.3f, 0.9f, 0.3f) });
+        reg.add(t, combat::Combatant{});
+        reg.add(t, combat::StatusEffects{});
+        return t;
+    };
+    const glm::vec3 spot = mid + glm::vec3(-3.f, 0.f, 2.f);
+    {
+        ecs::Registry reg;
+        const ecs::Entity boss = makeBoss(reg, 0.9f);
+        const ecs::Entity t = makeTarget(reg, spot);
+        const sim::ParticipantView pv{ t, spot };
+        for (i32 i = 0; i < 60; ++i) mobs::tickBossEncounter(nextTick(reg), sim::one(pv), boss, 0.1f, t, spot);
+        u32 marks = 0;
+        for (const auto& r : reg.get<mobs::BossFight>(boss)->rocks) marks += r.timer >= 0.f;
+        check(marks == 0 && reg.get<ecs::Health>(t)->current == 500.f, "в первой фазе обвала нет");
+    }
+    auto rockRun = [&](std::vector<glm::vec3>& out, f32& hurt) {
+        ecs::Registry reg;
+        const ecs::Entity boss = makeBoss(reg, 0.2f);
+        const ecs::Entity t = makeTarget(reg, spot);
+        const sim::ParticipantView pv{ t, spot };
+        mobs::tickBossEncounter(nextTick(reg), sim::one(pv), boss, 0.05f, t, spot);
+        out.clear();
+        for (const auto& r : reg.get<mobs::BossFight>(boss)->rocks)
+            if (r.timer >= 0.f) out.push_back(r.at);
+        for (f32 time = 0.f; time < def.rockWarn + 0.2f; time += 0.05f)
+            mobs::tickBossEncounter(nextTick(reg), sim::one(pv), boss, 0.05f, t, spot);
+        hurt = 500.f - reg.get<ecs::Health>(t)->current;
+        return reg.get<mobs::MobAI>(boss)->bossPhase;
+    };
+    std::vector<glm::vec3> a, b;
+    f32 hurtA = 0.f, hurtB = 0.f;
+    const u8 phase = rockRun(a, hurtA);
+    rockRun(b, hurtB);
+    bool inHall = true, sameRun = a.size() == b.size();
+    for (usize i = 0; i < a.size(); ++i) {
+        inHall &= std::fabs(a[i].x - mid.x) <= (f32)world::DUNGEON_HALL_HALF &&
+                  std::fabs(a[i].z - mid.z) <= (f32)world::DUNGEON_HALL_HALF;
+        if (sameRun) sameRun = glm::length(a[i] - b[i]) < 1e-4f;
+    }
+    std::snprintf(m, sizeof(m), "третья фаза (%u): меток %zu, первая под целью %d, в зале %d, "
+                  "камень снял %.0f", (unsigned)phase + 1, a.size(),
+                  !a.empty() && glm::length(glm::vec2(a[0].x - spot.x, a[0].z - spot.z)) < 1e-3f,
+                  inHall, (double)hurtA);
+    check(phase == 2 && a.size() == def.rockCount && !a.empty() &&
+          glm::length(glm::vec2(a[0].x - spot.x, a[0].z - spot.z)) < 1e-3f && inHall &&
+          hurtA >= def.rockDamage * 0.99f, m);
+    check(sameRun && hurtA == hurtB, "тот же бой — те же метки и тот же урон");
+
+    // ---- 3. Помощники — со второй фазы, один раз ----
+    {
+        ecs::Registry reg;
+        const ecs::Entity boss = makeBoss(reg, 0.6f);
+        auto* f = reg.get<mobs::BossFight>(boss);
+        f->helpers = 2;
+        f->helperMob = mobs::MOB_SKELETON;
+        const ecs::Entity t = makeTarget(reg, spot);
+        const sim::ParticipantView pv{ t, spot };
+        mobs::tickBossEncounter(nextTick(reg), sim::one(pv), boss, 0.05f, t, spot);
+        const u8 due = f->helpersDue;
+        f->helpersDue = 0;
+        mobs::tickBossEncounter(nextTick(reg), sim::one(pv), boss, 0.05f, t, spot);
+        std::snprintf(m, sizeof(m), "вторая фаза: помощников заказано %u, повторно %u", due, f->helpersDue);
+        check(due == 2 && f->helpersDue == 0 && f->helpersRaised, m);
+    }
+
+    // ---- 4. Спящий хозяин зала стоит, пока не подошли ----
+    {
+        ecs::Registry reg;
+        const ecs::Entity boss = mobs::spawnMob(mgr, reg, mobs::MOB_BOSS_HOLLOW, mid + glm::vec3(0.f, 0.05f, 0.f));
+        check(boss.valid(), "Владыка поставлен в зале");
+        if (boss.valid()) {
+            mobs::BossFight f = bf;
+            f.asleep = true;
+            f.wakeRange = 7.f;
+            reg.add(boss, f);
+            const ecs::Entity t = makeTarget(reg, mid + glm::vec3(-10.f, 0.f, 0.f));
+            const glm::vec3 start = reg.get<ecs::Transform>(boss)->position;
+            for (i32 i = 0; i < 60; ++i) {
+                const sim::ParticipantView pv{ t, reg.get<ecs::Transform>(t)->position };
+                mobs::updateMobs(mgr, nextTick(reg), sim::one(pv), 1.f / 30.f);
+            }
+            glm::vec3 moved = reg.get<ecs::Transform>(boss)->position - start;
+            moved.y = 0.f;
+            const bool slept = reg.get<mobs::BossFight>(boss)->asleep && glm::length(moved) < 0.2f;
+            reg.get<ecs::Transform>(t)->position = mid + glm::vec3(-5.f, 0.f, 0.f);
+            for (i32 i = 0; i < 3; ++i) {
+                const sim::ParticipantView pv{ t, reg.get<ecs::Transform>(t)->position };
+                mobs::updateMobs(mgr, nextTick(reg), sim::one(pv), 1.f / 30.f);
+            }
+            std::snprintf(m, sizeof(m), "в десяти блоках спит (сдвинулся на %.2f), в пяти — проснулся %d",
+                          (double)glm::length(moved), !reg.get<mobs::BossFight>(boss)->asleep);
+            check(slept && !reg.get<mobs::BossFight>(boss)->asleep, m);
+        }
+    }
+
+    // ---- 5. Хозяин пал: лава зала остывает, весть уходит один раз ----
+    {
+        auto lavaInHall = [&] {
+            u32 n = 0;
+            for (i32 z = L.hall.y - world::DUNGEON_HALL_HALF; z <= L.hall.y + world::DUNGEON_HALL_HALF; ++z)
+                for (i32 x = L.hall.x - world::DUNGEON_HALL_HALF; x <= L.hall.x + world::DUNGEON_HALL_HALF; ++x)
+                    n += mgr.getVoxel(x, L.floorY - 1, z) == world::LAVA;
+            return n;
+        };
+        const u32 lavaBefore = lavaInHall();
+        ecs::Registry reg;
+        mobs::Spawner sp;
+        world::DayCycle day;
+        day.reset(0.5f, 0);
+        const sim::ParticipantView pv{ ecs::Entity{}, mid };
+        for (i32 i = 0; i < 12; ++i) sp.update(mgr, nextTick(reg), sim::one(pv), day, SEED, 0.5f);
+        ecs::Entity boss{};
+        if (auto& pool = reg.pool<mobs::BossFight>(); pool.size() > 0) boss = pool.entityAt(0);
+        check(boss.valid(), "хозяина зала поставил спавнер");
+        check(sp.takeSlainHalls().empty(), "пока хозяин жив — вести нет");
+        if (boss.valid()) {
+            if (auto* ag = reg.get<ecs::AIAgent>(boss)) ag->state = ecs::AIAgent::Dead;
+            sp.update(mgr, nextTick(reg), sim::one(pv), day, SEED, 0.016f);
+            const std::vector<mobs::SlainBoss> slain = sp.takeSlainHalls();
+            const u32 lavaAfter = lavaInHall();
+            std::snprintf(m, sizeof(m), "лавы в канавах зала до %u, после %u; вестей %zu",
+                          lavaBefore, lavaAfter, slain.size());
+            check(lavaBefore > 0 && lavaAfter == 0 && slain.size() == 1 && slain[0].hall == bf.hall, m);
+            check(sp.takeSlainHalls().empty(), "весть уходит один раз");
+        }
+    }
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+// Предмет с историей от хозяина зала (ROADMAP 3.2.10, Q8: «один — от
+// босса», связан с Резонансом): колокольчик Полого Владыки.
+// ------------------------------------------------------------
+// Гарнизон комнат подземелья (ROADMAP 3.2.10, шаг 4; находка
+// проверяющего #186): встаёт, когда участник рядом, — не раньше, чем
+// твари доживут до встречи; ушёл участник — гарнизон уходит деспавном и
+// встаёт снова, когда тот вернётся.
+void testDungeonGarrison() {
+    group("гарнизон комнат подземелья: рядом — встаёт, ушёл — вернётся");
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+    char m[200];
+    if (!jobs::gJobs.running()) jobs::gJobs.start(2);
+    constexpr u64 SEED = 0x4011Cull;
+    world::ChunkManager mgr(SEED, 3);
+    world::DungeonSite site;
+    for (i32 r = 0; r < 12 && !site.exists; ++r)
+        for (i32 a = -r; a <= r && !site.exists; ++a)
+            for (i32 b = -r; b <= r && !site.exists; ++b)
+                if (std::max(std::abs(a), std::abs(b)) == r) site = world::dungeonAt(a, b, SEED);
+    check(site.exists, "подземелье нашлось");
+    if (!site.exists) { jobs::gJobs.stop(); return; }
+    const world::DungeonLayout L = world::dungeonLayout(site.center.x, site.center.z, site.seed);
+    const world::DungeonRoom* room = nullptr;
+    for (u32 i = 0; i < L.roomCount && !room; ++i)
+        if (L.rooms[i].use != world::DungeonRoomUse::Cache) room = &L.rooms[i];
+    check(room != nullptr, "в нём есть комната с гарнизоном");
+    if (!room) { jobs::gJobs.stop(); return; }
+    const glm::vec3 mid{ (f32)room->c.x + 0.5f, (f32)L.floorY, (f32)room->c.y + 0.5f };
+    bool ready = false;
+    for (i32 i = 0; i < 900 && !ready; ++i) {
+        mgr.update(mid);
+        ready = mgr.isReadyAt(room->c.x, room->c.y) && mgr.pendingJobs() == 0;
+        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    check(ready, "комната построена");
+    if (!ready) { jobs::gJobs.stop(); return; }
+
+    // Твари в комнате: в её прямоугольнике и по высоте её пустоты —
+    // обычный спавн ставит на поверхность, не сюда.
+    auto inRoom = [&](ecs::Registry& reg) {
+        u32 n = 0;
+        auto& pool = reg.pool<mobs::MobTag>();
+        for (usize i = 0; i < pool.size(); ++i) {
+            const auto* tf = reg.get<ecs::Transform>(pool.entityAt((u32)i));
+            if (!tf) continue;
+            const glm::vec3 q = tf->position;
+            n += std::fabs(q.x - mid.x) <= (f32)room->hx + 1.f && std::fabs(q.z - mid.z) <= (f32)room->hz + 1.f &&
+                 q.y >= (f32)L.floorY - 0.5f && q.y <= (f32)(L.floorY + room->height);
+        }
+        return n;
+    };
+    ecs::Registry reg;
+    mobs::Spawner sp;
+    world::DayCycle day;
+    day.reset(0.5f, 0);
+    auto run = [&](const glm::vec3& at, f32 seconds) {
+        for (f32 t = 0.f; t < seconds; t += 0.5f)
+            sp.update(mgr, nextTick(reg), sim::one({ ecs::Entity{}, at }), day, SEED, 0.5f);
+    };
+    const glm::vec3 far = mid + glm::vec3(80.f, 0.f, 0.f);
+    run(far, 3.f);
+    const u32 early = inRoom(reg);
+    run(mid, 3.f);
+    const u32 placed = inRoom(reg);
+    run(mid + glm::vec3(300.f, 0.f, 0.f), 4.f);
+    const u32 gone = inRoom(reg);
+    run(mid, 3.f);
+    const u32 again = inRoom(reg);
+    std::snprintf(m, sizeof(m), "в 80 блоках — %u, в комнате — %u, ушёл — %u, вернулся — %u",
+                  early, placed, gone, again);
+    check(early == 0 && placed > 0 && gone == 0 && again == placed, m);
+    jobs::gJobs.stop();
+}
+
+void testHollowBell() {
+    group("колокольчик Полого Владыки: амулет с историей, Резонанс держится дольше");
+    char m[200];
+    const items::ItemDef& d = items::items().get(items::ITEM_HOLLOW_BELL);
+    check(d.name && d.category == items::ItemCategory::Armor && d.equipSlot == items::EquipSlot::Amulet &&
+          d.equip.resonanceHold > 0.f, "это амулет, и Резонанс с ним держится дольше");
+    check(d.description && std::string(d.description).find('\n') != std::string::npos,
+          "у него есть история — строками для карточки");
+    bool drops = false;
+    for (const auto& en : items::loot().get(mobs::MOB_BOSS_HOLLOW).entries)
+        drops |= en.itemId == items::ITEM_HOLLOW_BELL;
+    check(drops, "его роняет Полый Владыка");
+
+    auto afterHit = [](f32 hold) {
+        combat::ResonanceState r;
+        r.holdBonus = hold;
+        for (int i = 0; i < 4; ++i) r.onHit(false);
+        const f32 v0 = r.value;
+        for (f32 t = 0.f; t < combat::RESONANCE_DECAY_DELAY + 1.5f; t += 0.05f) r.update(0.05f);
+        return v0 - r.value;
+    };
+    const f32 lostPlain = afterHit(0.f), lostBell = afterHit(d.equip.resonanceHold);
+    std::snprintf(m, sizeof(m), "за %.1f с без ударов угасло: без колокольчика %.0f, с ним %.0f",
+                  (double)(combat::RESONANCE_DECAY_DELAY + 1.5f), (double)lostPlain, (double)lostBell);
+    check(lostPlain > 0.f && lostBell == 0.f, m);
+}
+
+// ------------------------------------------------------------
+// Профиль встречи с боссом (ROADMAP 3.2.10, шаг 6 «Уникальности мест и
+// встреч»): из двух боссов — много разных боёв, по ключу места и беде
+// ближней деревни; тот же мир — тот же бой.
+void testBossProfiles() {
+    group("профиль встречи с боссом: по ключу места, злее при беде деревни");
+    char m[200];
+    const auto& list = mobs::bossProfiles();
+    bool starts[(u32)mobs::BossStart::Count] = {};
+    bool helpers = false;
+    for (const auto& p : list) {
+        starts[(u32)p.start] = true;
+        helpers |= p.helpers > 0 && p.helperMob != mobs::MOB_NONE;
+    }
+    std::snprintf(m, sizeof(m), "профилей %zu: ждёт %d, спит %d, обходит %d, с помощниками %d",
+                  list.size(), starts[0], starts[1], starts[2], helpers);
+    check(list.size() >= 3 && starts[0] && starts[1] && starts[2] && helpers, m);
+
+    std::vector<u32> seen(list.size(), 0);
+    bool same = true;
+    for (u64 k = 1; k <= 400; ++k) {
+        const u64 id = content::encounterIdentity(0xB055ull, k * 0x9E3779B97F4A7C15ull);
+        const i32 a = mobs::pickBossProfile(id);
+        same &= a == mobs::pickBossProfile(id);
+        if (a >= 0) ++seen[(usize)a];
+    }
+    u32 used = 0;
+    for (u32 v : seen) used += v > 0;
+    std::snprintf(m, sizeof(m), "400 подземелий: профилей в ходу %u из %zu", used, list.size());
+    check(same && used == list.size(), m);
+
+    // Злость: тот же ключ — бросается чаще и с подмогой.
+    {
+        const u64 id = content::encounterIdentity(0xB055ull, 77);
+        mobs::BossFight calm, angry;
+        mobs::applyBossProfile(calm, id, 0);
+        mobs::applyBossProfile(angry, id, 2);
+        std::snprintf(m, sizeof(m), "отдых тарана %.2f → %.2f, помощников %u → %u",
+                      (double)calm.chargeRestMult, (double)angry.chargeRestMult, calm.helpers, angry.helpers);
+        check(calm.profile == angry.profile && angry.wrath == 2 &&
+              angry.chargeRestMult < calm.chargeRestMult && angry.helpers > calm.helpers, m);
+    }
 }
 
 // ------------------------------------------------------------
@@ -562,15 +922,29 @@ void testLairHoldsOneBeast() {
     // ---- 3а. «Шире живой мир» (тяжёлая нагрузка, ROADMAP 3.5.3) ----
     //
     // Тварь в сотне блоков от участника: в обычном круге (64) уходит,
-    // в широком (128) живёт. Пределы шире — во столько же раз.
+    // в широком (128) живёт. Общий предел — под большую площадь, а
+    // густота на чанк та же: баланс от настроек не зависит (Р23).
     {
+        char m3a[200];
         check(!spawner.wide() && spawner.spawnRadius() == 40.f && spawner.despawnRadius() == 64.f &&
                   spawner.maxMobsTotal() == 60,
               "по умолчанию — обычный круг и предел");
+        const u32 capField = spawner.perChunkCap(false), capLair = spawner.perChunkCap(true);
         spawner.setWide(true);
         check(spawner.spawnRadius() == 80.f && spawner.despawnRadius() == 128.f &&
                   spawner.maxMobsTotal() == 240,
               "шире — круг вдвое, предел под вчетверо большую площадь");
+        check(spawner.perChunkCap(false) == capField && spawner.perChunkCap(true) == capLair &&
+                  capField == 3 && capLair == 6,
+              "густота на чанк с тумблером та же: в поле 3, в логове 6 (Р23)");
+        // Поведением, а не числом: та же земля логова, пять минут
+        // широкого круга — ни в одном чанке не встаёт больше предела
+        // логова (прежде тумблер давал вдвое — 12).
+        for (int i = 0; i < 500; ++i)
+            spawner.update(world, nextTick(reg), sim::one({ ecs::Entity{}, playerPos }), day, SEED, 0.6f);
+        std::snprintf(m3a, sizeof(m3a), "широкий круг: в чанке поставлено не больше %u (предел логова %u)",
+                      spawner.maxSpawnedInChunk(), capLair);
+        check(spawner.maxSpawnedInChunk() <= capLair && spawner.maxSpawnedInChunk() > 0, m3a);
         ecs::Entity probe{};
         glm::vec3 at{ 0.f };
         {
@@ -1046,6 +1420,170 @@ void testTreeSpells() {
     }
 
     world::fires().reset();
+    world::particles().reset();
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+// Лава жжёт (ROADMAP 3.2.10, слово автора 15 октября 2026: «сейчас она
+// вообще не наносит урон»). Прежде `inLava` контроллера читали только
+// «где лечь узелку» и «последняя опора»: в лаве можно было стоять
+// сколько угодно.
+void testLavaBurns() {
+    group("лава жжёт: ожог раз в срок, горение после, предмет сгорает; паутина рвётся и будит");
+
+    world::blocks();
+    items::items();
+    char m[200];
+
+    const hazards::LavaRules& r = hazards::lavaRules();
+    std::snprintf(m, sizeof(m), "числа из content/hazards.toml: ожог %.1f раз в %.2f с, "
+                  "горение %.1f/с на %.1f с", (double)r.damage, (double)r.interval,
+                  (double)r.burnDps, (double)r.burnTime);
+    check(r.damage > 0.f && r.interval > 0.f && r.burnTime > 0.f && r.burnDps > 0.f, m);
+
+    jobs::gJobs.start(2);
+    world::ChunkManager world(0x1A7A, 2);
+    if (!spellWorldReady(world)) {
+        check(false, "мир построен");
+        jobs::gJobs.stop();
+        return;
+    }
+    const f32 air = (f32)world.generator().surfaceHeight(8, 8) + 20.f;
+    ecs::Registry reg;
+
+    // ---- 1. Ноги в лаве — ожог и горение ----
+    const glm::vec3 feet{ 8.5f, air, 8.5f };
+    const glm::ivec3 cell{ 8, (i32)std::floor(air), 8 };
+    const ecs::Entity t = spellTarget(reg, feet);
+    auto* hp = reg.get<ecs::Health>(t);
+    auto* se = reg.get<combat::StatusEffects>(t);
+    check(!hazards::bodyInLava(world, feet, 0.9f), "до лавы тело не в лаве");
+    check(hazards::burnInLava(world, reg, 1.f / 30.f) == 0 && hp->current == hp->max,
+          "вне лавы — не жжёт");
+
+    world.setVoxel(cell.x, cell.y, cell.z, world::LAVA);
+    check(hazards::bodyInLava(world, feet, 0.9f), "ноги в лаве — тело в лаве");
+    const f32 h0 = hp->current;
+    check(hazards::burnInLava(world, reg, 1.f / 30.f) == 1, "ступил в лаву — ожог сразу");
+    std::snprintf(m, sizeof(m), "ожог снял %.1f", (double)(h0 - hp->current));
+    check(hp->current < h0, m);
+    check(se->burnTime > 0.f && se->burnDps > 0.f, "и тело горит");
+
+    // Не каждый такт: ожог — раз в срок.
+    const f32 h1 = hp->current;
+    check(hazards::burnInLava(world, reg, 1.f / 30.f) == 0 && hp->current == h1,
+          "следующий такт — без второго ожога");
+    u32 burns = 0;
+    for (f32 time = 0.f; time < r.interval * 4.f + 0.01f; time += 1.f / 30.f)
+        burns += hazards::burnInLava(world, reg, 1.f / 30.f);
+    std::snprintf(m, sizeof(m), "за %.2f с в лаве — ожогов %u", (double)(r.interval * 4.f), burns);
+    check(burns >= 3 && burns <= 5, m);
+
+    // Середина в лаве — тоже в лаве (нырнул с головой).
+    world.setVoxel(cell.x, cell.y, cell.z, world::AIR);
+    const glm::ivec3 mid{ 8, (i32)std::floor(air + 0.9f), 8 };
+    world.setVoxel(mid.x, mid.y, mid.z, world::LAVA);
+    check(hazards::bodyInLava(world, feet, 0.9f), "середина тела в лаве — в лаве");
+    world.setVoxel(mid.x, mid.y, mid.z, world::AIR);
+
+    // ---- 2. Вышел — догорает, но лава больше не жжёт ----
+    {
+        se->lavaHurt = 0.f;
+        const f32 h2 = hp->current;
+        check(hazards::burnInLava(world, reg, 1.f / 30.f) == 0 && hp->current == h2,
+              "вышел из лавы — ожогов нет");
+        check(se->burnTime > 0.f, "но тело ещё горит");
+        combat::tickStatuses(reg, 0.5f);
+        check(hp->current < h2, "и горение отнимает здоровье");
+    }
+
+    // ---- 3. Мёртвых лава не жжёт ----
+    {
+        const ecs::Entity dead = spellTarget(reg, feet);
+        reg.get<ecs::Health>(dead)->current = 0.f;
+        world.setVoxel(cell.x, cell.y, cell.z, world::LAVA);
+        se->lavaHurt = 1000.f;   // живого держим в сроке — считаем только мёртвого
+        check(hazards::burnInLava(world, reg, 1.f / 30.f) == 0, "мёртвое тело не обжигается");
+        reg.destroy(dead);
+    }
+
+    // ---- 4. В лаву путь не ведёт ----
+    {
+        // Твёрдое дно, на нём — лава по колено: без правила поиск пути
+        // считал бы клетку полом.
+        const i32 gx = 12, gz = 12;
+        const i32 gy = world.generator().surfaceHeight(gx, gz) + 30;
+        world.setVoxel(gx, gy - 1, gz, world::STONE);
+        for (i32 y = gy; y < gy + 3; ++y) world.setVoxel(gx, y, gz, world::AIR);
+        world::VoxelReader rd(world);
+        world::ai::MoveParams mp;
+        check(world::ai::isStandable(rd, gx, gy, gz, mp), "на камне стоят");
+        world.setVoxel(gx, gy, gz, world::LAVA);
+        world::VoxelReader rd2(world);
+        check(!world::ai::isStandable(rd2, gx, gy, gz, mp), "в лаве по колено — не стоят: путь её обходит");
+        world.setVoxel(gx, gy, gz, world::AIR);
+    }
+
+    // ---- 4. Предмет в лаве сгорает, узелок павшего — нет ----
+    {
+        items::ItemStack st;
+        st.itemId = items::ITEM_IRON_INGOT;
+        st.count  = 1;
+        const ecs::Entity drop = items::spawnPickup(reg, feet + glm::vec3(0.f, 0.3f, 0.f), st);
+        const ecs::Entity bag  = items::spawnPickup(reg, feet + glm::vec3(0.f, 0.3f, 0.f), st);
+        if (auto* pk = reg.get<items::ItemPickup>(bag)) pk->waits = true;
+        items::updatePickups(world, reg, sim::Participants{}, 1.f / 30.f);
+        check(!reg.alive(drop), "слиток, упавший в лаву, сгорел");
+        check(reg.alive(bag) && reg.get<items::ItemPickup>(bag) != nullptr,
+              "узелок павшего героя ждёт — его лава не трогает");
+        if (reg.alive(bag)) reg.destroy(bag);
+    }
+
+    // ---- 5. Паутина: сквозная, рвётся и будит ----
+    //
+    // Своя нить, а не вязкая паутина соседних игр (CLAUDE.md,
+    // «Оригинальность»): не держит, но задевший её герой её рвёт, и
+    // твари рядом идут на звук.
+    {
+        const hazards::WebRules& w = hazards::webRules();
+        std::snprintf(m, sizeof(m), "порванную паутину слышно в %.0f блоках", (double)w.alarm);
+        check(w.alarm >= 4.f && w.alarm <= 24.f, m);
+        // Тварь рядом стоит, как стояла; другая — далеко.
+        auto idleMob = [&](const glm::vec3& at) {
+            const ecs::Entity e = reg.create();
+            reg.add(e, ecs::Transform{ at });
+            mobs::MobTag tag;
+            tag.id = mobs::MOB_SKELETON;
+            reg.add(e, tag);
+            reg.add(e, mobs::MobAI{});
+            reg.add(e, ecs::AIAgent{});
+            return e;
+        };
+        const ecs::Entity nearMob = idleMob(feet + glm::vec3(w.alarm * 0.5f, 0.f, 0.f));
+        const ecs::Entity farMob  = idleMob(feet + glm::vec3(w.alarm * 2.f, 0.f, 0.f));
+        world.setVoxel(cell.x, cell.y + 1, cell.z, world::PROP_COBWEB);
+        se->slowTime = 0.f;
+        const sim::ParticipantView pv{ t, feet };
+        std::vector<hazards::WebTear> torn;
+        check(hazards::tearWebs(world, sim::one(pv), torn) == 1 && torn.size() == 1 && torn[0].by == t,
+              "задел паутину головой — порвал");
+        check(world.getVoxel(cell.x, cell.y + 1, cell.z) == world::AIR, "паутины на месте нет");
+        check(se->slowTime == 0.f, "и она не держит: замедления нет");
+        const u32 woke = torn.empty() ? 0u : mobs::raiseAlarm(reg, t, torn[0].at, w.alarm);
+        const auto* na = reg.get<ecs::AIAgent>(nearMob);
+        const auto* nai = reg.get<mobs::MobAI>(nearMob);
+        std::snprintf(m, sizeof(m), "на звук идёт %u тварь: ближняя — в погоне за героем, дальняя стоит", woke);
+        check(woke == 1 && na && na->state == ecs::AIAgent::Chase && nai && nai->target == t &&
+              reg.get<ecs::AIAgent>(farMob)->state == ecs::AIAgent::Idle, m);
+        std::vector<hazards::WebTear> again;
+        check(hazards::tearWebs(world, sim::one(pv), again) == 0, "второй раз рвать нечего");
+        reg.destroy(nearMob);
+        reg.destroy(farMob);
+    }
+
+    world.setVoxel(cell.x, cell.y, cell.z, world::AIR);
+    reg.destroy(t);
     world::particles().reset();
     jobs::gJobs.stop();
 }

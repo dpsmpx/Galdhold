@@ -4725,3 +4725,61 @@ void testStartingStocks() {
         check(settlement::loadStockRules(gameData, again), "настоящий файл запасов читается снова");
     }
 }
+
+// ------------------------------------------------------------
+// След победы над хозяином подземелья (ROADMAP 3.2.10, шаг 8): весть
+// — событием в журнале деревни, жители о ней помнят и говорят.
+void testBossSlainNews() {
+    group("хозяин подземелья пал: весть в деревне, жители помнят и говорят");
+    constexpr u64 SEED = 0xB055DEADull;
+    world::ChunkManager world(SEED, 1);
+    const auto& gen = world.generator();
+    i32 vx = 0, vz = 0;
+    bool found = false;
+    for (i32 r = 0; r < 10 && !found; ++r)
+        for (i32 a = -r; a <= r && !found; ++a)
+            for (i32 b = -r; b <= r && !found; ++b)
+                if (std::max(std::abs(a), std::abs(b)) == r && world::villageAt(a, b, SEED, &gen).exists) {
+                    vx = a; vz = b; found = true;
+                }
+    check(found, "деревня для вести нашлась");
+    if (!found) return;
+
+    settlement::Settlements all;
+    all.setTime(20.0 * (f64)world::DayCycle::DAY_LENGTH_SEC);
+    settlement::Settlement* s = all.at(gen, vx, vz, SEED);
+    check(s != nullptr, "поселение построено");
+    if (!s) return;
+    const settlement::SettlementId id = settlement::settlementId(vx, vz);
+    check(!all.bossSlain(settlement::settlementId(vx + 50, vz + 50), 7, 42),
+          "до непостроенной деревни весть не доходит");
+    check(all.bossSlain(id, 7, 42), "весть дошла");
+    bool news = false;
+    for (const auto& e : s->journal)
+        news |= e.type == settlement::EventType::BossSlain && e.source == 7 && e.target == 42;
+    check(news && s->touched, "в журнале — «хозяин подземелья пал», кто и где");
+
+    // Житель без своих бед помнит весть и говорит о ней: копия деревни
+    // без иных событий и без голода — у голодной память о голоде
+    // сильнее, и это верно.
+    settlement::Settlement quiet = *s;
+    quiet.hungerDays = 0;
+    quiet.journal.clear();
+    for (const auto& e : s->journal)
+        if (e.type == settlement::EventType::BossSlain) quiet.journal.push_back(e);
+    const u64 today = settlement::dayOf(all.time());
+    u32 speak = 0, told = 0;
+    for (const settlement::Resident& r : quiet.residents) {
+        const settlement::Memory mem = settlement::recall(quiet, r.key, today);
+        if (mem.kind != settlement::MemoryKind::BossSlain) continue;
+        ++speak;
+        const u32 node = npc::memoryNode(mem);
+        for (const auto& n : npc::dialogues().get(npc::MEMORY_DIALOGUE).nodes)
+            if (n.id == node && node != 0 && !n.text.empty()) { ++told; break; }
+    }
+    char m[160];
+    std::snprintf(m, sizeof(m), "помнят весть %u из %zu жителей, есть что сказать — %u",
+                  speak, s->residents.size(), told);
+    check(speak > 0 && told == speak, m);
+}
+

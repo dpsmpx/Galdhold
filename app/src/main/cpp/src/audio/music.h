@@ -15,6 +15,9 @@ struct MusicContext {
     i32  nearbyHostiles    = 0;
     f32  playerHealthPct   = 1.f;
     bool underground       = false;
+    /// Бой с хозяином подземелья (ROADMAP 3.2.10): свой трек без
+    /// выдержки, боевой слой молчит — его место занимает трек босса.
+    bool bossFight         = false;
     bool inVillage         = false;
     bool paused            = false;
 

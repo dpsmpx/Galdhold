@@ -13,6 +13,7 @@
 #include "../items/gathering.h"
 #include "../items/item_def.h"
 #include "../items/loot_table.h"
+#include "../mobs/boss_profile.h"
 #include "../mobs/mob_def.h"
 #include "../npc/dialogue.h"
 #include "../npc/npc_def.h"
@@ -21,6 +22,7 @@
 #include "../settlement/profession.h"
 #include "../settlement/stocks.h"
 #include "../world/block_types.h"
+#include "../world/hazards.h"
 #include "../world/prop_catalog.h"
 #include <string>
 
@@ -36,6 +38,8 @@ bool registerAll(const platform::Assets& assets) {
     // имени; предметы — до всего, что ссылается на них по ключу.
     combat::WeaponRegistry::load(assets, err);
     combat::loadFinishers(assets, err);
+    // Числа опасностей мира (лава) — ни на что не ссылаются.
+    hazards::loadHazards(assets, err);
     // Вещи интерьеров сверяются с блоками — после них.
     world::PropRegistry::load(assets, err);
     items::ItemRegistry::load(assets, err);
@@ -43,6 +47,8 @@ bool registerAll(const platform::Assets& assets) {
     // Книги называют свой предмет ключом — после предметов и рецептов.
     books::BookRegistry::load(assets, err);
     mobs::MobRegistry::load(assets, err);
+    // Профили встречи с боссом называют помощника видом — после тварей.
+    mobs::loadBossProfiles(assets, err);
     items::LootRegistry::load(assets, err);
     // Числа собирательства называют предметы ключами — после них.
     items::loadGathering(assets, err);

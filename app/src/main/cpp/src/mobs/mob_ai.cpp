@@ -13,10 +13,12 @@
 #include "../items/item_pickup.h"
 #include "../items/loot_table.h"
 #include "../world/block_types.h"
+#include "../world/dungeon.h"
 #include "../world/particles.h"
 #include "../audio/audio_events.h"
 #include "../core/log.h"
 #include "../sim/entity_key.h"
+#include "../sim/keyed_random.h"
 #include "../content/random_streams.h"
 #include <cmath>
 #include <algorithm>
@@ -284,6 +286,140 @@ glm::vec3 safeStep(world::ChunkManager& world, const glm::vec3& pos, const glm::
     return glm::vec3(0.f);
 }
 
+/// Колонна зала под ударом тарана (ROADMAP 3.2.10): целая — рушится
+/// до основания, основание — щебень. Правка мира (setVoxel) — та же,
+/// что у игрока: рухнувшая колонна остаётся рухнувшей и после
+/// загрузки. @return рухнула ли сейчас.
+bool breakPillar(world::ChunkManager& world, BossFight& bf, const glm::vec3& at) {
+    if (!bf.layout) return false;
+    const world::DungeonLayout L = world::dungeonLayout(bf.hall.x, bf.hall.y, bf.siteSeed);
+    const i32 x = (i32)std::floor(at.x), z = (i32)std::floor(at.z);
+    for (u32 i = 0; i < L.pillarCount; ++i) {
+        const glm::ivec2 c = L.pillars[i];
+        if (x < c.x - 1 || x > c.x + 2 || z < c.y - 1 || z > c.y + 2) continue;
+        if (!world::blocks().isSolid(world.getVoxel(c.x, L.floorY + 2, c.y))) return false;
+        for (i32 y = L.floorY + world::DUNGEON_HALL_HEIGHT - 1; y >= L.floorY; --y)
+            for (i32 dz = 0; dz <= 1; ++dz)
+                for (i32 dx = 0; dx <= 1; ++dx) {
+                    const u16 was = world.getVoxel(c.x + dx, y, c.y + dz);
+                    world.setVoxel(c.x + dx, y, c.y + dz, y == L.floorY ? world::GRAVEL : world::AIR);
+                    if (was != world::AIR && (y + dx + dz) % 3 == 0)
+                        world::blockBreakBurst({ c.x + dx, y, c.y + dz }, was);
+                }
+        audio::events().blockBreak(world::DUNGEON_BRICK,
+                                   glm::vec3((f32)c.x + 1.f, (f32)L.floorY + 3.f, (f32)c.y + 1.f));
+        ++bf.pillarsDown;
+        LOGI("Колонна зала (%d, %d) рухнула под тараном", c.x, c.y);
+        return true;
+    }
+    return false;
+}
+
+/// Такт встречи с боссом (ROADMAP 3.2.10): фаза — по здоровью в любом
+/// состоянии; отдых тарана; метки обвала — пыль сыплется, срок вышел —
+/// камень бьёт тех, кто под ним; новый раунд обвала с фазы rockPhase,
+/// пока цель в зале. Камни бьют участников: зал — их бой.
+void tickBossFight(ecs::Registry& reg, sim::Participants who, ecs::Entity e, MobAI& ai,
+                   const MobDef& def, BossFight& bf, const ecs::Health& hp,
+                   ecs::Entity target, const glm::vec3& targetPos, f32 dt) {
+    bf.chargeRest = std::max(0.f, bf.chargeRest - dt);
+    ai.phaseRoarTimer = std::max(0.f, ai.phaseRoarTimer - dt);
+    const u8 phase = bossPhaseFor(hp.current / def.maxHealth, def.phaseCount);
+    if (phase > ai.bossPhase) {
+        ai.bossPhase = phase;
+        ai.phaseRoarTimer = def.roarPhase;
+        ai.swing.cancel();
+        LOGI("Босс %s переходит в фазу %u", def.name, (u32)phase + 1);
+        // Со второй фазы — помощники профиля (их ставит Spawner).
+        if (phase >= 1 && !bf.helpersRaised) {
+            bf.helpersRaised = true;
+            bf.helpersDue = bf.helpers;
+        }
+    }
+
+    for (BossFight::Rock& r : bf.rocks) {
+        if (r.timer < 0.f) continue;
+        r.timer -= dt;
+        r.dust -= dt;
+        if (r.dust <= 0.f) {
+            r.dust = 0.12f;
+            // Пыль с потолка и облачко на полу: метку видно, откуда бы
+            // ни смотрел.
+            world::Burst fall;
+            fall.origin  = r.at + glm::vec3(0.f, (f32)world::DUNGEON_HALL_HEIGHT - 0.6f, 0.f);
+            fall.dir     = glm::vec3(0.f, -1.f, 0.f);
+            fall.count   = 2;
+            fall.speed   = 1.5f;
+            fall.spread  = 0.35f;
+            fall.size    = 0.07f;
+            fall.life    = 0.9f;
+            fall.gravity = 9.f;
+            fall.color   = 0x8C867EFFu;
+            world::particles().emit(fall);
+            world::Burst puff = fall;
+            puff.origin  = r.at + glm::vec3(0.f, 0.08f, 0.f);
+            puff.dir     = glm::vec3(0.f, 1.f, 0.f);
+            puff.speed   = 0.6f;
+            puff.spread  = 0.9f;
+            puff.gravity = -0.4f;
+            puff.life    = 0.5f;
+            world::particles().emit(puff);
+        }
+        if (r.timer > 0.f) continue;
+        r.timer = -1.f;
+        for (const sim::ParticipantView& pv : who) {
+            const glm::vec3 d = pv.position - r.at;
+            if (d.x * d.x + d.z * d.z > def.rockRadius * def.rockRadius || std::fabs(d.y) > 2.5f)
+                continue;
+            combat::DamageInstance dmg{};
+            dmg.amount       = def.rockDamage;
+            dmg.type         = combat::DamageType::Physical;
+            dmg.sourceEntity = (u32)e;
+            dmg.targetEntity = (u32)pv.entity;
+            dmg.sourceName   = "Rockfall";
+            if (combat::applyDamage(reg, pv.entity, dmg) > 0.f) audio::events().playerHurt();
+        }
+        const glm::ivec3 cell{ (i32)std::floor(r.at.x), (i32)std::floor(r.at.y), (i32)std::floor(r.at.z) };
+        world::blockBreakBurst(cell, world::STONE);
+        audio::events().blockBreak(world::STONE, r.at);
+    }
+
+    // Обвал — из свода зала подземелья (bf.layout): во дворе замка и в
+    // дереве Владыка, выпавший по зерну, камней с неба не зовёт.
+    if (!bf.layout || def.rockPhase == 0 || ai.bossPhase + 1 < def.rockPhase || !target.valid()) return;
+    // Цель — в зале: обвал — часть этого боя, а не погони по ходам.
+    const f32 reach = (f32)world::DUNGEON_HALL_HALF + 1.f;
+    if (std::fabs(targetPos.x - ((f32)bf.hall.x + 0.5f)) > reach ||
+        std::fabs(targetPos.z - ((f32)bf.hall.y + 0.5f)) > reach)
+        return;
+    bf.rockCooldown -= dt;
+    if (bf.rockCooldown > 0.f) return;
+    bf.rockCooldown = def.rockEvery;
+    const u32 round = bf.rockRound++;
+    const f32 lo = (f32)world::DUNGEON_HALL_HALF - 0.5f;
+    for (u32 n = 0; n < def.rockCount; ++n) {
+        BossFight::Rock* slot = nullptr;
+        for (BossFight::Rock& r : bf.rocks)
+            if (r.timer < 0.f) { slot = &r; break; }
+        if (!slot) break;
+        glm::vec3 at = targetPos;
+        if (n > 0) {
+            // Остальные — по ключу босса, раунда и номера: тот же бой —
+            // те же метки, при любом порядке обработки тварей.
+            const u64 kx = sim::entityKey(reg, content::RAND_BOSS_ROCKS, e, (u64)round * 16u + n * 2u);
+            const u64 kz = sim::entityKey(reg, content::RAND_BOSS_ROCKS, e, (u64)round * 16u + n * 2u + 1u);
+            at.x += (f32)((i32)sim::belowOf(kx, 9) - 4);
+            at.z += (f32)((i32)sim::belowOf(kz, 9) - 4);
+        }
+        at.x = std::clamp(at.x, (f32)bf.hall.x + 0.5f - lo, (f32)bf.hall.x + 0.5f + lo);
+        at.z = std::clamp(at.z, (f32)bf.hall.y + 0.5f - lo, (f32)bf.hall.y + 0.5f + lo);
+        at.y = (f32)bf.floorY;
+        slot->at = at;
+        slot->timer = def.rockWarn;
+        slot->dust = 0.f;
+    }
+}
+
 /// Выстрел лучника: стрела из-под глаз в середину цели, с поправкой
 /// на падение — та же тяжесть, что у стрел игрока (combat::Projectile).
 /// Стрела — снаряд враждебной стороны: её принимает защита цели.
@@ -529,6 +665,23 @@ void updateMobs(world::ChunkManager& world,
         }
         const f32 distToPlayer = glm::length(targetPos - pos);
 
+        // Встреча с боссом в зале: фаза, отдых тарана, обвал.
+        BossFight* bf = def.isBoss ? reg.get<BossFight>(e) : nullptr;
+        if (bf) tickBossFight(reg, who, e, *ai, def, *bf, *hp, targetEntity, targetPos, dt);
+        // Спящий хозяин зала (профиль sleep) встаёт на шум: подошли
+        // ближе wakeRange или ударили. До тех пор — как оглушённый:
+        // не ходит и не бьёт.
+        if (bf && bf->asleep) {
+            if ((nearest && distToPlayer < bf->wakeRange) || hp->current < hp->max) {
+                bf->asleep = false;
+                ai->phaseRoarTimer = def.roarWake;
+                audio::events().mobAttack(tf->position);
+                LOGI("Босс %s проснулся", def.name);
+            } else {
+                stunned = true;
+            }
+        }
+
         // Гоблин (stalker): стережёт ли цель его взглядом — он в конусе
         // её взгляда. Не знаем, куда она смотрит, — не стережёт.
         ai->watched = false;
@@ -635,7 +788,9 @@ void updateMobs(world::ChunkManager& world,
                 // тварь, такт.
                 const u64 key = sim::entityKey(reg, content::RAND_MOB_IDLE, e);
                 // В засаде не бродят: стоят, пока добыча не подойдёт.
-                if (!arch.ambush &&
+                // Хозяин зала стережёт середину (профиль wait) или
+                // обходит колонны по кругу (prowl).
+                if (!arch.ambush && !(bf && !bf->prowl) &&
                     ai->stateTime > sim::rangeOf(sim::subKey(key, 0),
                                                  IDLE_TIME_MIN, IDLE_TIME_MAX)) {
                     agent->state = AIAgent::Patrol;
@@ -644,6 +799,13 @@ void updateMobs(world::ChunkManager& world,
                     f32 r = sim::rangeOf(sim::subKey(key, 2), 3.f, WANDER_RADIUS);
                     ai->wanderTarget = ai->homePos +
                         glm::vec3(std::cos(a) * r, 0, std::sin(a) * r);
+                    if (bf) {
+                        constexpr i32 R = world::DUNGEON_HALL_RING;
+                        constexpr i32 RING[4][2] = { { R, R }, { -R, R }, { -R, -R }, { R, -R } };
+                        const auto& c = RING[bf->prowlStep++ % 4u];
+                        ai->wanderTarget = { (f32)(bf->hall.x + c[0]) + 0.5f, (f32)bf->floorY,
+                                             (f32)(bf->hall.y + c[1]) + 0.5f };
+                    }
                     ai->repathCooldown = 0.f;
                 }
 
@@ -718,6 +880,12 @@ void updateMobs(world::ChunkManager& world,
                 break;
             }
             case AIAgent::Chase: {
+                // Хозяин зала ревёт на смене фазы и в погоне: стоит.
+                if (bf && ai->phaseRoarTimer > 0.f) {
+                    vel->linear.x *= std::exp(-8.f * dt);
+                    vel->linear.z *= std::exp(-8.f * dt);
+                    break;
+                }
                 // Привязь: защитник своего места дальше него не гонится —
                 // возвращается домой. Раньше ролей: архетип работает
                 // поверх роли, и ни отход, ни выстрел привязь не
@@ -793,6 +961,14 @@ void updateMobs(world::ChunkManager& world,
                         vel->linear.x = ai->roleDir.x * style.chargeSpeed * speedMult;
                         vel->linear.z = ai->roleDir.z * style.chargeSpeed * speedMult;
                         face(ai->roleDir);
+                        // Пыль из-под ног на бросок — шесть горстей в
+                        // секунду: тарана видно и сбоку, и со спины.
+                        if (std::floor((ai->roleTime + dt) * 6.f) != std::floor(ai->roleTime * 6.f)) {
+                            const glm::ivec3 under{ (i32)std::floor(pos.x), (i32)std::floor(pos.y) - 1,
+                                                    (i32)std::floor(pos.z) };
+                            const u16 ground = world.getVoxel(under.x, under.y, under.z);
+                            if (ground != world::AIR) world::blockBreakBurst(under, ground);
+                        }
                         // Попал — цель на линии броска, в досягаемости
                         // и не дальше тела в сторону: шаг вбок уводит.
                         const f32 ahead = glm::dot(to, ai->roleDir);
@@ -842,11 +1018,16 @@ void updateMobs(world::ChunkManager& world,
                     // землю у берега без конца. Идёт к цели, как все, —
                     // поиском пути (кабан плавает).
                     if (ai->attackCooldown <= 0.f && flat >= style.chargeMin &&
-                        flat <= style.chargeMax && !edgeAhead(world, pos, to / flat, def) &&
+                        flat <= style.chargeMax && (!bf || bf->chargeRest <= 0.f) &&
+                        ai->phaseRoarTimer <= 0.f && !edgeAhead(world, pos, to / flat, def) &&
                         hasLOS(world, pos + glm::vec3(0, def.eyeHeight, 0),
                                targetPos + glm::vec3(0, 1.f, 0))) {
                         ai->rolePhase = RolePhase::ChargePrep;
                         ai->roleTime  = style.chargePrep;
+                        // Босс бросается не каждый раз, как может: между
+                        // таранами — серии вблизи (MobDef::chargeRest).
+                        if (bf) bf->chargeRest = (ai->bossPhase >= 1 ? def.chargeRestLate : def.chargeRest) *
+                                                 bf->chargeRestMult;
                         audio::events().mobAttack(tf->position);
                         vel->linear.x *= std::exp(-10.f * dt);
                         vel->linear.z *= std::exp(-10.f * dt);
@@ -1046,7 +1227,8 @@ void updateMobs(world::ChunkManager& world,
                 }
 
                 if (ai->phaseRoarTimer > 0.f) {
-                    ai->phaseRoarTimer -= dt;
+                    // Встреча в зале ведёт срок рёва сама (tickBossFight).
+                    if (!bf) ai->phaseRoarTimer -= dt;
                     break;   // во время перехода босс не бьёт
                 }
 
@@ -1106,6 +1288,19 @@ void updateMobs(world::ChunkManager& world,
                     if (def.isBoss && !ai->swingIsSlam) ++ai->slamCounter;
                     ai->attackCooldown = cooldown *
                                          (ai->swingIsSlam ? 1.6f : 1.f);
+                    // Серия: удары подряд с короткой паузой, после
+                    // серии — передышка, окно для ответа; в ярости обе
+                    // короче, как и откат.
+                    if (bf && def.series >= 2 && !ai->swingIsSlam) {
+                        const f32 k = cooldown / MOB_ATTACK_COOLDOWN;
+                        if (bf->seriesLeft == 0) {
+                            bf->seriesLeft = (u8)(def.series + bf->seriesBonus - 1);
+                            ai->attackCooldown = def.seriesGap * k;
+                        } else {
+                            --bf->seriesLeft;
+                            ai->attackCooldown = (bf->seriesLeft == 0 ? def.seriesPause : def.seriesGap) * k;
+                        }
+                    }
                     ai->swingIsSlam = false;
                     // Фехтовальщик после удара открыт: защита опущена.
                     if (style.role == CombatRole::Fencer) ai->roleTime = style.guardOpen;
@@ -1246,6 +1441,10 @@ void updateMobs(world::ChunkManager& world,
             if (se) se->stunTime = std::max(se->stunTime, style.chargeStun);
             vel->linear.x = vel->linear.z = 0.f;
             audio::events().hitBlock(world::STONE, tf->position);
+            // Хозяин зала, врезавшийся в колонну, её рушит — и сам
+            // оглушён дольше: колонн всё меньше, бой меняется.
+            if (bf && breakPillar(world, *bf, tf->position + ai->roleDir * (def.bodyRadius + 0.7f)) && se)
+                se->stunTime += def.pillarStun;
         }
 
         // Упёрлись и не идём — прыжок. Ступенью берётся один блок,
@@ -1267,6 +1466,48 @@ void updateMobs(world::ChunkManager& world,
     for (ecs::Entity e : toRemove) {
         reg.destroy(e);
     }
+}
+
+bool breakArenaPillar(world::ChunkManager& world, BossFight& bf, const glm::vec3& at) {
+    return breakPillar(world, bf, at);
+}
+
+u32 raiseAlarm(ecs::Registry& reg, ecs::Entity who, const glm::vec3& at, f32 radius) {
+    if (!who.valid() || !reg.alive(who)) return 0;
+    u32 n = 0;
+    auto& pool = reg.pool<MobAI>();
+    for (usize i = 0; i < pool.size(); ++i) {
+        const ecs::Entity e = pool.entityAt((u32)i);
+        auto* ai = pool.get(e);
+        auto* agent = reg.get<AIAgent>(e);
+        const auto* tf = reg.get<Transform>(e);
+        const auto* tag = reg.get<MobTag>(e);
+        if (!ai || !agent || !tf || !tag) continue;
+        const MobDef& def = mobRegistry().get(tag->id);
+        if (!def.hostile || def.isBoss) continue;
+        if (agent->state != AIAgent::Idle && agent->state != AIAgent::Patrol) continue;
+        if (glm::length(tf->position - at) > radius) continue;
+        // Как на удар (ответ на lastAttacker в updateMobs): цель — тот,
+        // кто нашумел; погоня — сразу, без выжидания.
+        ai->target = who;
+        ai->targetCooldown = 1.5f;
+        agent->state = AIAgent::Chase;
+        ai->stateTime = 0.f;
+        ai->repathCooldown = 0.f;
+        ai->holdLeft = 0.f;
+        ++n;
+    }
+    return n;
+}
+
+void tickBossEncounter(ecs::Registry& reg, sim::Participants who, ecs::Entity boss, f32 dt,
+                       ecs::Entity target, const glm::vec3& targetPos) {
+    auto* ai = reg.get<MobAI>(boss);
+    auto* bf = reg.get<BossFight>(boss);
+    auto* tag = reg.get<MobTag>(boss);
+    auto* hp = reg.get<ecs::Health>(boss);
+    if (!ai || !bf || !tag || !hp) return;
+    tickBossFight(reg, who, boss, *ai, mobRegistry().get(tag->id), *bf, *hp, target, targetPos, dt);
 }
 
 } // namespace mobs

@@ -163,7 +163,10 @@ void updateCombat(world::ChunkManager& world,
 
     const auto& derived = progression::derivedOf(reg, entity);
 
-    if (res) res->update(dt);
+    if (res) {
+        res->holdBonus = derived.resonanceHold;
+        res->update(dt);
+    }
 
     DamageInstance base{};
     base.amount = def.baseDamage;

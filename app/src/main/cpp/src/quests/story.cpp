@@ -407,7 +407,7 @@ ecs::Entity offerStoryChapter(ecs::Registry& reg,
             if (!targeted) break;
             const auto d = world::dungeonAt(cell.x, cell.y, seed);
             q.tmpl.targetLocation = d.center;
-            q.tmpl.targetMobId = mobs::bossForDungeon(d.seed);
+            q.tmpl.targetMobId = mobs::bossForDungeon(d.seed, d.slice);
             q.tmpl.requiredCount = 1;
             break;
         }
