@@ -151,7 +151,7 @@ constexpr u32 MEMORY_SPEAK_WEIGHT = 20;
 /// чем (не помнит или слишком мало весит).
 u32 memoryNode(const settlement::Memory& m);
 /// Наибольший номер узла реплик памяти — проверке, что раздел полон.
-constexpr u32 MEMORY_NODES = 13;
+constexpr u32 MEMORY_NODES = 14;
 
 /// Реплики обстоятельств поселения — раздел content/dialogues.toml:
 /// житель, которому нечего вспомнить о себе, говорит о том, чем живёт

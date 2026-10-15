@@ -584,6 +584,18 @@ slot = "amulet"
 magic = 0.06
 mana_regen = 1.0
 
+# Предмет с историей (ROADMAP 3.2.10, Q8: «один — от босса», связан с
+# Резонансом): только с Полого Владыки. Резонанс держится дольше после
+# последнего удара — серию не обязательно вести без передышки.
+[hollow_bell]
+name = "Hollow Lord's Bell"
+kind = "armor"
+rarity = "epic"
+value = 320
+slot = "amulet"
+resonance_hold = 3.0
+story = "A cracked iron bell the Hollow Lord\nwore on a chain. It still hums\nafter every blow, and the echo\nwill not fade."
+
 # ============ Руны заклинаний ============
 #
 # Не оружие в привычном смысле: руну не куют, не покупают и не

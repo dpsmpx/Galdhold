@@ -199,6 +199,11 @@ text = "The place I worked is empty now. I don't know what to do with my hands."
 id = 13
 text = "The old diggings are empty now. Some of us have nothing to do."
 
+# Хозяина подземелья рядом одолели (ROADMAP 3.2.10, след в мире).
+[[memories.node]]
+id = 14
+text = "They say someone went down to the old hall, and the thing at the bottom is gone. For the first time in years, the night was quiet."
+
 # Что жителю видно в деревне сейчас (settlement::situationOf; ROADMAP,
 # «Уникальность мест и встреч», шаг 3): реплика заменяет приветствие,
 # если вспомнить о себе ему нечего (раздел memories). Номер узла —

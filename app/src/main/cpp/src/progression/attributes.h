@@ -59,6 +59,9 @@ struct DerivedStats {
     f32 resonanceGainMult   = 1.0f;
     f32 finisherDamageMult  = 1.0f;
     f32 maxResonanceMult    = 1.0f;
+    /// Сколько секунд Резонанс держится после удара сверх обычного —
+    /// от надетого (items::EquipBonus::resonanceHold).
+    f32 resonanceHold       = 0.0f;
     f32 enchantPowerMult    = 1.0f;
     f32 potionPowerMult     = 1.0f;
     i32 craftTierBonus      = 0;

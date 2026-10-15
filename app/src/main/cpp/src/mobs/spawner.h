@@ -68,6 +68,13 @@ u32 spawnGroup(world::ChunkManager& world,
                f32 minDist = 0.f,
                std::vector<ecs::Entity>* placed = nullptr);
 
+/// Павший хозяин подземелья: его зал и кто добил.
+struct SlainBoss {
+    glm::ivec2 hall{ 0 };
+    u64        by = 0;
+    u64        siteKey = 0;
+};
+
 class Spawner {
 public:
     /// day — игровые сутки: от них зависит, какие мобы появятся.
@@ -81,6 +88,12 @@ public:
                 f32 dt);
 
     u32 mobCount() const { return mobCount_; }
+
+    /// Хозяин подземелья пал (ROADMAP 3.2.10, след в мире): где его зал
+    /// и кто добил — устойчивый номер (ecs::StableId), 0 — неизвестно.
+    /// Лава зала к этому мгновению уже остыла (Spawner::update); весть
+    /// в деревни несёт игра — поселения ведёт она.
+    std::vector<SlainBoss> takeSlainHalls() { return std::exchange(slain_, {}); }
 
     /// Беда деревни рядом с залом босса — сила 0..3 (ROADMAP 3.2.10,
     /// профиль встречи): недавно убили жителя или пропал караван —
@@ -231,7 +244,9 @@ private:
     /// (упал за мир, реестр очищен) будет поставлен снова.
     std::unordered_map<u64, ecs::Entity> bossAlive_;
     std::vector<u64> bossDefeated_;
-    void watchBosses(ecs::Registry& reg);
+    void watchBosses(world::ChunkManager& world, ecs::Registry& reg);
+    /// Залы, чей хозяин пал с прошлого вопроса (takeSlainHalls).
+    std::vector<SlainBoss> slain_;
     /// Ячейки, чей гарнизон уже поставлен: второй раз он
     /// набивал бы дерево тварями до отказа.
     std::unordered_set<u64> garrisonPlaced_;

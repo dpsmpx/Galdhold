@@ -74,4 +74,6 @@ drops = [
 drops = [
     { item = "deep_heart" },
     { item = "gold_ingot", min = 1, max = 2 },
+    # Предмет с историей (ROADMAP 3.2.10): колокольчик Владыки.
+    { item = "hollow_bell" },
 ]

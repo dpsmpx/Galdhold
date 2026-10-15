@@ -645,7 +645,7 @@ void Spawner::setDefeatedBosses(std::vector<u64> keys) {
     bossDefeated_ = std::move(keys);
 }
 
-void Spawner::watchBosses(ecs::Registry& reg) {
+void Spawner::watchBosses(world::ChunkManager& world, ecs::Registry& reg) {
     // Каждый кадр: смерть длится полторы секунды до удаления тела, и
     // таймер расстановки (раз в три секунды) её бы пропускал.
     for (auto it = bossAlive_.begin(); it != bossAlive_.end();) {
@@ -655,6 +655,31 @@ void Spawner::watchBosses(ecs::Registry& reg) {
             const auto pos = std::lower_bound(bossDefeated_.begin(), bossDefeated_.end(), it->first);
             if (pos == bossDefeated_.end() || *pos != it->first)
                 bossDefeated_.insert(pos, it->first);
+            // След в мире (ROADMAP 3.2.10): лава канав зала остывает —
+            // правкой мира, как колонна под тараном, и остаётся
+            // остывшей после загрузки.
+            if (const auto* bf = reg.get<BossFight>(e)) {
+                if (bf->layout) {
+                    const world::DungeonLayout L = world::dungeonLayout(bf->hall.x, bf->hall.y, bf->siteSeed);
+                    u32 cooled = 0;
+                    for (i32 s : { -1, 1 })
+                        for (i32 t = -world::DUNGEON_HALL_HALF; t <= world::DUNGEON_HALL_HALF; ++t) {
+                            const glm::ivec2 c = L.gateAlongX
+                                ? glm::ivec2{ L.hall.x + t, L.hall.y + s * world::DUNGEON_HALL_HALF }
+                                : glm::ivec2{ L.hall.x + s * world::DUNGEON_HALL_HALF, L.hall.y + t };
+                            if (world.getVoxel(c.x, L.floorY - 1, c.y) != world::LAVA) continue;
+                            world.setVoxel(c.x, L.floorY - 1, c.y, world::BASALT);
+                            ++cooled;
+                        }
+                    LOGI("Зал (%d, %d): хозяин пал, лава канав остыла (%u)", bf->hall.x, bf->hall.y, cooled);
+                }
+                SlainBoss sb;
+                sb.hall = bf->hall;
+                sb.siteKey = it->first;
+                if (const auto* se = reg.get<combat::StatusEffects>(e); se && se->lastAttacker != 0)
+                    sb.by = reg.stableId(reg.fromId(se->lastAttacker));
+                slain_.push_back(sb);
+            }
             it = bossAlive_.erase(it);
         } else if (!agent) {
             it = bossAlive_.erase(it);
@@ -746,7 +771,7 @@ void Spawner::update(world::ChunkManager& world,
                      u64 worldSeed,
                      f32 dt)
 {
-    watchBosses(reg);
+    watchBosses(world, reg);
     raiseBossHelpers(world, reg, worldSeed);
     watchRaid(reg);
     updateBosses(world, reg, who, worldSeed, dt);

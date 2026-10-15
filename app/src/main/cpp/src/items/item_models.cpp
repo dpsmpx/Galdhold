@@ -577,6 +577,33 @@ VoxelModel amulet() {
     return m;
 }
 
+/// Колокольчик Полого Владыки (ROADMAP 3.2.10): тёмное железо на цепи,
+/// по боку — трещина, внутри — язычок. Лежит плашмя, как амулет.
+VoxelModel hollowBell() {
+    VoxelModel m = make(12, 4, 16, true);
+    B b{ m, 0xBE11u };
+    const u32 chain = rgb(92, 94, 104), iron = rgb(70, 72, 82), rim = rgb(110, 112, 122);
+    // Цепь — дуга из звеньев через одно.
+    for (i32 z = 0; z < 9; ++z)
+        for (i32 x = 0; x < 12; ++x) {
+            const f32 dx = ((f32)x + 0.5f - 6.f) / 5.5f, dz = ((f32)z + 0.5f - 7.f) / 7.f;
+            const f32 r = std::sqrt(dx * dx + dz * dz);
+            if (r >= 0.84f && r < 1.f && (x + z) % 2 == 0) b.put(x, 0, z, chain, 0.04f);
+        }
+    // Колокол: расширяется книзу (к +Z), кромка светлее.
+    for (i32 z = 8; z < 15; ++z) {
+        const i32 half = 1 + (z - 8) / 2;
+        b.box(6 - half, 0, z, 5 + half, 2, z, iron, 0.04f);
+    }
+    b.box(2, 0, 15, 9, 2, 15, rim, 0.03f);
+    // Трещина — тёмная черта сбоку, язычок — в проёме.
+    b.put(7, 2, 10, rgb(30, 28, 30));
+    b.put(7, 2, 11, rgb(30, 28, 30));
+    b.put(8, 2, 12, rgb(30, 28, 30));
+    b.box(5, 3, 13, 6, 3, 14, rgb(150, 120, 60));
+    return m;
+}
+
 // ============================================================
 // Инструменты: рукоять вдоль X, рабочая часть на конце
 // ============================================================
@@ -1325,6 +1352,7 @@ bool buildModel(u16 id, VoxelModel& out) {
         case ITEM_IRON_BOOTS:        out = boots(IRON_LOOK);         return true;
         case ITEM_GOLD_RING:         out = ring();                   return true;
         case ITEM_BONE_AMULET:       out = amulet();                 return true;
+        case ITEM_HOLLOW_BELL:       out = hollowBell();             return true;
 
         case ITEM_RUNE_ICE_NEEDLES:  out = rune(rgb(150, 230, 255), true);  return true;
         case ITEM_RUNE_FLAME:        out = rune(rgb(255, 130, 40), false);  return true;

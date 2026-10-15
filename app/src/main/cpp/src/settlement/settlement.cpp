@@ -445,6 +445,7 @@ const char* eventName(EventType type) {
         case EventType::CaravanLost:    return "караван пропал в пути";
         case EventType::Left:           return "житель ушёл к соседям";
         case EventType::Arrived:        return "житель пришёл от соседей";
+        case EventType::BossSlain:      return "хозяин подземелья пал";
         case EventType::Count:          break;
     }
     return "?";
@@ -1386,6 +1387,17 @@ std::vector<Stock> Settlements::robCaravan(SettlementId from, u64 key, u64 sourc
         return cargo;
     }
     return {};
+}
+
+bool Settlements::bossSlain(SettlementId where, u64 source, u64 siteKey) {
+    auto it = built_.find(where);
+    if (it == built_.end()) return false;
+    Settlement& s = it->second;
+    std::vector<Event> events;
+    record(s, EventType::BossSlain, dayOf(now_), source, siteKey, 0, events);
+    s.touched = true;
+    LOGI("Поселение (%d, %d): весть — хозяин подземелья пал", s.sx, s.sz);
+    return true;
 }
 
 bool Settlements::isDead(SettlementId home, u64 residentKey) const {

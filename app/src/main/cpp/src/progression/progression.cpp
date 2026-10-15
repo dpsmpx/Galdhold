@@ -237,6 +237,7 @@ void applyEquipment(DerivedStats& d, const items::EquipBonus& worn) {
     d.critChanceBonus += worn.crit;
     d.maxHealth       += worn.maxHealth;
     d.manaRegen       += worn.manaRegen;
+    d.resonanceHold   += worn.resonanceHold;
 }
 
 const DerivedStats& derivedOf(ecs::Registry& reg, ecs::Entity e) {

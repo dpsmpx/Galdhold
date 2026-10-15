@@ -233,6 +233,36 @@ void testHollowEncounter() {
 }
 
 // ------------------------------------------------------------
+// Предмет с историей от хозяина зала (ROADMAP 3.2.10, Q8: «один — от
+// босса», связан с Резонансом): колокольчик Полого Владыки.
+void testHollowBell() {
+    group("колокольчик Полого Владыки: амулет с историей, Резонанс держится дольше");
+    char m[200];
+    const items::ItemDef& d = items::items().get(items::ITEM_HOLLOW_BELL);
+    check(d.name && d.category == items::ItemCategory::Armor && d.equipSlot == items::EquipSlot::Amulet &&
+          d.equip.resonanceHold > 0.f, "это амулет, и Резонанс с ним держится дольше");
+    check(d.description && std::string(d.description).find('\n') != std::string::npos,
+          "у него есть история — строками для карточки");
+    bool drops = false;
+    for (const auto& en : items::loot().get(mobs::MOB_BOSS_HOLLOW).entries)
+        drops |= en.itemId == items::ITEM_HOLLOW_BELL;
+    check(drops, "его роняет Полый Владыка");
+
+    auto afterHit = [](f32 hold) {
+        combat::ResonanceState r;
+        r.holdBonus = hold;
+        for (int i = 0; i < 4; ++i) r.onHit(false);
+        const f32 v0 = r.value;
+        for (f32 t = 0.f; t < combat::RESONANCE_DECAY_DELAY + 1.5f; t += 0.05f) r.update(0.05f);
+        return v0 - r.value;
+    };
+    const f32 lostPlain = afterHit(0.f), lostBell = afterHit(d.equip.resonanceHold);
+    std::snprintf(m, sizeof(m), "за %.1f с без ударов угасло: без колокольчика %.0f, с ним %.0f",
+                  (double)(combat::RESONANCE_DECAY_DELAY + 1.5f), (double)lostPlain, (double)lostBell);
+    check(lostPlain > 0.f && lostBell == 0.f, m);
+}
+
+// ------------------------------------------------------------
 // Профиль встречи с боссом (ROADMAP 3.2.10, шаг 6 «Уникальности мест и
 // встреч»): из двух боссов — много разных боёв, по ключу места и беде
 // ближней деревни; тот же мир — тот же бой.

@@ -3178,6 +3178,18 @@ struct Engine final : platform::App {
             spawner->setWide(wide);
             spawner->update(*world, registry, participants_, dayCycle, worldSeed, dt);
             mobs::updateMobs(*world, registry, participants_, dt);
+            // Хозяин подземелья пал (ROADMAP 3.2.10, след в мире): весть
+            // — в деревни ячейки зала и восьми соседних; жители о ней
+            // помнят и говорят.
+            for (const mobs::SlainBoss& sb : spawner->takeSlainHalls()) {
+                if (!npcSpawner) continue;
+                const i32 sx = (i32)std::floor((f32)sb.hall.x / (f32)world::SUPER_CHUNK_BLOCKS);
+                const i32 sz = (i32)std::floor((f32)sb.hall.y / (f32)world::SUPER_CHUNK_BLOCKS);
+                for (i32 dz = -1; dz <= 1; ++dz)
+                    for (i32 dx = -1; dx <= 1; ++dx)
+                        npcSpawner->settlements().bossSlain(settlement::settlementId(sx + dx, sz + dz),
+                                                            sb.by, sb.siteKey);
+            }
         }
         lap(dbg::SimMobsMs);
         if (npcSpawner) {

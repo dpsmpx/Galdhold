@@ -530,6 +530,12 @@ public:
     /// каравана нет: уже пришёл или уже отнят; второй раз не отнять.
     std::vector<Stock> robCaravan(SettlementId from, u64 key, u64 source);
 
+    /// Хозяина подземелья рядом одолели (ROADMAP 3.2.10): событие
+    /// BossSlain в журнале поселения `where` (source — кто, target —
+    /// ключ места). Жители о нём помнят и говорят (settlement/memory.h).
+    /// false — поселение не построено: весть не дошла.
+    bool bossSlain(SettlementId where, u64 source, u64 siteKey);
+
     /// Колодец деревни — середина раскладки, та же точка, что у
     /// `world::VillageSite::center`. Жители сходятся к нему вечером:
     /// это единственное место деревни, которое принадлежит всем.
