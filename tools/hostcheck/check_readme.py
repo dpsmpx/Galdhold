@@ -10,7 +10,7 @@ README пишет автор (CLAUDE.md, «README.md»); этот скрипт �
 | значок и строка «N тысяч строк собственного кода (M — C++)» | файлы в git вне third_party/ |
 | значок и строка «N автоматическими проверками (движка, игры, полигона)» | журнал последнего зелёного полного hostcheck этого коммита или его предка |
 | значок «Android N+», «NDK N» в «Технологиях», «платформа N, NDK x.y.z и CMake x.y.z» | app/build.gradle |
-| репозиторий в `gh release download -R …`, `git clone …` и корень дерева «Структура проекта» | владелец — из адреса origin, имя — `rootProject.name` в settings.gradle |
+| репозиторий в `git clone …` и корень дерева «Структура проекта» | владелец — из адреса origin, имя — `rootProject.name` в settings.gradle |
 | блок готовности | check_progress.py |
 
 Собственный код — C++ (.cpp .h .hpp .c), шейдеры, Python и оболочка,
@@ -43,7 +43,10 @@ ANDROID = {21: '5.0', 23: '6.0', 24: '7.0', 26: '8.0', 28: '9', 29: '10', 30: '1
 
 
 def git(*args):
-    r = subprocess.run(['git', '-C', PROJ, *args], capture_output=True, text=True)
+    # Пути — как есть, без кавычек и \-escape: иначе документ с кириллицей
+    # в имени («ROADMAP/Подземелье….md») не кончается на .md.
+    r = subprocess.run(['git', '-C', PROJ, '-c', 'core.quotepath=off', *args],
+                       capture_output=True, text=True)
     return r.stdout.strip() if r.returncode == 0 else None
 
 
@@ -205,8 +208,8 @@ def fields():
          lambda m: f'{m[1]}{checks} {by_checks(checks)}{m[2]}{engine}{m[3]}{game}{m[4]}{polygon}{m[5]}'),
         ('требования SDK', r'(Android SDK: платформа )\d+(, NDK `)[\d.]+(` и CMake )[\d.]+',
          lambda m: f'{m[1]}{g["compileSdk"]}{m[2]}{g["ndk"]}{m[3]}{g["cmake"]}'),
-        ('репозиторий релиза', r'(gh release download latest-apk -R )[\w.-]+/[\w.-]+',
-         lambda m: f'{m[1]}{slug}'),
+        # «gh release download … -R» в README больше нет: строку убрал автор
+        # (решения 12 октября 2026, dc53b0f0) — образец ушёл вместе с ней.
         ('клонирование', r'(git clone https://github\.com/)[\w.-]+/[\w.-]+?(\.git\ncd )[\w.-]+',
          lambda m: f'{m[1]}{slug}{m[2]}{name}'),
         ('корень дерева проекта', r'(## Структура проекта\n\n```\n)[\w.-]+(/\n)',
