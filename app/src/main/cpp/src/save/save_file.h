@@ -45,6 +45,10 @@ struct SaveFileHeader {
 SaveStatus writeSaveFile(const std::string& path, const SaveFileHeader& header,
                          const std::vector<u8>& body, u32* outChecksum = nullptr);
 
+/// Версия формата тела в заголовке файла — без чтения тела. false —
+/// файла нет или это не файл сохранения.
+bool saveFileVersion(const std::string& path, u32& version);
+
 /// Прочитать файл: проверить магию, версию (ровно `expectedVersion` —
 /// лучше честно отказать, чем прочитать со сдвигом), контрольную
 /// сумму и распаковать тело. `header` заполняется и при отказе по

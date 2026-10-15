@@ -88,6 +88,18 @@ SaveStatus writeSaveFile(const std::string& path, const SaveFileHeader& h,
     return SaveStatus::Ok;
 }
 
+bool saveFileVersion(const std::string& path, u32& version) {
+    FILE* f = sys::openFile(path.c_str(), "rb");
+    if (!f) return false;
+    u8 head[8];
+    const bool read = std::fread(head, 1, sizeof(head), f) == sizeof(head);
+    std::fclose(f);
+    if (!read) return false;
+    ByteReader hr(head, sizeof(head));
+    u32 magic = 0;
+    return hr.u32v(magic) && magic == SAVE_MAGIC && hr.u32v(version);
+}
+
 SaveStatus readSaveFile(const std::string& path, u32 expectedVersion,
                         SaveFileHeader& h, std::vector<u8>& body)
 {
