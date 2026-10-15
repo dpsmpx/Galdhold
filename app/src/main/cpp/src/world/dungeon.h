@@ -120,6 +120,15 @@ bool dungeonHollow(const DungeonLayout& L, i32 x, i32 y, i32 z);
 /// и обстановка комнат — в план. Колодец входа кладёт dungeonPlan.
 void dungeonBlocks(BuildingPlan& p, const DungeonLayout& L, u32 seed);
 
+/// Обстановка подземелья — вещи интерьера (world::PROP_*) по назначению
+/// комнат: склеп — гробы вдоль стен и кости; караульня — стол, скамьи,
+/// стойка, бочки; темница — клетки за решёткой, цепи; кладовая —
+/// ящики, бочки, мешки; святилище — стол с книгами и свечи; обвал —
+/// кости; тупик — сундук. Паутина под сводами, цепи и кости в зале.
+/// На полосу хода, в лаву и на ловушку вещь не встаёт. Зовёт
+/// dungeonBlocks последним.
+void dungeonFurnish(BuildingPlan& p, const DungeonLayout& L, u32 seed);
+
 const char* dungeonRoomUseName(DungeonRoomUse u);
 
 } // namespace world

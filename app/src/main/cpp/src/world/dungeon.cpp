@@ -98,6 +98,35 @@ bool inRect(i32 x, i32 z, i32 x0, i32 z0, i32 x1, i32 z1) {
     return x >= x0 && x <= x1 && z >= z0 && z <= z1;
 }
 
+/// Клетка — на полосе хода: в три клетки шириной вдоль какого-нибудь
+/// отрезка. Мебели здесь не место: по ней ходят.
+bool onStripe(const DungeonLayout& L, i32 x, i32 z) {
+    for (u32 i = 0; i < L.pathCount; ++i) {
+        const DungeonPath& q = L.paths[i];
+        const i32 x0 = std::min(q.a.x, q.b.x), x1 = std::max(q.a.x, q.b.x);
+        const i32 z0 = std::min(q.a.y, q.b.y), z1 = std::max(q.a.y, q.b.y);
+        if (inRect(x, z, x0 - (x0 == x1 ? 1 : 0), z0 - (z0 == z1 ? 1 : 0),
+                   x1 + (x0 == x1 ? 1 : 0), z1 + (z0 == z1 ? 1 : 0)))
+            return true;
+    }
+    return false;
+}
+
+/// Клетка пола — канава лавы комнаты.
+bool lavaFloor(const DungeonLayout& L, i32 x, i32 z) {
+    for (u32 i = 0; i < L.roomCount; ++i) {
+        const DungeonRoom& r = L.rooms[i];
+        if (!r.lava) continue;
+        const glm::ivec2 d{ x - r.c.x, z - r.c.y };
+        const i32 t = d.x * r.in.x + d.y * r.in.y;
+        const i32 s = r.in.x != 0 ? d.y : d.x;
+        if ((t == 2 || t == 3) && s != 0 && std::abs(s) <= (r.in.x != 0 ? r.hz : r.hx) &&
+            std::abs(r.in.x != 0 ? d.y : d.x) <= (r.in.x != 0 ? r.hz : r.hx))
+            return true;
+    }
+    return false;
+}
+
 } // namespace
 
 const char* dungeonRoomUseName(DungeonRoomUse u) {
@@ -484,6 +513,154 @@ void dungeonBlocks(BuildingPlan& p, const DungeonLayout& L, u32 seed) {
             torch(c.x, y0 + 3, c.y, c.x + in.x, c.y + in.y);
             const glm::ivec2 f = H - in * DUNGEON_HALL_HALF + across * s;
             torch(f.x, y0 + 3, f.y, f.x - in.x, f.y - in.y);
+        }
+    }
+
+    dungeonFurnish(p, L, seed);
+}
+
+void dungeonFurnish(BuildingPlan& p, const DungeonLayout& L, u32 seed) {
+    const i32 y0 = L.floorY;
+    // Вещь встаёт только на свободный пол: пустота раскладки, не полоса
+    // хода, не канава лавы, не ловушка. Мелочь под сводом (паутина) —
+    // где угодно в пустоте.
+    auto freeFloor = [&](i32 x, i32 z) {
+        if (!dungeonHollow(L, x, y0, z) || onStripe(L, x, z) || lavaFloor(L, x, z)) return false;
+        for (u32 i = 0; i < L.trapCount; ++i)
+            if (L.traps[i].x == x && L.traps[i].z == z) return false;
+        return true;
+    };
+    auto place = [&](glm::ivec2 c, u16 block) {
+        if (freeFloor(c.x, c.y)) p.put({ c.x, y0, c.y }, block);
+    };
+    auto hang = [&](glm::ivec2 c, i32 y, u16 block) {
+        if (dungeonHollow(L, c.x, y, c.y)) p.put({ c.x, y, c.y }, block);
+    };
+
+    for (u32 i = 0; i < L.roomCount; ++i) {
+        const DungeonRoom& r = L.rooms[i];
+        // Оси комнаты: `in` — к проёму со стороны колодца, `across` —
+        // поперёк; «задняя» стена — напротив проёма.
+        const glm::ivec2 in = r.in;
+        const glm::ivec2 across{ in.y != 0 ? 1 : 0, in.x != 0 ? 1 : 0 };
+        const i32 hi = halfAlong(r, in), ha = halfAlong(r, across);
+        auto at = [&](i32 t, i32 s) { return r.c + in * t + across * s; };
+        const u32 k = 200 + i * 16;
+        const i32 top = y0 + r.height - 1;
+        // Паутина под сводом в углах — у всех, кроме караульни и
+        // святилища: там за комнатой следят.
+        const bool webs = r.use != DungeonRoomUse::Guard && r.use != DungeonRoomUse::Shrine;
+        if (webs)
+            for (i32 t : { -hi, hi })
+                for (i32 s : { -ha, ha })
+                    if (roll(seed, k + (u32)(t > 0) * 2 + (u32)(s > 0), 3) != 0) hang(at(t, s), top, PROP_COBWEB);
+
+        switch (r.use) {
+            case DungeonRoomUse::Crypt:
+                // Гробы вдоль боковых стен, через клетку; кости между.
+                for (i32 s : { -ha, ha })
+                    for (i32 t = -hi + 1; t <= hi - 1; t += 2) place(at(t, s), PROP_COFFIN);
+                place(at(-hi, 0), PROP_COFFIN);
+                place(at(-hi + 1, (i32)roll(seed, k + 5, 3) - 1), PROP_BONES);
+                place(at(0, roll(seed, k + 6, 2) ? 2 : -2), PROP_BONES);
+                place(at(-hi, -ha), PROP_COBWEB);
+                break;
+            case DungeonRoomUse::Guard:
+                // Стол со скамьями у стены, стойка с оружием, бочка и
+                // ящик в углах.
+                place(at(-hi, -2), PROP_TOOL_RACK);
+                place(at(-hi, ha), PROP_BARREL);
+                place(at(-hi, -ha), PROP_CRATE);
+                place(at(0, ha), PROP_TABLE);
+                place(at(1, ha), PROP_BENCH);
+                place(at(-1, ha), PROP_BENCH);
+                place(at(hi, -ha), PROP_BARREL);
+                break;
+            case DungeonRoomUse::Prison: {
+                // Клетки у дальней боковой стены: решётка в ряд, в
+                // проходе хода — открытая дверь. Внутри — цепи, кости,
+                // ведро.
+                const i32 side = roll(seed, k + 7, 2) ? 1 : -1;
+                if (ha >= 4) {
+                    for (i32 t = -hi; t <= hi; ++t) place(at(t, side * (ha - 2)), PROP_IRON_BARS);
+                    // Перегородка между клетками.
+                    place(at(0, side * (ha - 1)), PROP_IRON_BARS);
+                    place(at(0, side * ha), PROP_IRON_BARS);
+                }
+                place(at(-2, side * ha), PROP_CHAIN);
+                place(at(2, side * ha), PROP_CHAIN);
+                place(at(-hi, side * (ha - 1)), PROP_BONES);
+                place(at(hi, side * ha), PROP_BUCKET);
+                place(at(-hi, -side * ha), PROP_CHAIN);
+                break;
+            }
+            case DungeonRoomUse::Storage:
+                // Запасы, брошенные давно: ящики, бочки и мешки по углам
+                // и вдоль задней стены.
+                place(at(-hi, -ha), PROP_CRATE);
+                place(at(-hi, -ha + 1), PROP_CRATE);
+                place(at(-hi + 1, -ha), PROP_SACK);
+                place(at(-hi, ha), PROP_BARREL);
+                place(at(-hi, ha - 1), PROP_BARREL);
+                place(at(hi, ha), PROP_SACK);
+                place(at(hi, -ha), PROP_CRATE);
+                place(at(0, ha), PROP_BARREL);
+                break;
+            case DungeonRoomUse::Shrine:
+                // Стол у задней стены с книгами, свечи по углам — свет
+                // святилища; скамьи перед столом.
+                place(at(-hi, 2), PROP_TABLE);
+                if (freeFloor(at(-hi, 2).x, at(-hi, 2).y)) {
+                    const glm::ivec2 c = at(-hi, 2);
+                    p.put({ c.x, y0 + 1, c.y }, PROP_BOOKS);
+                }
+                for (i32 t : { -hi, hi })
+                    for (i32 s : { -ha, ha }) place(at(t, s), PROP_CANDLE);
+                place(at(-hi + 2, 2), PROP_BENCH);
+                place(at(-hi + 2, -2), PROP_BENCH);
+                break;
+            case DungeonRoomUse::Collapsed:
+                // Под обвалом — те, кого он застал.
+                place(at(0, ha), PROP_BONES);
+                place(at(-1, -ha), PROP_BONES);
+                place(at(hi, ha), PROP_COBWEB);
+                break;
+            case DungeonRoomUse::Cache:
+                // Тайник: сундук у задней стены, кости того, кто не
+                // донёс, паутина на входе.
+                place(at(-hi, 0), PROP_CHEST);
+                place(at(-hi, -ha), PROP_BONES);
+                place(at(-1, ha), PROP_COBWEB);
+                hang(at(hi, -1), y0 + 2, PROP_COBWEB);
+                break;
+            default:
+                break;
+        }
+    }
+
+    // ---- Зал: цепи на дальней стене, кости у колонн, паутина ----
+    {
+        const glm::ivec2 in = L.gateAlongX ? glm::ivec2{ L.gateSide, 0 } : glm::ivec2{ 0, L.gateSide };
+        const glm::ivec2 across{ in.y != 0 ? 1 : 0, in.x != 0 ? 1 : 0 };
+        const glm::ivec2 H = L.hall;
+        const i32 h = DUNGEON_HALL_HALF;
+        for (i32 s : { -5, -2, 2, 5 }) place(H - in * h + across * s, PROP_CHAIN);
+        for (u32 i = 0; i < L.pillarCount; ++i)
+            if (roll(seed, 300 + i, 2))
+                place(L.pillars[i] + glm::ivec2{ (i32)roll(seed, 310 + i, 2) * 3 - 1, 0 }, PROP_BONES);
+        for (i32 t : { -h, h })
+            for (i32 s : { -h, h }) hang(H + in * t + across * s, y0 + DUNGEON_HALL_HEIGHT - 1, PROP_COBWEB);
+    }
+
+    // ---- Ходы: паутина под сводом через тринадцать шагов ----
+    for (u32 i = 0; i < L.pathCount; ++i) {
+        const DungeonPath& q = L.paths[i];
+        const glm::ivec2 step{ sgn(q.b.x - q.a.x), sgn(q.b.y - q.a.y) };
+        const glm::ivec2 side{ step.y != 0 ? 1 : 0, step.x != 0 ? 1 : 0 };
+        const i32 len = std::abs(q.b.x - q.a.x) + std::abs(q.b.y - q.a.y);
+        for (i32 t = 8, n = 0; t <= len - 4; t += 13, ++n) {
+            const glm::ivec2 c = q.a + step * t + side * ((n + i) % 2 ? 1 : -1);
+            hang(c, y0 + DUNGEON_PATH_HEIGHT - 1, PROP_COBWEB);
         }
     }
 }

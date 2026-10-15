@@ -7052,6 +7052,88 @@ void testDungeonLayout() {
                       "мост через лаву %d из %d", ok, bridged, lavaRooms);
         check(ok == 40 && bridged == lavaRooms && lavaRooms > 0, m);
     }
+
+    // ---- Обстановка: у каждого назначения — свои вещи, ход свободен ----
+    {
+        // Знак назначения: без него комната — та же коробка.
+        auto signOf = [](DungeonRoomUse u) -> u16 {
+            switch (u) {
+                case DungeonRoomUse::Crypt:   return PROP_COFFIN;
+                case DungeonRoomUse::Guard:   return PROP_TOOL_RACK;
+                case DungeonRoomUse::Prison:  return PROP_IRON_BARS;
+                case DungeonRoomUse::Storage: return PROP_CRATE;
+                case DungeonRoomUse::Shrine:  return PROP_CANDLE;
+                case DungeonRoomUse::Collapsed: return GRAVEL;
+                case DungeonRoomUse::Cache:   return PROP_CHEST;
+                default: return AIR;
+            }
+        };
+        i32 rooms = 0, signed_ = 0, blocked = 0;
+        for (i32 k = 0; k < 60; ++k) {
+            const u32 seed = (u32)(k + 3) * 0x85EBCA6Bu;
+            const DungeonLayout L = dungeonLayout(0, 0, seed);
+            BuildingPlan p;
+            dungeonBlocks(p, L, seed);
+            std::map<std::tuple<i32, i32, i32>, u16> vox;
+            for (const PlanOp& op : p.ops)
+                for (i32 y = op.lo.y; y <= op.hi.y; ++y)
+                    for (i32 z = op.lo.z; z <= op.hi.z; ++z)
+                        for (i32 x = op.lo.x; x <= op.hi.x; ++x) vox[{ x, y, z }] = op.block;
+            for (u32 i = 0; i < L.roomCount; ++i) {
+                const DungeonRoom& r = L.rooms[i];
+                ++rooms;
+                bool has = false;
+                for (i32 z = r.c.y - r.hz; z <= r.c.y + r.hz && !has; ++z)
+                    for (i32 x = r.c.x - r.hx; x <= r.c.x + r.hx && !has; ++x) {
+                        const auto it = vox.find({ x, L.floorY, z });
+                        has = it != vox.end() && it->second == signOf(r.use);
+                    }
+                signed_ += has;
+            }
+            // Ось каждого отрезка хода на полу — без мебели и без лавы.
+            for (u32 i = 0; i < L.pathCount; ++i) {
+                const DungeonPath& q = L.paths[i];
+                const glm::ivec2 step{ (q.b.x > q.a.x) - (q.b.x < q.a.x), (q.b.y > q.a.y) - (q.b.y < q.a.y) };
+                for (glm::ivec2 c = q.a;; c += step) {
+                    const auto it = vox.find({ c.x, L.floorY, c.y });
+                    const auto fl = vox.find({ c.x, L.floorY - 1, c.y });
+                    const bool wall = it != vox.end() && it->second != AIR &&
+                                      blocks().get(it->second).isSolid;
+                    const bool hot = fl != vox.end() && fl->second == LAVA;
+                    blocked += wall || hot;
+                    if (c == q.b) break;
+                }
+            }
+        }
+        std::snprintf(m, sizeof(m), "комнат со своим знаком %d из %d; клеток оси хода под мебелью или "
+                      "над лавой %d", signed_, rooms, blocked);
+        check(signed_ * 100 >= rooms * 95 && blocked == 0, m);
+    }
+
+    // ---- Тайник ветви высыпается один раз ----
+    {
+        constexpr u64 SEED = 0xD0C5ull;
+        world::ChunkManager mgr(SEED, 1);
+        world::DungeonSite d;
+        DungeonLayout L;
+        for (i32 sz = -8; sz <= 8 && !L.cacheCount; ++sz)
+            for (i32 sx = -8; sx <= 8 && !L.cacheCount; ++sx) {
+                d = world::dungeonAt(sx, sz, SEED);
+                if (d.exists) L = dungeonLayout(d.center.x, d.center.z, d.seed);
+            }
+        check(L.cacheCount > 0, "подземелье с тайником найдено");
+        if (L.cacheCount > 0) {
+            ecs::Registry reg;
+            hazards::TreasureKeeper keeper;
+            const glm::vec3 at{ (f32)L.caches[0].x + 0.5f, (f32)L.caches[0].y, (f32)L.caches[0].z + 0.5f };
+            const u32 far = keeper.update(mgr, reg, at + glm::vec3(6.f, 0.f, 0.f), SEED);
+            const u32 first = keeper.update(mgr, reg, at, SEED);
+            const u32 again = keeper.update(mgr, reg, at, SEED);
+            std::snprintf(m, sizeof(m), "в шести шагах — %u, у тайника — %u предметов, второй раз — %u",
+                          far, first, again);
+            check(far == 0 && first >= 2 && again == 0 && keeper.openedCount() == 1, m);
+        }
+    }
 }
 
 // ------------------------------------------------------------

@@ -15,6 +15,7 @@
 #include "../sim/entity_key.h"
 #include "../content/random_streams.h"
 #include "../content/identity.h"
+#include "../world/dungeon.h"
 #include "../world/slice.h"
 #include <algorithm>
 #include <cmath>
@@ -274,6 +275,48 @@ void Spawner::updateGarrison(world::ChunkManager& world, ecs::Registry& reg,
         const i32 cx = cell.x, cz = cell.y;
         const u64 key = ((u64)(u32)cx << 32) | (u32)cz;
         if (garrisonPlaced_.count(key)) continue;
+
+        // Подземелье под землёй — по комнатам его раскладки
+        // (world::dungeonLayout, ROADMAP 3.2.10): кто в комнате живёт,
+        // решает её назначение. Ключ — ячейка и номер комнаты: комната,
+        // чей чанк ещё не готов, ждёт своей очереди, а не пропадает.
+        if (const world::DungeonSite ds = world::dungeonAt(cx, cz, worldSeed); ds.exists) {
+            const world::DungeonLayout L = world::dungeonLayout(ds.center.x, ds.center.z, ds.seed);
+            for (u32 i = 0; i < L.roomCount; ++i) {
+                const world::DungeonRoom& r = L.rooms[i];
+                const u64 roomKey = key ^ ((u64)(i + 1) << 56);
+                if (garrisonPlaced_.count(roomKey)) continue;
+                u16 kinds[2] = { MOB_NONE, MOB_NONE };
+                switch (r.use) {
+                    case world::DungeonRoomUse::Guard:     kinds[0] = MOB_SKELETON; kinds[1] = MOB_BANDIT; break;
+                    case world::DungeonRoomUse::Crypt:     kinds[0] = MOB_SKELETON; break;
+                    case world::DungeonRoomUse::Prison:    kinds[0] = MOB_GOBLIN; break;
+                    case world::DungeonRoomUse::Storage:   kinds[0] = MOB_GOBLIN; break;
+                    case world::DungeonRoomUse::Shrine:    kinds[0] = MOB_WITCH; break;
+                    case world::DungeonRoomUse::Collapsed: kinds[0] = MOB_SLIME; break;
+                    default: break;
+                }
+                const glm::vec3 mid{ (f32)r.c.x + 0.5f, (f32)L.floorY, (f32)r.c.y + 0.5f };
+                if (sim::nearestParticipantDist2(who, mid) > 150.f * 150.f) continue;
+                if (!world.findChunk(r.c.x >> 5, r.c.y >> 5)) continue;
+                for (u32 n = 0; n < 2; ++n) {
+                    if (kinds[n] == MOB_NONE) continue;
+                    // Не на оси хода: в стороне от середины, по диагонали.
+                    const i32 wx = r.c.x + (n ? 1 : -1), wz = r.c.y + (n ? -1 : 1);
+                    const i32 y = L.floorY;
+                    if (!blocks.isSolid(rd.at(wx, y - 1, wz)) || rd.at(wx, y, wz) != world::AIR ||
+                        rd.at(wx, y + 1, wz) != world::AIR)
+                        continue;
+                    const glm::vec3 pos{ (f32)wx + 0.5f, (f32)y, (f32)wz + 0.5f };
+                    const u64 who64 = sim::mix64(((u64)ds.seed << 20) ^ ((u64)i << 4) ^ n);
+                    if (spawnMob(world, reg, kinds[n], pos,
+                                 content::creatureIdentity(worldSeed, who64)).valid())
+                        ++mobCount_;
+                }
+                garrisonPlaced_.insert(roomKey);
+            }
+            continue;
+        }
 
         // Где стоит постройка и как высоко её внутренность.
         glm::ivec3 at{0};

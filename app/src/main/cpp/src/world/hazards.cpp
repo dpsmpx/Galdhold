@@ -286,8 +286,54 @@ u32 TreasureKeeper::update(world::ChunkManager& world, ecs::Registry& reg,
     const i32 sc0z = (i32)std::floor(playerPos.z / (f32)SUPER_BLOCKS);
 
     u32 spilled = 0;
+    auto spill = [&](const glm::vec3& at, const std::vector<items::ItemStack>& haul) {
+        u32 n = 0;
+        for (const auto& st : haul)
+            if (items::spawnPickup(reg, at + glm::vec3(0.f, 0.6f, 0.f), st,
+                                   glm::vec3(0.f, 2.f, 0.f)).valid())
+                ++n;
+        return n;
+    };
     for (i32 dz = -1; dz <= 1; ++dz)
         for (i32 dx = -1; dx <= 1; ++dx) {
+            // ---- Тайники в тупиках ветвей подземелья ----
+            //
+            // Из той же раскладки, по которой генератор их построил
+            // (world::dungeonLayout, ROADMAP 3.2.10): дошедший до
+            // середины тупика получает всё разом, как в камере под
+            // руиной, но меньше — тупик стерегут ловушка и паутина, а
+            // не свод.
+            if (const world::DungeonSite ds = world::dungeonAt(sc0x + dx, sc0z + dz, worldSeed);
+                ds.exists) {
+                const world::DungeonLayout L = world::dungeonLayout(ds.center.x, ds.center.z, ds.seed);
+                for (u32 i = 0; i < L.cacheCount; ++i) {
+                    const glm::ivec3 c = L.caches[i];
+                    const u64 key = (((u64)(u32)c.x << 32) ^ (u32)c.z) ^ (0xCA5Eull << 48);
+                    if (std::binary_search(opened_.begin(), opened_.end(), key)) continue;
+                    const glm::vec3 mid{ (f32)c.x + 0.5f, (f32)c.y, (f32)c.z + 0.5f };
+                    if (glm::distance(mid, playerPos) > REACH) continue;
+                    const u32 h = ds.seed ^ (i * 0x9E3779B9u);
+                    std::vector<items::ItemStack> haul;
+                    auto add = [&](u16 id, u16 n) {
+                        items::ItemStack st;
+                        st.itemId = id;
+                        st.count  = n;
+                        haul.push_back(st);
+                    };
+                    add(items::ITEM_GOLD_COIN, (u16)(20 + h % 41u));
+                    add(items::ITEM_POTION_HEALTH_SMALL, (u16)(1 + (h >> 8) % 2u));
+                    if ((h >> 12) % 3u == 0) add(items::ITEM_IRON_INGOT, 2);
+                    else if ((h >> 12) % 3u == 1) add(items::ITEM_BANDAGE, 3);
+                    const u32 n = spill(mid, haul);
+                    if (n > 0) {
+                        spilled += n;
+                        opened_.push_back(key);
+                        std::sort(opened_.begin(), opened_.end());
+                        audio::events().uiClick();
+                    }
+                }
+            }
+
             const world::TreasureSite t = world::treasureAt(
                 sc0x + dx, sc0z + dz, worldSeed, &world.generator());
             if (!t.exists) continue;
