@@ -140,6 +140,23 @@ struct BossFight {
     Rock       rocks[ROCKS];
     /// Сколько колонн зала обрушено тараном.
     u8         pillarsDown = 0;
+
+    // ---- Профиль встречи (mobs/boss_profile.h, content/bosses.toml) ----
+    i32        profile = -1;     ///< номер в bossProfiles(); -1 — без профиля
+    u8         wrath = 0;        ///< беда ближней деревни: хозяин зала злее
+    bool       asleep = false;   ///< спит до шума: подошли ближе wakeRange или ударили
+    bool       prowl = false;    ///< ходит по залу от колонны к колонне
+    f32        wakeRange = 7.f;
+    u8         prowlStep = 0;
+    /// Помощники со второй фазы: сколько и кто; helpersDue — сколько
+    /// ещё поставить (ставит Spawner: посреди хода ИИ сущности не
+    /// заводят).
+    u8         helpers = 0;
+    u16        helperMob = 0;
+    u8         helpersDue = 0;
+    bool       helpersRaised = false;
+    f32        chargeRestMult = 1.f;
+    u8         seriesBonus = 0;
 };
 
 /// Таран врезался у точки `at`: колонна зала рядом, если цела, рушится

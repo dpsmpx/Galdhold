@@ -6,6 +6,8 @@
 // ============================================================
 #include "tests_common.h"
 #include "world/dungeon.h"
+#include "mobs/boss_profile.h"
+#include "content/identity.h"
 
 // ------------------------------------------------------------
 // Фазы боя с боссом
@@ -180,7 +182,98 @@ void testHollowEncounter() {
           glm::length(glm::vec2(a[0].x - spot.x, a[0].z - spot.z)) < 1e-3f && inHall &&
           hurtA >= def.rockDamage * 0.99f, m);
     check(sameRun && hurtA == hurtB, "тот же бой — те же метки и тот же урон");
+
+    // ---- 3. Помощники — со второй фазы, один раз ----
+    {
+        ecs::Registry reg;
+        const ecs::Entity boss = makeBoss(reg, 0.6f);
+        auto* f = reg.get<mobs::BossFight>(boss);
+        f->helpers = 2;
+        f->helperMob = mobs::MOB_SKELETON;
+        const ecs::Entity t = makeTarget(reg, spot);
+        const sim::ParticipantView pv{ t, spot };
+        mobs::tickBossEncounter(nextTick(reg), sim::one(pv), boss, 0.05f, t, spot);
+        const u8 due = f->helpersDue;
+        f->helpersDue = 0;
+        mobs::tickBossEncounter(nextTick(reg), sim::one(pv), boss, 0.05f, t, spot);
+        std::snprintf(m, sizeof(m), "вторая фаза: помощников заказано %u, повторно %u", due, f->helpersDue);
+        check(due == 2 && f->helpersDue == 0 && f->helpersRaised, m);
+    }
+
+    // ---- 4. Спящий хозяин зала стоит, пока не подошли ----
+    {
+        ecs::Registry reg;
+        const ecs::Entity boss = mobs::spawnMob(mgr, reg, mobs::MOB_BOSS_HOLLOW, mid + glm::vec3(0.f, 0.05f, 0.f));
+        check(boss.valid(), "Владыка поставлен в зале");
+        if (boss.valid()) {
+            mobs::BossFight f = bf;
+            f.asleep = true;
+            f.wakeRange = 7.f;
+            reg.add(boss, f);
+            const ecs::Entity t = makeTarget(reg, mid + glm::vec3(-10.f, 0.f, 0.f));
+            const glm::vec3 start = reg.get<ecs::Transform>(boss)->position;
+            for (i32 i = 0; i < 60; ++i) {
+                const sim::ParticipantView pv{ t, reg.get<ecs::Transform>(t)->position };
+                mobs::updateMobs(mgr, nextTick(reg), sim::one(pv), 1.f / 30.f);
+            }
+            glm::vec3 moved = reg.get<ecs::Transform>(boss)->position - start;
+            moved.y = 0.f;
+            const bool slept = reg.get<mobs::BossFight>(boss)->asleep && glm::length(moved) < 0.2f;
+            reg.get<ecs::Transform>(t)->position = mid + glm::vec3(-5.f, 0.f, 0.f);
+            for (i32 i = 0; i < 3; ++i) {
+                const sim::ParticipantView pv{ t, reg.get<ecs::Transform>(t)->position };
+                mobs::updateMobs(mgr, nextTick(reg), sim::one(pv), 1.f / 30.f);
+            }
+            std::snprintf(m, sizeof(m), "в десяти блоках спит (сдвинулся на %.2f), в пяти — проснулся %d",
+                          (double)glm::length(moved), !reg.get<mobs::BossFight>(boss)->asleep);
+            check(slept && !reg.get<mobs::BossFight>(boss)->asleep, m);
+        }
+    }
     jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+// Профиль встречи с боссом (ROADMAP 3.2.10, шаг 6 «Уникальности мест и
+// встреч»): из двух боссов — много разных боёв, по ключу места и беде
+// ближней деревни; тот же мир — тот же бой.
+void testBossProfiles() {
+    group("профиль встречи с боссом: по ключу места, злее при беде деревни");
+    char m[200];
+    const auto& list = mobs::bossProfiles();
+    bool starts[(u32)mobs::BossStart::Count] = {};
+    bool helpers = false;
+    for (const auto& p : list) {
+        starts[(u32)p.start] = true;
+        helpers |= p.helpers > 0 && p.helperMob != mobs::MOB_NONE;
+    }
+    std::snprintf(m, sizeof(m), "профилей %zu: ждёт %d, спит %d, обходит %d, с помощниками %d",
+                  list.size(), starts[0], starts[1], starts[2], helpers);
+    check(list.size() >= 3 && starts[0] && starts[1] && starts[2] && helpers, m);
+
+    std::vector<u32> seen(list.size(), 0);
+    bool same = true;
+    for (u64 k = 1; k <= 400; ++k) {
+        const u64 id = content::encounterIdentity(0xB055ull, k * 0x9E3779B97F4A7C15ull);
+        const i32 a = mobs::pickBossProfile(id);
+        same &= a == mobs::pickBossProfile(id);
+        if (a >= 0) ++seen[(usize)a];
+    }
+    u32 used = 0;
+    for (u32 v : seen) used += v > 0;
+    std::snprintf(m, sizeof(m), "400 подземелий: профилей в ходу %u из %zu", used, list.size());
+    check(same && used == list.size(), m);
+
+    // Злость: тот же ключ — бросается чаще и с подмогой.
+    {
+        const u64 id = content::encounterIdentity(0xB055ull, 77);
+        mobs::BossFight calm, angry;
+        mobs::applyBossProfile(calm, id, 0);
+        mobs::applyBossProfile(angry, id, 2);
+        std::snprintf(m, sizeof(m), "отдых тарана %.2f → %.2f, помощников %u → %u",
+                      (double)calm.chargeRestMult, (double)angry.chargeRestMult, calm.helpers, angry.helpers);
+        check(calm.profile == angry.profile && angry.wrath == 2 &&
+              angry.chargeRestMult < calm.chargeRestMult && angry.helpers > calm.helpers, m);
+    }
 }
 
 // ------------------------------------------------------------

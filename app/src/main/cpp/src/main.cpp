@@ -84,6 +84,7 @@
 
 #include "mobs/spawner.h"
 #include "world/hazards.h"
+#include "settlement/situation.h"
 #include "world/fire.h"
 #include "world/spawn.h"
 #include "world/start_marker.h"
@@ -1163,6 +1164,7 @@ struct Engine final : platform::App {
             // Спавнер помнит побеждённых боссов — сюжет спрашивает его,
             // жив ли ещё босс подземелья, куда он посылает (quests/story.cpp).
             registry.setService<mobs::Spawner>(spawner.get());
+            wireBossWrath();
             trapSpawner    = std::make_unique<hazards::TrapSpawner>();
             registry.setService<settlement::Settlements>(nullptr);
             npcSpawner     = std::make_unique<npc::NpcSpawner>();
@@ -1717,6 +1719,7 @@ struct Engine final : platform::App {
         // Спавнер помнит побеждённых боссов — сюжет спрашивает его,
         // жив ли ещё босс подземелья, куда он посылает (quests/story.cpp).
         registry.setService<mobs::Spawner>(spawner.get());
+        wireBossWrath();
         trapSpawner    = std::make_unique<hazards::TrapSpawner>();
         registry.setService<settlement::Settlements>(nullptr);
         npcSpawner     = std::make_unique<npc::NpcSpawner>();
@@ -3258,6 +3261,30 @@ struct Engine final : platform::App {
         // тактов нажатий не теряет — они ждут следующего.
         evJump_ = evBreak_ = evPlace_ = evAttack_ = evFinish_ =
             evInteract_ = evUseItem_ = evDash_ = evBlock_ = false;
+    }
+
+    /// Беда деревень рядом с залом босса (ROADMAP 3.2.10, профиль
+    /// встречи): недавно убили жителя или пропал караван — хозяин зала
+    /// злее. Поселения ведёт игра — спавнер спрашивает её. Смотрим
+    /// ячейку зала и восемь соседних: деревня, из которой ходят в это
+    /// подземелье, рядом, но не в той же ячейке.
+    void wireBossWrath() {
+        spawner->setBossWrath([this](glm::ivec2 hall) -> u8 {
+            const auto* all = registry.service<settlement::Settlements>();
+            if (!all || !world) return 0;
+            const i32 sx = (i32)std::floor((f32)hall.x / (f32)world::SUPER_CHUNK_BLOCKS);
+            const i32 sz = (i32)std::floor((f32)hall.y / (f32)world::SUPER_CHUNK_BLOCKS);
+            u8 worst = 0;
+            for (i32 dz = -1; dz <= 1; ++dz)
+                for (i32 dx = -1; dx <= 1; ++dx) {
+                    const settlement::Settlement* st = all->find(settlement::settlementId(sx + dx, sz + dz));
+                    if (!st) continue;
+                    const settlement::Situation sit = settlement::situationOf(*st, &world->generator());
+                    if (sit.threat == settlement::Threat::Violence || sit.threat == settlement::Threat::Roads)
+                        worst = std::max(worst, sit.threatLevel);
+                }
+            return worst;
+        });
     }
 
     /// Список участников — по их нынешним положениям.

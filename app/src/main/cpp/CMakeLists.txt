@@ -249,6 +249,7 @@ add_library(native-lib SHARED
     src/entity/showcase.cpp
     src/mobs/mob_def.cpp
     src/mobs/spawner.cpp
+    src/mobs/boss_profile.cpp
 
     # Бой
     src/combat/combat_controller.cpp

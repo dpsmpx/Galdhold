@@ -11,8 +11,10 @@
 #include "../world/features.h"
 #include "../sim/participants.h"
 #include "../content/living_range.h"
+#include <functional>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 #include <glm/glm.hpp>
 
@@ -79,6 +81,12 @@ public:
                 f32 dt);
 
     u32 mobCount() const { return mobCount_; }
+
+    /// Беда деревни рядом с залом босса — сила 0..3 (ROADMAP 3.2.10,
+    /// профиль встречи): недавно убили жителя или пропал караван —
+    /// хозяин зала злее (mobs::BossWrath). Поселения ведёт игра, а не
+    /// спавнер, — она и даёт ответ; не задано — беды нет.
+    void setBossWrath(std::function<u8(glm::ivec2 hall)> fn) { wrathAt_ = std::move(fn); }
 
     /// ---- «Шире живой мир» (тяжёлая нагрузка, ROADMAP 3.5.3) ----
     ///
@@ -227,6 +235,11 @@ private:
     /// Ячейки, чей гарнизон уже поставлен: второй раз он
     /// набивал бы дерево тварями до отказа.
     std::unordered_set<u64> garrisonPlaced_;
+    std::function<u8(glm::ivec2)> wrathAt_;
+    /// Помощники босса со второй фазы (BossFight::helpersDue): ставятся
+    /// здесь, а не в ходе ИИ — посреди обхода тварей сущности не
+    /// заводят.
+    void raiseBossHelpers(world::ChunkManager& world, ecs::Registry& reg, u64 worldSeed);
     f32 garrisonTimer_ = 0.f;
 
     /// Track per-chunk mob count (координаты чанка → счётчик)

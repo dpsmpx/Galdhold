@@ -8,6 +8,7 @@
 #include "../entity/mob_rigs.h"
 #include "mob_def.h"
 #include "mob_ai.h"
+#include "boss_profile.h"
 #include "../ecs/components.h"
 #include "../combat/components.h"
 #include "../world/block_types.h"
@@ -16,6 +17,7 @@
 #include "../content/random_streams.h"
 #include "../content/identity.h"
 #include "../world/dungeon.h"
+#include "../world/particles.h"
 #include "../world/slice.h"
 #include <algorithm>
 #include <cmath>
@@ -439,11 +441,18 @@ void Spawner::updateBosses(world::ChunkManager& world, ecs::Registry& reg,
             bf.floorY   = site.center.y;
             bf.siteSeed = site.seed;
             bf.layout   = laidOut;
+            // Профиль встречи — по ключу места и беде ближней деревни.
+            const u8 wrath = wrathAt_ ? wrathAt_(bf.hall) : 0;
+            applyBossProfile(bf, content::encounterIdentity(worldSeed, key), wrath);
             reg.add(boss, bf);
             bossAlive_[key] = boss;
             ++mobCount_;
-            LOGI("Босс %s размещён в подземелье (%d, %d)",
-                 mobRegistry().get(bossId).name, site.center.x, site.center.z);
+            {
+                const BossFight* placed = reg.get<BossFight>(boss);
+                LOGI("Босс %s размещён в подземелье (%d, %d), профиль %d%s",
+                     mobRegistry().get(bossId).name, site.center.x, site.center.z,
+                     placed ? placed->profile : -1, placed && placed->wrath ? ", злой" : "");
+            }
         }
     }
 }
@@ -703,6 +712,33 @@ u32 spawnGroup(world::ChunkManager& world,
     return placed;
 }
 
+void Spawner::raiseBossHelpers(world::ChunkManager& world, ecs::Registry& reg, u64 worldSeed) {
+    for (const auto& [key, boss] : bossAlive_) {
+        auto* bf = reg.get<BossFight>(boss);
+        if (!bf || bf->helpersDue == 0 || bf->helperMob == MOB_NONE) continue;
+        // Встают у колонн по углам зала — из костей у их подножия.
+        constexpr i32 SPOT[4][2] = { { 5, 0 }, { -5, 0 }, { 0, 5 }, { 0, -5 } };
+        world::VoxelReader rd(world);
+        const auto& blocks = world::blocks();
+        u32 raised = 0;
+        for (u32 k = 0; k < 4 && raised < bf->helpersDue; ++k) {
+            const i32 x = bf->hall.x + SPOT[k][0], z = bf->hall.y + SPOT[k][1], y = bf->floorY;
+            if (!blocks.isSolid(rd.at(x, y - 1, z)) || rd.at(x, y, z) != world::AIR ||
+                rd.at(x, y + 1, z) != world::AIR)
+                continue;
+            const glm::vec3 pos{ (f32)x + 0.5f, (f32)y, (f32)z + 0.5f };
+            const u64 who64 = sim::mix64(key ^ ((u64)(k + 1) << 52));
+            if (spawnMob(world, reg, bf->helperMob, pos, content::creatureIdentity(worldSeed, who64)).valid()) {
+                world::blockBreakBurst({ x, y, z }, world::GRAVEL);
+                ++raised;
+                ++mobCount_;
+            }
+        }
+        LOGI("Хозяин зала поднял помощников: %u", raised);
+        bf->helpersDue = 0;
+    }
+}
+
 void Spawner::update(world::ChunkManager& world,
                      ecs::Registry& reg,
                      sim::Participants who,
@@ -711,6 +747,7 @@ void Spawner::update(world::ChunkManager& world,
                      f32 dt)
 {
     watchBosses(reg);
+    raiseBossHelpers(world, reg, worldSeed);
     watchRaid(reg);
     updateBosses(world, reg, who, worldSeed, dt);
     updateGarrison(world, reg, who, worldSeed, dt);

@@ -13,6 +13,7 @@
 #include "../items/gathering.h"
 #include "../items/item_def.h"
 #include "../items/loot_table.h"
+#include "../mobs/boss_profile.h"
 #include "../mobs/mob_def.h"
 #include "../npc/dialogue.h"
 #include "../npc/npc_def.h"
@@ -46,6 +47,8 @@ bool registerAll(const platform::Assets& assets) {
     // Книги называют свой предмет ключом — после предметов и рецептов.
     books::BookRegistry::load(assets, err);
     mobs::MobRegistry::load(assets, err);
+    // Профили встречи с боссом называют помощника видом — после тварей.
+    mobs::loadBossProfiles(assets, err);
     items::LootRegistry::load(assets, err);
     // Числа собирательства называют предметы ключами — после них.
     items::loadGathering(assets, err);

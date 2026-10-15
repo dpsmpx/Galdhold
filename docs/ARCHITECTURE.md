@@ -1511,6 +1511,16 @@ Idle → Windup → Active → Recovery → Idle.
   состоянии, рёв на смене фазы — стоя. Колонны босс знает по
   раскладке подземелья (`world::dungeonLayout`); `BossFight` ставит
   `Spawner::updateBosses`.
+- **Профиль встречи** (`mobs/boss_profile.h`, `content/bosses.toml`;
+  шаг 6 «Уникальности мест и встреч») — как начинается бой (`wait` —
+  стережёт середину зала, `sleep` — спит до шума: подошли ближе
+  `wake_range` или ударили, `prowl` — обходит колонны), помощники со
+  второй фазы (ставит `Spawner::raiseBossHelpers`, не ход ИИ),
+  поправки отдыха тарана и серии. Выбор — по весу ключом встречи
+  (`content::encounterIdentity`, поток `RAND_ID_ENCOUNTER`); беда
+  ближних деревень (`settlement::Threat::Violence`, `Roads`) — злость
+  (`[wrath]`): ответ даёт игра через `Spawner::setBossWrath`, твари
+  поселений не знают. Профиль меняет поведение, а не зал.
 
 ### 5.2.1 Дуга удара
 

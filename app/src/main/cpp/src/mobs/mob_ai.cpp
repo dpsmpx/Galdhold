@@ -330,6 +330,11 @@ void tickBossFight(ecs::Registry& reg, sim::Participants who, ecs::Entity e, Mob
         ai.phaseRoarTimer = 1.2f;
         ai.swing.cancel();
         LOGI("Босс %s переходит в фазу %u", def.name, (u32)phase + 1);
+        // Со второй фазы — помощники профиля (их ставит Spawner).
+        if (phase >= 1 && !bf.helpersRaised) {
+            bf.helpersRaised = true;
+            bf.helpersDue = bf.helpers;
+        }
     }
 
     for (BossFight::Rock& r : bf.rocks) {
@@ -661,6 +666,19 @@ void updateMobs(world::ChunkManager& world,
         // Встреча с боссом в зале: фаза, отдых тарана, обвал.
         BossFight* bf = def.isBoss ? reg.get<BossFight>(e) : nullptr;
         if (bf) tickBossFight(reg, who, e, *ai, def, *bf, *hp, targetEntity, targetPos, dt);
+        // Спящий хозяин зала (профиль sleep) встаёт на шум: подошли
+        // ближе wakeRange или ударили. До тех пор — как оглушённый:
+        // не ходит и не бьёт.
+        if (bf && bf->asleep) {
+            if ((nearest && distToPlayer < bf->wakeRange) || hp->current < hp->max) {
+                bf->asleep = false;
+                ai->phaseRoarTimer = 1.5f;
+                audio::events().mobAttack(tf->position);
+                LOGI("Босс %s проснулся", def.name);
+            } else {
+                stunned = true;
+            }
+        }
 
         // Гоблин (stalker): стережёт ли цель его взглядом — он в конусе
         // её взгляда. Не знаем, куда она смотрит, — не стережёт.
@@ -768,7 +786,9 @@ void updateMobs(world::ChunkManager& world,
                 // тварь, такт.
                 const u64 key = sim::entityKey(reg, content::RAND_MOB_IDLE, e);
                 // В засаде не бродят: стоят, пока добыча не подойдёт.
-                if (!arch.ambush &&
+                // Хозяин зала стережёт середину (профиль wait) или
+                // обходит колонны по кругу (prowl).
+                if (!arch.ambush && !(bf && !bf->prowl) &&
                     ai->stateTime > sim::rangeOf(sim::subKey(key, 0),
                                                  IDLE_TIME_MIN, IDLE_TIME_MAX)) {
                     agent->state = AIAgent::Patrol;
@@ -777,6 +797,12 @@ void updateMobs(world::ChunkManager& world,
                     f32 r = sim::rangeOf(sim::subKey(key, 2), 3.f, WANDER_RADIUS);
                     ai->wanderTarget = ai->homePos +
                         glm::vec3(std::cos(a) * r, 0, std::sin(a) * r);
+                    if (bf) {
+                        constexpr i32 RING[4][2] = { { 5, 5 }, { -5, 5 }, { -5, -5 }, { 5, -5 } };
+                        const auto& c = RING[bf->prowlStep++ % 4u];
+                        ai->wanderTarget = { (f32)(bf->hall.x + c[0]) + 0.5f, (f32)bf->floorY,
+                                             (f32)(bf->hall.y + c[1]) + 0.5f };
+                    }
                     ai->repathCooldown = 0.f;
                 }
 
@@ -989,7 +1015,8 @@ void updateMobs(world::ChunkManager& world,
                         ai->roleTime  = style.chargePrep;
                         // Босс бросается не каждый раз, как может: между
                         // таранами — серии вблизи (MobDef::chargeRest).
-                        if (bf) bf->chargeRest = ai->bossPhase >= 1 ? def.chargeRestLate : def.chargeRest;
+                        if (bf) bf->chargeRest = (ai->bossPhase >= 1 ? def.chargeRestLate : def.chargeRest) *
+                                                 bf->chargeRestMult;
                         audio::events().mobAttack(tf->position);
                         vel->linear.x *= std::exp(-10.f * dt);
                         vel->linear.z *= std::exp(-10.f * dt);
@@ -1256,7 +1283,7 @@ void updateMobs(world::ChunkManager& world,
                     if (bf && def.series >= 2 && !ai->swingIsSlam) {
                         const f32 k = cooldown / MOB_ATTACK_COOLDOWN;
                         if (bf->seriesLeft == 0) {
-                            bf->seriesLeft = (u8)(def.series - 1);
+                            bf->seriesLeft = (u8)(def.series + bf->seriesBonus - 1);
                             ai->attackCooldown = def.seriesGap * k;
                         } else {
                             --bf->seriesLeft;
