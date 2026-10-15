@@ -19,6 +19,7 @@
 #include "../quests/story.h"
 #include "../render/flora_models.h"
 #include "../settlement/profession.h"
+#include "../settlement/stocks.h"
 #include "../world/block_types.h"
 #include "../world/prop_catalog.h"
 #include <string>
@@ -48,6 +49,8 @@ bool registerAll(const platform::Assets& assets) {
     npc::NpcRegistry::load(assets, err);
     // Профессии ссылаются на предметы — после предметов.
     settlement::ProfessionRegistry::load(assets, err);
+    // Начальные запасы называют предметы ключами — после них.
+    settlement::loadStockRules(assets, err);
     npc::DialogueRegistry::load(assets, err);
     quests::loadStory(assets, err);
     config::loadContentTranslations(assets, err);

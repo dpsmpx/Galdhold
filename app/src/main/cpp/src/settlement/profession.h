@@ -8,7 +8,7 @@
 #include <vector>
 
 namespace platform { class Assets; }
-namespace data { class Errors; }
+namespace data { class Errors; class Table; }
 
 namespace settlement {
 
@@ -39,6 +39,11 @@ struct Stock {
     u16 itemId = 0;
     u32 count  = 0;
 };
+
+/// Список `[{ item = ключ, count = штук }]` из таблицы файла контента:
+/// предметы — только существующие, штук — хотя бы одна, один предмет —
+/// один раз; ошибка — на своём поле.
+std::vector<Stock> stockList(data::Table& t, const char* key, data::Errors& err);
 
 /// Где профессия добывает: место у деревни, которое истощается.
 /// None — работа в мастерской, из склада.

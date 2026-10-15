@@ -8,6 +8,7 @@
 #include "../core/det_math.h"
 STRICT_FP_BEGIN
 #include "settlement.h"
+#include "stocks.h"
 #include "memory.h"
 #include "../content/random_streams.h"
 #include "../core/log.h"
@@ -339,10 +340,13 @@ bool baseline(const world::TerrainGenerator& terrain, i32 sx, i32 sz, u64 worldS
         }
     }
 
-    // Склад — по нормам профессий (content/professions.toml).
+    // Склад без достатка (3.2.9): нормы профессий
+    // (content/professions.toml), товар торговцев, перекос уклада и
+    // особые товары по зерну (content/stocks.toml).
+    std::vector<Stock> nominal;
     for (const Resident& r : out.residents)
         for (const Stock& s : professions().get(r.job).reserve)
-            addStock(out.stock, s.itemId, s.count);
+            addStock(nominal, s.itemId, s.count);
     // Товар торговцев — по одному на жителя, по весу, ключом жителя.
     for (u32 i = 0; i < (u32)out.residents.size(); ++i) {
         const auto& wares = professions().get(out.residents[i].job).wares;
@@ -352,13 +356,25 @@ bool baseline(const world::TerrainGenerator& terrain, i32 sx, i32 sz, u64 worldS
         u32 roll = sim::belowOf(
             sim::randomKey(worldSeed, content::RAND_TRADER_WARES, out.id, 0, i), total);
         for (const auto& w : wares) {
-            if (roll < w.weight) { addStock(out.stock, w.itemId, w.count); break; }
+            if (roll < w.weight) { addStock(nominal, w.itemId, w.count); break; }
             roll -= w.weight;
         }
     }
-    // Ёмкость — втрое против начального запаса: есть куда работать.
-    for (const Stock& s : out.stock)
-        out.capacity.push_back(Stock{ s.itemId, std::max(STORE_MIN, s.count * 3u) });
+    {
+        std::vector<Stock> extras;
+        startingExtras(site.style, worldSeed, out.id, extras);
+        for (const Stock& s : extras) addStock(nominal, s.itemId, s.count);
+    }
+    // На складе — всё это множителем достатка деревни: бедная начинает
+    // ниже своих норм (нужда, цена, караваны к ней), богатая — выше.
+    // Ёмкость — втрое против склада без достатка и не меньше того, что
+    // лежит: богатой есть куда класть, бедная не переполняется.
+    const u32 wealth = wealthOf(worldSeed, out.id);
+    for (const Stock& s : nominal) {
+        const u32 n = scaledCount(s.count, wealth);
+        addStock(out.stock, s.itemId, n);
+        out.capacity.push_back(Stock{ s.itemId, std::max({ STORE_MIN, s.count * 3u, n }) });
+    }
 
     out.worldSeed = worldSeed;
     out.sites = sitesOf(terrain, site, worldSeed, out.id);

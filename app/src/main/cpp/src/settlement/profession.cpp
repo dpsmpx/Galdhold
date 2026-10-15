@@ -26,27 +26,6 @@ static_assert(sizeof(KEYS) / sizeof(KEYS[0]) == (u32)Profession::Count,
               "у каждой профессии — свой ключ");
 static_assert((u32)SiteKind::Count == 5, "имена мест в load() — по SiteKind");
 
-/// Список `[{ item = ключ, count = штук }]`: предметы — только
-/// существующие, штук — хотя бы одна, один предмет — один раз.
-std::vector<Stock> stockList(data::Table& t, const char* key, data::Errors& err) {
-    std::vector<Stock> out;
-    for (data::Table& e : t.tables(key, err)) {
-        Stock s;
-        const std::string item = e.string("item", err);
-        s.itemId = items::itemByKey(item);
-        if (s.itemId == items::ITEM_NONE)
-            e.fail(err, "item", "«" + item + "» — такого предмета нет");
-        const i64 n = e.integer("count", err);
-        if (n < 1) e.fail(err, "count", "хотя бы одна штука");
-        s.count = (u32)std::max<i64>(0, n);
-        e.finish(err);
-        for (const Stock& o : out)
-            if (o.itemId == s.itemId && s.itemId != items::ITEM_NONE)
-                e.fail(err, "item", "«" + item + "» в списке уже есть");
-        if (s.itemId != items::ITEM_NONE && s.count > 0) out.push_back(s);
-    }
-    return out;
-}
 
 /// Список ключей предметов: только существующие, каждый один раз.
 std::vector<u16> itemList(data::Table& t, const char* key, data::Errors& err) {
@@ -67,6 +46,26 @@ std::vector<u16> itemList(data::Table& t, const char* key, data::Errors& err) {
 }
 
 } // namespace
+
+std::vector<Stock> stockList(data::Table& t, const char* key, data::Errors& err) {
+    std::vector<Stock> out;
+    for (data::Table& e : t.tables(key, err)) {
+        Stock s;
+        const std::string item = e.string("item", err);
+        s.itemId = items::itemByKey(item);
+        if (s.itemId == items::ITEM_NONE)
+            e.fail(err, "item", "«" + item + "» — такого предмета нет");
+        const i64 n = e.integer("count", err);
+        if (n < 1) e.fail(err, "count", "хотя бы одна штука");
+        s.count = (u32)std::max<i64>(0, n);
+        e.finish(err);
+        for (const Stock& o : out)
+            if (o.itemId == s.itemId && s.itemId != items::ITEM_NONE)
+                e.fail(err, "item", "«" + item + "» в списке уже есть");
+        if (s.itemId != items::ITEM_NONE && s.count > 0) out.push_back(s);
+    }
+    return out;
+}
 
 const char* professionKey(Profession p) {
     return (u32)p < (u32)Profession::Count ? KEYS[(u32)p] : "";

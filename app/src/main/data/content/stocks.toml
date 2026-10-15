@@ -1,0 +1,79 @@
+# Начальные запасы поселений Galdhold (ROADMAP 3.2.9, решение автора
+# 14–15 октября 2026): размер и разнообразие склада зависят от зерна.
+#
+# Склад деревни в начале мира (settlement::baseline):
+#   1) нормы профессий жителей (reserve и wares в content/professions.toml);
+#   2) перекос уклада деревни — раздел [style.<уклад>];
+#   3) особые товары по зерну — раздел [special];
+#   4) всё это — множителем достатка деревни (раздел [wealth]).
+# Нормы склада (по ним — нужда, цена, караваны) достаток не меняет:
+# бедная деревня начинает ниже нормы, богатая — выше.
+#
+# Поля (обязательные отмечены *):
+#   [wealth]
+#     min_percent*  достаток самой бедной деревни, проценты норм
+#     max_percent*  самой богатой; половина деревень — от min до 100,
+#                   половина — от 100 до max (ключом поселения)
+#   [style.<farmstead | stonemason | garrison | woodland>]
+#     extra*        что сверх норм лежит у деревни этого уклада:
+#                   { item = ключ предмета, count = штук }
+#   [special]
+#     min*, max*    сколько особых товаров у деревни — от и до
+#     goods*        из чего выбирать, разные по весу:
+#                   { item = ключ, count = штук, weight = вес }
+
+[wealth]
+min_percent = 50
+max_percent = 200
+
+# Хлебная — еда.
+[style.farmstead]
+extra = [
+    { item = "bread", count = 12 },
+    { item = "apple", count = 8 },
+]
+
+# Каменная — камень и руда.
+[style.stonemason]
+extra = [
+    { item = "stone",    count = 24 },
+    { item = "brick",    count = 8 },
+    { item = "iron_ore", count = 8 },
+]
+
+# Сторожевая — оружие.
+[style.garrison]
+extra = [
+    { item = "iron_sword",  count = 2 },
+    { item = "iron_spear",  count = 1 },
+    { item = "hunting_bow", count = 1 },
+    { item = "bandage",     count = 4 },
+]
+
+# Лесная — дерево и мясо.
+[style.woodland]
+extra = [
+    { item = "wood",     count = 24 },
+    { item = "plank",    count = 8 },
+    { item = "meat_raw", count = 6 },
+    { item = "leather",  count = 2 },
+]
+
+[special]
+min = 1
+max = 3
+goods = [
+    { item = "iron_ingot",          count = 3, weight = 12 },
+    { item = "leather",             count = 4, weight = 12 },
+    { item = "cloth",               count = 4, weight = 12 },
+    { item = "potion_health_small", count = 2, weight = 12 },
+    { item = "twine",               count = 4, weight = 10 },
+    { item = "gold_ingot",          count = 2, weight = 8 },
+    { item = "potion_mana_small",   count = 2, weight = 8 },
+    { item = "meat_cooked",         count = 4, weight = 8 },
+    { item = "berry_blue",          count = 6, weight = 6 },
+    { item = "bone",                count = 4, weight = 6 },
+    { item = "gold_ring",           count = 1, weight = 3 },
+    { item = "bone_amulet",         count = 1, weight = 3 },
+    { item = "elixir_strength",     count = 1, weight = 2 },
+]

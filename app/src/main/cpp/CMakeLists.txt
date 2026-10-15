@@ -293,6 +293,7 @@ add_library(native-lib SHARED
     src/settlement/profession.cpp
     src/settlement/settlement.cpp
     src/settlement/situation.cpp
+    src/settlement/stocks.cpp
     src/settlement/memory.cpp
 
     # Презентация: ролик по отдельному миру
