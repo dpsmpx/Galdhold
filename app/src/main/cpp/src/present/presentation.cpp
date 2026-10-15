@@ -180,7 +180,7 @@ void Presentation::frame(f32 dt) {
 
 physics::RayHit Presentation::target() const {
     if (loading_ || !mining_) return physics::RayHit{};
-    return hero_.targetBlock(*world_);
+    return hero_.mineTarget(*world_);
 }
 
 // ------------------------------------------------------------
@@ -196,7 +196,7 @@ void Presentation::tick(f32 dt) {
     // где идёт кадр, даже если героя в нём нет. У места тела нет —
     // напасть там не на кого, но жители и твари вокруг него есть.
     participants_.clear();
-    participants_.push_back({ hero_.entity(), hero_.controller.state().position });
+    participants_.push_back({ hero_.entity(), hero_.controller.state().position, hero_.lookDir() });
     participants_.push_back({ ecs::Entity{}, now_.look });
     const sim::Participants who(participants_.data(), participants_.size());
 
@@ -260,7 +260,11 @@ void Presentation::callFoe(const glm::vec3& at) {
     if (!world_->isReadyAt(x, z)) return;
     world::VoxelReader rd(*world_);
     const i32 y = rd.surfaceAt(x, z);
-    const ecs::Entity e = mobs::spawnMob(*world_, reg_, mobs::MOB_SKELETON, glm::vec3(at.x, (f32)y + 0.1f, at.z));
+    // Разбойник, а не скелет: скелет с ролей тварей (3.2.7) — лучник,
+    // держится вдали и отходит, и «закрывается на замах» из кадра
+    // пропадало бы; у разбойника замах вблизи и защита спереди
+    // (решение автора 14 октября 2026).
+    const ecs::Entity e = mobs::spawnMob(*world_, reg_, mobs::MOB_BANDIT, glm::vec3(at.x, (f32)y + 0.1f, at.z));
     pilot_.setFoe(e);
 }
 

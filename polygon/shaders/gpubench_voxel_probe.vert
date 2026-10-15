@@ -34,15 +34,17 @@ void main() {
     // уходит в ветку с бликом и Френелем, и без такого варианта её
     // цену не с чем сравнить.
 #ifdef WATER
-    // The real top-water mesh stores flow metadata in alpha. Zero is calm
-    // standing water for this fragment-cost benchmark.
-    vColor    = vec4(0.227, 0.459, 0.737, 0.0);
+    // Верхняя грань воды, как у мешера (render::VoxelVertex): бит 5 в
+    // vInfo (значение 32), красный — толща (ноль), альфа — течение
+    // (ноль — стоячая вода); цвет шейдер берёт из cam.water.
+    vColor    = vec4(0.0, 0.459, 0.737, 0.0);
+    vInfo     = 2u | 32u;         // верхняя грань воды
 #else
     vColor    = vec4(0.486, 0.729, 0.329, 1.0);
+    vInfo     = 2u;               // верхняя грань
 #endif
     // Сто блоков по горизонтали и столько же в глубину: клетка
     // получается в несколько пикселей, как на настоящем склоне.
     vWorldPos = vec3(uv.x * 100.0, 40.0 + uv.y * 20.0, uv.y * 100.0);
     vShade    = vec2(0.75, 0.9);
-    vInfo     = 2u;               // верхняя грань
 }

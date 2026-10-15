@@ -11,6 +11,7 @@
 #include "../core/orientation.h"
 #include "../entity/rig.h"
 #include "../npc/npc_rig.h"
+#include "../player/gesture.h"
 #include "../player/player_rig.h"
 #include "../combat/components.h"
 #include "../combat/guard.h"
@@ -51,7 +52,7 @@ void NpcRenderer::buildModels() {
 
 bool NpcRenderer::init(vk::Context& ctx, const platform::Assets* mgr, VkDescriptorSetLayout descLayout) {
     buildModels();
-    if (!models_.init(ctx, mgr, descLayout)) return false;
+    if (!models_.init(ctx, mgr, descLayout, /*outline=*/true)) return false;
     if (!models_.setModels(ctx, set_.meshes())) return false;
     LOGI("NpcRenderer готов: мешей %zu", set_.meshes().size());
     return true;
@@ -104,7 +105,7 @@ void NpcRenderer::rebuild(ecs::Registry& reg, f32 timeSec, bool showPlayer, f32 
         // мгновенный разворот на север, стоило NPC встать.
         glm::vec2 velXZ { vel->linear.x, vel->linear.z };
         const auto* fc = reg.get<ecs::Facing>(e);
-        const f32 yaw = fc ? fc->yaw : orient::yawFromDirection(velXZ.x, velXZ.y);
+        const f32 yaw = fc ? ecs::drawYaw(reg, e, *fc, alpha) : orient::yawFromDirection(velXZ.x, velXZ.y);
         const f32 speedNorm = glm::min(1.f, glm::length(velXZ) /
                                               std::max(0.1f, def.moveSpeed));
 
@@ -143,8 +144,11 @@ void NpcRenderer::rebuild(ecs::Registry& reg, f32 timeSec, bool showPlayer, f32 
         const glm::vec3 root = at - glm::vec3(0.f, deathSink, 0.f);
 
         const f32 flash = ai->damageFlash > 0.f ? ai->damageFlash / 0.15f : 0.f;
+        const usize first = out.size();
         placeCreature(set_, rig, pose, root, yaw, flash, out);
         appendHeld(reg, e, rig, pose, root, yaw, flash);
+        // Под прицелом — обвести; метка над головой — нет.
+        if (e == outlined_) models_.markOutline(first, outlineColor_);
 
         // ---- Метка над головой ----
         //
@@ -188,7 +192,7 @@ void NpcRenderer::appendPlayer(ecs::Registry& reg, f32 timeSec, f32 alpha) {
         const auto* ws = reg.get<combat::WeaponState>(e);
 
         const glm::vec2 velXZ { vel->linear.x, vel->linear.z };
-        const f32 yaw = fc ? fc->yaw : orient::yawFromDirection(velXZ.x, velXZ.y);
+        const f32 yaw = fc ? ecs::drawYaw(reg, e, *fc, alpha) : orient::yawFromDirection(velXZ.x, velXZ.y);
 
         // Нормируем по скорости бега: на спринте шаг обязан быть
         // шире, чем на шаге, — иначе обе скорости выглядят одинаково.
@@ -217,6 +221,13 @@ void NpcRenderer::appendPlayer(ecs::Registry& reg, f32 timeSec, f32 alpha) {
         // движением с разными числами.
         if (const auto* eq = reg.get<combat::EquippedWeapon>(e))
             st.attackShape = combat::weapons().get(eq->weaponId).shape;
+        // Сорвал рукой — рука тянется вперёд и назад, тем же движением,
+        // что укол кинжалом, но без замаха (player::Gesture). Удар,
+        // если идёт, важнее.
+        if (const auto* g = reg.get<player::Gesture>(e); g && g->reach > 0.f && st.attack == 0.f) {
+            st.attack      = player::gestureArm(g->reach) * 0.8f;
+            st.attackShape = anim::AttackShape::Stab;
+        }
         // Поднятая защита видна на модели: в третьем лице это
         // единственное, по чему игрок понимает, что она и правда
         // поднята, — и единственное, по чему это видит тварь.

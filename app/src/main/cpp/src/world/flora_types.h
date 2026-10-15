@@ -61,8 +61,30 @@ enum class FloraKind : u8 {
     /// — какой. Станок и алтарь — модель предмета, вещь — своя модель
     /// (items::propModel), повёрнутая по соседям (propQuarter).
     Station,
+    // ---- подлесок, добавленный позже: номер вида — зерно его модели,
+    // и вставка в середину перелепила бы все виды после неё ----
+    /// Ягодный куст (ROADMAP 3.4.14): вариант — вид ягод и обобран ли
+    /// (berryBushVariant). Ягоды рвут рукой, куст срезают топором
+    /// или коротким клинком (items/gathering.h).
+    BerryBush,
     Count
 };
+
+// ---- Ягодный куст ----
+
+/// Ягоды — три вида по биому (решение автора 14 октября 2026):
+/// красные — лес и луг, синие — тайга и холодные склоны, жёлтые —
+/// степь и болото.
+enum class Berry : u8 { Red = 0, Blue, Yellow, Count };
+
+/// Вариант записи ягодного куста: вид ягод и обобран ли он. Обобранный
+/// — тот же куст без ягод; через двое суток мира ягоды снова на нём
+/// (WorldDeltaStore::regrow).
+constexpr u8 berryBushVariant(Berry b, bool picked) { return (u8)((u8)b * 2u + (picked ? 1u : 0u)); }
+constexpr Berry berryOf(u8 variant) {
+    return (u8)(variant / 2u) < (u8)Berry::Count ? (Berry)(variant / 2u) : Berry::Red;
+}
+constexpr bool berriesPicked(u8 variant) { return (variant & 1u) != 0; }
 
 /// Блок станка, алтаря или вещи по варианту записи и обратно: 0–2 —
 /// станки, 3 — алтарь, дальше — вещи интерьеров по порядку PROP_*.
@@ -88,6 +110,7 @@ constexpr u8 FLORA_VARIANTS[(u32)FloraKind::Count] = {
     2, 3, 2, 1, 2,         // камни, коряга, пень, грибы
     2,                     // факел: на полу, на стене
     4 + PROP_COUNT,        // станки: верстак, наковальня, алхимия; алтарь; вещи
+    6,                     // ягодный куст: три вида ягод, с ягодами и обобранный
 };
 
 inline FloraClass floraClass(FloraKind k) {
@@ -97,7 +120,8 @@ inline FloraClass floraClass(FloraKind k) {
     if (k <= FloraKind::Cactus || k == FloraKind::Torch || k == FloraKind::Station)
         return FloraClass::Tree;
     if (k <= FloraKind::Fern || k == FloraKind::Rock || k == FloraKind::Log ||
-        k == FloraKind::Stump || k == FloraKind::Reeds) return FloraClass::Medium;
+        k == FloraKind::Stump || k == FloraKind::Reeds || k == FloraKind::BerryBush)
+        return FloraClass::Medium;
     return FloraClass::Small;
 }
 
@@ -151,6 +175,11 @@ u32 propQuarter(VoxelFn&& voxel, u16 block, i32 x, i32 y, i32 z) {
 
 /// Есть ли у вида ствол в сетке мира (рубится, держит столкновение).
 inline bool floraIsTree(FloraKind k) { return k <= FloraKind::Cactus; }
+/// Куст ли это: простой, сухой, ягодный — его срезают лезвием (ROADMAP
+/// 3.4.14). Вариант не важен; он в подписи — отбор луча (PlantWant).
+inline bool isBush(FloraKind kind, u8 = 0) {
+    return kind == FloraKind::Bush || kind == FloraKind::DryBush || kind == FloraKind::BerryBush;
+}
 
 
 /// Ступени размера дерева. Модель под каждую собирается заново тем же
@@ -182,6 +211,7 @@ inline f32 floraSizeScale(const FloraInstance& f) {
 inline bool floraSpansNeighbours(FloraKind k) {
     switch (k) {
         case FloraKind::Bush:
+        case FloraKind::BerryBush:
         case FloraKind::DryBush:
         case FloraKind::Fern:
         case FloraKind::Rock:

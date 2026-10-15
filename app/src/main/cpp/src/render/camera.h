@@ -72,15 +72,52 @@ struct CameraUbo {
     glm::vec4 lightColor[8];
 
     /// Настройки графики (config/graphics.h) — заполняет
-    /// render::applyGraphicsUbo. Значения по умолчанию из toUbo — то,
-    /// как игра рисовала до раздела «Графика».
-    glm::vec4 quality;       ///< x небо, y вода, z затенение углов (0..2), w яркость
+    /// render::applyGraphicsUbo. Значения по умолчанию из toUbo —
+    /// defaultGraphicsUbo: полное небо и углы, вода без живой воды.
+    glm::vec4 quality;       ///< x небо, y живая вода (0/1), z затенение углов (0..2), w яркость
     glm::vec4 quality2;      ///< x ветер в растениях, y каскадов тени, z PCF, w 1/сторона карты
     glm::vec4 shadowSplits;  ///< xyz — дальние границы каскадов, w — начало угасания
     glm::vec4 shadowTexel;   ///< xyz — тексель каскада, блоков
     glm::vec4 shadowBias;    ///< xyz — сдвиг глубины каскада
     glm::mat4 shadowMat[3];  ///< мир -> карта теней каскада
+    /// Цвет верхней грани воды: rgb 0..1 (sRGB), a — прозрачность. Байты
+    /// цвета её вершин везут толщу и течение (VoxelVertex), и цвет шейдер
+    /// берёт отсюда — заполняет waterSurfaceUbo из реестра блоков.
+    glm::vec4 water;
 };
+
+/// Цвет и прозрачность верхней грани воды — из реестра блоков, у
+/// первого блока с Liquid::Water: у игры и полигона вода своя, и
+/// шейдер движка её цвета не знает (Р1). Разной воды в одном мире пока
+/// нет; нет воды вовсе — нули, рисовать нечего.
+inline glm::vec4 waterSurfaceUbo() {
+    const world::BlockRegistry& reg = world::blocks();
+    for (u32 id = 1; id < reg.count(); ++id) {
+        const world::BlockDef& d = reg.get((u16)id);
+        if (d.liquid != world::Liquid::Water) continue;
+        const u32 c = d.faceColor(2);
+        return glm::vec4((f32)((c >> 24) & 255u), (f32)((c >> 16) & 255u),
+                         (f32)((c >> 8) & 255u), (f32)(c & 255u)) * (1.f / 255.f);
+    }
+    return glm::vec4(0.f);
+}
+
+/// Поля настроек графики в буфере камеры по умолчанию: полное небо и
+/// затенение углов, вода — гладь (живая вода — только под тяжёлой
+/// нагрузкой, как у GraphicsSettings по умолчанию), яркость как есть,
+/// ветер в растениях, теней нет. Нулями их оставлять нельзя: яркость 0
+/// в шейдере — деление на ноль, а уровень 0 — самое бедное небо. Здесь
+/// же — цвет воды (waterSurfaceUbo). Звать каждому, кто собирает буфер
+/// камеры сам (снимок мира, проверки).
+inline void defaultGraphicsUbo(CameraUbo& u) {
+    u.water        = waterSurfaceUbo();
+    u.quality      = glm::vec4(2.f, 0.f, 2.f, 1.f);
+    u.quality2     = glm::vec4(1.f, 0.f, 1.f, 0.f);
+    u.shadowSplits = glm::vec4(0.f);
+    u.shadowTexel  = glm::vec4(0.f);
+    u.shadowBias   = glm::vec4(0.f);
+    for (glm::mat4& m : u.shadowMat) m = glm::mat4(1.f);
+}
 
 /// Зерно крапчатости блоков в том виде, в каком его получает шейдер.
 ///
@@ -91,21 +128,6 @@ struct CameraUbo {
 ///
 /// Правило одно на всех, кто строит CameraUbo: и игровой кадр, и
 /// изометрический снимок обязаны красить один мир одинаково.
-/// Поля настроек графики в буфере камеры по умолчанию: полное небо,
-/// вода и затенение углов, яркость как есть, ветер в растениях, теней
-/// нет — то, как игра рисовала до раздела «Графика». Нулями их
-/// оставлять нельзя: яркость 0 в шейдере — деление на ноль, а уровни
-/// 0 — самые бедные небо и вода. Звать каждому, кто собирает буфер
-/// камеры сам (снимок мира, проверки).
-inline void defaultGraphicsUbo(CameraUbo& u) {
-    u.quality      = glm::vec4(2.f, 2.f, 2.f, 1.f);
-    u.quality2     = glm::vec4(1.f, 0.f, 1.f, 0.f);
-    u.shadowSplits = glm::vec4(0.f);
-    u.shadowTexel  = glm::vec4(0.f);
-    u.shadowBias   = glm::vec4(0.f);
-    for (glm::mat4& m : u.shadowMat) m = glm::mat4(1.f);
-}
-
 inline f32 tintSeedOf(u64 worldSeed) {
     return (f32)(u32)(worldSeed & 0xFFFFFFull);
 }
@@ -205,8 +227,14 @@ public:
     /// точке цели, без роста, покачивания, тряски и столкновения с
     /// миром — путь проложен заранее. Модель героя при этом видна:
     /// камера не в его глазах, а в стороне, как в третьем лице.
-    void setCinematic(bool on) { if (!debugCamera_) cinematic_ = on; }
+    /// Стрела после ролика и прибитой камеры — сразу на место (boom_).
+    void setCinematic(bool on) { if (!debugCamera_) { cinematic_ = on; boom_ = -1.f; } }
     bool cinematic() const     { return cinematic_; }
+    /// Где стоит камера от третьего лица: метров от опорной точки вдоль
+    /// взгляда (сглаженная стрела followTarget). Меньше нуля — не
+    /// знаем (первое лицо, меню, ролик). По ней поднят прицел
+    /// (PlayerCommand::cameraBoom).
+    f32  thirdPersonBoom() const { return boom_; }
     void setHeadBob(f32 phase, f32 amount) {
         if (debugCamera_) return;
         bobPhase_ = phase; bobAmount_ = amount;
@@ -256,6 +284,7 @@ public:
     /// поставить рост глаз позже, и сцена тихо разъезжается.
     void setDebugCamera(const glm::vec3& eye, f32 yaw, f32 pitch) {
         debugCamera_ = true;
+        boom_        = -1.f;
         position_    = eye;
         targetPos_   = eye;
         yaw_         = yaw;
@@ -269,8 +298,15 @@ public:
     bool debugCamera() const { return debugCamera_; }
 
     /// Вычислить позицию камеры с учётом коллизии. Вызывается после
-    /// setTargetPosition.
-    void followTarget(world::VoxelWorld& world, const glm::vec3& aimDir) {
+    /// setTargetPosition и setYawPitch.
+    ///
+    /// `aimDir` — взгляд ЭТОГО кадра (forward()): поворот камеры идёт
+    /// каждым кадром, и стрела обязана смотреть туда же. Взгляд игрока
+    /// (Player::lookDir) считается тактом симуляции, 60 раз в секунду, и
+    /// на частом экране ПК камера вокруг героя переставлялась ступеньками
+    /// при плавно идущем повороте — дёргалась (поручение автора 13
+    /// октября 2026). `dt` — шаг кадра: стрела отходит от стены плавно.
+    void followTarget(world::VoxelWorld& world, const glm::vec3& aimDir, f32 dt = 0.f) {
         // Прибитую камеру не двигает никто.
         if (debugCamera_) return;
         // Камера ролика стоит там, куда её поставили.
@@ -290,10 +326,32 @@ public:
             position_ = targetPos_ + glm::vec3(0, firstEyeH_, 0)
                       + glm::vec3(0, bobY, 0)
                       + right() * bobX;
+            boom_ = -1.f;   // вернулись в третье лицо — сразу на место
         } else {
             // Третье лицо: за спиной на thirdDist_, а мешает стена —
             // ближе (physics::cameraBoom; по нему же поднят прицел).
-            position_ = pivot - aimDir * physics::cameraBoom(world, pivot, -aimDir, thirdDist_);
+            //
+            // К стене — сразу: она не должна влезть в кадр. От неё и к
+            // новой дальности колеса — плавно: луч стрелы, задевая на
+            // повороте рёбра блоков, давал длину то короче, то длиннее,
+            // и камера хлопала туда-сюда каждый кадр. Переключение вида
+            // и первый кадр — сразу (F5 — мгновенно, решение автора 13
+            // октября 2026).
+            //
+            // Луч — до большей из длин: приблизили колесом, и стрела ещё
+            // длиннее новой дальности — стена на этом отрезке тоже стена.
+            const f32 reach = std::max(boom_, thirdDist_);
+            const f32 clear = physics::cameraBoom(world, pivot, -aimDir, reach);
+            const f32 want  = std::min(clear, thirdDist_);
+            if (boom_ < 0.f || dt <= 0.f) boom_ = want;
+            else {
+                boom_ = std::min(boom_, clear);
+                boom_ += (want - boom_) * (1.f - std::exp(-BOOM_EASE * dt));
+            }
+            position_ = pivot - aimDir * boom_;
+            // Кадр без шага (меню, ролик) — и первый кадр игры после
+            // него встаёт сразу, а не выезжает из стрелы меню.
+            if (dt <= 0.f) boom_ = -1.f;
         }
 
         // Тряска кладётся ПОСЛЕ разрешения коллизии и намеренно мала
@@ -480,6 +538,12 @@ private:
 
     f32 shakeTrauma_ = 0.f;
     f32 shakeTime_   = 0.f;
+
+    /// Стрела третьего лица, метры: сглаженная длина (followTarget);
+    /// меньше нуля — ставить сразу. Скорость подхода — доля 1 − e^(−k·dt):
+    /// за полсекунды проходит ~95 % пути.
+    static constexpr f32 BOOM_EASE = 6.f;
+    f32 boom_ = -1.f;
     f32  firstEyeH_   = 1.62f;
     f32  thirdDist_   = 5.5f;
     f32  thirdOff_    = 1.10f;

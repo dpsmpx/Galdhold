@@ -43,6 +43,12 @@
 "Stick" = "Палка"
 "Flint" = "Кремень"
 "Plank" = "Доска"
+"Plant Fiber" = "Волокно"
+"Twine" = "Бечёвка"
+"Red Flower" = "Красный цветок"
+"Yellow Flower" = "Жёлтый цветок"
+"White Flower" = "Белый цветок"
+"Violet Flower" = "Лиловый цветок"
 
 # ---- Предметы: инструменты ----
 "Flint Hatchet" = "Кремнёвый топорик"
@@ -102,6 +108,10 @@
 "Raw Meat" = "Сырое мясо"
 "Cooked Meat" = "Жареное мясо"
 "Apple" = "Яблоко"
+"Red Berries" = "Красные ягоды"
+"Blue Berries" = "Синие ягоды"
+"Yellow Berries" = "Жёлтые ягоды"
+"Bandage" = "Повязка"
 "nothing" = "ничто"
 
 # ---- Редкость ----
@@ -133,6 +143,8 @@
 "Guard" = "Стражник"
 "Healer" = "Целитель"
 "Courier" = "Посыльный"
+"Innkeeper" = "Трактирщик"
+"Craftsman" = "Мастер"
 
 # ---- Профессии (content/professions.toml) ----
 "Farmer" = "Земледелец"
@@ -176,6 +188,10 @@
 "Torches" = "Факелы"
 "Sticks" = "Палки"
 "Planks" = "Доски"
+"Woven Cloth" = "Ткань из бечёвки"
+"Red Flower Draught" = "Отвар красного цветка"
+"Violet Flower Draught" = "Отвар лилового цветка"
+"Yellow Flower Draught" = "Отвар жёлтого цветка"
 
 # ---- Вещи интерьеров (props.toml) ----
 "Table" = "Стол"
@@ -453,6 +469,17 @@
 "Can you craft for me?" = "Сделаешь кое-что?"
 "Later." = "Потом."
 
+"Come in, sit by the fire. Hungry from the road?" = "Заходи, садись к огню. С дороги, поди, есть хочется?"
+"What do you have?" = "Что у тебя есть?"
+"Is there a room?" = "Комната найдётся?"
+"The rooms upstairs are for travellers. Mine is the last one by the stairs." = "Комнаты наверху — для путников. Моя — последняя, у лестницы."
+
+"Tools wear out, and I make new ones. Need something for the work?" = "Инструмент тупится, а я делаю новый. Нужно что-нибудь для работы?"
+"Show me what you've made." = "Покажи, что сделал."
+"What do you make?" = "Что ты делаешь?"
+"Picks, axes, shovels — from the wood and stone the village brings me. Iron is the smith's work." = "Кирки, топоры, лопаты — из дерева и камня, что несёт деревня. Железо — это к кузнецу."
+"Good to know." = "Буду знать."
+
 "Halt. State your business." = "Стой. С чем пришёл?"
 "I mean no harm." = "Я без дурного."
 "None of yours." = "Не твоё дело."
@@ -460,6 +487,7 @@
 
 "Wounds of body and mind. I can tend to both." = "Раны тела и раны разума. Лечу и те, и другие."
 "Heal me (%u gold)." = "Вылечи меня (%u золота)."
+"Show me your herbs." = "Покажи свои травы."
 
 # ---- Надписи, написанные по месту ----
 #
@@ -544,7 +572,7 @@
 "INV" = "СУМКА"
 "MENU" = "МЕНЮ"
 "FIRE" = "ЖАР"
-"COLD" = "ЛЁД"
+"GLUE" = "КЛЕЙ"
 "STUN" = "ШОК"
 "POIS" = "ЯД"
 "TREE OF KNOWLEDGE" = "ДРЕВО ПОЗНАНИЯ"
@@ -564,7 +592,6 @@
 "Recipe not found" = "Рецепт не найден"
 "Missing ingredients" = "Не хватает материалов"
 "Requires station" = "Нужен станок"
-"Requires station: %s" = "Нужен станок: %s"
 "Station: %s" = "Станок: %s"
 "Level too low" = "Уровень слишком мал"
 "Requires Craft Master" = "Нужен навык «Мастер ремесла»"
@@ -612,6 +639,8 @@
 "Needs %s or better" = "Нужно: %s или лучше"
 "This can't be mined" = "Это не добыть"
 "Hold the button to mine" = "Держите кнопку, чтобы добыть блок"
+"Branches break off by hand; fell the trunk with an axe" = "Ветки ломают руками, а ствол рубят топором"
+"A bush is cut down with an axe or a dagger" = "Куст срезают топором или кинжалом"
 "Inventory full" = "Сумка полна"
 "No space for output" = "Некуда положить готовое"
 # ---- Месяцы в списке сохранений ----
@@ -691,9 +720,9 @@
     Руками берётся только рыхлое; камню, руде и дереву нужны кирка или \
     топор нужной ступени. Инструмент изнашивается и чинится."""
 "Craft from what you gather" = "Ремесло из собранного"
-"No starting kit: sticks fall from leaves, flint from gravel - and here is the first pickaxe. 50 recipes, in the field and at stations." = """\
+"No starting kit: sticks fall from leaves, flint from gravel - and here is the first pickaxe. 56 recipes, in the field and at stations." = """\
     Стартового набора нет: палки падают с листвы, кремень — из щебня, \
-    и вот первая кирка. 50 рецептов — в поле и на станциях."""
+    и вот первая кирка. 56 рецептов — в поле и на станциях."""
 "Every item is a model" = "Каждый предмет — модель"
 "Tools, weapons, potions and food are made of small voxels. Loot hovers, sparkles with its rarity color and flies to the player." = """\
     Инструменты, оружие, зелья и еда собраны из мелких вокселей. \
@@ -754,6 +783,7 @@
 "Bag" = "Сумка"
 "Quest log" = "Журнал заданий"
 "Pause" = "Пауза"
+"Camera view" = "Вид камеры"
 "Belt slot 1" = "Пояс: ячейка 1"
 "Belt slot 2" = "Пояс: ячейка 2"
 "Belt slot 3" = "Пояс: ячейка 3"
@@ -763,3 +793,17 @@
 "Belt slot 7" = "Пояс: ячейка 7"
 "Belt slot 8" = "Пояс: ячейка 8"
 "Belt slot 9" = "Пояс: ячейка 9"
+
+# ---- Книги (content/books.toml, books/book.h) ----
+"Book of Recipes" = "Книга рецептов"
+"How to read this book" = "Как читать эту книгу"
+"Each page names a thing you can make, what it is made of and where. It starts with what the hands find: a [item:stick] stick from a tree and a [item:flint] flint from gravel." = "На каждой странице — что можно сделать, из чего и где. Начинается всё с того, что находят руки: [item:stick] палка с дерева и [item:flint] кремень из щебня."
+"By hand you make what needs no table. A [item:workbench] workbench, an [item:anvil] anvil and an [item:alchemy_table] alchemy table open their own recipes when you look at one up close and press interact." = "На ходу делают то, чему не нужен стол. [item:workbench] Верстак, [item:anvil] наковальня и [item:alchemy_table] алхимический стол открывают свои рецепты, если подойти, посмотреть на станок и нажать «Взаимодействие»."
+"Some things also need a level, a tool or a skill: the page says which. The crafting window shows only what you can make right now — the rest is here." = "Кое-что требует ещё уровня, инструмента или навыка — страница скажет, чего. Окно ремесла показывает только то, что можно сделать прямо сейчас, — остальное здесь."
+"Made from: %s" = "Из чего: %s"
+"READ" = "ЧИТАТЬ"
+"The book is now in the pause menu" = "Книга — на полке в паузе"
+"You already have it" = "Уже есть"
+"Nothing to make right now. The Book of Recipes tells what is made of what." = "Сейчас сделать нечего. Что из чего делают — в книге рецептов."
+"Nothing to make right now. The Book of Recipes tells what is made of what: the trader of the first village sells it." = "Сейчас сделать нечего. Что из чего делают — в книге рецептов: её продаёт торговец первой деревни."
+"BOOK OF RECIPES" = "КНИГА РЕЦЕПТОВ"

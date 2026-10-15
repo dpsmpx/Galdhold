@@ -257,6 +257,7 @@ bool Settings::save(const std::string& path) const {
     wb("heavy_load",          g.heavyLoad);
     wb("heavy_far_view",      g.heavyFarView);
     wb("heavy_full_detail",   g.heavyFullDetail);
+    wb("heavy_live_water",    g.heavyLiveWater);
     wb("heavy_wide_world",    heavyWideWorld);
     // Сколько ступеней автонастройка держала снятыми — следующий запуск
     // начинает с этого, а не заново.
@@ -269,7 +270,6 @@ bool Settings::save(const std::string& path) const {
     w("dynamic_resolution",   toKey(g.dynamicRes));
     w("vegetation",           toKey(g.vegetation));
     wb("vegetation_animation", g.vegetationAnim);
-    w("water",                toKey(g.water));
     w("sky",                  toKey(g.sky));
     w("particles",            toKey(g.particles));
     w("ambient_occlusion",    toKey(g.ao));
@@ -278,6 +278,7 @@ bool Settings::save(const std::string& path) const {
     w("anti_aliasing",        toKey(g.antiAliasing));
     w("entity_distance",      toKey(g.entityDistance));
     w("object_detail",        toKey(g.objectDetail));
+    wi("lod_distance",        g.lodDistance);
     // Итог мини-замера первого запуска: предел ползунка дальности и
     // потолок памяти мира. Ноль — замера ещё не было.
     wi("view_distance_limit", g.viewDistanceLimit);
@@ -414,6 +415,8 @@ bool Settings::load(const std::string& path) {
         else if (gfx("heavy_far_view", kv))  g.heavyFarView = readBool(kv.value, g.heavyFarView);
         else if (gfx("heavy_full_detail", kv))
             g.heavyFullDetail = readBool(kv.value, g.heavyFullDetail);
+        else if (gfx("heavy_live_water", kv))
+            g.heavyLiveWater = readBool(kv.value, g.heavyLiveWater);
         else if (gfx("heavy_wide_world", kv))
             heavyWideWorld = readBool(kv.value, heavyWideWorld);
         else if (gfx("graphics_tune_depth", kv)) g.tuneDepth = readI32(kv.value, g.tuneDepth);
@@ -426,7 +429,6 @@ bool Settings::load(const std::string& path) {
         else if (gfx("vegetation", kv))      fromKey(kv.value, g.vegetation);
         else if (gfx("vegetation_animation", kv))
             g.vegetationAnim = readBool(kv.value, g.vegetationAnim);
-        else if (gfx("water", kv))           fromKey(kv.value, g.water);
         else if (gfx("sky", kv))             fromKey(kv.value, g.sky);
         else if (gfx("particles", kv))       fromKey(kv.value, g.particles);
         else if (gfx("ambient_occlusion", kv)) fromKey(kv.value, g.ao);
@@ -435,6 +437,7 @@ bool Settings::load(const std::string& path) {
         else if (gfx("anti_aliasing", kv))   fromKey(kv.value, g.antiAliasing);
         else if (gfx("entity_distance", kv)) fromKey(kv.value, g.entityDistance);
         else if (gfx("object_detail", kv))   fromKey(kv.value, g.objectDetail);
+        else if (gfx("lod_distance", kv))    g.lodDistance = readI32(kv.value, g.lodDistance);
         else if (gfx("view_distance_limit", kv))
             g.viewDistanceLimit = readI32(kv.value, g.viewDistanceLimit);
         else if (gfx("world_memory_mb", kv)) g.worldMemoryMb = readI32(kv.value, g.worldMemoryMb);

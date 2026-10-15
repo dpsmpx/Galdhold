@@ -25,6 +25,13 @@ namespace player { class Player; }
 
 namespace render {
 
+/// Кого обводят под прицелом (решение автора 13 октября 2026): житель —
+/// свой, враг, прочие живые.
+enum class OutlineKind : u8 { None, Friend, Enemy, Neutral };
+/// Цвет обводки (R в старшем байте): свой — цветом акцента интерфейса
+/// (ui::theme::Accent), враг — красным, прочий — светлым.
+u32 outlineColor(OutlineKind k);
+
 class EntityLayer final : public SceneLayer {
 public:
     bool init(vk::Context& ctx, const platform::Assets* assets,
@@ -41,6 +48,14 @@ public:
     /// Рисовать ли игрока: в игре и в меню — да, в ролике и стенде его
     /// нет. Его модель идёт в поток двуногих вместе с жителями.
     void setShowPlayer(bool show) { showPlayer_ = show; }
+    /// Существо под прицелом игрока — обвести по силуэту цветом того,
+    /// кто он (outlineColor); None — никого (решение автора 13 октября
+    /// 2026).
+    void setOutline(ecs::Entity e, OutlineKind kind) {
+        const ecs::Entity who = kind != OutlineKind::None ? e : ecs::Entity{};
+        npc_.setOutline(who, outlineColor(kind));
+        mob_.setOutline(who, outlineColor(kind));
+    }
 
     /// Осадки и частицы на этот кадр. Зовутся ДО prepareFrame.
     void setPrecip(const BoxInstance* data, u32 count) { proj_.setPrecip(data, count); }

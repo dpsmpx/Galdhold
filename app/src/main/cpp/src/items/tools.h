@@ -69,6 +69,16 @@ HarvestPlan planHarvest(const Inventory& inv, const combat::EquippedWeapon* hand
 /// такт и место блока.
 void harvestDrops(u16 blockId, u32 felled, std::vector<ItemStack>& out, u64 key);
 
+/// Ветки рукой (решение автора 13 октября 2026): с дерева, пока его нечем
+/// рубить, и с куста — палка и иногда листья, а растение остаётся. Без
+/// этого первой палки было не достать: деревья и кусты — модели без
+/// блоков листвы, ствол валит только топор, а топору нужны палки.
+/// Сколько держать кнопку на одну ветку — по растению.
+constexpr f32 TREE_BRANCH_SECONDS = 1.5f;
+constexpr f32 BUSH_BRANCH_SECONDS = 2.5f;
+/// Что даёт одна ветка; случайное — по ключу `key`, как у harvestDrops.
+void branchDrops(bool bush, std::vector<ItemStack>& out, u64 key);
+
 /// Износить предмет на `amount`. true — он этим сломался (прежде был
 /// цел). Неизнашиваемое не трогается.
 bool wearStack(ItemStack& s, u16 amount = 1);

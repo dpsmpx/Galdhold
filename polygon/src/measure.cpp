@@ -474,14 +474,16 @@ void MeasureScript::reportRate(PolygonApp& app) {
 
     char verdict[200];
     // Цель — та, что посчитала бы игра (config::framePacing): с
-    // синхронизацией её держит экран, без неё — программный предел.
+    // синхронизацией её держит экран; без неё предела нет (решение
+    // автора 13 октября 2026), и цель — нижняя планка автонастройки.
     if (mode == FrameMode::Max) {
         std::snprintf(verdict, sizeof(verdict), "сколько выдаёт машина");
     } else if (fps >= 0.95f * target && fps <= 1.05f * target) {
         std::snprintf(verdict, sizeof(verdict), "держит %.0f", (double)target);
     } else if (fps > 1.05f * target) {
-        std::snprintf(verdict, sizeof(verdict), cap ? "выше цели %.0f — предел не держит"
-                                                    : "выше цели %.0f — экран чаще, чем сказал",
+        std::snprintf(verdict, sizeof(verdict), cap        ? "выше цели %.0f — предел не держит"
+                                              : !p.vsync ? "выше цели %.0f — без предела"
+                                                         : "выше цели %.0f — экран чаще, чем сказал",
                       (double)target);
     } else if (gpu > 1000.f / target) {
         std::snprintf(verdict, sizeof(verdict), "не держит %.0f — упирается в GPU", (double)target);

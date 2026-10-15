@@ -104,6 +104,25 @@ GuardResult resolveGuard(ecs::Registry& reg,
     const glm::vec3 fxAt = ttf->position + glm::vec3(0.f, 1.1f, 0.f)
                          + to * 0.5f;
 
+    // ---- Пробитие ----
+    //
+    // Выносливости не хватило — или удар такой, что защита его не
+    // держит (DamageInstance::breaksGuard): удар проходит ЦЕЛИКОМ,
+    // защита падает, защитник оглушён. Это и делает блок решением, а
+    // не кнопкой «не получать урон»: держать его бесконечно нельзя.
+    auto broken = [&] {
+        g->up        = false;
+        g->raisedFor = 0.f;
+        g->pending   = GuardResult::Broken;
+        g->flash     = 1.f;
+        stun(reg, target, GUARD_BREAK_STUN);
+        spawnHitFx(reg, fxAt, 0xFF6040FF, 0.30f, 1.3f, 0.28f);
+        audio::events().guardBreak(ttf->position);
+        return GuardResult::Broken;
+    };
+    // Бросок не отбить и не принять: ни парированием, ни блоком.
+    if (dmg.breaksGuard) return broken();
+
     // ---- Парирование ----
     //
     // Защита, поднятая в последний миг. Урон снимается целиком,
@@ -133,21 +152,7 @@ GuardResult resolveGuard(ecs::Registry& reg,
     const f32 absorbed = dmg.amount * guardFractionOf(reg, target);
     const f32 cost     = absorbed * GUARD_STAMINA_PER_DAMAGE;
 
-    if (!progression::tryConsumeStamina(reg, target, cost)) {
-        // ---- Пробитие ----
-        //
-        // Выносливости не хватило: удар проходит ЦЕЛИКОМ, защита
-        // падает, защитник оглушён. Это и делает блок решением, а не
-        // кнопкой «не получать урон»: держать его бесконечно нельзя.
-        g->up        = false;
-        g->raisedFor = 0.f;
-        g->pending   = GuardResult::Broken;
-        g->flash     = 1.f;
-        stun(reg, target, GUARD_BREAK_STUN);
-        spawnHitFx(reg, fxAt, 0xFF6040FF, 0.30f, 1.3f, 0.28f);
-        audio::events().guardBreak(ttf->position);
-        return GuardResult::Broken;
-    }
+    if (!progression::tryConsumeStamina(reg, target, cost)) return broken();
 
     dmg.amount = std::max(0.f, dmg.amount - absorbed);
     g->pending = GuardResult::Blocked;

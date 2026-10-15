@@ -41,7 +41,8 @@ $CXX -fuse-ld=lld -static -std=c++20 -O1 -g -femulated-tls -fno-exceptions -fno-
      "$SRC"/core/{file_io,crashlog,debug_metrics,det_math,log_ring,shared_dir,frame_pacer,job_system}.cpp \
      "$SRC"/config/{settings,graphics}.cpp \
      "$SRC"/save/{save_file,zlib_util}.cpp \
-     "$OUT"/obj/z_*.o -lpthread -lwinmm -o "$OUT/wincheck.exe"
+     "$SRC"/ui/logo_icon.cpp \
+     "$OUT"/obj/z_*.o -lpthread -lwinmm -lgdi32 -o "$OUT/wincheck.exe"
 
 echo "==> Под Wine..."
 cd "$OUT"
@@ -211,8 +212,9 @@ grep -q 'игроку: Игре нужна видеокарта с поддер�
 grep -q 'игроку:' "$LOG" 2>/dev/null && ! grep -q 'окно ошибки не показано' "$LOG" \
     && say ok "окно ошибки показано" || say no "окно ошибки показано"
 # Отпечаток сборки (WINDOWS_PRODUCT_AUDIT.md, Н3): без коммита отчёт
-# игрока не к чему приложить. Он и в заголовке запуска, и в строке входа.
-grep -qE 'Galdhold: запуск, сборка [0-9a-f]{7}' "$LOG" 2>/dev/null \
+# игрока не к чему приложить. Он и в заголовке запуска — «Galdhold
+# <версия>, сборка <коммит>: запуск» (crash::identity), — и в строке входа.
+grep -qE 'Galdhold [0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]+, сборка [0-9a-f]{7}[0-9a-f]*: запуск' "$LOG" 2>/dev/null \
     && grep -qE 'компьютер \(SDL3\), сборка [0-9a-f]{7}' "$LOG" \
     && say ok "журнал называет коммит сборки" || say no "журнал называет коммит сборки"
 if [ "$fail" -ne 0 ]; then

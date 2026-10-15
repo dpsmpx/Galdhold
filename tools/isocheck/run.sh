@@ -11,6 +11,8 @@
 #   ./tools/isocheck/run.sh
 #   ./tools/isocheck/run.sh --all-views --size 100 --px 12
 #   ./tools/isocheck/run.sh --all-views --no-nature   # голый ландшафт, как раньше
+#   ./tools/isocheck/run.sh --at village --size 120   # ближайшая деревня
+#   ./tools/isocheck/run.sh --at tree --size 80       # дерево-подземелье
 # ============================================================
 set -eu
 
@@ -56,9 +58,10 @@ echo "==> Сборка..."
     "$SRC"/platform/dir_assets.cpp \
     "$SRC"/render/{mesh_builder,voxel_pipeline,iso_projection,iso_png,iso_snapshot,shadow_map}.cpp \
     "$SRC"/render/{voxel_model,mesh_table,flora_models,flora_batch,flora_catalog}.cpp \
-    "$SRC"/world/{chunk,chunk_manager,voxel_world,block,block_types,flora_kinds,terrain,biome,noise,features,building_plan,interiors,slice,hydrology,landform,flora}.cpp \
+    "$SRC"/world/{chunk,chunk_manager,voxel_world,block,block_types,flora_kinds,terrain,biome,noise,features,earthworks,building_plan,interiors,slice,hydrology,landform,flora}.cpp \
     "$SRC"/core/{crashlog,debug_metrics,det_math,log_ring,file_io,shared_dir,job_system}.cpp \
     "$SRC"/save/zlib_util.cpp \
+    "$SRC"/physics/raycast.cpp \
     "$SRC"/items/{item_def,item_models}.cpp "$SRC"/combat/weapon.cpp "$SRC"/data/toml.cpp \
     "$SRC"/config/{localization,settings,graphics}.cpp "$SRC"/i18n/dictionary.cpp \
     -lvulkan -lz -ldl -lpthread

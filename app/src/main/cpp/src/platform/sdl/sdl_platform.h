@@ -39,6 +39,7 @@ public:
     /// Частота режима экрана, на котором окно: на компьютере режим
     /// выбирает игрок в системе, и он же — наибольшая частота.
     f32  refreshRate() const override;
+    bool setIcon(const IconImage* images, u32 count) override;
 
 private:
     SDL_Window* window_ = nullptr;

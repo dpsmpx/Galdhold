@@ -14,6 +14,8 @@
 #include "../items/inventory.h"
 #include "../items/item_pickup.h"
 #include "../world/biome.h"
+#include "../world/flora.h"
+#include "../items/gathering.h"
 #include "../world/terrain.h"
 #include "../core/log.h"
 #include <algorithm>
@@ -266,6 +268,25 @@ u16 pickBlockId(world::ChunkManager& world,
     return pool[rng.next() % n];
 }
 
+u16 pickGatherItem(world::ChunkManager& world, const glm::ivec3& giverPos, u64 seed) {
+    const world::BiomeId biome = world.generator().biomeAt(giverPos.x, giverPos.z);
+    const world::FloraProfile& p = world::floraProfile(biome);
+    u16 pool[6] = {};
+    u32 n = 0;
+    world::Berry berry = world::Berry::Red;
+    if (world::berryOfBiome(biome, berry)) pool[n++] = items::berryItem(berry);
+    // Цветы — где их поляны, а не редкие вкрапления.
+    if (p.flowers >= 0.05f) {
+        pool[n++] = items::ITEM_FLOWER_RED;
+        pool[n++] = items::ITEM_FLOWER_YELLOW;
+        pool[n++] = items::ITEM_FLOWER_WHITE;
+    }
+    if (p.grass >= 0.1f) pool[n++] = items::ITEM_FIBER;
+    if (n == 0) return items::ITEM_NONE;
+    GenRng rng(seed ^ 0x6A7E5ull);
+    return pool[rng.next() % n];
+}
+
 glm::ivec3 pickExploreLocation(world::ChunkManager& world,
                                const glm::ivec3& giverPos,
                                QuestDifficulty diff, u64 seed)
@@ -372,7 +393,13 @@ ecs::Entity generateQuest(ecs::Registry& reg,
             break;
         }
         case QuestType::Collect: {
-            q.tmpl.targetBlockId = pickBlockId(world, options.giverPos, rng.next());
+            // Староста просит и собранное (ROADMAP 3.4.14) — в малых
+            // поручениях: сотня ягод — уже не поручение, а каторга.
+            if (options.allowGather && q.tmpl.difficulty <= QuestDifficulty::Easy &&
+                rng.next() % 2u == 0u)
+                q.tmpl.targetItemId = pickGatherItem(world, options.giverPos, rng.next());
+            if (q.tmpl.targetItemId == items::ITEM_NONE)
+                q.tmpl.targetBlockId = pickBlockId(world, options.giverPos, rng.next());
             break;
         }
         case QuestType::Explore: {

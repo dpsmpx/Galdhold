@@ -27,7 +27,11 @@ namespace render {
 ///   биты 23..24  затенение угла, 0..3
 ///   биты 25..27  открытость неба, 0..7
 ///   биты 28..29  класс крапчатости, 0..3
-///   биты 30..31  свободны
+///   бит  30      верхняя грань воды: её цвет и прозрачность шейдер
+///                берёт из CameraUbo::water (из реестра блоков), и
+///                байты цвета вершины везут другое — r — толщу воды под
+///                углом, a — течение
+///   бит  31      свободен
 ///
 /// В битах 28..31 лежали «размах крапчатости» и «подкрашивать по
 /// местности» — оба сначала перестали читаться шейдером, а поле
@@ -44,8 +48,13 @@ namespace render {
 /// РАВНОМЕРНО по миру и не зависит ни от биома, ни от высоты.
 struct VoxelVertex {
     u32 packed;      // 4
-    u8  r, g, b, a;  // 4 — material color; top-water alpha carries an 8-bit flow payload
+    u8  r, g, b, a;  // 4 — цвет материала; у верхней грани воды r — толща, a — течение
 };                   // = 8
+
+/// Толща воды в байте r верхней грани воды: блоков × WATER_DEPTH_STEP,
+/// до world::WATER_DEPTH_MAX. Шейдер делит обратно (voxel.frag).
+constexpr u8 WATER_DEPTH_STEP = 25;
+static_assert(world::WATER_DEPTH_MAX * WATER_DEPTH_STEP <= 255, "толща — в байте");
 
 /// Documents the 8-bit flow payload used by top-water vertex alpha:
 /// direction 0..7, speed 0..7, turbulence 0..3.
@@ -59,10 +68,11 @@ static_assert(sizeof(VoxelVertex) == 8, "VoxelVertex должен быть 8 б�
 /// Сборка упакованной позиции. Вынесена, чтобы тест проверял ровно
 /// то же выражение, что и мешер.
 constexpr u32 packVoxelPos(u32 x, u32 y, u32 z, u32 face,
-                           u32 ao, u32 sky, u32 jitter = 0) {
+                           u32 ao, u32 sky, u32 jitter = 0, bool waterTop = false) {
     return (x & 63u) | ((y & 255u) << 6) | ((z & 63u) << 14)
          | ((face & 7u) << 20) | ((ao & 3u) << 23)
-         | ((sky & 7u) << 25) | ((jitter & 3u) << 28);
+         | ((sky & 7u) << 25) | ((jitter & 3u) << 28)
+         | ((waterTop ? 1u : 0u) << 30);
 }
 
 /// Push-константа отрисовки чанка: мировое смещение его начала.

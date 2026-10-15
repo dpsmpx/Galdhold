@@ -27,7 +27,6 @@ enum class QualityLevel : u8 { Low = 0, Medium, High, Count };
 
 enum class DynamicResolution : u8 { Off = 0, Balanced, Performance, Count };
 enum class VegetationQuality : u8 { Off = 0, Low, Medium, High, Count };
-enum class WaterQuality      : u8 { Low = 0, Medium, High, Count };
 enum class SkyQuality        : u8 { Low = 0, Medium, High, Count };
 enum class ParticleQuality   : u8 { Off = 0, Low, Medium, High, Count };
 enum class AoQuality         : u8 { Off = 0, Low, High, Count };
@@ -60,6 +59,15 @@ constexpr i32 VIEW_DISTANCE_FAR_MAX = 64;
 /// Во сколько раз «Дальше предела» отодвигает тени: ближние каскады те
 /// же, растягивается последний (RenderSystem).
 constexpr f32 SHADOW_FAR_SCALE = 2.f;
+/// Полная детальность растений и камней — до этого расстояния, метров
+/// (блок — метр): дальше модель идёт ступенями проще. Ползунок «Полная
+/// детальность до» (поручение автора 14 октября 2026: при обычных
+/// максимальных настройках упрощение вдали портило картинку — первая
+/// ступень у деревьев была в 22 м). BASE — прежнее расстояние, при нём
+/// ступени — как были; DEFAULT — с первого запуска, дальше прежнего.
+/// «Детализация объектов» — множитель поверх: «Низко» вдвое ближе.
+constexpr i32 LOD_DISTANCE_MIN = 16, LOD_DISTANCE_MAX = 128, LOD_DISTANCE_STEP = 4;
+constexpr i32 LOD_DISTANCE_BASE = 22, LOD_DISTANCE_DEFAULT = 48;
 /// Яркость — кривая полутонов на выходе c + k·c·(1 − c), k = 2·(b − 1):
 /// 1 — как есть. Небольшой
 /// диапазон намеренно: чёрное остаётся чёрным, белое белым, цвета
@@ -74,13 +82,21 @@ struct GraphicsSettings {
     // ---- личные: пресет их не трогает ----
     f32               fov            = FOV_DEFAULT;       ///< по вертикали, градусы
     /// Вертикальная синхронизация (Р15): включена — кадр идёт с частотой
-    /// экрана, выключена — с половиной её, но не ниже 60 (framePacing).
-    /// Выключена по умолчанию: цель 60 кадров на экранах 60–120 Гц, и
-    /// автонастройка не снижает графику ради частоты, которой игрок не
-    /// просил.
+    /// экрана, выключена — без предела, а цель автонастройки — половина
+    /// частоты экрана, но не ниже 60 (framePacing). Выключена по
+    /// умолчанию: цель 60 кадров на экранах 60–120 Гц, и автонастройка не
+    /// снижает графику ради частоты, которой игрок не просил.
     bool              vsync          = false;
     f32               brightness     = 1.f;
     DynamicResolution dynamicRes     = DynamicResolution::Off;
+    /// Полная детальность растений и камней до стольких метров
+    /// (LOD_DISTANCE_*). Пресет её не трогает и в «Своё» не переводит.
+    /// «Детализация объектов: низкая» — у пресета Low и на ступени
+    /// лестницы автонастройки — возвращает прежнюю близкую дальность
+    /// (половина LOD_DISTANCE_BASE, не дальше ползунка,
+    /// render::floraQuality): дальний ползунок не мешает стражу 30
+    /// кадров (Р15).
+    i32               lodDistance    = LOD_DISTANCE_DEFAULT;
     /// Автонастройка: держать цель частоты кадров (framePacing), снижая
     /// выбранную графику по лестнице tuneLadder — сперва то, что глаз
     /// почти не видит. Выбор игрока при этом не меняется: снижение
@@ -91,10 +107,10 @@ struct GraphicsSettings {
     /// «Разрешить тяжёлую нагрузку» (ROADMAP 3.5.3, исключение Р15):
     /// крайние настройки, которые могут критически снизить частоту, но
     /// раскрывают всё. Пока включена, страж 30 кадров и пределы лестницы
-    /// не действуют; автонастройка тоже молчит — временный выбор до ответа
-    /// автора (TODO.md, «Автонастройка при тяжёлой нагрузке»): держится
-    /// ровно выбранное. Личная, по умолчанию выключена, включается с
-    /// подтверждением. Предел памяти устройства остаётся.
+    /// не действуют; автонастройка тоже молчит — держится ровно выбранное
+    /// (решение автора 12 октября 2026, Р15). Личная, по умолчанию
+    /// выключена, включается с подтверждением. Предел памяти устройства
+    /// остаётся.
     bool              heavyLoad      = false;
     /// Тумблеры под кнопкой: действуют, только пока она включена, а
     /// выключение кнопки их выбор не стирает. Включены по умолчанию:
@@ -106,6 +122,11 @@ struct GraphicsSettings {
     /// «Без упрощения вдали»: растения и камни — полной моделью на любом
     /// расстоянии (ObjectDetail::Full поверх выбранной детализации).
     bool              heavyFullDetail = true;
+    /// «Живая вода»: рябь и волны по течению — у быстрой реки бегущие
+    /// струи и пена, у стоячей воды и моря лёгкая рябь от ветра
+    /// (решение автора 13 октября 2026, Р15). Без неё вода — гладь с
+    /// бликом солнца и отражением неба.
+    bool              heavyLiveWater = true;
     // «Шире живой мир» — симуляция игры, а не картинка: его тумблер —
     // в игровых настройках (cfg::Settings::heavyWideWorld).
 
@@ -116,7 +137,6 @@ struct GraphicsSettings {
     i32               viewDistance   = 7;                 ///< чанков
     VegetationQuality vegetation     = VegetationQuality::High;
     bool              vegetationAnim = true;
-    WaterQuality      water          = WaterQuality::High;
     SkyQuality        sky            = SkyQuality::High;
     ParticleQuality   particles      = ParticleQuality::High;
     AoQuality         ao             = AoQuality::High;
@@ -155,6 +175,8 @@ struct GraphicsSettings {
     ObjectDetail objectDetailNow() const {
         return heavyLoad && heavyFullDetail ? ObjectDetail::Full : objectDetail;
     }
+    /// Действует ли сейчас «Живая вода»: тумблер и кнопка.
+    bool liveWater() const { return heavyLoad && heavyLiveWater; }
     /// Предел ползунка дальности сейчас.
     i32 viewDistanceMax() const;
     /// Потолок памяти мира сейчас, МБ; 0 — по умолчанию мира.
@@ -174,7 +196,7 @@ struct GraphicsSettings {
 // и уточняется замером цены каждой настройки на устройствах.
 
 enum class TuneKnob : u8 {
-    AntiAliasing, Shadows, Particles, RenderScale, Vegetation, Sky, Water,
+    AntiAliasing, Shadows, Particles, RenderScale, Vegetation, Sky,
     EntityDistance, ObjectDetail, Ao, Lights, VegetationAnim, ViewDistance, Count
 };
 
@@ -223,30 +245,41 @@ void markCustom(GraphicsSettings& g);
 
 /// Частота экрана, если платформа её не сообщила, Гц.
 constexpr f32 REFRESH_DEFAULT_HZ = 60.f;
-/// Ниже этого цель без синхронизации не опускается (Р15), кадров в секунду.
+/// Ниже этого цель автонастройки без синхронизации не опускается (Р15),
+/// кадров в секунду.
 constexpr f32 VSYNC_OFF_MIN_FPS = 60.f;
 
 /// Как идёт кадр — одно правило для игры, полигона и тестов (Р15).
 struct FramePacing {
     /// Режим показа ждёт экран (FIFO). Без синхронизации — показ без
-    /// ожидания (vk::Context::setVsync), частоту держит программный предел.
+    /// ожидания (vk::Context::setVsync) и без предела частоты.
     bool vsync = false;
     /// Цель, кадров в секунду: по ней бюджет кадра автонастройки и
     /// динамического разрешения.
     f32  targetFps = 60.f;
-    /// Программный предел, кадров в секунду; 0 — без него (частоту
-    /// держит экран).
+    /// Программный предел, кадров в секунду; 0 — без него (с
+    /// синхронизацией частоту держит экран, без неё — сколько выйдет).
     u32  capFps = 0;
     /// Какую частоту просить у экрана (ANativeWindow_setFrameRate); 0 —
     /// не просить, решает система.
     f32  hintHz = 0.f;
 };
-/// Синхронизация включена — частота экрана; выключена — половина её, но
-/// не ниже VSYNC_OFF_MIN_FPS (120 Гц — 60, 144 — 72, 240 — 120, 60 — 60).
+/// Синхронизация включена — частота экрана; выключена — без предела, а
+/// цель автонастройки — половина частоты экрана, но не ниже
+/// VSYNC_OFF_MIN_FPS (120 Гц — 60, 144 — 72, 240 — 120, 60 — 60).
 /// refreshHz — наибольшая частота, какую экран умеет
 /// (platform::Window::refreshRate); 0 — неизвестна, считается
 /// REFRESH_DEFAULT_HZ.
 FramePacing framePacing(bool vsync, f32 refreshHz);
+
+/// Сказать ли игроку, что графика будет снижена ради частоты экрана
+/// (решение автора 12 октября 2026, Р15): синхронизацию только что
+/// включили (`before` — без неё, `after` — с ней), цель выше
+/// VSYNC_OFF_MIN_FPS — экран чаще 60 Гц, — и автонастройка будет её
+/// держать (включена, тяжёлая нагрузка снята). На экране 120 Гц слабый
+/// телефон ради 120 кадров отдаёт всю лестницу.
+bool vsyncLowersGraphics(const FramePacing& before, const FramePacing& after,
+                         const GraphicsSettings& g);
 
 /// Сколько отсчётов MSAA просит сглаживание: 1, 2 или 4.
 u32  msaaSamples(AntiAliasing a);
@@ -272,7 +305,6 @@ f32  shadowDistance(ShadowQuality q);
 const char* toKey(GraphicsPreset v);
 const char* toKey(DynamicResolution v);
 const char* toKey(VegetationQuality v);
-const char* toKey(WaterQuality v);
 const char* toKey(SkyQuality v);
 const char* toKey(ParticleQuality v);
 const char* toKey(AoQuality v);
@@ -286,7 +318,6 @@ const char* toKey(ObjectDetail v);
 bool fromKey(const char* s, GraphicsPreset& out);
 bool fromKey(const char* s, DynamicResolution& out);
 bool fromKey(const char* s, VegetationQuality& out);
-bool fromKey(const char* s, WaterQuality& out);
 bool fromKey(const char* s, SkyQuality& out);
 bool fromKey(const char* s, ParticleQuality& out);
 bool fromKey(const char* s, AoQuality& out);

@@ -1,0 +1,319 @@
+/**
+ * @file ui_system_book.cpp
+ * @brief Интерфейс, UiSystem: развёрнутая книга (books/book.h).
+ *
+ * Книга — не ещё одно окно (ROADMAP 3.3.5): переплёт кожи, две
+ * страницы бумаги с корешком посередине, текст чернилами, значки
+ * предметов прямо в строке. Страниц книга не знает — их раскладывает
+ * этот экран под свой размер: глава — с новой страницы, запись не
+ * рвётся. Листают кнопками в подвале страниц.
+ */
+#include "ui_system_internal.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+namespace ui {
+
+namespace {
+
+/// Шире двух таких страниц экран — разворот, уже — одна страница.
+constexpr f32 BOOK_MIN_PAGE_DP = 260.f;
+/// Страница не шире своей высоты: на мониторе книга не растягивается
+/// в альбом.
+constexpr f32 BOOK_PAGE_MAX_ASPECT = 0.95f;   ///< ширина / высота
+/// Корешок между страницами.
+constexpr f32 BOOK_SPINE_DP = 10.f;
+/// Значок в строке — выше букв: предмет должно быть видно.
+constexpr f32 INLINE_ICON = 1.5f;         ///< × высоты букв
+/// Значок записи слева — в две с половиной строки.
+constexpr f32 ENTRY_ICON = 2.6f;          ///< × высоты букв заголовка
+
+} // namespace
+
+BookLayout UiSystem::bookLayout() const {
+    BookLayout L;
+    const Rect b = layout_.menuSheet();
+    const f32 m = layout_.dp(theme::SPACE_M_DP);
+    const f32 spine = layout_.dp(BOOK_SPINE_DP);
+    const f32 availW = b.w - m * 2.f, availH = b.h - m * 2.f;
+    L.twoPages = availW - spine >= layout_.dp(BOOK_MIN_PAGE_DP) * 2.f;
+    const f32 n = L.twoPages ? 2.f : 1.f;
+    const f32 gaps = L.twoPages ? spine : 0.f;
+    const f32 pageW = std::min((availW - gaps) / n, availH * BOOK_PAGE_MAX_ASPECT);
+    const f32 pageH = availH;
+    const f32 coverW = pageW * n + gaps + m * 2.f;
+    L.cover = { b.x + (b.w - coverW) * 0.5f, b.y, coverW, b.h };
+    L.page[0] = { L.cover.x + m, L.cover.y + m, pageW, pageH };
+    if (L.twoPages) L.page[1] = { L.page[0].x + pageW + spine, L.page[0].y, pageW, pageH };
+
+    L.pad   = layout_.dp(theme::SPACE_L_DP);
+    L.headH = ui_.textHeight(theme::TEXT_LABEL) + layout_.dp(theme::SPACE_S_DP);
+    L.footH = layout_.dp(theme::TOUCH_MIN_DP);
+    const Rect& last = L.twoPages ? L.page[1] : L.page[0];
+    const f32 bw = layout_.dp(theme::TOUCH_MIN_DP) * 1.5f;
+    const f32 fy = L.page[0].y + L.page[0].h - L.footH - layout_.dp(theme::SPACE_XS_DP);
+    L.prev = { L.page[0].x + layout_.dp(theme::SPACE_S_DP), fy, bw, L.footH };
+    L.next = { last.x + last.w - layout_.dp(theme::SPACE_S_DP) - bw, fy, bw, L.footH };
+    return L;
+}
+
+u32 UiSystem::bookSpreadCount() const {
+    const u32 per = bookLayout().twoPages ? 2u : 1u;
+    return std::max<u32>(1u, ((u32)bookPages_.size() + per - 1u) / per);
+}
+
+void UiSystem::turnBookPage(i32 d) {
+    const i32 last = (i32)bookSpreadCount() - 1;
+    bookSpread_ = (u32)std::clamp((i32)bookSpread_ + d, 0, std::max(0, last));
+}
+
+void UiSystem::paginateBook(f32 w, f32 h) {
+    bookPages_.clear();
+    bookPagedW_ = w;
+    bookPagedH_ = h;
+    bookPagedGlyph_ = ui_.glyphPx(theme::TEXT_BODY);
+
+    // Слова и значки размеченного текста — по одному.
+    auto tokens = [](const std::string& markup) {
+        std::vector<BookTok> out;
+        for (const books::Run& r : books::parseRuns(markup)) {
+            if (r.icon) { out.push_back({ std::string(), r.icon }); continue; }
+            usize i = 0;
+            while (i < r.text.size()) {
+                while (i < r.text.size() && (r.text[i] == ' ' || r.text[i] == '\n')) ++i;
+                usize j = i;
+                while (j < r.text.size() && r.text[j] != ' ' && r.text[j] != '\n') ++j;
+                if (j > i) out.push_back({ r.text.substr(i, j - i), 0 });
+                i = j;
+            }
+        }
+        return out;
+    };
+    // Перенос по словам: значок — слово шириной в свой размер.
+    auto wrap = [&](const std::string& markup, f32 maxW, f32 scale) {
+        const f32 iconS = ui_.textHeight(scale) * INLINE_ICON;
+        const f32 sp = ui_.textWidth(" ", scale);
+        std::vector<std::vector<BookTok>> lines(1);
+        f32 x = 0.f;
+        for (BookTok& t : tokens(markup)) {
+            const f32 tw = t.icon ? iconS : ui_.textWidth(t.text, scale);
+            const f32 need = lines.back().empty() ? tw : x + sp + tw;
+            if (!lines.back().empty() && need > maxW) {
+                lines.emplace_back();
+                x = tw;
+            } else {
+                x = need;
+            }
+            lines.back().push_back(std::move(t));
+        }
+        if (lines.back().empty()) lines.pop_back();
+        return lines;
+    };
+    // Шаг строки: со значком — выше, под значок; без него — обычный,
+    // иначе книга теряла треть страницы на воздух.
+    auto stepOf = [&](f32 scale, const std::vector<BookTok>& toks) {
+        bool icon = false;
+        for (const BookTok& t : toks) icon = icon || t.icon != 0;
+        const f32 base = ui_.lineStep(scale);
+        return icon ? std::max(base, ui_.textHeight(scale) * INLINE_ICON + layout_.dp(2.f)) : base;
+    };
+
+    BookPage page;
+    f32 y = 0.f;
+    auto flush = [&]() {
+        if (page.lines.empty()) return;
+        bookPages_.push_back(std::move(page));
+        page = BookPage{};
+        y = 0.f;
+    };
+    const f32 blockGap = layout_.dp(theme::SPACE_M_DP);
+
+    for (const books::Chapter& ch : openBook_.chapters) {
+        flush();
+        page.chapter = ch.title;
+        // Заголовок главы — крупно, цветом заголовков книги.
+        for (auto& l : wrap(ch.title, w, theme::TEXT_TITLE)) {
+            const f32 step = stepOf(theme::TEXT_TITLE, l);
+            page.lines.push_back({ std::move(l), 0.f, y, step, theme::TEXT_TITLE,
+                                   theme::BookInkAccent, 0, 0.f });
+            y += step;
+        }
+        y += blockGap;
+
+        for (const books::Block& blk : ch.blocks) {
+            // Абзац течёт со страницы на страницу по строкам: место под
+            // ним не пустеет.
+            if (blk.kind == books::BlockKind::Text) {
+                for (auto& l : wrap(blk.text, w, theme::TEXT_BODY)) {
+                    const f32 step = stepOf(theme::TEXT_BODY, l);
+                    if (y > 0.f && y + step > h) {
+                        const std::string chapter = page.chapter;
+                        flush();
+                        page.chapter = chapter;
+                    }
+                    page.lines.push_back({ std::move(l), 0.f, y, step, theme::TEXT_BODY,
+                                           theme::BookInk, 0, 0.f });
+                    y += step;
+                }
+                y += blockGap;
+                continue;
+            }
+            // Запись — целиком: значок и строки рядом с ним не рвутся.
+            std::vector<BookLine> lines;
+            f32 bh = 0.f;
+            {
+                const f32 iconS = ui_.textHeight(theme::TEXT_BODY) * ENTRY_ICON;
+                const f32 tx = iconS + layout_.dp(theme::SPACE_S_DP);
+                f32 ty = 0.f;
+                for (auto& l : wrap(blk.text, w - tx, theme::TEXT_BODY)) {
+                    const f32 step = stepOf(theme::TEXT_BODY, l);
+                    lines.push_back({ std::move(l), tx, ty, step, theme::TEXT_BODY,
+                                      theme::BookInk, 0, 0.f });
+                    ty += step;
+                }
+                for (auto& l : wrap(blk.detail, w - tx, theme::TEXT_LABEL)) {
+                    const f32 step = stepOf(theme::TEXT_LABEL, l);
+                    lines.push_back({ std::move(l), tx, ty, step, theme::TEXT_LABEL,
+                                      theme::BookInkSoft, 0, 0.f });
+                    ty += step;
+                }
+                if (lines.empty()) lines.push_back({ {}, tx, 0.f, ui_.lineStep(theme::TEXT_BODY),
+                                                     theme::TEXT_BODY, theme::BookInk, 0, 0.f });
+                lines.front().bigIcon = blk.icon;
+                lines.front().bigIconS = iconS;
+                bh = std::max(ty, iconS);
+            }
+            // Не влезает — с новой страницы; шапка главы та же.
+            if (y > 0.f && y + bh > h) {
+                const std::string chapter = page.chapter;
+                flush();
+                page.chapter = chapter;
+            }
+            for (BookLine& l : lines) {
+                l.y += y;
+                page.lines.push_back(std::move(l));
+            }
+            y += bh + blockGap;
+        }
+    }
+    flush();
+}
+
+void UiSystem::drawBookScreen() {
+    const BookLayout L = bookLayout();
+
+    // Затемнение — как под любым экраном меню, и открытие проявляет
+    // книгу тем же движением (applyOpenMotion). Подложки-окна нет:
+    // книга лежит прямо на затемнённом мире.
+    const bool first = motionScrimFrom_ == MOTION_NONE;
+    if (first) motionScrimFrom_ = ui_.vertexCount();
+    drawScreenScrim(theme::ALPHA_SCRIM);
+    if (first) { motionFrom_ = ui_.vertexCount(); motionContentFrom_ = ui_.vertexCount(); }
+    menuSheet_ = L.cover;
+
+    drawCloseButton([this]() { closeToPrevious(); });
+    if (openBook_.id == books::BOOK_NONE) return;
+
+    // Название книги — заголовком экрана, над переплётом.
+    {
+        const Rect t = layout_.menuTitle();
+        const f32 ts = ui_.fitScale(openBook_.title, t.w, theme::TEXT_TITLE);
+        ui_.text(openBook_.title, t.x, t.y + (t.h - ui_.textHeight(ts)) * 0.5f, ts,
+                 theme::TextPrimary);
+    }
+
+    // ---- Переплёт и страницы ----
+    const f32 cut = layout_.dp(theme::CHAMFER_PANEL_DP);
+    ui_.cutRect(L.cover.x, L.cover.y, L.cover.w, L.cover.h, cut, theme::BookCover);
+    ui_.cutRectOutline(L.cover.x, L.cover.y, L.cover.w, L.cover.h, cut,
+                       layout_.dp(theme::STROKE_DP), theme::BookCoverEdge);
+    const u32 nPages = L.twoPages ? 2u : 1u;
+    for (u32 i = 0; i < nPages; ++i) {
+        const Rect& p = L.page[i];
+        // Обрез: пара полос под страницей — стопка листов.
+        const f32 e = layout_.dp(2.f);
+        ui_.rect(p.x + e, p.y + p.h, p.w - e * 2.f, e, theme::BookPageShade);
+        ui_.rect(p.x, p.y, p.w, p.h, theme::BookPage);
+        // У корешка бумага темнее: страница уходит в переплёт.
+        const f32 sw = layout_.dp(theme::SPACE_M_DP);
+        const bool leftOfSpine = L.twoPages && i == 0;
+        const bool rightOfSpine = L.twoPages && i == 1;
+        if (leftOfSpine)  ui_.rect(p.x + p.w - sw, p.y, sw, p.h, theme::BookPageShade);
+        if (rightOfSpine) ui_.rect(p.x, p.y, sw, p.h, theme::BookPageShade);
+    }
+    if (L.twoPages) {
+        const f32 sx = L.page[0].x + L.page[0].w;
+        ui_.rect(sx, L.page[0].y, L.page[1].x - sx, L.page[0].h, theme::BookCoverEdge);
+    }
+
+    // ---- Раскладка — под эти страницы ----
+    const f32 textW = L.page[0].w - L.pad * 2.f;
+    const f32 textH = L.page[0].h - L.pad * 2.f - L.headH - L.footH;
+    if (textW != bookPagedW_ || textH != bookPagedH_ ||
+        ui_.glyphPx(theme::TEXT_BODY) != bookPagedGlyph_) {
+        paginateBook(textW, textH);
+        turnBookPage(0);
+    }
+
+    // ---- Страницы разворота ----
+    const u32 first0 = bookSpread_ * nPages;
+    for (u32 i = 0; i < nPages; ++i) {
+        const Rect& p = L.page[i];
+        const u32 pi = first0 + i;
+        // Шапка: у левой — название книги, у правой — глава.
+        const char* head = (i == 0 && L.twoPages) ? openBook_.title.c_str()
+                         : pi < bookPages_.size() ? bookPages_[pi].chapter.c_str() : "";
+        const f32 hs = ui_.fitScale(head, p.w - L.pad * 2.f, theme::TEXT_CAPTION);
+        const f32 hw = ui_.textWidth(head, hs);
+        ui_.text(head, p.x + (p.w - hw) * 0.5f, p.y + L.pad * 0.5f, hs, theme::BookInkSoft);
+        ui_.rect(p.x + L.pad, p.y + L.pad * 0.5f + L.headH, p.w - L.pad * 2.f, 1.f,
+                 theme::BookPageShade);
+
+        if (pi < bookPages_.size()) {
+            const f32 ox = p.x + L.pad, oy = p.y + L.pad + L.headH;
+            for (const BookLine& l : bookPages_[pi].lines) {
+                const f32 th = ui_.textHeight(l.scale);
+                const f32 iconS = th * INLINE_ICON;
+                // Строка по середине своего шага: значок выше букв.
+                const f32 by = oy + l.y + (l.h - th) * 0.5f;
+                if (l.bigIcon)
+                    itemIcon(ui_, l.bigIcon, ox, oy + l.y, l.bigIconS, COL_WHITE);
+                f32 x = ox + l.x;
+                const f32 sp = ui_.textWidth(" ", l.scale);
+                for (usize k = 0; k < l.toks.size(); ++k) {
+                    if (k) x += sp;
+                    const BookTok& t = l.toks[k];
+                    if (t.icon) {
+                        itemIcon(ui_, t.icon, x, by - (iconS - th) * 0.5f, iconS, COL_WHITE);
+                        x += iconS;
+                    } else {
+                        ui_.text(t.text, x, by, l.scale, l.color);
+                        x += ui_.textWidth(t.text, l.scale);
+                    }
+                }
+            }
+        }
+
+        // Подвал: номер страницы посередине.
+        if (pi < bookPages_.size()) {
+            char num[16];
+            std::snprintf(num, sizeof(num), "%u", pi + 1u);
+            const f32 nw = ui_.textWidth(num, theme::TEXT_LABEL);
+            ui_.text(num, p.x + (p.w - nw) * 0.5f,
+                     L.prev.y + (L.prev.h - ui_.textHeight(theme::TEXT_LABEL)) * 0.5f,
+                     theme::TEXT_LABEL, theme::BookInkSoft);
+        }
+    }
+
+    // ---- Листание ----
+    const u32 spreads = bookSpreadCount();
+    drawButton(L.prev, "<", ButtonTone::Normal, bookSpread_ > 0,
+               [this]() { audio::events().uiClick(); turnBookPage(-1); });
+    drawButton(L.next, ">", ButtonTone::Normal, bookSpread_ + 1 < spreads,
+               [this]() { audio::events().uiClick(); turnBookPage(1); });
+}
+
+} // namespace ui

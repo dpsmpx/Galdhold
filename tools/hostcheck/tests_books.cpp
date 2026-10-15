@@ -1,0 +1,369 @@
+/**
+ * @file tests_books.cpp
+ * @brief Книги (ROADMAP 3.3.7): общий класс книг, книга рецептов, её
+ *        продажа в стартовой деревне, полка в паузе и окно ремесла сеткой.
+ */
+#include "tests_common.h"
+#include "books/book.h"
+#include "crafting/crafting.h"
+#include "crafting/recipe.h"
+#include "items/item_use.h"
+#include "save/save_player.h"
+#include "settlement/settlement.h"
+#include <algorithm>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+namespace {
+
+/// Русский — на время проверки, после неё — прежний язык: проверки
+/// дальше ждут английский по умолчанию (бой ждал «Wolf», а получал
+/// «Волк»).
+struct RussianForTest {
+    config::Language was = config::L().language();
+    RussianForTest() { config::L().setLanguage(config::Language::Russian); }
+    ~RussianForTest() { config::L().setLanguage(was); }
+};
+
+} // namespace
+
+void testBooks() {
+    group("книги: из файла и собранные кодом, библиотека, прилавок");
+    const RussianForTest ru;
+    char m[320];
+
+    // ---- 1. Книга рецептов описана файлом и знает свой предмет ----
+    const books::BookDef& def = books::bookRegistry().get(books::BOOK_RECIPES);
+    check(def.key == "recipes" && def.item == items::ITEM_RECIPE_BOOK &&
+              def.generator == books::Generator::Recipes && !def.chapters.empty(),
+          "книга рецептов — из content/books.toml: предмет, сборщик, глава из файла");
+    check(items::items().get(items::ITEM_RECIPE_BOOK).category == items::ItemCategory::Book &&
+              books::bookRegistry().byItem(items::ITEM_RECIPE_BOOK) == books::BOOK_RECIPES,
+          "предмет «Книга рецептов» — книга, и книга знает его");
+
+    // ---- 2. Разметка значков ----
+    {
+        const auto runs = books::parseRuns("из [item:stick] палки и [item:nope] сна");
+        const bool ok = runs.size() == 3 && runs[0].text == "из " && runs[1].icon == items::ITEM_STICK &&
+                        runs[2].icon == 0 && runs[2].text == " палки и [item:nope] сна";
+        check(ok, "«[item:ключ]» — значок предмета, незнакомый ключ остаётся текстом");
+    }
+
+    // ---- 3. Книга рецептов покрывает все рецепты, каждый — раз ----
+    {
+        const books::Book b = books::compose(books::BOOK_RECIPES);
+        std::vector<u32> seen(crafting::recipes().count() + 1, 0);
+        u32 entries = 0, iconsInDetail = 0;
+        for (usize c = 1; c < b.chapters.size(); ++c)
+            for (const books::Block& blk : b.chapters[c].blocks) {
+                if (blk.kind != books::BlockKind::Entry) continue;
+                ++entries;
+                for (const books::Run& r : books::parseRuns(blk.detail)) iconsInDetail += r.icon != 0;
+                // Запись — по выходу рецепта и станку главы.
+                for (const crafting::Recipe& r : crafting::recipes().all())
+                    if (r.output.itemId == blk.icon &&
+                        (b.chapters[c].title == (r.station == crafting::StationType::None
+                             ? std::string(config::L().get(config::StrKey::Craft_ByHand))
+                             : std::string(crafting::stationName(r.station)))))
+                        ++seen[r.id];
+            }
+        u32 missing = 0;
+        for (const crafting::Recipe& r : crafting::recipes().all())
+            if (r.output.itemId != items::ITEM_NONE && seen[r.id] == 0) ++missing;
+        std::snprintf(m, sizeof(m), "рецептов %zu, записей %u, без записи %u; значков в составе %u",
+                      crafting::recipes().count(), entries, missing, iconsInDetail);
+        check(b.title == "Книга рецептов" && entries >= crafting::recipes().count() &&
+                  missing == 0 && iconsInDetail >= entries, m);
+        check(b.chapters.front().title == "Как читать эту книгу" &&
+                  b.chapters.front().blocks.size() == 3,
+              "глава из файла — первой, на языке игрока");
+    }
+
+    // ---- 4. Прочитанная — из сумки на полку ----
+    {
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+        auto* inv = pl.inventory();
+        inv->addItem(items::ITEM_RECIPE_BOOK, 1);
+        const i32 slot = inv->findItem(items::ITEM_RECIPE_BOOK);
+        check(slot >= 0 && books::owns(reg, pl.entity(), books::BOOK_RECIPES) &&
+                  !reg.get<books::Library>(pl.entity())->has(books::BOOK_RECIPES),
+              "купленная книга — в сумке, на полке её ещё нет");
+        const auto r = items::useItemFromSlot(reg, pl.entity(), (u32)slot);
+        const auto* lib = reg.get<books::Library>(pl.entity());
+        check(r == items::UseResult::Read && inv->countOf(items::ITEM_RECIPE_BOOK) == 0 &&
+                  lib && lib->has(books::BOOK_RECIPES) &&
+                  books::owns(reg, pl.entity(), books::BOOK_RECIPES),
+              "прочитанная уходит из сумки на полку и остаётся у игрока");
+
+        // Полка переживает сохранение.
+        save::ByteWriter w;
+        save::serializePlayer(w, reg, pl.entity());
+        ecs::Registry reg2;
+        player::Player pl2;
+        pl2.init(reg2, glm::vec3(0.f, 64.f, 0.f));
+        save::ByteReader rd(w.data());
+        const bool loaded = save::deserializePlayer(rd, reg2, pl2.entity());
+        const auto* lib2 = reg2.get<books::Library>(pl2.entity());
+        check(loaded && lib2 && lib2->shelf == lib->shelf, "полка — в сохранении участника");
+    }
+
+    // ---- 5. Прилавок: не со склада, около 15 монет, одна на участника ----
+    {
+        constexpr u64 SEED = 0x71A6E;
+        world::TerrainGenerator gen(SEED);
+        settlement::Settlements towns;
+        settlement::Settlement* town = nullptr;
+        for (i32 sz = -8; sz <= 8 && !town; ++sz)
+            for (i32 sx = -8; sx <= 8 && !town; ++sx)
+                if (settlement::Settlement* t = towns.at(gen, sx, sz, SEED);
+                    t && t->count(settlement::Profession::Trader) > 0) town = t;
+        check(town != nullptr, "деревня с торговцем нашлась");
+        if (!town) return;
+
+        ecs::Registry reg;
+        reg.setService(&towns);
+        const ecs::Entity buyer = reg.create();
+        reg.add(buyer, items::Inventory{});
+        reg.add(buyer, items::Wallet{ 1000 });
+        const ecs::Entity trader = reg.create();
+        trade::TradeInventory shop;
+        trade::setupCounter(shop, settlement::Profession::Trader, town->id);
+        check(!shop.find(items::ITEM_RECIPE_BOOK), "у прилавка обычной деревни книги нет");
+        trade::offerBook(shop, items::ITEM_RECIPE_BOOK);
+        reg.add(trader, shop);
+
+        const u32 stock0 = town->stockOf(items::ITEM_RECIPE_BOOK);
+        const trade::Quote q = trade::quoteBuy(reg, buyer, trader, items::ITEM_RECIPE_BOOK, 1);
+        std::snprintf(m, sizeof(m), "книга на прилавке: %u монет, итог %d",
+                      q.unitPrice, (int)q.result);
+        check(q.result == trade::TradeResult::Ok && q.unitPrice >= 10 && q.unitPrice <= 20, m);
+        check(trade::buy(reg, buyer, trader, items::ITEM_RECIPE_BOOK, 1) == trade::TradeResult::Ok &&
+                  reg.get<items::Inventory>(buyer)->countOf(items::ITEM_RECIPE_BOOK) == 1 &&
+                  town->stockOf(items::ITEM_RECIPE_BOOK) == stock0,
+              "куплена — в сумке, склад деревни не тронут");
+        check(trade::quoteBuy(reg, buyer, trader, items::ITEM_RECIPE_BOOK, 1).result ==
+                  trade::TradeResult::AlreadyOwned,
+              "есть — вторую не продают");
+        // На полке — тоже есть.
+        reg.get<items::Inventory>(buyer)->removeItem(items::ITEM_RECIPE_BOOK, 1);
+        reg.add(buyer, books::Library{});
+        reg.get<books::Library>(buyer)->add(books::BOOK_RECIPES);
+        check(trade::quoteBuy(reg, buyer, trader, items::ITEM_RECIPE_BOOK, 1).result ==
+                  trade::TradeResult::AlreadyOwned,
+              "прочитанная на полке — тоже есть, второй не продают");
+    }
+
+    // ---- 6. В мире: книгу выкладывает торговец стартовой деревни, и только он ----
+    //
+    // По профессии, а не по роли: трактирщик, мастер, кузнец и знахарь
+    // тоже торгуют (3.2.6, 3.4.14), но книги у них нет; у торговца
+    // соседней деревни — тоже нет. Проверяется тем, что выставил спавнер
+    // жителей в построенном мире, а не текстом исходника (находка
+    // проверяющего PR #184).
+    {
+        u64 seed = 0;
+        world::SliceSite start{}, next{};
+        for (u64 s = 1; s < 400 && !seed; ++s) {
+            const world::SlicePlan& plan = world::slicePlan(s);
+            const world::SliceSite& a = plan.at(world::SliceRole::StartVillage);
+            const world::SliceSite& b = plan.at(world::SliceRole::NextVillage);
+            if (!a.exists || !b.exists) continue;
+            world::TerrainGenerator gen(s);
+            settlement::Settlements towns;
+            const settlement::Settlement* ta = towns.at(gen, a.cell.x, a.cell.y, s);
+            const settlement::Settlement* tb = towns.at(gen, b.cell.x, b.cell.y, s);
+            if (ta && tb && ta->count(settlement::Profession::Trader) > 0 &&
+                tb->count(settlement::Profession::Trader) > 0) {
+                seed = s; start = a; next = b;
+            }
+        }
+        check(seed != 0, "нашёлся мир, где торговцы есть в стартовой и в соседней деревне");
+        if (!seed) return;
+
+        // Кто из выставленных спавнером жителей продаёт книгу: торговцы и
+        // прочие прилавки — отдельно.
+        struct Seen { u32 traders = 0, tradersWithBook = 0, othersWithBook = 0, counters = 0; };
+        auto visit = [&](const world::SliceSite& v) {
+            Seen out;
+            world::ChunkManager mgr(seed, 3);
+            const glm::vec3 at{ (f32)v.center.x + 0.5f, (f32)v.center.y, (f32)v.center.z + 0.5f };
+            bool ready = false;
+            for (int i = 0; i < 3000 && !ready; ++i) {
+                mgr.update(at);
+                ready = mgr.isReadyAt(v.center.x, v.center.z) && mgr.pendingJobs() == 0;
+                if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            if (!ready) return out;
+            ecs::Registry reg;
+            npc::NpcSpawner ns;
+            for (int i = 0; i < 40; ++i) ns.update(mgr, reg, sim::one({ ecs::Entity{}, at }), seed, 0.5f);
+            auto& pool = reg.pool<trade::TradeInventory>();
+            for (usize i = 0; i < pool.size(); ++i) {
+                const ecs::Entity e = pool.entityAt((u32)i);
+                const auto* shop = pool.get(e);
+                const auto* tag = reg.get<npc::NpcTag>(e);
+                if (!shop || !tag) continue;
+                ++out.counters;
+                const bool book = shop->find(items::ITEM_RECIPE_BOOK) != nullptr;
+                if (tag->id == npc::NPC_TRADER) {
+                    ++out.traders;
+                    if (book) ++out.tradersWithBook;
+                } else if (book) {
+                    ++out.othersWithBook;
+                }
+            }
+            return out;
+        };
+        jobs::gJobs.start(2);
+        const Seen a = visit(start);
+        const Seen b = visit(next);
+        jobs::gJobs.stop();
+        std::snprintf(m, sizeof(m),
+                      "стартовая: прилавков %u, торговцев %u, с книгой %u, прочих с книгой %u; "
+                      "соседняя: торговцев %u, с книгой %u, прочих с книгой %u",
+                      a.counters, a.traders, a.tradersWithBook, a.othersWithBook,
+                      b.traders, b.tradersWithBook, b.othersWithBook);
+        check(a.traders > 0 && a.tradersWithBook == a.traders && a.othersWithBook == 0 &&
+              b.traders > 0 && b.tradersWithBook == 0 && b.othersWithBook == 0, m);
+    }
+}
+
+void testBookScreens() {
+    group("книги на экране: разворот, полка в паузе, ремесло сеткой");
+    const RussianForTest ru;
+    char m[192];
+
+    auto seenOn = [](UiRig& rig) {
+        std::vector<std::string> seen;
+        rig.sys.setTextSink(&seen);
+        rig.frame();
+        rig.sys.setTextSink(nullptr);
+        return seen;
+    };
+    auto hasText = [](const std::vector<std::string>& seen, const char* part) {
+        for (const auto& s : seen) if (s.find(part) != std::string::npos) return true;
+        return false;
+    };
+
+    // ---- 1. Разворот: страницы в поле, листание ----
+    struct Sz { i32 w, h, dpi; bool pc; const char* name; };
+    const Sz SIZES[] = { { 2400, 1080, 420, false, "телефон" }, { 1280, 720, 320, false, "мелкий" },
+                         { 1920, 1080, 96, true, "монитор" } };
+    for (const Sz& sz : SIZES) {
+        UiRig rig(sz.w, sz.h, sz.dpi, sz.pc);
+        rig.sys.openBook(books::BOOK_RECIPES);
+        const auto seen = seenOn(rig);
+        const ui::BookLayout L = rig.sys.bookLayout();
+        const u32 pages = rig.sys.bookPageCount(), spreads = rig.sys.bookSpreadCount();
+        std::snprintf(m, sizeof(m), "%s: книга открыта, страниц %u, разворотов %u, двух страниц %d",
+                      sz.name, pages, spreads, (int)L.twoPages);
+        check(rig.sys.screen == ui::Screen::Book && pages >= 3 && spreads >= 2 &&
+                  hasText(seen, "Книга рецептов") && hasText(seen, "Как читать эту книгу"), m);
+        const ui::Rect sheet = rig.sys.layout().menuSheet();
+        check(L.cover.x >= sheet.x - 0.5f && L.cover.x + L.cover.w <= sheet.x + sheet.w + 0.5f &&
+                  L.page[0].w >= rig.sys.layout().dp(200.f),
+              "переплёт — в листе меню, страница не уже 200 dp");
+        // Листание: вперёд и назад кнопками подвала.
+        rig.tap([&] { return rig.sys.bookLayout().next; });
+        const u32 after = rig.sys.bookSpread();
+        rig.tap([&] { return rig.sys.bookLayout().prev; });
+        check(after == 1 && rig.sys.bookSpread() == 0, "листается вперёд и назад");
+        // Дальше последнего — не листается.
+        for (u32 i = 0; i < spreads + 3; ++i) rig.sys.turnBookPage(1);
+        check(rig.sys.bookSpread() == spreads - 1, "за последним разворотом — стоп");
+    }
+
+    // ---- 2. Полка в паузе: значок прочитанной книги открывает её ----
+    {
+        UiRig rig(2400, 1080, 420);
+        check(rig.sys.pauseLayout().books.empty(), "не прочитано ничего — полки в паузе нет");
+        rig.reg.get<books::Library>(rig.pl.entity())->add(books::BOOK_RECIPES);
+        rig.sys.screen = ui::Screen::PauseMenu;
+        const u32 shelf = rig.reg.get<books::Library>(rig.pl.entity())->shelf;
+        const ui::PauseLayout L = rig.sys.pauseLayout(shelf);
+        check(L.books.size() == 1 && L.books[0].first == books::BOOK_RECIPES &&
+                  L.libraryTitle.w > 0.f,
+              "прочитанная книга — значком в группе «Книги»");
+        rig.tap([&] { return rig.sys.pauseLayout(shelf).books[0].second; });
+        check(rig.sys.screen == ui::Screen::Book && rig.sys.openBookId() == books::BOOK_RECIPES,
+              "значок в паузе открывает книгу");
+    }
+
+    // ---- 3. Чтение из сумки: на полку и сразу открыть ----
+    {
+        UiRig rig(2400, 1080, 420);
+        rig.pl.inventory()->addItem(items::ITEM_RECIPE_BOOK, 1);
+        const i32 slot = rig.pl.inventory()->findItem(items::ITEM_RECIPE_BOOK);
+        player::ScreenAction a;
+        a.kind = player::ScreenActionKind::UseItem;
+        a.slot = (u32)slot;
+        rig.sys.screen = ui::Screen::Inventory;
+        rig.frame();
+        // Тем путём, что в игре: такт исполняет действие, итог —
+        // интерфейсу участника.
+        const player::ScreenOutcome o = player::perform({ rig.reg, rig.wd }, rig.pl, a);
+        rig.sys.showOutcome(rig.pl, o);
+        rig.frame();
+        check(rig.sys.screen == ui::Screen::Book && rig.pl.inventory()->countOf(items::ITEM_RECIPE_BOOK) == 0 &&
+                  rig.reg.get<books::Library>(rig.pl.entity())->has(books::BOOK_RECIPES),
+              "«Читать» в сумке: книга открылась, из сумки ушла на полку");
+    }
+
+    // ---- 4. Ремесло сеткой: только то, что можно сделать сейчас ----
+    {
+        UiRig rig(2400, 1080, 420);
+        rig.sys.openCrafting(crafting::StationType::None);
+        const auto empty = seenOn(rig);
+        check(rig.sys.craftCellCount() == 0 && hasText(empty, "книге рецептов") &&
+                  hasText(empty, "торговец первой деревни") && rig.sys.craftBookButton().w == 0.f,
+              "ничего не сделать — подсказка: книга рецептов у торговца первой деревни");
+
+        auto* inv = rig.pl.inventory();
+        inv->addItem(items::ITEM_WOOD, 12);
+        inv->addItem(items::ITEM_STICK, 8);
+        inv->addItem(items::ITEM_FLINT, 6);
+        // Лыко из листвы: без него кремнёвых не сделать, а без топора —
+        // палок и досок; иначе сделать сейчас нечего вовсе.
+        inv->addItem(items::ITEM_LEAVES, 4);
+        rig.frame();
+        crafting::CraftContext ctx{};
+        ctx.inventory = inv;
+        ctx.skillTree = rig.pl.skillTree();
+        ctx.playerLevel = rig.pl.progression() ? rig.pl.progression()->level : 1;
+        ctx.nearbyStation = crafting::StationType::None;
+        ctx.craftTierBonus = rig.pl.derived().craftTierBonus;
+        ctx.hand = rig.reg.get<combat::EquippedWeapon>(rig.pl.entity());
+        std::vector<crafting::AvailableRecipe> all;
+        crafting::gatherAvailable(ctx, all);
+        u32 ok = 0, notNow = 0;
+        for (const auto& a : all) (a.status == crafting::CraftStatus::Ok ? ok : notNow) += 1;
+        std::snprintf(m, sizeof(m), "в сетке %u клеток: можно сейчас %u, нельзя %u",
+                      rig.sys.craftCellCount(), ok, notNow);
+        check(ok > 0 && notNow > 0 && rig.sys.craftCellCount() == ok, m);
+        bool square = true, big = true;
+        for (u32 i = 0; i < rig.sys.craftCellCount(); ++i) {
+            const ui::Rect c = rig.sys.craftCell(i);
+            square = square && std::fabs(c.w - c.h) < 0.5f;
+            big = big && c.w >= rig.sys.layout().dp(ui::theme::TOUCH_MIN_DP) - 0.5f;
+        }
+        check(square && big, "клетки квадратные и не мельче цели касания");
+
+        // Выбор — справа, и держится за рецептом.
+        rig.tap([&] { return rig.sys.craftCell(0); });
+        const auto chosen = seenOn(rig);
+        check(rig.sys.selectedRecipeIdx == 0 && hasText(chosen, "нужно") &&
+                  hasText(chosen, "СОЗДАТЬ"),
+              "выбранное — подробностями справа, с кнопкой «Создать»");
+
+        // Книга на полке — кнопка открыть её прямо из ремесла.
+        rig.reg.get<books::Library>(rig.pl.entity())->add(books::BOOK_RECIPES);
+        rig.frame();
+        check(rig.sys.craftBookButton().w > 0.f, "книга есть — её значок в заголовке ремесла");
+        rig.tap([&] { return rig.sys.craftBookButton(); });
+        check(rig.sys.screen == ui::Screen::Book && rig.sys.openBookId() == books::BOOK_RECIPES,
+              "значок книги в ремесле открывает книгу рецептов");
+    }
+}

@@ -186,12 +186,8 @@ int main(int argc, char** argv) {
             const world::FeatureContext fctx{ &gen, seed };
             for (u32 i = 0; i < n; ++i) {
                 if (!plots[i].built) continue;
-                const world::Household role = world::houseRole(roster, owner[i]);
-                const u64 key = world::houseKey(seed, vx, vz, i);
-                const world::BuildingPlan plan = world::housePlan(
-                    fctx, plots[i].x, plots[i].z, plots[i].w, plots[i].d, site.seed + i * 31u, plots[i].face,
-                    world::houseShape(role, key, world::villageMaterialsOf(site.style)));
-                houses.push_back({ role, key, plan.rooms });
+                const world::VillageHouse h = world::villageHouse(fctx, site, vx, vz, plots[i], i, roster, owner);
+                houses.push_back({ h.role, h.key, h.plan.rooms });
             }
             u32 built = 0, props = 0;
             auto furnishAll = [&] {

@@ -65,6 +65,98 @@ Archetype readArchetype(data::Table& t, data::Errors& err) {
     return a;
 }
 
+/// Число роли: у своей роли — в пределах [lo, hi]; у чужой — ошибка:
+/// число, которое ни на что не влияет, вводило бы в заблуждение того,
+/// кто правит файл.
+f32 roleNumber(data::Table& t, const char* key, CombatRole own, CombatRole role, f32 def,
+               f32 lo, f32 hi, const char* range, data::Errors& err) {
+    if (!t.has(key)) return def;
+    const f32 v = t.number(key, def, err);
+    if (role != own) {
+        t.fail(err, key, std::string("поле роли ") + COMBAT_ROLE_KEYS[(u32)own] +
+                         ", а у вида роль " + COMBAT_ROLE_KEYS[(u32)role]);
+        return def;
+    }
+    if (v < lo || v > hi) {
+        t.fail(err, key, range);
+        return def;
+    }
+    return v;
+}
+
+/// Стиль боя вида: `style` и поля его роли. Без поля — Plain, прежнее
+/// поведение.
+CombatStyle readStyle(data::Table& t, data::Errors& err) {
+    static_assert((u32)CombatRole::Count == 8, "ключи ролей — ниже, по порядку CombatRole");
+    CombatStyle s{};
+    s.role = (CombatRole)t.choice(
+        "style",
+        { COMBAT_ROLE_KEYS[0], COMBAT_ROLE_KEYS[1], COMBAT_ROLE_KEYS[2], COMBAT_ROLE_KEYS[3],
+          COMBAT_ROLE_KEYS[4], COMBAT_ROLE_KEYS[5], COMBAT_ROLE_KEYS[6], COMBAT_ROLE_KEYS[7] },
+        (u32)s.role, err);
+    const CombatRole r = s.role;
+    using R = CombatRole;
+    s.retreat     = roleNumber(t, "retreat", R::Skirmisher, r, s.retreat, 1.5f, 6.f,
+                               "от 1.5 до 6 блоков", err);
+    s.retreatTime = roleNumber(t, "retreat_time", R::Skirmisher, r, s.retreatTime, 0.2f, 3.f,
+                               "от 0.2 до 3 секунд", err);
+    s.chargeMin   = roleNumber(t, "charge_min", R::Charger, r, s.chargeMin, 2.f, 8.f,
+                               "от 2 до 8 блоков", err);
+    s.chargeMax   = roleNumber(t, "charge_max", R::Charger, r, s.chargeMax, 4.f, 16.f,
+                               "от 4 до 16 блоков", err);
+    if (r == R::Charger && s.chargeMax < s.chargeMin + 1.f) {
+        t.fail(err, "charge_max", "не меньше charge_min + 1");
+        s.chargeMax = s.chargeMin + 1.f;
+    }
+    s.chargePrep  = roleNumber(t, "charge_prep", R::Charger, r, s.chargePrep, 0.3f, 2.f,
+                               "от 0.3 до 2 секунд", err);
+    s.chargeSpeed = roleNumber(t, "charge_speed", R::Charger, r, s.chargeSpeed, 6.f, 16.f,
+                               "от 6 до 16 блоков в секунду", err);
+    s.chargeTime  = roleNumber(t, "charge_time", R::Charger, r, s.chargeTime, 0.4f, 3.f,
+                               "от 0.4 до 3 секунд", err);
+    s.chargeTurn  = roleNumber(t, "charge_turn", R::Charger, r, s.chargeTurn, 0.2f, 2.f,
+                               "от 0.2 до 2 секунд", err);
+    s.chargeStun  = roleNumber(t, "charge_stun", R::Charger, r, s.chargeStun, 0.5f, 4.f,
+                               "от 0.5 до 4 секунд", err);
+    s.chargeOvershoot = roleNumber(t, "charge_overshoot", R::Charger, r, s.chargeOvershoot, 1.f, 8.f,
+                                   "от 1 до 8 блоков", err);
+    s.guardStamina = roleNumber(t, "guard_stamina", R::Fencer, r, s.guardStamina, 20.f, 200.f,
+                                "от 20 до 200", err);
+    s.guardRegen   = roleNumber(t, "guard_regen", R::Fencer, r, s.guardRegen, 0.f, 40.f,
+                                "от 0 до 40 в секунду", err);
+    s.guardOpen    = roleNumber(t, "guard_open", R::Fencer, r, s.guardOpen, 0.2f, 2.f,
+                                "от 0.2 до 2 секунд", err);
+    s.guardRange   = roleNumber(t, "guard_range", R::Fencer, r, s.guardRange, 2.f, 12.f,
+                                "от 2 до 12 блоков", err);
+    s.keepMin      = roleNumber(t, "keep_min", R::Archer, r, s.keepMin, 3.f, 10.f,
+                                "от 3 до 10 блоков", err);
+    s.keepMax      = roleNumber(t, "keep_max", R::Archer, r, s.keepMax, 6.f, 20.f,
+                                "от 6 до 20 блоков", err);
+    if (r == R::Archer && s.keepMax < s.keepMin + 2.f) {
+        t.fail(err, "keep_max", "не меньше keep_min + 2");
+        s.keepMax = s.keepMin + 2.f;
+    }
+    s.shotSpeed    = roleNumber(t, "shot_speed", R::Archer, r, s.shotSpeed, 10.f, 40.f,
+                                "от 10 до 40 блоков в секунду", err);
+    s.shotCooldown = roleNumber(t, "shot_cooldown", R::Archer, r, s.shotCooldown, 0.5f, 5.f,
+                                "от 0.5 до 5 секунд", err);
+    s.watchAngle   = roleNumber(t, "watch_angle", R::Stalker, r, s.watchAngle, 20.f, 80.f,
+                                "от 20 до 80 градусов", err);
+    s.circle       = roleNumber(t, "circle", R::Stalker, r, s.circle, 3.f, 8.f,
+                                "от 3 до 8 блоков", err);
+    s.circleSpeed  = roleNumber(t, "circle_speed", R::Stalker, r, s.circleSpeed, 0.3f, 1.f,
+                                "от 0.3 до 1", err);
+    s.slow         = roleNumber(t, "slow", R::Sticky, r, s.slow, 0.1f, 0.9f,
+                                "от 0.1 до 0.9", err);
+    s.slowTime     = roleNumber(t, "slow_time", R::Sticky, r, s.slowTime, 0.5f, 6.f,
+                                "от 0.5 до 6 секунд", err);
+    s.healPrep     = roleNumber(t, "heal_prep", R::Poisoner, r, s.healPrep, 0.3f, 3.f,
+                                "от 0.3 до 3 секунд", err);
+    s.healRetry    = roleNumber(t, "heal_retry", R::Poisoner, r, s.healRetry, 0.1f, 1.f,
+                                "от 0.1 до 1", err);
+    return s;
+}
+
 /// Один вид: поля таблицы → MobDef. Умолчания — у самого MobDef.
 MobDef readMob(data::Table& t, std::string& name, data::Errors& err) {
     MobDef d{};
@@ -135,6 +227,8 @@ MobDef readMob(data::Table& t, std::string& name, data::Errors& err) {
         d.packMin = (u8)std::clamp<i64>(lo, 1, GROUP_MAX);
         d.packMax = (u8)std::clamp<i64>(hi, d.packMin, GROUP_MAX);
     }
+
+    d.style = readStyle(t, err);
 
     // Числа, которые не бывают нулём или меньше: тело без размера
     // проваливается сквозь мир, а тварь без здоровья умирает, не

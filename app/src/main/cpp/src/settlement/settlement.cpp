@@ -114,6 +114,8 @@ u16 npcTypeOf(world::Household h) {
         case world::Household::Smith:  return npc::NPC_BLACKSMITH;
         case world::Household::Healer: return npc::NPC_HEALER;
         case world::Household::Guard:  return npc::NPC_GUARD;
+        case world::Household::Innkeeper: return npc::NPC_INNKEEPER;
+        case world::Household::Master:    return npc::NPC_CRAFTSMAN;
         default:                       return npc::NPC_VILLAGER;
     }
 }
@@ -128,6 +130,8 @@ Profession professionOf(world::Household h) {
         case world::Household::Woodcutter: return Profession::Woodcutter;
         case world::Household::Miner:      return Profession::Miner;
         case world::Household::Hunter:     return Profession::Hunter;
+        case world::Household::Innkeeper:  return Profession::Innkeeper;
+        case world::Household::Master:     return Profession::Master;
         default:                           return Profession::Farmer;
     }
 }
@@ -228,6 +232,12 @@ bool baseline(const world::TerrainGenerator& terrain, i32 sx, i32 sz, u64 worldS
     std::vector<u8> houseOf(roster.size(), NO_HOUSE);
     for (u32 i = 0; i < nPlots; ++i)
         if (owner[i] >= 0) houseOf[(usize)owner[i]] = (u8)i;
+    // Хозяин общей постройки живёт в ней (решение автора 13 октября
+    // 2026): его участок — участок таверны или мастерской.
+    for (u32 k = 0; k < (u32)roster.size(); ++k) {
+        const i32 plot = world::hallKeeperPlot(site, nPlots, roster, k);
+        if (plot >= 0) houseOf[k] = (u8)plot;
+    }
 
     // Места жителей — правила, по которым деревню заселял спавнер
     // (npc::generateVillageNpcs): теперь они живут здесь, а спавнер
@@ -643,10 +653,15 @@ void liveDay(Settlement& s, u64 day, DayLog& log, std::vector<Event>& events) {
         ++s.hungerDays;
         if (s.hungerDays % STARVE_DAYS == 0) {
             // Кто — по ключу поселения и дня: тот же мир — та же смерть.
+            // Сперва из пришлых: чужая беда своих не губит (XXVIII,
+            // п. 12) — приняли их, пока еды хватало на всех.
+            u32 newcomers = 0;
+            for (const Resident& r : s.residents) newcomers += (r.alive && r.newcomer) ? 1u : 0u;
+            const bool guests = newcomers > 0;
             u32 pick = sim::belowOf(
-                sim::randomKey(s.worldSeed, content::RAND_STARVATION, s.id, day), mouths);
+                sim::randomKey(s.worldSeed, content::RAND_STARVATION, s.id, day), guests ? newcomers : mouths);
             for (Resident& r : s.residents) {
-                if (!r.alive || pick-- != 0) continue;
+                if (!r.alive || (guests && !r.newcomer) || pick-- != 0) continue;
                 r.alive = false;
                 const EventId e = record(s, EventType::Starved, day, 0, r.key, s.hunger, events);
                 if (feeds(r.job) > 0) s.lastLoss = e;
@@ -818,7 +833,11 @@ glm::vec3 homeForNewcomer(const Settlement& t, u64 key) {
 ///   - в голод — к соседу по дороге, у которого еды на складе хватит
 ///     всем, идущим к нему и ему самому на MIGRANT_FOOD_DAYS суток, а из
 ///     таких — к тому, у кого её на душу больше; кто — решает ключ
-///     поселения и суток, старейшина не уходит; причина — голод;
+///     поселения и суток, старейшина не уходит; первыми уходят пришлые —
+///     чужая беда своих из дома не гонит (XXVIII, п. 12), — за ними те,
+///     кто еды не добывает, а добытчик еды (охотник, земледелец) — только
+///     когда других не осталось: уйди он первым, дома еды станет меньше,
+///     а не ртов; причина — голод;
 ///   - без работы — работник, чьё место (поле, лес, рудник, угодья)
 ///     опустело насовсем, к соседу, у которого такое место есть;
 ///     причина — опустевшее место.
@@ -888,18 +907,27 @@ bool migrateDay(const std::vector<Settlement*>& group, u64 day, std::vector<DayL
                 }
             }
             if (dest != group.size()) {
-                u32 movable = 0;
-                for (const Resident& r : s.residents)
-                    movable += (r.alive && r.job != Profession::Elder) ? 1u : 0u;
-                if (movable > 0) {
+                // Сперва — пришлые; нет их — свои, кто еды не добывает;
+                // нет и таких — добытчики.
+                enum class Turn : u8 { Newcomer, Idle, Feeder };
+                auto turnOf = [](const Resident& r) {
+                    return r.newcomer ? Turn::Newcomer : feeds(r.job) > 0 ? Turn::Feeder : Turn::Idle;
+                };
+                auto canGo = [&](const Resident& r, Turn t) {
+                    return r.alive && r.job != Profession::Elder && turnOf(r) == t;
+                };
+                for (const Turn t : { Turn::Newcomer, Turn::Idle, Turn::Feeder }) {
+                    u32 movable = 0;
+                    for (const Resident& r : s.residents) movable += canGo(r, t) ? 1u : 0u;
+                    if (movable == 0) continue;
                     u32 pick = sim::belowOf(
                         sim::randomKey(s.worldSeed, content::RAND_MIGRATION, s.id, day), movable);
                     for (usize k = 0; k < s.residents.size(); ++k) {
-                        const Resident& r = s.residents[k];
-                        if (!r.alive || r.job == Profession::Elder || pick-- != 0) continue;
+                        if (!canGo(s.residents[k], t) || pick-- != 0) continue;
                         who = k;
                         break;
                     }
+                    break;
                 }
                 why = s.hunger;
             }
@@ -1337,7 +1365,15 @@ bool Settlements::wellOf(SettlementId home, glm::vec3& out) const {
     return true;
 }
 
-bool Settlements::workOrder(SettlementId home, u64 residentKey, glm::vec3& spot) const {
+bool Settlements::eveningShift(SettlementId home, u64 residentKey) const {
+    auto it = built_.find(home);
+    if (it == built_.end()) return false;
+    const Resident* r = it->second.resident(residentKey);
+    return r && r->alive && professions().get(r->job).eveningShift;
+}
+
+bool Settlements::workOrder(SettlementId home, u64 residentKey, glm::vec3& spot,
+                            bool* atHome) const {
     auto it = built_.find(home);
     if (it == built_.end()) return false;
     const Settlement& s = it->second;
@@ -1350,6 +1386,7 @@ bool Settlements::workOrder(SettlementId home, u64 residentKey, glm::vec3& spot)
     if (d.outputs.empty()) return false;
     const Site* site = s.siteOf(d.site);
     spot = site ? site->at : r->home;
+    if (atHome) *atHome = site == nullptr;
     return true;
 }
 

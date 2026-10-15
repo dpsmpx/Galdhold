@@ -166,7 +166,11 @@ void testVoxelShading() {
     }
     check(packOk, "упаковка вершины распаковывается обратно");
     check(jitOk, "класс крапчатости лежит в битах 28..29");
-    check(tailFree, "старшие два бита вершины свободны");
+    check(tailFree, "старшие два бита вершины — только по просьбе");
+    // Бит 30 — верхняя грань воды (её байты цвета везут толщу и
+    // течение); 31 по-прежнему свободен.
+    check((render::packVoxelPos(32, 128, 31, 2, 3, 7, 3, true) >> 30) == 1u,
+          "верхняя грань воды — бит 30, бит 31 свободен");
     // Без класса вызов обязан давать те же биты, что и раньше: у
     // параметра значение по умолчанию, и мешеры, которые его не
     // передают, не имеют права начать красить.
@@ -228,6 +232,143 @@ void testVoxelShading() {
     render::buildChunkVertices(*lake, quads, verts, idx, opaqueIdx);
     check(opaqueIdx > 0, "непрозрачная часть озера не пуста");
     check(opaqueIdx < idx.size(), "вода вынесена в отдельный хвост буфера");
+
+    // ---- Толща воды под углами верхней грани (живая вода) ----
+    //
+    // Дно уходит вглубь вдоль x: у x = 0 толща 1, дальше на блок за два
+    // шага, у дальнего края 16. Мешер считает толщу только с живой
+    // водой (world::setMeshWaterDepth): без неё грани воды сливаются,
+    // как прежде.
+    auto basin = std::make_unique<world::Chunk>();
+    constexpr i32 LEVEL = 30;
+    for (i32 x = 0; x < world::CHUNK_SIZE; ++x)
+        for (i32 z = 0; z < world::CHUNK_SIZE; ++z) {
+            const i32 floorY = LEVEL - 1 - x / 2;
+            for (i32 y = 0; y <= floorY; ++y) basin->voxels[world::chunkIndex(x, y, z)] = world::STONE;
+            for (i32 y = floorY + 1; y <= LEVEL; ++y) basin->voxels[world::chunkIndex(x, y, z)] = world::WATER;
+            // Вода стоит: течение запечено нулём, мешер его не оценивает.
+            basin->waterFlowY[(usize)x * world::CHUNK_SIZE + (usize)z] = (u8)(LEVEL + 1);
+            basin->waterFlow[(usize)x * world::CHUNK_SIZE + (usize)z] = 0;
+        }
+    auto waterTops = [&](const std::vector<world::Quad>& qs) {
+        std::vector<world::Quad> out;
+        for (const auto& q : qs)
+            if (q.v0.face == 2 && q.v0.block == world::WATER) out.push_back(q);
+        return out;
+    };
+    const bool wasDepth = world::meshWaterDepth();
+    world::setMeshWaterDepth(false);
+    world::buildGreedyMesh(*basin, nb, quads);
+    const auto flatTops = waterTops(quads);
+    bool noDepth = true;
+    for (const auto& q : flatTops)
+        for (u8 d : q.waterDepth) noDepth = noDepth && d == 0;
+    check(flatTops.size() == 1 && noDepth, "без живой воды — одна гладь, толщи нет");
+
+    world::setMeshWaterDepth(true);
+    world::buildGreedyMesh(*basin, nb, quads);
+    const auto deepTops = waterTops(quads);
+    // Толща в углу (x, z) — среднее прочитанных колонок вокруг: у края
+    // чанка без соседа колонку за краем не прочесть, и в среднее она не
+    // идёт (иначе угол чанка мельчал бы, как берег).
+    bool rises = true, capped = true, cornersExact = true;
+    u8 deepest = 0;
+    for (const auto& q : deepTops) {
+        const i32 x0 = (i32)q.v0.pos.x, x1 = x0 + (i32)q.du.x;
+        for (i32 i = 0; i < 4; ++i) {
+            const i32 gx = (i == 0 || i == 3) ? x0 : x1;
+            const i32 z0 = (i32)q.v0.pos.z, z1 = z0 + (i32)q.dv.z;
+            const i32 gz = (i == 0 || i == 1) ? z0 : z1;
+            i32 sum = 0, read = 0;
+            for (const glm::ivec2 c : { glm::ivec2(gx - 1, gz - 1), glm::ivec2(gx, gz - 1),
+                                        glm::ivec2(gx - 1, gz), glm::ivec2(gx, gz) }) {
+                if (c.x < 0 || c.x >= world::CHUNK_SIZE || c.y < 0 || c.y >= world::CHUNK_SIZE) continue;
+                sum += std::min((i32)world::WATER_DEPTH_MAX, c.x / 2 + 1);
+                ++read;
+            }
+            if (read == 0 || q.waterDepth[i] != (u8)((sum + read / 2) / read)) cornersExact = false;
+            if (q.waterDepth[i] > world::WATER_DEPTH_MAX) capped = false;
+            deepest = std::max(deepest, q.waterDepth[i]);
+        }
+        if (q.waterDepth[1] < q.waterDepth[0] || q.waterDepth[2] < q.waterDepth[3]) rises = false;
+    }
+    check(cornersExact, "толща в углу — среднее прочитанных колонок вокруг, берег — ноль");
+    check(rises && deepest == world::WATER_DEPTH_MAX && capped,
+          "толща растёт вглубь и не выходит за WATER_DEPTH_MAX");
+    check(deepTops.size() > flatTops.size() && deepTops.size() < 200,
+          "грани с разной толщей не сливаются, с одинаковой — сливаются");
+
+    render::buildChunkVertices(*basin, quads, verts, idx, opaqueIdx);
+    bool flagged = true, depthInRed = true, othersPlain = true;
+    for (usize qi = 0, vi = 0; qi < quads.size(); ++qi, vi += 4) {
+        const bool top = quads[qi].v0.face == 2 && quads[qi].v0.block == world::WATER;
+        for (usize k = 0; k < 4; ++k) {
+            const render::VoxelVertex& v = verts[vi + k];
+            const bool bit = ((v.packed >> 30) & 1u) != 0u;
+            if (top != bit) (top ? flagged : othersPlain) = false;
+            if (top && v.r % render::WATER_DEPTH_STEP != 0) depthInRed = false;
+        }
+    }
+    check(flagged && othersPlain, "бит верхней грани воды — у неё и только у неё");
+    check(depthInRed, "толща — в красном байте, блоков × WATER_DEPTH_STEP");
+
+    // Глубокое озеро с соседями по сторонам: соседа по диагонали у
+    // чанка нет, и угол чанка не должен мельчать — иначе сверху сеткой
+    // через чанк видны бледные пятна.
+    {
+        auto deep = std::make_unique<world::Chunk>();
+        for (i32 x = 0; x < world::CHUNK_SIZE; ++x)
+            for (i32 z = 0; z < world::CHUNK_SIZE; ++z) {
+                deep->voxels[world::chunkIndex(x, 0, z)] = world::STONE;
+                for (i32 y = 1; y <= 14; ++y) deep->voxels[world::chunkIndex(x, y, z)] = world::WATER;
+                deep->waterFlowY[(usize)x * world::CHUNK_SIZE + (usize)z] = 15;
+                deep->waterFlow[(usize)x * world::CHUNK_SIZE + (usize)z] = 0;
+            }
+        world::ChunkNeighbors around;
+        around.nx = around.px = around.nz = around.pz = deep.get();
+        world::buildGreedyMesh(*deep, around, quads);
+        bool full = true;
+        usize tops = 0;
+        for (const auto& q : waterTops(quads)) {
+            ++tops;
+            for (u8 d : q.waterDepth) full = full && d == world::WATER_DEPTH_MAX;
+        }
+        check(tops > 0 && full, "глубокое озеро: углы чанка — во всю толщу, без пятен");
+    }
+    world::setMeshWaterDepth(wasDepth);
+
+    // Цвет верха воды шейдер берёт из буфера камеры, а туда он идёт из
+    // реестра: совпадает с блоком, иначе верхняя грань разошлась бы с
+    // боками. Своего цвета воды у шейдера движка нет (Р1).
+    {
+        const u32 c = world::blocks().get(world::WATER).faceColor(2);
+        const glm::vec4 want = glm::vec4((f32)((c >> 24) & 255u), (f32)((c >> 16) & 255u),
+                                         (f32)((c >> 8) & 255u), (f32)(c & 255u)) / 255.f;
+        render::CameraUbo u{};
+        render::defaultGraphicsUbo(u);
+        check(glm::length(u.water - want) < 1e-6f,
+              "цвет и прозрачность воды в буфере камеры — как у блока воды");
+    }
+    const std::string vf = stripComments(readSource("app/src/main/cpp/shaders/voxel.frag"));
+    if (!vf.empty()) {
+        char div[48], murk[64];
+        std::snprintf(div, sizeof div, "(255.0 / %u.0)", (u32)render::WATER_DEPTH_STEP);
+        std::snprintf(murk, sizeof murk, "smoothstep(0.0, %u.0,", (u32)world::WATER_DEPTH_MAX);
+        check(vf.find("cam.water.rgb") != std::string::npos &&
+                  vf.find("cam.water.a") != std::string::npos &&
+                  vf.find("58.0, 117.0, 188.0") == std::string::npos,
+              "шейдер берёт цвет и прозрачность воды из буфера камеры, своего нет");
+        check(vf.find("* step(0.0, float(V.y))") != std::string::npos,
+              "из-под воды толща не глушит поверхность");
+        check(vf.find(div) != std::string::npos && vf.find(murk) != std::string::npos,
+              "шейдер читает толщу тем же шагом и прячет дно к WATER_DEPTH_MAX");
+        check(vf.find("(vInfo & 32u) != 0u") != std::string::npos,
+              "верхнюю грань воды шейдер узнаёт по биту, а не по цвету");
+    }
+    const std::string rs = readSource("app/src/main/cpp/src/render/render_system.cpp");
+    check(rs.empty() || (rs.find("world::setMeshWaterDepth(g.liveWater());") != std::string::npos &&
+                         rs.find("world.remeshAll(camera_.position());") != std::string::npos),
+          "живая вода включает толщу в мешере и перемешивает загруженное");
 }
 
 void testVoxelColorIsPlaceIndependent() {
@@ -948,7 +1089,7 @@ void testWorldSharesOneLightingModel() {
     const char* files[] = {
         "voxel.vert", "voxel.frag", "sky.frag",
         "mob.frag", "projectile.vert", "projectile.frag",
-        "outline.vert", "voxmodel.vert", "flora.vert",
+        "outline.vert", "voxmodel.vert", "flora.vert", "voxmodel_outline.vert",
     };
     std::string reference;
     const char* referenceName = nullptr;
@@ -1816,6 +1957,18 @@ void testGraphicsSettingsModel() {
         check(!s.wideWorld(), "тумблер выключен — обычный");
     }
 
+    // ---- 2д. «Живая вода» — только под кнопкой (решение автора 13 октября 2026) ----
+    {
+        GraphicsSettings g;
+        check(g.heavyLiveWater && !g.liveWater(), "кнопка выключена — вода гладкая");
+        g.heavyLoad = true;
+        check(g.liveWater(), "кнопка и тумблер — рябь и волны");
+        g.heavyLiveWater = false;
+        check(!g.liveWater(), "тумблер выключен — гладь");
+        applyQualityLevel(g, QualityLevel::High);
+        check(!g.heavyLiveWater, "пресет тумблер не трогает — он личный");
+    }
+
     // ---- 3. Пресеты ставят свои значения и честно дешевеют сверху вниз ----
     {
         GraphicsSettings lo, mid, hi;
@@ -1834,7 +1987,7 @@ void testGraphicsSettingsModel() {
               "каскадов теней не меньше на уровне выше");
         check((u8)lo.vegetation < (u8)mid.vegetation && (u8)mid.vegetation <= (u8)hi.vegetation,
               "растительность гуще на уровне выше");
-        check(hi.vegetation == VegetationQuality::High && hi.water == WaterQuality::High &&
+        check(hi.vegetation == VegetationQuality::High &&
               hi.sky == SkyQuality::High && hi.ao == AoQuality::High &&
               hi.lights == LightQuality::High && hi.particles == ParticleQuality::High,
               "High не хуже прежней картинки ни в чём");
@@ -1869,13 +2022,14 @@ void testGraphicsSettingsModel() {
         g.fov = 83.f; g.renderScale = 65; g.viewDistance = 11; g.vsync = true;
         g.brightness = 0.9f; g.dynamicRes = DynamicResolution::Balanced;
         g.vegetation = VegetationQuality::Low; g.vegetationAnim = false;
-        g.water = WaterQuality::Medium; g.sky = SkyQuality::Low;
+        g.sky = SkyQuality::Low;
         g.particles = ParticleQuality::Off; g.ao = AoQuality::Low;
         g.lights = LightQuality::Off; g.shadows = ShadowQuality::High;
         g.antiAliasing = AntiAliasing::Msaa4; g.entityDistance = EntityDistance::Short;
         g.objectDetail = ObjectDetail::Low; g.autoTune = false; g.tuneDepth = 3;
         g.viewDistanceLimit = 27; g.worldMemoryMb = 700;
-        g.heavyFarView = false; g.heavyFullDetail = false; s.heavyWideWorld = false;
+        g.heavyFarView = false; g.heavyFullDetail = false; g.heavyLiveWater = false;
+        s.heavyWideWorld = false;
         g.viewDistanceFarLimit = 41; g.worldMemoryFarMb = 1900;
         check(s.save(path), "настройки графики записаны");
         Settings back;
@@ -1885,14 +2039,14 @@ void testGraphicsSettingsModel() {
               b.renderScale == g.renderScale && b.viewDistance == g.viewDistance &&
               b.vsync == g.vsync && std::fabs(b.brightness - g.brightness) < 1e-3f &&
               b.dynamicRes == g.dynamicRes && b.vegetation == g.vegetation &&
-              b.vegetationAnim == g.vegetationAnim && b.water == g.water && b.sky == g.sky &&
+              b.vegetationAnim == g.vegetationAnim && b.sky == g.sky &&
               b.particles == g.particles && b.ao == g.ao && b.lights == g.lights &&
               b.shadows == g.shadows && b.antiAliasing == g.antiAliasing &&
               b.entityDistance == g.entityDistance && b.objectDetail == g.objectDetail &&
               b.autoTune == g.autoTune && b.tuneDepth == g.tuneDepth &&
               b.viewDistanceLimit == g.viewDistanceLimit &&
               b.worldMemoryMb == g.worldMemoryMb && b.heavyFarView == g.heavyFarView &&
-              b.heavyFullDetail == g.heavyFullDetail && !back.heavyWideWorld &&
+              b.heavyFullDetail == g.heavyFullDetail && !b.heavyLiveWater && !back.heavyWideWorld &&
               b.viewDistanceFarLimit == g.viewDistanceFarLimit &&
               b.worldMemoryFarMb == g.worldMemoryFarMb,
               "все параметры графики и итог замера пережили запись и чтение");
@@ -1916,13 +2070,13 @@ void testGraphicsSettingsModel() {
         // Неизвестное слово в значении — поле не меняется.
         std::FILE* f = std::fopen(path.c_str(), "wb");
         if (f) {
-            std::fputs("graphics_preset=custom\nshadows=ultra\nwater=medium\n", f);
+            std::fputs("graphics_preset=custom\nshadows=ultra\nsky=low\n", f);
             std::fclose(f);
         }
         Settings s;
         s.load(path);
         check(s.graphics.shadows == GraphicsSettings{}.shadows &&
-              s.graphics.water == WaterQuality::Medium,
+              s.graphics.sky == SkyQuality::Low,
               "неизвестное значение пропускается, соседнее читается");
     }
     {
@@ -1949,7 +2103,6 @@ void testGraphicsSettingsModel() {
         roundTrip(GraphicsPreset::Count, GraphicsPreset::Low);
         roundTrip(DynamicResolution::Count, DynamicResolution::Off);
         roundTrip(VegetationQuality::Count, VegetationQuality::Off);
-        roundTrip(WaterQuality::Count, WaterQuality::Low);
         roundTrip(SkyQuality::Count, SkyQuality::Low);
         roundTrip(ParticleQuality::Count, ParticleQuality::Off);
         roundTrip(AoQuality::Count, AoQuality::Off);
@@ -2134,17 +2287,21 @@ void testGraphicsSettingsEffects() {
     // ---- 5. Настройки — в буфер камеры ----
     {
         GraphicsSettings g;
-        g.sky = SkyQuality::Low; g.water = WaterQuality::Medium; g.ao = AoQuality::Off;
+        g.sky = SkyQuality::Low; g.ao = AoQuality::Off;
         g.brightness = 1.15f; g.vegetationAnim = false; g.shadows = ShadowQuality::Medium;
         render::CameraUbo u{};
         render::defaultGraphicsUbo(u);
-        check(u.quality == glm::vec4(2.f, 2.f, 2.f, 1.f) && u.quality2.y == 0.f,
-              "по умолчанию — полное качество и без теней");
+        check(u.quality == glm::vec4(2.f, 0.f, 2.f, 1.f) && u.quality2.y == 0.f,
+              "по умолчанию — полное качество, гладкая вода и без теней");
         render::ShadowSetup none;
         render::applyGraphicsUbo(u, g, none, 0);
-        check(u.quality.x == 0.f && u.quality.y == 1.f && u.quality.z == 0.f &&
+        check(u.quality.x == 0.f && u.quality.y == 0.f && u.quality.z == 0.f &&
               std::fabs(u.quality.w - 1.15f) < 1e-6f && u.quality2.x == 0.f,
-              "небо, вода, углы, яркость и ветер доходят до шейдеров");
+              "небо, углы, яркость и ветер доходят до шейдеров, вода без кнопки — гладь");
+        g.heavyLoad = true;
+        render::applyGraphicsUbo(u, g, none, 0);
+        check(u.quality.y == 1.f, "живая вода под кнопкой доходит до шейдера");
+        g.heavyLoad = false;
         check(u.quality2.y == 0.f, "без каскадов шейдер карту не читает");
         render::ShadowView v;
         v.eye = glm::vec3(0.f, 70.f, 0.f);
@@ -2209,7 +2366,7 @@ void testGraphicsSettingsEffects() {
         check(vf.find("sunShadow(") != std::string::npos && mf.find("sunShadow(") != std::string::npos,
               "тень солнца читают и ландшафт, и растения с существами");
         check(vf.find("cam.quality.z") != std::string::npos && vf.find("cam.quality.y") != std::string::npos,
-              "ландшафт читает затенение углов и качество воды");
+              "ландшафт читает затенение углов и живую воду");
         check(sf.find("int skyQ = int(cam.quality.x + 0.5);") != std::string::npos &&
               sf.find("int layers = skyQ >= 2 ? CLOUD_LAYERS : 1;") != std::string::npos,
               "небо: уровни и ярусы облаков по качеству");
@@ -4930,7 +5087,7 @@ void testCreaturesReachTheFrame() {
         u32 held = 0;
         for (const auto& [mesh, inst] : mr.frame())
             held += mesh == mr.weaponMesh(mobs::MOB_SKELETON) ? 1u : 0u;
-        std::snprintf(m, sizeof(m), "у скелета %u частей и меч: в кадре %zu моделей, мечей %u",
+        std::snprintf(m, sizeof(m), "у скелета %u частей и оружие: в кадре %zu моделей, оружия %u",
                       visible, mr.frame().size(), held);
         check(held == 1 && mr.frame().size() == visible + 1, m);
         reg.destroy(sk);
@@ -5113,6 +5270,91 @@ void testCreatureFlashReachesTheShader() {
 }
 
 // ------------------------------------------------------------
+// Обводка существа под прицелом (решение автора 13 октября 2026):
+// «вывернутая оболочка» — копии экземпляров цели, раздутые по нормали,
+// задними гранями ровным цветом поверх глубины модели. Кадром на
+// lavapipe её не снять без мира с жителем под прицелом — проверяется,
+// что каждое звено на месте и стоит в нужном порядке.
+// ------------------------------------------------------------
+void testCreatureOutline() {
+    group("обводка: существо под прицелом — по силуэту, цвет по тому, кто он");
+    constexpr usize NONE = std::string::npos;
+
+    // Шейдер движка: раздувает по нормали на пиксели экрана, цвет —
+    // множитель копии экземпляра; своих цветов игры в нём нет (Р1).
+    const std::string vs = readSource("app/src/main/cpp/shaders/voxmodel_outline.vert");
+    check(!vs.empty() && vs.find("in vec3 inNormal") != NONE && vs.find("in vec4 iTint") != NONE &&
+          vs.find("OUTLINE_PX") != NONE && vs.find("cam.screenSize") != NONE &&
+          vs.find("vColor = vec4(iTint.rgb, 1.0);") != NONE,
+          "оболочка раздвигается по нормали на пиксели экрана, цвет — множитель экземпляра");
+    check(vs.find("242.0") == NONE && vs.find("iFlash") == NONE,
+          "цветов игры и меток вида в шейдере движка нет");
+    const std::string vh = readSource("app/src/main/cpp/src/render/voxel_model_renderer.h");
+    check(vh.find("OutlineKind") == NONE && vh.find("void markOutline(usize from, u32 rgba);") != NONE,
+          "движок обводит цветом, а кого и каким — решает игра");
+
+    // Кого каким цветом: житель — ровно цветом акцента интерфейса.
+    using OK = render::OutlineKind;
+    const u32 friendC = render::outlineColor(OK::Friend), enemyC = render::outlineColor(OK::Enemy),
+              neutralC = render::outlineColor(OK::Neutral);
+    check(friendC == ui::theme::Accent && enemyC != friendC && neutralC != friendC &&
+          neutralC != enemyC && (friendC & 0xFFu) == 0xFFu && (enemyC & 0xFFu) == 0xFFu &&
+          (neutralC & 0xFFu) == 0xFFu,
+          "житель — цветом акцента, враг и прочие — своими, все непрозрачные");
+
+    // Конвейер: задние грани и запись глубины — небо, что рисуется
+    // после существ, не закрашивает контур на пустом небе.
+    const usize od = vh.find("voxOutlinePipelineDesc(");
+    const std::string desc = od == NONE ? std::string() : vh.substr(od, vh.find("\n}\n", od) - od);
+    check(desc.find("VK_CULL_MODE_FRONT_BIT") != NONE && desc.find("depthWrite = true") != NONE &&
+          desc.find("voxmodel_outline.vert.spv") != NONE,
+          "оболочка — задними гранями и пишет глубину: небо её не стирает");
+    const std::string rs = readSource("app/src/main/cpp/src/render/render_system.cpp");
+    const usize ents = rs.find("layer_->renderOpaque(ctx, ds, fr)"), sky = rs.find("skybox_.render(ctx, ds)");
+    check(ents != NONE && sky != NONE && ents < sky,
+          "небо — после существ: потому обводке и нужна глубина");
+
+    // Порядок: обводка — после моделей существ (их глубина прячет
+    // задние грани), конвейеры — в пересборке под MSAA, и только у
+    // тех, кого обводят.
+    const std::string el = readSource("app/src/main/cpp/src/render/entity_layer.cpp");
+    const usize npcAt = el.find("npc_.render(ctx, ds);"), mobAt = el.find("mob_.render(ctx, ds, frustum);");
+    const usize npcOl = el.find("npc_.renderOutline(ctx, ds);"), mobOl = el.find("mob_.renderOutline(ctx, ds);");
+    check(npcAt != NONE && mobAt != NONE && npcOl != NONE && mobOl != NONE &&
+          npcOl > npcAt && npcOl > mobAt && mobOl > npcAt && mobOl > mobAt,
+          "обводка рисуется после моделей жителей и тварей");
+    check(el.find("&mob_.modelRenderer().outlinePipeline()") != NONE &&
+          el.find("&npc_.modelRenderer().outlinePipeline()") != NONE,
+          "конвейеры обводки пересобираются вместе с проходом сцены");
+    const std::string nr = readSource("app/src/main/cpp/src/render/npc_renderer.cpp");
+    const std::string mr = readSource("app/src/main/cpp/src/render/mob_renderer.cpp");
+    const std::string ir = readSource("app/src/main/cpp/src/render/item_renderer.cpp");
+    check(nr.find("models_.init(ctx, mgr, descLayout, /*outline=*/true)") != NONE &&
+          mr.find("models_.init(ctx, mgr, descLayout, /*outline=*/true)") != NONE &&
+          ir.find("/*outline=*/true") == NONE,
+          "конвейер обводки собирают только жители и твари");
+    // В тень обводка не идёт: тень — по обычным вызовам.
+    const std::string vc = readSource("app/src/main/cpp/src/render/voxel_model_renderer.cpp");
+    const usize sh = vc.find("::renderShadow(");
+    const std::string shadow = sh == NONE ? std::string() : vc.substr(sh, vc.find("\n}\n", sh) - sh);
+    check(!shadow.empty() && shadow.find("outlineDraws_") == NONE,
+          "в карту теней обводка не попадает");
+
+    // Кого обводить: житель — свой, враг — враг, прочее — нейтральное;
+    // только если существо на луче первым (за кустом цель — куст), и
+    // тогда рамки у блока за ним нет.
+    const std::string mc = readSource("app/src/main/cpp/src/main.cpp");
+    check(mc.find("registry.get<npc::NpcTag>(look.entity) ? render::OutlineKind::Friend") != NONE &&
+          mc.find("registry.get<ecs::EnemyTag>(look.entity) ? render::OutlineKind::Enemy") != NONE &&
+          mc.find(": render::OutlineKind::Neutral;") != NONE,
+          "житель — свой, враг — враг, прочие — нейтральные");
+    check(mc.find("(!hit.hit || look.entityDist < hit.distance)") != NONE &&
+          mc.find("if (beingFirst)") != NONE &&
+          mc.find("beingFirst ? physics::RayHit{} : hit") != NONE,
+          "обводится существо, первое на луче, и рамки у блока за ним нет");
+}
+
+// ------------------------------------------------------------
 // Слой проверки Vulkan на компьютере игрока — только по просьбе
 // (WINDOWS_PRODUCT_AUDIT.md, Н7). Выбор — движковая
 // vk::wantValidation (проверка движка testValidationOnRequest); здесь —
@@ -5248,4 +5490,93 @@ void testLogClipboardOnlyOnPhone() {
           "уход из окна на компьютере буфер обмена не трогает");
     check(m.find("ui->onCopyLogs = [this]() { copyLogsToClipboard(); };") != std::string::npos,
           "кнопка окна отладки кладёт журнал в буфер на любой платформе");
+}
+
+// ------------------------------------------------------------
+// «Полная детальность до» (поручение автора 14 октября 2026): где
+// кончается полная модель растений и камней — ползунком, с первого
+// запуска дальше прежних 22 м; «Детализация объектов» — множитель поверх.
+// ------------------------------------------------------------
+void testLodDistanceSetting() {
+    group("графика: «Полная детальность до» — ползунок, с первого запуска дальше");
+
+    const config::GraphicsSettings def{};
+    check(def.lodDistance == config::LOD_DISTANCE_DEFAULT &&
+          config::LOD_DISTANCE_DEFAULT > config::LOD_DISTANCE_BASE,
+          "с первого запуска полная детальность дальше прежней");
+    check(def.isValid(), "умолчания проходят проверку");
+
+    using config::VegetationQuality; using config::ObjectDetail;
+    const f32 base = render::floraQuality(VegetationQuality::High, ObjectDetail::High,
+                                          config::LOD_DISTANCE_BASE).lodScale;
+    check(std::fabs(base - 1.f) < 1e-6f, "при прежнем расстоянии ступени стоят, где стояли");
+    const f32 far = render::floraQuality(VegetationQuality::High, ObjectDetail::High,
+                                         config::LOD_DISTANCE_DEFAULT).lodScale;
+    check(std::fabs(far - (f32)config::LOD_DISTANCE_DEFAULT / (f32)config::LOD_DISTANCE_BASE) < 1e-5f,
+          "ползунок отодвигает ступени пропорционально");
+    // «Низко» — прежняя близкая дальность при любом дальнем ползунке:
+    // её ставит и ступень лестницы автонастройки, и страж 30 кадров (Р15)
+    // снимает цену растений вдали, как до ползунка.
+    const f32 lowOld = render::floraQuality(VegetationQuality::High, ObjectDetail::Low,
+                                            config::LOD_DISTANCE_BASE).lodScale;
+    bool lowCapped = std::fabs(lowOld - 0.5f) < 1e-6f;
+    for (i32 d = config::LOD_DISTANCE_BASE; d <= config::LOD_DISTANCE_MAX; d += config::LOD_DISTANCE_STEP)
+        lowCapped = lowCapped && render::floraQuality(VegetationQuality::High, ObjectDetail::Low, d)
+                                     .lodScale <= lowOld + 1e-6f;
+    check(lowCapped, "«Низко» при дальнем ползунке — не дальше прежнего «Низко»");
+    const f32 lowNear = render::floraQuality(VegetationQuality::High, ObjectDetail::Low,
+                                             config::LOD_DISTANCE_MIN).lodScale;
+    check(std::fabs(lowNear - 0.5f * (f32)config::LOD_DISTANCE_MIN / (f32)config::LOD_DISTANCE_BASE) < 1e-6f,
+          "ближний ползунок «Низко» не отодвигает");
+    {
+        // Лестница автонастройки доходит до «Низко» и при 128 м.
+        config::GraphicsSettings chosen;
+        chosen.lodDistance = config::LOD_DISTANCE_MAX;
+        const auto ladder = config::tuneLadder(chosen);
+        const config::GraphicsSettings bottom = config::tuned(chosen, ladder, (u32)ladder.size());
+        const f32 sc = render::floraQuality(bottom.vegetation, bottom.objectDetailNow(),
+                                            bottom.lodDistance).lodScale;
+        check(bottom.lodDistance == config::LOD_DISTANCE_MAX && sc <= 0.5f + 1e-6f,
+              "на дне лестницы ползунок цел, а растения вдали — как прежнее «Низко»");
+    }
+    check(render::floraQuality(VegetationQuality::High, ObjectDetail::Full,
+                               config::LOD_DISTANCE_MIN).lodScale == render::FloraQuality::LOD_OFF,
+          "без упрощения вдали ползунок не возвращает ступеней");
+
+    {
+        // Пресет и правка параметра пресета ползунок не трогают.
+        config::GraphicsSettings p;
+        p.lodDistance = 96;
+        bool kept = true;
+        for (const config::QualityLevel lv : { config::QualityLevel::Low, config::QualityLevel::Medium,
+                                               config::QualityLevel::High }) {
+            config::applyQualityLevel(p, lv);
+            kept = kept && p.lodDistance == 96;
+        }
+        config::markCustom(p);
+        kept = kept && p.lodDistance == 96;
+        check(kept, "пресеты и «Своё» ползунок не меняют — выбор игрока остаётся");
+    }
+
+    config::GraphicsSettings g;
+    g.lodDistance = 1000; g.clamp();
+    const bool hi = g.lodDistance == config::LOD_DISTANCE_MAX;
+    g.lodDistance = 3; g.clamp();
+    const bool lo = g.lodDistance == config::LOD_DISTANCE_MIN;
+    g.lodDistance = 49; g.clamp();
+    check(hi && lo && g.lodDistance % config::LOD_DISTANCE_STEP == 0 && g.isValid(),
+          "из файла — в пределах и по сетке шага");
+
+    config::Settings st;
+    st.graphics.lodDistance = 72;
+    const std::string path = "build/hostcheck/settings_lod.cfg";
+    check(st.save(path), "настройки записаны");
+    config::Settings back;
+    back.load(path);
+    check(back.graphics.lodDistance == 72, "расстояние пережило перезапуск");
+    std::remove(path.c_str());
+
+    const std::string rs = readSource("app/src/main/cpp/src/render/render_system.cpp");
+    check(rs.find("g.objectDetailNow(), g.lodDistance") != std::string::npos,
+          "кадр берёт ступени по ползунку");
 }

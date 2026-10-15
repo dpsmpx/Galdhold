@@ -26,6 +26,7 @@
 #include "../items/item_use.h"
 #include "../items/tools.h"
 #include <glm/glm.hpp>
+#include <vector>
 
 namespace player {
 
@@ -51,6 +52,11 @@ struct PlayerInput {
     bool blockHeld     = false;
 
     bool interactPressed = false;
+
+    /// Где стоит камера участника от третьего лица, метров от опорной
+    /// точки (PlayerCommand::cameraBoom). Меньше нуля — не знаем: стрела
+    /// считается по стене, как у камеры без сглаживания.
+    f32 cameraBoom = -1.f;
 };
 
 /// Сколько секунд игрок лежит мёртвым, прежде чем вернуться.
@@ -97,6 +103,15 @@ constexpr f32 FIELD_WELL_TOUCH_DIST = WELL_TOUCH_DIST - 1.f;
 /// удара, добычи и установки идёт через поднятый прицел — то, что под
 /// ним, то и берут. От первого лица прицел — в середине.
 constexpr f32 CROSSHAIR_RAISE = 0.16f;
+
+/// Взгляд почти отвесно вниз от третьего лица целит под ноги (автор,
+/// 13 октября 2026: блок под себя было не поставить): подъём прицела
+/// сходит на нет от наклона камеры AIM_DOWN_FROM до AIM_DOWN_FULL
+/// (радианы, предел камеры — −1,5), и луч — уже луч середины экрана из
+/// точки над героем, а не из-за плеча мимо ног. Прицел на экране
+/// опускается вместе с ним (Player::crosshairRaiseNow).
+constexpr f32 AIM_DOWN_FROM = -1.10f;
+constexpr f32 AIM_DOWN_FULL = -1.45f;
 
 /// Угол между взглядом камеры и лучом через поднятый прицел при
 /// вертикальном угле обзора fovDeg, радианы.
@@ -198,6 +213,15 @@ struct MineEvents {
     bool       broke    = false;   ///< блок добыт
     bool       refused  = false;   ///< нажали, но взять нечем
     bool       shortTap = false;   ///< ткнули и отпустили — надо держать
+    /// Обломана ветка — с куста или с дерева, которое нечем рубить
+    /// (решение автора 13 октября 2026); растение стоит. broke тоже
+    /// выставлен: звук и крошка — листвы.
+    bool       branch   = false;
+    /// Ветка — с куста, а не с дерева: куст срезают лезвием.
+    bool       fromBush = false;
+    /// Куст срезан лезвием (ROADMAP 3.4.14): его нет, пока не отрастёт.
+    /// broke тоже выставлен.
+    bool       cut      = false;
     u16        needTool = 0;       ///< чего не хватает (ITEM_NONE — не берётся ничем)
     glm::ivec3 block{0};
     glm::ivec3 face{0};            ///< грань, по которой бьют (наружу)
@@ -228,14 +252,6 @@ public:
 
     glm::vec3 eyePosition() const;
 
-    /// Игрок переходит в новый мир (makeWorld): встаёт в его точку
-    /// появления, и то, что принадлежит миру, а не игроку, начинается
-    /// заново — точка возвращения (иначе смерть уносила бы к колодцу
-    /// прежнего мира) и счёт смертей (ecs::DeathCount — счёт мира).
-    /// Сумка, уровень и задания едут с игроком (TODO.md, «Решения,
-    /// требующие автора»).
-    void enterWorld(const glm::vec3& spawn);
-
     /// Откуда идёт луч прицела — точка на луче из камеры через прицел
     /// на экране, на глубине игрока.
     ///
@@ -251,11 +267,65 @@ public:
 
     /// Блок под прицелом: первый, который можно выбрать, — твёрдый
     /// или факел, — не дальше `reach` от точки прицела.
-    physics::RayHit targetBlock(world::ChunkManager& world, f32 reach = 5.5f) const;
+    physics::RayHit targetBlock(world::ChunkManager& world, f32 reach = TARGET_REACH) const;
+    static constexpr f32 TARGET_REACH = 5.5f;
+
+    /// ---- Цель взгляда (решение автора 13 октября 2026) ----
+    ///
+    /// Что под прицелом: существо (житель, тварь) и блок — тем же лучом,
+    /// что у добычи (aimOrigin, aimDir). Считается тактом. По нему —
+    /// обводка существа, подсказка «использовать» и взаимодействие:
+    /// разговор, станок и алтарь только под прицелом, поиска по радиусу
+    /// вокруг игрока нет.
+    struct LookTarget {
+        ecs::Entity     entity{};       ///< существо под прицелом; невалидна — нет
+        f32             entityDist = 0.f;
+        physics::RayHit block{};        ///< блок под прицелом (TARGET_REACH)
+        /// Растение под прицелом, которое рвут рукой (items::plantPickable):
+        /// ягоды, цветок, трава, папоротник — в INTERACT_REACH.
+        bool            hasPlant = false;
+        world::ChunkManager::PlantHit plant{};
+    };
+    const LookTarget& lookTarget() const { return look_; }
+    /// Дальше — существо под прицелом не обводится.
+    static constexpr f32 LOOK_RANGE = 24.f;
+    /// Говорить, открыть станок или алтарь — не дальше этого по лучу.
+    static constexpr f32 INTERACT_REACH = 4.f;
+    /// Что из цели взгляда берёт взаимодействие: ближайшее в
+    /// досягаемости из существа, растения, которое рвут рукой, и блока;
+    /// существо и растение — не дальше блока под прицелом. Одно правило
+    /// для такта (tryInteract) и подсказки.
+    enum class InteractWith : u8 { None, Being, Block, Plant };
+    static InteractWith interactWith(const LookTarget& t, f32 reach = INTERACT_REACH);
+    /// Пересчитать цель взгляда — после того, как тактом посчитан прицел.
+    void updateLook(world::ChunkManager& world);
+
+    /// Что открыть интерфейсу после взаимодействия: станок или алтарь
+    /// под прицелом. Симуляция отмечает, представление забирает
+    /// (takeUse) — как способности и тряску камеры.
+    enum class UseKind : u8 { None, Craft, Altar };
+    struct PendingUse {
+        UseKind kind = UseKind::None;
+        u8      station = 0;   ///< crafting::StationType у ремесла
+    };
+    PendingUse takeUse() { const PendingUse u = pendingUse_; pendingUse_ = {}; return u; }
+    /// Цель добычи: ближайшее из блока и куста на луче прицела. Куст —
+    /// модель без блока (ChunkManager::bushOnRay): его клетка, грань
+    /// навстречу лучу и тип LEAVES, `bush` — что это куст, `which` —
+    /// какой (вид и вариант). Одна цель на добычу, рамку и выбор левой
+    /// кнопки мыши.
+    physics::RayHit mineTarget(world::ChunkManager& world, bool* bush = nullptr,
+                               world::ChunkManager::PlantHit* which = nullptr) const;
     glm::vec3 aimDir() const { return aimDir_; }
     /// Куда смотрит камера. От первого лица — то же, что прицел; от
     /// третьего прицел выше взгляда на thirdPersonAimRaise.
     glm::vec3 lookDir() const { return lookDir_; }
+    /// Где прицел на экране: доля половины высоты экрана выше середины.
+    /// От первого лица — 0; от третьего — CROSSHAIR_RAISE, а при взгляде
+    /// почти отвесно вниз меньше, до нуля (AIM_DOWN_FROM), и у зенита
+    /// тоже меньше (луч не перевешивается за отвес): там же, куда идёт
+    /// луч прицела этого такта.
+    f32 crosshairRaiseNow() const;
 
     /// Бить блок под прицелом, пока держат кнопку.
     ///
@@ -290,7 +360,21 @@ public:
     /// том, что случилось в прошлой жизни.
     void resyncReputationBaseline();
 
+    /// Взаимодействие — с тем, что под прицелом и в досягаемости
+    /// (INTERACT_REACH): житель — разговор, станок — ремесло, алтарь —
+    /// зачарование (решение автора 13 октября 2026), растение — сорвать
+    /// (ROADMAP 3.4.14).
     void tryInteract(ecs::Registry& reg, world::ChunkManager& world);
+
+    /// Сорвано за такт (tryInteract): что за растение — для звука и
+    /// движения руки. Симуляция отмечает, представление забирает, как
+    /// takeUse. any = false — ничего.
+    struct Gathered {
+        bool              any = false;
+        world::FloraKind  kind{};
+        glm::vec3         at{ 0.f };
+    };
+    Gathered takeGathered() { const Gathered g = gathered_; gathered_ = {}; return g; }
 
     /// Применить предмет. Метательное бросается по направлению
     /// взгляда — для этого и нужен мир.
@@ -327,6 +411,13 @@ public:
     /// Пальцы щипка сняты.
     void pinchEnded() { pinchPast_ = 1.f; pinchSwitched_ = false; }
     static constexpr f32 FP_PINCH_IN = 0.8f;
+    /// Колесо мыши с левым Alt (решение автора 13 октября 2026): щелчок
+    /// от себя — ближе в WHEEL_ZOOM раз, к себе — дальше, в тех же
+    /// пределах, что щипок. Щелчок от себя на ближней дальности — вид от
+    /// первого лица, щелчок к себе от первого лица — третье на ближней
+    /// дальности. steps — как у controls::WheelSteps.
+    void wheelCamera(i32 steps);
+    static constexpr f32 WHEEL_ZOOM = 1.2f;
     /// Угол прицела над взглядом камеры от третьего лица, радианы
     /// (crosshairRaiseAngle угла обзора): ставит представление, оно
     /// знает угол обзора.
@@ -487,6 +578,25 @@ private:
     /// Сломать блок `hit` тем, что выбрал plan, и уронить добычу.
     void harvest(world::ChunkManager& world, const physics::RayHit& hit,
                  const items::HarvestPlan& plan);
+    /// Обломать ветку с куста или дерева в клетке `cell` и уронить её у
+    /// грани удара `face`.
+    void pullBranch(const glm::ivec3& cell, const glm::ivec3& face, bool bush);
+    /// Срезать куст `bush` лезвием из plan: куста нет, пока не отрастёт,
+    /// добыча — на земле, лезвие изнашивается. false — куста уже нет.
+    bool cutBush(world::ChunkManager& world, const world::ChunkManager::PlantHit& bush,
+                 const items::HarvestPlan& plan);
+    /// Сорвать рукой растение под прицелом (look_.plant): ягоды, цветок,
+    /// траву. Растение переспрашивается у мира — цель взгляда могла
+    /// устареть. false — рвать уже нечего.
+    bool pickPlant(world::ChunkManager& world);
+    /// Ключ случайной добычи с места `cell`: добытчик, такт и место.
+    u64 harvestKey(const glm::ivec3& cell) const;
+    /// Ключ срока отрастания места `cell` (DECISIONS Р7): место и такт
+    /// сбора — не добытчик: растению всё равно, кто его сорвал.
+    u64 regrowKey(const glm::ivec3& cell) const;
+    /// Уронить добычу из середины `centre`; `felled` > 1 — с кроны.
+    void dropHarvest(const glm::vec3& centre, const std::vector<items::ItemStack>& drops,
+                     u32 felled);
 
     /// Износить то, чем добыт блок или нанесён удар, и заметить
     /// поломку или близкий её край.
@@ -550,11 +660,17 @@ private:
     ecs::Registry* reg_ = nullptr;
     ecs::Entity    entity_{};
     glm::vec3      aimDir_{0, 0, -1};
+    LookTarget     look_{};
+    PendingUse     pendingUse_{};
+    Gathered       gathered_{};
     glm::vec3      lookDir_{0, 0, -1};
     /// Сдвиг точки прицела от третьего лица вверх по камере: луч через
     /// поднятый прицел проходит над головой, на дальности камеры выше
     /// неё на thirdPersonDistance · tg(угла).
     glm::vec3      aimLift_{0.f};
+    /// Угол прицела над взглядом в этом такте: thirdPersonAimRaise, у
+    /// отвеса вниз и вверх — меньше.
+    f32            aimRaise_ = 0.f;
     f32            pinchPast_ = 1.f;
     bool           pinchSwitched_ = false;
 };

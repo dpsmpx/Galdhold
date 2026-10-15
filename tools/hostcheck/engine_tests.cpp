@@ -36,6 +36,7 @@
 #include "platform/input.h"
 #include "platform/system_info.h"
 #include "platform/headless/headless_runner.h"
+#include "physics/raycast.h"
 #include "render/camera.h"
 #include "render/frame_budget.h"
 #include "render/iso_png.h"
@@ -51,6 +52,7 @@
 #include "save/save_format.h"
 #include "save/save_slot.h"
 #include "save/world_catalog.h"
+#include "save/world_delta.h"
 #include "save/zlib_util.h"
 #include "sim/command_queue.h"
 #include "sim/entity_key.h"
@@ -1390,6 +1392,29 @@ i32 ulpDiff(f32 a, f32 b) {
 }
 } // namespace
 
+// ------------------------------------------------------------
+// Луч против коробки — одна функция движка: ею цель взгляда ищет
+// существо, а прицел — куст (раньше — две копии).
+// ------------------------------------------------------------
+void testRayBox() {
+    group("луч против коробки: вход, мимо, изнутри, предел");
+    const glm::vec3 lo{ 2.f, 0.f, -0.5f }, hi{ 3.f, 2.f, 0.5f };
+    const f32 t = physics::rayBox({ 0.f, 1.f, 0.f }, { 1.f, 0.f, 0.f }, lo, hi, 10.f);
+    check(std::fabs(t - 2.f) < 1e-5f, "луч вдоль оси входит в ближнюю грань");
+    check(physics::rayBox({ 0.f, 3.f, 0.f }, { 1.f, 0.f, 0.f }, lo, hi, 10.f) < 0.f,
+          "над коробкой, параллельно — мимо");
+    check(physics::rayBox({ 0.f, 1.f, 0.f }, { -1.f, 0.f, 0.f }, lo, hi, 10.f) < 0.f,
+          "коробка за спиной — мимо");
+    check(physics::rayBox({ 0.f, 1.f, 0.f }, { 1.f, 0.f, 0.f }, lo, hi, 1.5f) < 0.f,
+          "дальше предела — мимо");
+    check(physics::rayBox({ 2.5f, 1.f, 0.f }, { 0.f, 0.f, 1.f }, lo, hi, 10.f) == 0.f,
+          "начало внутри — ноль");
+    const glm::vec3 d = glm::normalize(glm::vec3(1.f, 0.5f, 0.f));
+    const f32 slant = physics::rayBox({ 0.f, 0.f, 0.f }, d, lo, hi, 10.f);
+    check(std::fabs(slant - glm::length(glm::vec3(2.f, 1.f, 0.f))) < 1e-4f,
+          "наискось — по длине луча, а не по оси");
+}
+
 void testDetMath() {
     group("один мир: своя математика генератора");
 
@@ -1515,7 +1540,7 @@ void testCrashReportNamesBuild() {
         // перехватывают санитайзеры, и дальше идёт обработчик по
         // умолчанию).
         std::freopen("/dev/null", "w", stderr);
-        crash::init("CrashProbe", dir.c_str(), "abc1234-проба");
+        crash::init("CrashProbe", dir.c_str(), "abc1234-проба", "2026.10.12.7");
         crash::setEnabled(false);
         crash::step("проверочный этап падения");
         ::raise(SIGILL);
@@ -1536,12 +1561,43 @@ void testCrashReportNamesBuild() {
     const usize at = text.find("ПАДЕНИЕ");
     check(at != std::string::npos, "отчёт записан при выключенном журнале");
     const std::string rep = at != std::string::npos ? text.substr(at) : "";
-    check(rep.find("программа: CrashProbe, сборка: abc1234-проба") != std::string::npos,
-          "отчёт называет программу и коммит сборки");
+    check(rep.find("программа: CrashProbe, версия: 2026.10.12.7, сборка: abc1234-проба") !=
+              std::string::npos,
+          "отчёт называет программу, версию и коммит сборки");
     check(rep.find("последний этап запуска: проверочный этап падения") != std::string::npos,
           "и этап, на котором оборвалось");
     check(rep.find("стек вызовов:") != std::string::npos && rep.find("#00") != std::string::npos,
           "и стек");
+    std::remove(log.c_str());
+
+    // Журнал, включённый посреди игры (поручение автора 12 октября
+    // 2026): заголовок запуска с версией при выключенном журнале до
+    // файла не дошёл, и версию называет сама отметка «журнал включён».
+    const pid_t on = ::fork();
+    if (on == 0) {
+        std::freopen("/dev/null", "w", stderr);
+        crash::init("CrashProbe", dir.c_str(), "abc1234-проба", "2026.10.12.7");
+        crash::setEnabled(false);
+        crash::write('I', "до включения");
+        crash::setEnabled(true);
+        crash::write('I', "после включения");
+        ::_exit(0);
+    }
+    int onStatus = 0;
+    check(on > 0 && ::waitpid(on, &onStatus, 0) == on && WIFEXITED(onStatus),
+          "ребёнок с журналом, включённым посреди игры, вышел сам");
+    std::string body;
+    if (std::FILE* g = std::fopen(log.c_str(), "rb")) {
+        char buf[4096];
+        usize n = 0;
+        while ((n = std::fread(buf, 1, sizeof(buf), g)) > 0) body.append(buf, n);
+        std::fclose(g);
+    }
+    check(body.find("до включения") == std::string::npos && body.find("после включения") != std::string::npos,
+          "журнал пишет только после включения");
+    check(body.find("--- журнал включён: CrashProbe 2026.10.12.7, сборка abc1234-проба ---") !=
+              std::string::npos,
+          "отметка «журнал включён» называет версию и сборку");
     std::remove(log.c_str());
 }
 
@@ -1642,14 +1698,20 @@ void testLogRing() {
         // «Скопировать журнал»: файл важнее кольца — в нём весь запуск.
         const std::string path = "build/hostcheck/copylogs.log";
         std::remove(path.c_str());
+        // Первой строкой — версия и сборка: журнал в буфере читают уже
+        // без игры (поручение автора 12 октября 2026).
+        char who[160];
+        crash::identity(who, sizeof(who));
+        const std::string first = std::string(sys::LOG_IDENTITY_PREFIX) + who + "\n";
         const std::string fromRing = sys::logClipboardText(path.c_str(), v);
-        check(fromRing == full, "файла нет — копируются строки кольца");
+        check(fromRing == first + full, "файла нет — копируются строки кольца, первой — версия и сборка");
         const std::string body = "I: весь журнал из файла\n";
         if (std::FILE* f = std::fopen(path.c_str(), "wb")) {
             std::fwrite(body.data(), 1, body.size(), f);
             std::fclose(f);
         }
-        check(sys::logClipboardText(path.c_str(), v) == body, "файл есть — копируется файл");
+        check(sys::logClipboardText(path.c_str(), v) == first + body,
+              "файл есть — копируется файл, первой — версия и сборка");
         std::remove(path.c_str());
         check(sys::logClipboardText("", {}).empty(), "нет ни файла, ни строк — копировать нечего");
     }
@@ -1916,6 +1978,20 @@ void testFacingTurnsSmoothly() {
         }
         check(std::fabs(f.yaw) < 1e-4f,
               "скорость ниже порога значимости направление не меняет");
+    }
+
+    // ---- 5. Пятится: смотрит куда велено, а не по ходу ----
+    {
+        ecs::Facing f{};
+        f.faceSet = true;
+        f.faceYaw = -PI * 0.5f;           // на запад, к цели
+        const glm::vec3 east{ 3.f, 0.f, 0.f };
+        for (int i = 0; i < 200; ++i) orient::advanceFacing(f, east, 1.f / 60.f);
+        check(std::fabs(f.yaw + PI * 0.5f) < 1e-3f,
+              "идёт на восток, а смотрит на запад — пятится лицом к цели");
+        f.faceSet = false;
+        for (int i = 0; i < 200; ++i) orient::advanceFacing(f, east, 1.f / 60.f);
+        check(std::fabs(f.yaw - PI * 0.5f) < 1e-3f, "сняли — снова смотрит по ходу");
     }
 }
 
@@ -3805,6 +3881,20 @@ void testFixedStep() {
         check(reg.get<ecs::PrevPosition>(born) &&
               reg.get<ecs::PrevPosition>(born)->position.x == 5.f,
               "со следующего такта сглаживается и новорождённый");
+
+        // Поворот модели — тоже между тактами и по кратчайшей дуге:
+        // иначе на частом экране модель доворачивается ступеньками.
+        reg.add(e, ecs::Facing{ 3.0f, 3.0f, 8.f });
+        ecs::rememberPositions(reg);
+        reg.get<ecs::Facing>(e)->yaw = -3.0f;   // через ±pi, а не через ноль
+        const ecs::Facing& fc = *reg.get<ecs::Facing>(e);
+        const f32 half = ecs::drawYaw(reg, e, fc, 0.5f);
+        check(std::fabs(orient::angleDelta(half, 3.14159265f)) < 1e-4f,
+              "полтакта поворота — полпути по кратчайшей дуге");
+        check(ecs::drawYaw(reg, e, fc, 1.f) == -3.0f && ecs::drawYaw(reg, e, fc, 0.f) == 3.0f,
+              "доля 1 — поворот такта, доля 0 — прошлого");
+        reg.get<ecs::Transform>(e)->position.x += 50.f;
+        check(ecs::drawYaw(reg, e, fc, 0.5f) == -3.0f, "перенос — и поворот сразу новый");
     }
 }
 
@@ -4665,6 +4755,212 @@ static bool wanted(const char* name) {
 // ------------------------------------------------------------
 // Клавиши — по месту, с именами для файла настроек (К5, W3, W4).
 // ------------------------------------------------------------
+// ------------------------------------------------------------
+// Правки растений (ROADMAP 3.4.14, шаг 1)
+//
+// Растение в чанке — запись, а не блок. Сорванное и срезанное помнит
+// хранилище правок мира: по месту и виду, со сроком по часам мира.
+// Чанк, построенный заново (выгрузка, загрузка), получает правку при
+// генерации; правка, вернувшая растение к исходному, исчезает; срок
+// вышел — растение отрастает тем, каким было; запись и чтение
+// сохраняют всё, а исходный вариант узнаётся из самого мира.
+// ------------------------------------------------------------
+namespace {
+/// Ровное место и три растения в каждом чанке: виды 1, 2, 3 в
+/// колонках x = 4, 9, 14 (z = 7) на высоте 10, варианты 0, 2, 4.
+class FloraSource final : public world::WorldSource {
+public:
+    u64 seed() const override { return 11; }
+    void generate(world::Chunk& c) const override {
+        c.flora.clear();
+        for (u8 i = 0; i < 3; ++i) {
+            world::FloraInstance f;
+            f.lx = (u8)(4 + i * 5);
+            f.lz = 7;
+            f.y = 10;
+            f.kind = (world::FloraKind)(i + 1);
+            f.variant = (u8)(i * 2);
+            f.size = 0;
+            c.flora.push_back(f);
+        }
+    }
+    void models(const world::Chunk& c, const world::ChunkNeighbors&,
+                std::vector<world::FloraInstance>& out) const override {
+        for (const world::FloraInstance& f : c.flora)
+            if (f.variant != world::FLORA_GONE) out.push_back(f);
+    }
+    i32 surfaceHeight(i32, i32) const override { return 10; }
+    u16 boundaryBlock() const override { return 1; }
+};
+
+/// Вариант растения вида k в колонке (lx, 7) чанка (0, 0); −1 — чанк
+/// не построен, −2 — такой записи нет.
+i32 floraVariantAt(const world::VoxelWorld& w, i32 lx, world::FloraKind k) {
+    std::vector<world::FloraInstance> fl;
+    if (!w.floraOf({ 0, 0 }, fl)) return -1;
+    for (const world::FloraInstance& f : fl)
+        if (f.lx == lx && f.lz == 7 && f.kind == k) return f.variant;
+    return -2;
+}
+
+void settleWorld(const world::VoxelWorld& w) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (w.pendingJobs() > 0 && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+}
+} // namespace
+
+void testFloraEdits() {
+    group("мир и сохранение: правки растений");
+    using world::FloraKind;
+    const FloraKind K1 = (FloraKind)1, K2 = (FloraKind)2;
+    constexpr u8 GONE = world::FLORA_GONE;
+
+    jobs::gJobs.start(2);
+    {
+        world::VoxelWorld w(std::make_unique<FloraSource>(), 1);
+        save::WorldDeltaStore deltas;
+        deltas.attach(w);
+        w.getChunk(0, 0);
+        settleWorld(w);
+        check(floraVariantAt(w, 4, K1) == 0 && floraVariantAt(w, 9, K2) == 2,
+              "растения стоят, как их поставил источник");
+
+        deltas.setClock(100.0);
+        u8 old = 99;
+        check(w.editFlora(4, 10, 7, K1, GONE, 50.0, &old) && old == 0,
+              "сорвано: правка нашла запись и сказала, что там было");
+        check(!w.editFlora(4, 11, 7, K1, GONE, 50.0), "на другой высоте записи нет");
+        check(!w.editFlora(4, 10, 7, K2, GONE, 50.0), "и другого вида на этом месте нет");
+        check(!w.editFlora(40, 10, 7, K1, GONE, 50.0), "в непостроенном чанке правки нет");
+        check(w.editFlora(9, 10, 7, K2, 3, 20.0), "куст обобран: вариант сменился");
+        check(floraVariantAt(w, 4, K1) == GONE && floraVariantAt(w, 9, K2) == 3,
+              "в чанке — обе правки");
+        check(deltas.totalFloraMods() == 2 && deltas.chunkCount() == 1,
+              "хранилище помнит обе, в одном чанке");
+
+        // Вернули к исходному — правки больше нет; обобрали снова.
+        check(w.editFlora(9, 10, 7, K2, 2, 20.0) && deltas.totalFloraMods() == 1,
+              "вернули прежний вариант — правка ушла из хранилища");
+        check(w.editFlora(9, 10, 7, K2, 3, 20.0) && deltas.totalFloraMods() == 2,
+              "обобрали снова — правка вернулась");
+
+        // Запись и чтение: всё на месте, и запись та же после чтения.
+        save::ByteWriter wr;
+        deltas.write(wr);
+        save::WorldDeltaStore loaded;
+        save::ByteReader rd(wr.data());
+        check(loaded.read(rd) && loaded.totalFloraMods() == 2, "правки растений прочитаны");
+        save::ByteWriter wr2;
+        loaded.write(wr2);
+        check(wr2.data() == wr.data(), "и записываются так же, как до чтения");
+
+        // Мир с тем же источником: чанк строится уже с правками.
+        world::VoxelWorld w2(std::make_unique<FloraSource>(), 1);
+        loaded.attach(w2);
+        w2.getChunk(0, 0);
+        settleWorld(w2);
+        check(floraVariantAt(w2, 4, K1) == GONE && floraVariantAt(w2, 9, K2) == 3,
+              "чанк, построенный заново, получил правки при генерации");
+        check(floraVariantAt(w2, 14, (FloraKind)3) == 4, "нетронутое растение — как было");
+
+        // Сроки — от часов при правке (100): обобранный куст — к 120,
+        // сорванное — к 150.
+        std::vector<save::FloraRegrowth> due;
+        loaded.regrow(119.0, due);
+        check(due.empty() && loaded.totalFloraMods() == 2, "до срока ничего не отросло");
+        loaded.regrow(120.0, due);
+        check(due.size() == 1 && due[0].wx == 9 && due[0].y == 10 && due[0].wz == 7 &&
+              due[0].kind == 2 && due[0].variant == 2,
+              "к сроку куст отрастает тем вариантом, что был по генерации");
+        for (const save::FloraRegrowth& r : due)
+            w2.restoreFlora(r.wx, r.y, r.wz, (FloraKind)r.kind, r.variant);
+        check(floraVariantAt(w2, 9, K2) == 2 && loaded.totalFloraMods() == 1,
+              "в чанке куст снова с ягодами, правки нет");
+        loaded.regrow(1000.0, due);
+        check(due.size() == 1 && due[0].variant == 0, "сорванное отросло");
+        check(loaded.totalFloraMods() == 0 && loaded.chunkCount() == 0,
+              "хранилище пусто: отросшее в сохранение не пишется");
+
+        // Чанк из сохранения не строился — правка с вышедшим сроком
+        // просто забывается: он встанет из зерна.
+        save::WorldDeltaStore cold;
+        save::ByteReader rd2(wr.data());
+        check(cold.read(rd2), "сохранение прочитано ещё раз");
+        cold.regrow(1e6, due);
+        check(due.empty() && cold.totalFloraMods() == 0,
+              "правка непостроенного чанка с вышедшим сроком забыта без возврата");
+
+        // Правка растения, которого генератор здесь больше не ставит,
+        // забывается при постройке чанка.
+        save::WorldDeltaStore stray;
+        stray.recordFlora(20, 10, 7, 9, GONE, 0, 100.0);
+        auto chunk = std::make_unique<world::Chunk>();
+        FloraSource().generate(*chunk);
+        stray.applyTo({ 0, 0 }, *chunk);
+        check(stray.totalFloraMods() == 0 && stray.chunkCount() == 0,
+              "правка растения, которого нет, ушла при постройке");
+
+        // Порча: колонка за краем чанка — чтение не верит такому файлу.
+        // Тот же файл с колонкой в чанке читается: отказ — из-за неё.
+        auto oneMod = [&](u8 lx) {
+            save::ByteWriter f;
+            f.varU32(1);
+            f.writeI32(0);
+            f.writeI32(0);
+            f.varU32(0);
+            f.varU32(1);
+            f.writeU8(lx);
+            f.writeU8(7);
+            f.writeU16(10);
+            f.writeU8(1);
+            f.writeU8(GONE);
+            f.writeF64(5.0);
+            return f;
+        };
+        const save::ByteWriter good = oneMod(4), bad = oneMod(40);
+        save::WorldDeltaStore fine, broken;
+        save::ByteReader rdGood(good.data()), rd3(bad.data());
+        check(fine.read(rdGood) && fine.totalFloraMods() == 1,
+              "тот же файл с колонкой в чанке читается");
+        check(!broken.read(rd3), "правка за краем чанка — испорченный файл");
+
+        // Предел правок растений чанка — один при записи и чтении:
+        // лишняя не записывается, и записанное читается.
+        save::WorldDeltaStore full;
+        for (i32 y = 0; y < 4; ++y)
+            for (i32 z = 0; z < 32; ++z)
+                for (i32 x = 0; x < 32; ++x) full.recordFlora(x, y, z, 1, GONE, 0, 100.0);
+        check(!full.recordFlora(0, 4, 0, 1, GONE, 0, 100.0) && full.totalFloraMods() == 4096,
+              "правка сверх предела чанка не записана — и хранилище об этом говорит");
+        save::ByteWriter wrFull;
+        full.write(wrFull);
+        save::WorldDeltaStore fullBack;
+        save::ByteReader rdFull(wrFull.data());
+        check(fullBack.read(rdFull) && fullBack.totalFloraMods() == 4096,
+              "чанк с правками до предела читается");
+
+        // Правку сверх предела мир отменяет: иначе после выгрузки чанка
+        // растение вернулось бы, а собранное осталось у игрока.
+        {
+            world::VoxelWorld w3(std::make_unique<FloraSource>(), 1);
+            save::WorldDeltaStore packed;
+            packed.attach(w3);
+            w3.getChunk(0, 0);
+            settleWorld(w3);
+            for (i32 y = 20; y < 24; ++y)
+                for (i32 z = 0; z < 32; ++z)
+                    for (i32 x = 0; x < 32; ++x) packed.recordFlora(x, y, z, 9, GONE, 0, 100.0);
+            check(floraVariantAt(w3, 4, K1) == 0 && packed.totalFloraMods() == 4096,
+                  "чанк построен, у хранилища — предел правок");
+            check(!w3.editFlora(4, 10, 7, K1, GONE, 50.0) && floraVariantAt(w3, 4, K1) == 0 &&
+                  packed.totalFloraMods() == 4096,
+                  "правка сверх предела отменена: растение стоит, правок не прибавилось");
+        }
+    }
+    jobs::gJobs.stop();
+}
+
 void testKeyCodeNames() {
     group("platform: имена клавиш");
     using platform::KeyCode;
@@ -4708,6 +5004,7 @@ int main(int argc, char** argv) {
     RUN(testDebugThresholds);
     RUN(testLogRing);
     RUN(testDetMath);
+    RUN(testRayBox);
     RUN(testCrashReportNamesBuild);
     RUN(testSystemInfo);
     RUN(testUiTapSurvivesRedraw);
@@ -4728,6 +5025,7 @@ int main(int argc, char** argv) {
     RUN(testSingleInstanceLock);
     RUN(testWorldWaitsRunningTask);
     RUN(testChunkPool);
+    RUN(testFloraEdits);
     RUN(testUiGeometry);
     RUN(testHeadlessPlatform);
     RUN(testFixedStep);

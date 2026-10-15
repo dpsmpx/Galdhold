@@ -187,7 +187,7 @@ void printStats(const Opts& o, const TerrainGenerator& gen, const GenLayerGrid& 
     static const char* NAMES[] = { "дуб", "берёза", "ель", "акация", "пальма", "сухостой", "кактус",
                                    "куст", "сухой куст", "папоротник", "трава", "высокая трава",
                                    "цветы", "тростник", "галька", "камень", "бревно", "пень", "грибы",
-                                   "факел", "станок" };
+                                   "факел", "станок", "ягодный куст" };
     static_assert(sizeof(NAMES) / sizeof(NAMES[0]) == (usize)FloraKind::Count);
     std::printf("растения по видам:");
     for (usize k = 0; k < (usize)FloraKind::Count; ++k)

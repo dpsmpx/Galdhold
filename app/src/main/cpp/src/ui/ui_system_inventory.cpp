@@ -649,7 +649,10 @@ void UiSystem::drawItemDetails(player::Player& player, const Rect& cell, const R
     const StrKey useKey = !armor ? StrKey::Inv_Use
                         : items::isEquipSlot(slot) ? StrKey::Inv_TakeOff
                         : StrKey::Inv_Wear;
-    acts.push_back({ T(useKey), false, [this, slot]() {
+    // Книгу «читают»: прочитанная уходит на полку паузы.
+    const char* useLabel = def.category == items::ItemCategory::Book ? cfg::tr("READ")
+                                                                     : T(useKey);
+    acts.push_back({ useLabel, false, [this, slot]() {
         player::ScreenAction a; a.kind = player::ScreenActionKind::UseItem; a.slot = slot;
         act(a);
     }});

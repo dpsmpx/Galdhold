@@ -247,7 +247,7 @@ Hydrology::heightTile(i32 hx, i32 hz) const
                 const i32 k = lj * HT_NODES + li;
                 const i32 x = (hx * HT_NODES + li) * NODE;
                 const i32 z = (hz * HT_NODES + lj) * NODE;
-                const TerrainGenerator::Column col = terrain_.column(x, z);
+                const TerrainGenerator::Column col = terrain_.naturalColumn(x, z);
                 // Сток — по крупному рельефу (heightRoute), без холмов:
                 // иначе каждая ямка между ними становилась озером.
                 t->hf[k] = col.heightRoute;
@@ -686,7 +686,7 @@ std::shared_ptr<Tile> Hydrology::build(i32 tx, i32 tz) const {
         const i32 cand[5][2] = { {0, 0}, {OFF, 0}, {-OFF, 0}, {0, OFF}, {0, -OFF} };
         i32 bestT = hs[k], bdx = 0, bdz = 0;
         for (i32 c = 1; c < 5; ++c) {
-            const i32 t = terrain_.surfaceHeight(gx + cand[c][0], gz + cand[c][1]);
+            const i32 t = terrain_.naturalSurfaceHeight(gx + cand[c][0], gz + cand[c][1]);
             if (t < bestT) { bestT = t; bdx = cand[c][0]; bdz = cand[c][1]; }
         }
         snapT[k] = (i16)bestT;
@@ -989,7 +989,7 @@ std::shared_ptr<Tile> Hydrology::build(i32 tx, i32 tz) const {
             for (i32 s = 0; s <= n; ++s) {
                 const i32 xi = (i32)std::floor(pts[(usize)s].x);
                 const i32 zi = (i32)std::floor(pts[(usize)s].z);
-                const TerrainGenerator::Column col = terrain_.column(xi, zi);
+                const TerrainGenerator::Column col = terrain_.naturalColumn(xi, zi);
                 frozenAt[(usize)s] = col.climate.biome == Tundra ? 1 : 0;
                 if (s == 0) continue;
                 if (inLake) { lev[(usize)s] = (i16)Ln; continue; }
@@ -1078,7 +1078,7 @@ std::shared_ptr<Tile> Hydrology::build(i32 tx, i32 tz) const {
                     q = q + across * (wobA * dmath::sin(3.14159265f * wobK * t) *
                                       dmath::sin(3.14159265f * t));
                     const TerrainGenerator::Column col =
-                        terrain_.column((i32)std::floor(q.x), (i32)std::floor(q.z));
+                        terrain_.naturalColumn((i32)std::floor(q.x), (i32)std::floor(q.z));
                     if (s > 0) levCur = std::max(SEA, std::min(levCur, col.surface - 2));
                     pts.push_back(q);
                     lev.push_back((i16)levCur);

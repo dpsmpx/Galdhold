@@ -413,6 +413,9 @@ bool startDialogue(ecs::Registry& reg,
             opts.allowKill    = true;
             opts.allowCollect = true;
             opts.allowExplore = true;
+            // И собранное с округи — ягоды, цветы, волокно (ROADMAP
+            // 3.4.14): деревне это к столу и знахарю.
+            opts.allowGather  = true;
             // Подсказку к тайнику даёт не всякий: клад помнит тот,
             // кто и так рассказывает истории — раздатчик заданий, а
             // не кузнец у наковальни.

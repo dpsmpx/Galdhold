@@ -83,12 +83,13 @@ layout(set = 0, binding = 0) uniform CameraUbo {
     vec4 lightColor[8];  // rgb — цвет, линейный; w — яркость
 
     // Настройки графики (config/graphics.h), см. Camera::toUbo.
-    vec4 quality;        // x небо, y вода, z затенение углов (0..2), w яркость (1 — как есть)
+    vec4 quality;        // x небо, y живая вода (0/1), z затенение углов (0..2), w яркость (1 — как есть)
     vec4 quality2;       // x ветер в растениях, y каскадов тени, z выборок PCF, w 1/сторона карты
     vec4 shadowSplits;   // xyz — дальние границы каскадов, w — где тень начинает гаснуть
     vec4 shadowTexel;    // xyz — тексель каскада, блоков
     vec4 shadowBias;     // xyz — сдвиг глубины каскада
     mat4 shadowMat[3];   // мир -> карта теней каскада
+    vec4 water;          // rgb — цвет верхней грани воды (sRGB), a — её прозрачность
 } cam;
 
 // Карта теней солнца (render/shadow_map.h). Объявлена всегда, читается
@@ -232,6 +233,139 @@ highp float pow8(highp float x)  { return pow2(pow4(x)); }
 highp float pow64(highp float x) { return pow8(pow8(x)); }
 
 // ============================================================
+// Живая вода: рябь и волны (тумблер тяжёлой нагрузки, Р15)
+// ============================================================
+//
+// Поверхность — сумма шумов значений по мировым координатам, каждый со
+// своей производной: из неё — наклон нормали, без конечных разностей и
+// без лишних выборок. Октава гаснет, когда её волна мельче двух
+// пикселей (footprint — блоков в пикселе), — иначе вдали рябь мерцает.
+
+// Случайное 0..1 у узла сетки. Те же правила, что у jitterHash: узел
+// сводится к 0..255 ещё во float, и ни одно промежуточное целое не
+// выходит за шестнадцать бит — на устройстве int бывает 16-битным.
+// Шум повторяется через 256 узлов: при частоте 1–3 волны на блок это
+// сотня блоков и больше, глазу на воде не видно. y подмешивается после
+// нелинейного шага по x: от одной суммы a·x + b·y шум повторялся бы
+// через сдвиг (b, −a) узлов — два-три десятка блоков.
+highp float waterHash(highp vec2 c) {
+    highp uint x = uint(mod(c.x, 256.0)) & 255u;
+    highp uint y = uint(mod(c.y, 256.0)) & 255u;
+    // 255 * 61 + 13 = 15568; по модулю 256 — перестановка x (61 нечётно)
+    // 255 + 255 * 37 = 9690
+    highp uint h = ((x * 61u + 13u) & 255u) + y * 37u;
+    // 1023 * 61 + 13 = 62416
+    h = ((h & 1023u) ^ (h / 1024u)) * 61u + 13u;
+    // 1023 * 37 + 7 = 37858
+    h = ((h & 1023u) ^ ((h & 1023u) / 32u)) * 37u + 7u;
+    return float(h & 255u) * (1.0 / 255.0);
+}
+
+// Шум значений: x — значение 0..1, yz — его наклон по аргументу.
+highp vec3 waterNoise(highp vec2 q) {
+    highp vec2 i = floor(q);
+    highp vec2 f = q - i;
+    highp vec2 u = f * f * (3.0 - 2.0 * f);
+    highp vec2 du = 6.0 * f * (1.0 - f);
+    highp float a = waterHash(i);
+    highp float b = waterHash(i + vec2(1.0, 0.0));
+    highp float d = waterHash(i + vec2(0.0, 1.0));
+    highp float e = waterHash(i + vec2(1.0, 1.0));
+    highp float k1 = b - a, k2 = d - a, k3 = a - b - d + e;
+    return vec3(a + k1 * u.x + k2 * u.y + k3 * u.x * u.y,
+                du * vec2(k1 + k3 * u.y, k2 + k3 * u.x));
+}
+
+// Доля октавы с частотой k (волн на блок), которая ещё видна.
+highp float waterFade(highp float k, highp float footprint) {
+    return clamp(1.5 - footprint * k * 3.0, 0.0, 1.0);
+}
+
+struct LiveWater {
+    highp vec2 slope;   // наклон поверхности по x и z
+    float      foam;    // доля пены, 0..1
+};
+
+// p — точка на воде, dirQ/flow/turb — течение из мешера (направление
+// 0..7, скорость и бурление 0..1), wind — ветер, блоков в секунду,
+// t — время, секунд.
+LiveWater liveWater(highp vec2 p, int dirQ, highp float flow, highp float turb,
+                    highp vec2 wind, highp float t, highp float footprint) {
+    const vec2 FLOW_DIR[8] = vec2[8](
+        vec2( 1.0,  0.0), vec2( 0.7071,  0.7071),
+        vec2( 0.0,  1.0), vec2(-0.7071,  0.7071),
+        vec2(-1.0,  0.0), vec2(-0.7071, -0.7071),
+        vec2( 0.0, -1.0), vec2( 0.7071, -0.7071));
+    LiveWater w;
+    w.slope = vec2(0.0);
+    w.foam = 0.0;
+
+    // ---- рябь от ветра: у всякой воды, у стоячей и моря — только она ----
+    //
+    // Две мелкие октавы, повёрнутые от сетки мира, чтобы не читались
+    // клетки, бегут по ветру. Сильнее ветер — заметнее рябь; на быстрой
+    // воде её забивают струи.
+    highp float ws = length(wind);
+    highp vec2 wd = ws > 0.05 ? wind / ws : vec2(0.8, 0.6);
+    highp float ripple = clamp(0.35 + ws * 0.06, 0.35, 1.0) * (1.0 - 0.6 * flow);
+    {
+        const highp mat2 R1 = mat2(0.80, 0.60, -0.60, 0.80);
+        const highp mat2 R2 = mat2(-0.47, 0.88, -0.88, -0.47);
+        const highp float K1 = 1.4, K2 = 3.1;
+        highp vec3 n1 = waterNoise(R1 * (p * K1 - wd * (t * (0.6 + 0.10 * ws))));
+        highp vec3 n2 = waterNoise(R2 * (p * K2 - wd * (t * (1.1 + 0.18 * ws))));
+        // Наклон по p: k · Rᵀ · наклон по аргументу (вектор слева — Rᵀ).
+        w.slope += (n1.yz * R1) * (K1 * 0.070 * waterFade(K1, footprint) * ripple);
+        w.slope += (n2.yz * R2) * (K2 * 0.032 * waterFade(K2, footprint) * ripple);
+    }
+
+    // ---- течение: струи вдоль, чем быстрее — тем длиннее и резвее ----
+    if (flow > 0.0) {
+        highp vec2 dir = FLOW_DIR[dirQ];
+        highp vec2 side = vec2(-dir.y, dir.x);
+        // Скорость струй, блоков в секунду: равнинная река — около
+        // блока, горная — четыре с лишним.
+        highp float speed = 0.3 + 4.2 * flow * flow;
+        highp float along = dot(p, dir) - speed * t;
+        highp float across = dot(p, side);
+
+        // Струя — длинная вдоль течения и узкая поперёк.
+        const highp float A1 = 0.45, B1 = 1.7;
+        highp vec3 s1 = waterNoise(vec2(along * A1, across * B1));
+        w.slope += (dir * (s1.y * A1) + side * (s1.z * B1)) *
+                   ((0.020 + 0.060 * flow) * waterFade(B1, footprint));
+        // Мелкая струя бежит быстрее — поверхность не скользит одним листом.
+        const highp float A2 = 1.1, B2 = 3.3;
+        highp vec3 s2 = waterNoise(vec2((along - speed * 0.35 * t) * A2, across * B2) +
+                                   vec2(17.0, 5.0));
+        w.slope += (dir * (s2.y * A2) + side * (s2.z * B2)) *
+                   (0.028 * flow * waterFade(B2, footprint));
+
+        // Быстрая вода — светлые полосы пены на гребнях струй.
+        highp float streakFoam = smoothstep(0.74, 0.95, s1.x) * max(flow - 0.45, 0.0) * 1.1;
+
+        // ---- бурление: пороги и водопады — сбитая волна и пена ----
+        //
+        // Волна мельче и круче струй, бурлит на месте и сносится
+        // течением; пена — рваными нитями вдоль него, а не пятнами.
+        highp float churnFoam = 0.0;
+        if (turb > 0.0) {
+            const highp float CA = 1.3, CB = 2.9;
+            highp vec3 c1 = waterNoise(vec2(along * CA, across * CB) + vec2(-31.0, 9.0) +
+                                       vec2(t * 0.9, t * 0.6));
+            w.slope += (dir * (c1.y * CA) + side * (c1.z * CB)) *
+                       (0.045 * turb * waterFade(CB, footprint));
+            churnFoam = smoothstep(0.66, 0.90, c1.x) * turb * (0.25 + 0.45 * flow);
+        }
+        // Вдали пена не рябит, а ложится ровным светлым тоном.
+        highp float far = waterFade(1.5, footprint);
+        w.foam = mix(0.06 * (turb + max(flow - 0.45, 0.0)), streakFoam + churnFoam, far);
+    }
+    w.foam = clamp(w.foam, 0.0, 0.85);
+    return w;
+}
+
+// ============================================================
 // Крапчатость: небольшое отклонение цвета у КАЖДОГО БЛОКА
 // ============================================================
 //
@@ -346,7 +480,8 @@ const vec3 FACE_DBG[6] = vec3[6](
 
 bool debugView(int mode, int face, out vec4 outc) {
     outc = vec4(0.0, 0.0, 0.0, 1.0);
-    if (mode == 1) outc = vec4(vColor.rgb, 1.0);                 // цвет вершины
+    if (mode == 1)                                               // цвет вершины
+        outc = vec4((vInfo & 32u) != 0u ? cam.water.rgb : vColor.rgb, 1.0);
     else if (mode == 2) outc = vec4(vec3(vShade.y), 1.0);        // открытость неба
     else if (mode == 3) outc = vec4(vec3(vShade.x), 1.0);        // затенение углов
     else if (mode == 4) outc = vec4(FACE_DBG[face], 1.0);        // номер грани
@@ -397,10 +532,16 @@ void main() {
     float fade = clamp(1.0 - w * 2.5, 0.0, 1.0);        // клетка мельче пикселя
     float bevel = mix(1.0, mix(0.82, 1.0, edge), fade);
 
+    // Верхняя грань воды (мешер, бит 30 вершины): байты цвета её
+    // вершины везут другое — r толщу воды под углом, a течение
+    // (render::VoxelVertex), — а цвет и прозрачность воды приходят в
+    // cam.water из реестра блоков: у игры и полигона вода своя (Р1).
+    const bool waterTop = (vInfo & 32u) != 0u;
+
     // Цвет грани: материал, крапчатость его блока, освещённость грани
     // и фаска. От МЕСТА ФРАГМЕНТА по-прежнему не зависит ничего:
     // крапчатость меняется только от вокселя к вокселю.
-    vec3 base = clamp(vColor.rgb * blockTint(vWorldPos, N,
+    vec3 base = clamp((waterTop ? cam.water.rgb : vColor.rgb) * blockTint(vWorldPos, N,
                                              (vInfo >> 3) & 3u, vSeed),
                       0.0, 1.0);
     vec3 albedo = toLinear(base) * (FACE_LIGHT[face] * bevel);
@@ -457,92 +598,73 @@ void main() {
     vec3 lit = albedo * (ambient + sun + torch);
 
     // ------------------------------------------------------------
-    // WATER SURFACE
+    // ПОВЕРХНОСТЬ ВОДЫ
     //
-    // Top-water alpha is temporarily reused as an 8-bit payload:
-    // bits 0..2 direction, 3..5 speed, 6..7 turbulence.
-    // The material alpha is restored after lighting.
+    // Альфа верхней грани воды несёт 8 бит течения, их пишет мешер:
+    // биты 0..2 — направление, 3..5 — скорость, 6..7 — бурление;
+    // красный — толщу воды под углом грани, блоков × 25. Прозрачность
+    // материала возвращается после освещения.
     //
-    // No textures, normal maps, trigonometry, geometry deformation or
-    // per-frame CPU work are needed. Flow direction/speed are baked while
-    // the chunk mesh is built from terrain slope and neighbouring water.
+    // Полос по воде нет (решение автора 13 октября 2026, Р15): гладь с
+    // бликом солнца и отражением неба. С «Живой водой» (тумблер
+    // тяжёлой нагрузки, cam.quality.y) поверхность клонит нормаль —
+    // рябь и волны, разные по течению: у стоячей воды и моря лёгкая
+    // рябь от ветра, у реки струи вдоль течения, у быстрой горной реки
+    // и порогов — бегущие струи, сбитая волна и пена. Рябь меняет
+    // только отражение; пена и толща ниже — исключение из правила о
+    // постоянном цвете блока (шапка файла), и только под тяжёлой
+    // нагрузкой (docs/GRAPHICS_SETTINGS.md). Без текстур и без работы
+    // процессора — шум по мировым координатам и времени.
+    //
+    // С живой водой у неё ещё и толща (решение автора 13 октября
+    // 2026): чем длиннее путь взгляда сквозь воду до дна, тем меньше
+    // дна видно и тем больше синей толщи — на 1–2 блоках дно ясное, на
+    // 4–5 видно вполовину, к 10 пропадает. Путь — толща под гранью,
+    // делённая на крутизну взгляда: вкось дно прячется раньше. Снизу,
+    // из-под воды, толщи под гранью нет — поверхность видна как прежде.
     // ------------------------------------------------------------
-    const vec3 WATER_RGB = vec3(58.0, 117.0, 188.0) / 255.0;
-    const float WATER_ALPHA = 160.0 / 255.0;
-    const bool waterTop =
-        face == 2u &&
-        all(lessThan(abs(vColor.rgb - WATER_RGB), vec3(0.002)));
+    float waterAlpha = cam.water.a;
+    // Сколько мира в пикселе: мельче — рябь гаснет, иначе вдали вода
+    // мерцала бы. Производная — вне ветвления по фрагменту.
+    highp float footprint = length(fwidth(vWorldPos.xz));
 
     if (vColor.a < 0.99 || waterTop) {
         highp vec3 V = normalize(cam.cameraPos.xyz - vWorldPos);
-        highp vec3 H = normalize(V + cam.sunDir.xyz);
-        highp float spec = pow64(max(dot(N, H), 0.0)) * sunUp * shadow;
-        // Скользящий взгляд отражает сильнее — приближение Френеля.
-        highp float fres = pow4(1.0 - clamp(dot(N, V), 0.0, 1.0));
 
         if (waterTop) {
-            // Качество воды из настроек (cam.quality.y). 2 — три волны,
-            // течение и рябь быстрой воды; 1 — две волны без ряби;
-            // 0 — гладь без волн: блик и отражение неба остаются. Ветка
-            // одна на весь кадр, и лишние волны не считаются вовсе.
-            int waterQ = int(cam.quality.y + 0.5);
-            highp float wave = 0.5;
-            if (waterQ >= 1) {
+            highp vec3 Nw = N;
+            float foam = 0.0;
+            if (cam.quality.y > 0.5) {
                 uint flowMeta = uint(clamp(vColor.a * 255.0 + 0.5, 0.0, 255.0));
-                uint dirQ = flowMeta & 7u;
-                uint speedQ = (flowMeta >> 3) & 7u;
-                uint turbQ = (flowMeta >> 6) & 3u;
+                highp float flow = float((flowMeta >> 3) & 7u) * (1.0 / 7.0);
+                highp float turb = float((flowMeta >> 6) & 3u) * (1.0 / 3.0);
+                LiveWater lw = liveWater(vWorldPos.xz, int(flowMeta & 7u), flow, turb,
+                                         cam.wind.xy, cam.wind.z, footprint);
+                Nw = normalize(vec3(-lw.slope.x, 1.0, -lw.slope.y));
+                foam = lw.foam;
 
-                const vec2 FLOW_DIR[8] = vec2[8](
-                    vec2( 1.0,  0.0), vec2( 0.7071,  0.7071),
-                    vec2( 0.0,  1.0), vec2(-0.7071,  0.7071),
-                    vec2(-1.0,  0.0), vec2(-0.7071,-0.7071),
-                    vec2( 0.0, -1.0), vec2( 0.7071,-0.7071));
-
-                highp vec2 dir = FLOW_DIR[int(dirQ)];
-                highp vec2 side = vec2(-dir.y, dir.x);
-                highp float flow = float(speedQ) * (1.0 / 7.0);
-                highp float time = cam.wind.z;
-                highp vec2 p = vWorldPos.xz;
-                highp vec2 adv = p - dir * time * (0.10 + 1.10 * flow);
-
-                // Triangle waves: fract + smoothstep only. No sin/cos.
-                highp float triA = 1.0 - abs(fract(
-                    dot(adv, dir * 0.62 + side * 0.20) + time * 0.07) * 2.0 - 1.0);
-                highp float triB = 1.0 - abs(fract(
-                    dot(p - side * time * 0.045, side * 1.15 - dir * 0.18)
-                    - time * 0.05) * 2.0 - 1.0);
-                highp float waveA = smoothstep(0.62, 0.96, triA);
-                highp float waveB = smoothstep(0.62, 0.96, triB);
-                wave = (waveA + waveB) * 0.5;
-
-                if (waterQ >= 2) {
-                    highp float triC = 1.0 - abs(fract(
-                        dot(p + vec2(0.31, -0.17) * time * 0.03,
-                            vec2(0.82, 0.57)) * 0.88 - time * 0.04) * 2.0 - 1.0);
-                    highp float waveC = smoothstep(0.62, 0.96, triC);
-
-                    // Standing water stays calm and crossed; stronger flow makes
-                    // the principal band follow the current.
-                    wave = mix(wave, waveA * 0.72 + waveB * 0.18 + waveC * 0.10, flow);
-
-                    highp float turbulence = float(turbQ) * (1.0 / 3.0);
-                    if (turbulence > 0.0) {
-                        highp float triT = 1.0 - abs(fract(
-                            dot(adv, dir * 0.25 - side * 1.05) * 1.55
-                            - time * 0.12) * 2.0 - 1.0);
-                        highp float waveT = smoothstep(0.58, 0.96, triT);
-                        wave = mix(wave, max(wave, waveT), turbulence * 0.35);
-                    }
-                }
+                // Толща: дно уходит, вода темнеет до своего глубокого
+                // цвета — темнее и синее своего (у воды Galdhold
+                // 58,117,188 → 16,50,92).
+                const vec3 DEEP_SHADE = vec3(0.276, 0.427, 0.489);
+                highp float depth = vColor.r * (255.0 / 25.0);
+                highp float path = depth / max(V.y, 0.25);
+                float murk = smoothstep(0.0, 10.0, float(path)) * step(0.0, float(V.y));
+                lit = mix(lit, toLinear(cam.water.rgb * DEEP_SHADE) * (ambient + sun * 0.6 + torch), murk);
+                waterAlpha = mix(cam.water.a, 1.0, murk);
             }
-
-            // Movement is carried mostly by the reflection, not by hue.
-            spec *= mix(0.45, 1.55, wave);
-            lit *= 0.97 + 0.06 * wave;
-            lit += sunTint * float(spec) * 1.00;
-            lit += skyLin * float(fres) * (0.22 + 0.16 * wave);
+            highp vec3 H = normalize(V + cam.sunDir.xyz);
+            highp float spec = pow64(max(dot(Nw, H), 0.0)) * sunUp * shadow;
+            // Скользящий взгляд отражает сильнее — приближение Френеля.
+            highp float fres = pow4(1.0 - clamp(dot(Nw, V), 0.0, 1.0));
+            lit += sunTint * float(spec);
+            lit += skyLin * float(fres) * 0.30;
+            // Пена — рассеянный свет на белом: днём светлая, ночью гаснет.
+            lit = mix(lit, (ambient + sun) * 0.85 + torch * 0.6, foam);
         } else {
+            highp vec3 H = normalize(V + cam.sunDir.xyz);
+            highp float spec = pow64(max(dot(N, H), 0.0)) * sunUp * shadow;
+            highp float fres = pow4(1.0 - clamp(dot(N, V), 0.0, 1.0));
             lit += sunTint * float(spec) * 0.9;
             lit += skyLin * float(fres) * 0.35;
         }
@@ -567,7 +689,7 @@ void main() {
     highp float sunMix  = clamp(pow8(sunAmt) * 0.30 * above, 0.0, 1.0);
     vec3        fogColor = mix(skyLin, sunTint, float(sunMix));
 
-    const float outAlpha = waterTop ? WATER_ALPHA : vColor.a;
+    const float outAlpha = waterTop ? waterAlpha : vColor.a;
     outColor = vec4(clamp(brightness(toSrgb(mix(lit, fogColor, float(fogAmt)))),
                           0.0, 1.0), outAlpha);
 }

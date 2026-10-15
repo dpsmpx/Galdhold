@@ -6,6 +6,7 @@
 // ============================================================
 #include "tests_common.h"
 #include "content/identity.h"
+#include "entity/motion.h"
 
 // ------------------------------------------------------------
 // Твари опасны с первых минут.
@@ -25,7 +26,11 @@ void testMobsThreatenNewPlayer() {
 
     auto secondsToKill = [&](u16 id) {
         const mobs::MobDef& def = mobs::mobRegistry().get(id);
-        const f32 beat = mobs::MOB_ATTACK_COOLDOWN + def.windupTime;
+        // Такт удара: откат и замах; у лучника — пауза между выстрелами
+        // и натяжение лука (роль, 3.2.7).
+        const f32 beat = (def.style.role == mobs::CombatRole::Archer ? def.style.shotCooldown
+                                                                     : mobs::MOB_ATTACK_COOLDOWN) +
+                         def.windupTime;
         // Яд не складывается, а продлевается: за такт он успевает
         // отработать не дольше самого такта.
         const f32 hit  = def.attackDamage * (1.f - d.damageResistPhysical)
@@ -403,6 +408,8 @@ void testGuardsDefendTheVillage() {
             { npc::NPC_VILLAGER,    false, "селянин" },
             { npc::NPC_TRADER,      false, "торговец" },
             { npc::NPC_QUEST_GIVER, false, "староста" },
+            { npc::NPC_INNKEEPER,   false, "трактирщик" },
+            { npc::NPC_CRAFTSMAN,   false, "мастер" },
         };
         for (const Case& c : cases) {
             const npc::NpcDef& d = npc::npcRegistry().get(c.id);
@@ -2193,6 +2200,38 @@ void testGaitPhaseFollowsDistance() {
         check(maxStride > minStride * 1.5f,
               "коротконогим и длинноногим шаг задан разный");
     }
+
+    // ---- 8. Пятится — шаг назад ----
+    // Лучник уходит от цели лицом к ней (ecs::Facing::faceSet): ноги
+    // ступают назад, а не шагают вперёд, скользя по земле (находка
+    // проверяющего PR #184).
+    {
+        ecs::Gait back{};
+        back.stride = 1000.f;
+        back.phase  = 1.f;
+        for (int i = 0; i < 60; ++i) anim::advanceGait(back, glm::vec3(0, 0, 2.f), 1.f / 60.f, true);
+        check(back.phase < 1.f && back.phase > 0.9f, "шаг назад — фаза назад, на тот же путь");
+        ecs::Gait wrap{};
+        wrap.stride = 1.6f;
+        anim::advanceGait(wrap, glm::vec3(0, 0, 2.f), 1.f / 60.f, true);
+        check(wrap.phase > 0.f && wrap.phase < 6.2832f, "и назад фаза остаётся в пределах оборота");
+
+        ecs::Registry reg;
+        const ecs::Entity e = reg.create();
+        ecs::Facing fc{};
+        fc.faceSet = true;
+        fc.faceYaw = 0.f;            // смотрит на +z — на цель
+        reg.add(e, fc);
+        ecs::Velocity v{};
+        v.linear = glm::vec3(0.f, 0.f, -2.f);   // идёт на -z — от неё
+        reg.add(e, v);
+        ecs::Gait g{};
+        g.stride = 1000.f;
+        g.phase  = 1.f;
+        reg.add(e, g);
+        for (int i = 0; i < 30; ++i) entity::advanceBodies(reg, 1.f / 60.f);
+        check(reg.get<ecs::Gait>(e)->phase < 1.f, "пятится лицом к цели — ноги ступают назад");
+    }
 }
 
 // ------------------------------------------------------------
@@ -2761,6 +2800,911 @@ void testMobGroups() {
 }
 
 // ------------------------------------------------------------
+// Роли врагов среза (ROADMAP «Проработка роли существ», решение автора
+// 8 октября 2026): у каждого вида — своя дистанция, атака, видимая
+// подготовка и контрход. Роль — стиль боя данными (`style` в
+// mobs.toml) к тому же автомату; без поля — прежнее поведение.
+// ------------------------------------------------------------
+void testMobRoles() {
+    group("твари: роли видов в бою — стиль данными, у каждой роли свой контрход");
+
+    world::blocks();
+    items::items();
+    const mobs::MobRegistry& mr = mobs::mobRegistry();
+    using mobs::CombatRole;
+
+    // ---- 1. Стиль боя — данными ----
+    {
+        struct Mem : platform::Assets {
+            std::string text;
+            bool read(const char*, std::vector<u8>& out) const override {
+                out.assign(text.begin(), text.end());
+                return true;
+            }
+        } mem;
+        const std::string body = "category = \"hostile\"\nmax_health = 14\nwalk_speed = 2.5\n"
+                                 "chase_speed = 5.5\nbody_radius = 0.5\nbody_height = 1.0\n"
+                                 "eye_height = 0.85\n";
+        // Волк — таран с полем загонщика; гоблин — с неизвестной ролью;
+        // слизень — без роли; ведьма — загонщик с отскоком за пределом.
+        mem.text = "[wolf]\nname = \"Wolf\"\n" + body + "style = \"charger\"\nretreat = 3\n"
+                   "[goblin]\nname = \"Goblin\"\n" + body + "style = \"knight\"\n"
+                   "[slime]\nname = \"Slime\"\n" + body +
+                   "[witch]\nname = \"Witch\"\n" + body + "style = \"skirmisher\"\nretreat = 10\n";
+        data::Errors err;
+        check(!mobs::MobRegistry::load(mem, err), "файл с неизвестной ролью не проходит");
+        bool unknown = false, foreign = false, bounds = false;
+        for (const std::string& e : err.list()) {
+            if (e.find("style") != std::string::npos && e.find("knight") != std::string::npos)
+                unknown = true;
+            if (e.find("retreat") != std::string::npos && e.find("поле роли skirmisher") != std::string::npos)
+                foreign = true;
+            if (e.find("retreat") != std::string::npos && e.find("от 1.5 до 6") != std::string::npos)
+                bounds = true;
+        }
+        check(unknown, "неизвестная роль названа в ошибке");
+        check(foreign, "поле чужой роли — ошибка с именем роли, которой оно принадлежит");
+        check(bounds, "число роли за пределом — ошибка с пределами");
+        check(mr.get(mobs::MOB_WOLF).style.role == CombatRole::Charger,
+              "роль из файла — та, что записана");
+        check(mr.get(mobs::MOB_SLIME).style.role == CombatRole::Plain,
+              "без поля style — plain: прежнее поведение вида");
+        check(mr.get(mobs::MOB_WITCH).style.retreat == mobs::CombatStyle{}.retreat,
+              "число за пределом не принято — осталось умолчание");
+
+        const platform::DirAssets gameData({ "app/src/main/data" });
+        data::Errors again;
+        const bool reloaded = mobs::MobRegistry::load(gameData, again);
+        check(reloaded, "настоящий файл тварей читается снова");
+        if (!reloaded) return;
+        bool keys = true;
+        for (u32 i = 0; i < (u32)CombatRole::Count; ++i)
+            for (u32 j = 0; j < i; ++j)
+                if (std::string(mobs::COMBAT_ROLE_KEYS[i]) == mobs::COMBAT_ROLE_KEYS[j]) keys = false;
+        check(keys && std::string(mobs::COMBAT_ROLE_KEYS[0]) == "plain",
+              "у каждой роли свой ключ, первая — plain");
+        check(mr.get(mobs::MOB_SHEEP).style.role == CombatRole::Plain &&
+              mr.get(mobs::MOB_BOSS_WARDEN).style.role == CombatRole::Plain,
+              "мирные и боссы — без роли среза");
+    }
+
+    // ---- Площадка: ровный камень, чучело-цель ----
+    jobs::gJobs.start(2);
+    constexpr u64 SEED = 0xB0A7u;
+    world::ChunkManager world(SEED, 2);
+    bool ready = false;
+    for (int i = 0; i < 900 && !ready; ++i) {
+        world.update({ 8.f, 70.f, 8.f });
+        ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
+        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    check(ready, "мир для боёв построен");
+    if (!ready) { jobs::gJobs.stop(); return; }
+    const i32 F = world.generator().surfaceHeight(8, 8) + 6;
+    for (i32 z = -40; z <= 40; ++z)
+        for (i32 x = -40; x <= 40; ++x) {
+            world.setVoxel(x, F - 1, z, world::STONE);
+            for (i32 y = F; y < F + 6; ++y) world.setVoxel(x, y, z, world::AIR);
+        }
+    auto makeDummy = [&](ecs::Registry& reg, const glm::vec3& at) {
+        const ecs::Entity e = reg.create();
+        ecs::Transform tf; tf.position = at;        reg.add(e, tf);
+        ecs::Velocity  v{};                          reg.add(e, v);
+        ecs::Health    h; h.max = 1000.f; h.current = 1000.f; reg.add(e, h);
+        reg.add(e, ecs::PlayerTag{});
+        reg.add(e, combat::StatusEffects{});
+        reg.add(e, combat::Combatant{});
+        return e;
+    };
+    const glm::vec3 dummyAt{ 8.5f, (f32)F, 8.5f };
+    const f32 dt = 1.f / 60.f;
+    char m[260];
+    // Чучело — не участник: 0,15 с неуязвимости после пропущенного
+    // удара участнику снимает восстановление (progression::
+    // tickProgression), а у чучела его нет. Снимаем сами, каждый такт,
+    // как игра, — иначе засчитывался бы только первый укус.
+    auto restDummy = [&](ecs::Registry& reg, ecs::Entity d) {
+        if (auto* h = reg.get<ecs::Health>(d); h && h->invulnTime > 0.f)
+            h->invulnTime = std::max(0.f, h->invulnTime - dt);
+    };
+
+    // Бой одной твари с неподвижным чучелом: `each` — каждый такт.
+    auto fight = [&](u16 mob, f32 dist, f32 secs, auto&& each) {
+        ecs::Registry reg;
+        const ecs::Entity dummy = makeDummy(reg, dummyAt);
+        const ecs::Entity w = mobs::spawnMob(world, reg, mob, dummyAt + glm::vec3(dist, 0.f, 0.f), 0);
+        if (!w.valid()) return false;
+        for (int i = 0; i < (int)(secs / dt); ++i) {
+            auto* dtf = reg.get<ecs::Transform>(dummy);
+            mobs::updateMobs(world, reg, sim::one({ dummy, dtf->position }), dt);
+            combat::updateProjectiles(world, reg, dt);
+            combat::tickStatuses(reg, dt);
+            restDummy(reg, dummy);
+            each(reg, w, dummy, (f32)i * dt);
+        }
+        return true;
+    };
+    // Тот же вид без роли — сверка: без роли поведение прежнее, значит,
+    // проверка роли может упасть.
+    auto withoutRole = [&](u16 mob, auto&& body) {
+        const mobs::MobDef keep = mr.get(mob);
+        const std::string name = keep.name;
+        mobs::MobDef plain = keep;
+        plain.style = {};
+        mobs::MobRegistry::define(mob, plain, name);
+        body();
+        mobs::MobRegistry::define(mob, keep, name);
+    };
+
+    // ---- 2. Волк — загонщик: укус и отскок ----
+    {
+        const mobs::MobDef& wolf = mr.get(mobs::MOB_WOLF);
+        check(wolf.style.role == CombatRole::Skirmisher && wolf.style.retreat >= 3.f &&
+              wolf.style.retreat <= 4.f, "волк — загонщик, отскок на 3–4 блока");
+        // После первого укуса — как далеко отошёл от места укуса за срок
+        // отскока и сколько укусов за десять секунд.
+        struct Bites { f32 firstAt = -1.f; f32 farAfter = 0.f; u32 bites = 0; glm::vec3 at{0.f}; };
+        auto watch = [&](Bites& b) {
+            f32 lastHp = 1000.f;
+            return fight(mobs::MOB_WOLF, 3.f, 10.f,
+                         [&](ecs::Registry& reg, ecs::Entity w, ecs::Entity dummy, f32 t) {
+                const glm::vec3 wp = reg.get<ecs::Transform>(w)->position;
+                const f32 hpNow = reg.get<ecs::Health>(dummy)->current;
+                if (hpNow < lastHp) {
+                    ++b.bites;
+                    if (b.firstAt < 0.f) { b.firstAt = t; b.at = wp; }
+                }
+                lastHp = hpNow;
+                if (b.firstAt >= 0.f && t > b.firstAt && t <= b.firstAt + wolf.style.retreatTime + 0.3f) {
+                    glm::vec3 d = wp - b.at; d.y = 0.f;
+                    b.farAfter = std::max(b.farAfter, glm::length(d));
+                }
+            });
+        };
+        Bites role, plain;
+        const bool ran = watch(role);
+        withoutRole(mobs::MOB_WOLF, [&] { watch(plain); });
+        std::snprintf(m, sizeof(m),
+                      "загонщик: первый укус на %.2f с, после него отскочил от места укуса на "
+                      "%.2f блока; укусов за 10 с — %u (без роли: на %.2f, укусов %u)",
+                      (double)role.firstAt, (double)role.farAfter, role.bites,
+                      (double)plain.farAfter, plain.bites);
+        check(ran && role.firstAt >= 0.f && role.farAfter >= wolf.style.retreat - 0.4f &&
+              plain.firstAt >= 0.f && plain.farAfter < 1.f, m);
+        check(role.bites >= 3, "отскочив, волк возвращается: наскоки повторяются");
+    }
+
+    // ---- 3. Кабан — таран: подготовка, бросок, разворот, оглушение ----
+    {
+        using mobs::RolePhase;
+        const mobs::MobDef& boar = mr.get(mobs::MOB_BOAR);
+        const mobs::CombatStyle& st = boar.style;
+        check(st.role == CombatRole::Charger && st.chargeMin >= 4.f && st.chargeMax <= 10.f,
+              "кабан — таран, бросок с 4–10 блоков");
+
+        struct Charge {
+            f32 prepFrom = -1.f, chargeFrom = -1.f, firstHit = -1.f, topSpeed = 0.f, stun = 0.f;
+            bool turned = false;
+        };
+        // Чучело в 7 блоках от кабана; в миг броска отходит вбок на
+        // `side` блоков (0 — стоит); `wall` — стена за чучелом на линии
+        // броска.
+        auto watch = [&](Charge& c, f32 side, bool wall) {
+            const i32 wx = (i32)std::floor(dummyAt.x) - 3;
+            auto setWall = [&](u16 b) {
+                for (i32 z = (i32)dummyAt.z - 4; z <= (i32)dummyAt.z + 4; ++z)
+                    for (i32 y = F; y < F + 3; ++y) world.setVoxel(wx, y, z, b);
+            };
+            if (wall) setWall(world::STONE);
+            f32 lastHp = 1000.f;
+            const bool ran = fight(mobs::MOB_BOAR, 7.f, 6.f,
+                                   [&](ecs::Registry& reg, ecs::Entity w, ecs::Entity dummy, f32 t) {
+                const auto* ai = reg.get<mobs::MobAI>(w);
+                if (!ai) return;
+                if (c.prepFrom < 0.f && ai->rolePhase == RolePhase::ChargePrep) c.prepFrom = t;
+                if (c.chargeFrom < 0.f && ai->rolePhase == RolePhase::Charge) {
+                    c.chargeFrom = t;
+                    if (side > 0.f) reg.get<ecs::Transform>(dummy)->position.z += side;
+                }
+                if (ai->rolePhase == RolePhase::ChargeTurn) c.turned = true;
+                const glm::vec3 v = reg.get<ecs::Velocity>(w)->linear;
+                c.topSpeed = std::max(c.topSpeed, std::sqrt(v.x * v.x + v.z * v.z));
+                const f32 hpNow = reg.get<ecs::Health>(dummy)->current;
+                if (hpNow < lastHp && c.firstHit < 0.f) c.firstHit = t;
+                lastHp = hpNow;
+                if (const auto* se = reg.get<combat::StatusEffects>(w)) c.stun = std::max(c.stun, se->stunTime);
+            });
+            if (wall) setWall(world::AIR);
+            return ran;
+        };
+
+        Charge stand, aside, wall, plain;
+        watch(stand, 0.f, false);
+        std::snprintf(m, sizeof(m),
+                      "таран стоящему: роет землю с %.2f с, бросок с %.2f с, скорость до %.1f, "
+                      "удар на %.2f с", (double)stand.prepFrom, (double)stand.chargeFrom,
+                      (double)stand.topSpeed, (double)stand.firstHit);
+        check(stand.prepFrom >= 0.f && stand.chargeFrom - stand.prepFrom >= st.chargePrep - 0.05f &&
+              stand.topSpeed > boar.chaseSpeed * 1.5f && stand.firstHit >= stand.chargeFrom &&
+              stand.firstHit <= stand.chargeFrom + st.chargeTime, m);
+
+        watch(aside, 2.5f, false);
+        std::snprintf(m, sizeof(m), "шаг вбок в миг броска: удар на %.2f с (бросок с %.2f), разворот — %s",
+                      (double)aside.firstHit, (double)aside.chargeFrom, aside.turned ? "да" : "нет");
+        check(aside.chargeFrom >= 0.f && aside.turned &&
+              (aside.firstHit < 0.f || aside.firstHit > aside.chargeFrom + st.chargeTime), m);
+
+        watch(wall, 2.5f, true);
+        std::snprintf(m, sizeof(m), "врезался в стену: оглушён до %.2f с (ждали %.1f)",
+                      (double)wall.stun, (double)st.chargeStun);
+        check(wall.stun >= st.chargeStun - 0.1f, m);
+
+        withoutRole(mobs::MOB_BOAR, [&] { watch(plain, 0.f, false); });
+        std::snprintf(m, sizeof(m), "кабан без роли: подготовки нет (%.2f), скорость до %.1f — "
+                      "сверка, что проверка таранa может упасть",
+                      (double)plain.prepFrom, (double)plain.topSpeed);
+        check(plain.prepFrom < 0.f && plain.topSpeed <= boar.chaseSpeed * 1.05f, m);
+
+        // Защита бросок не держит: тот же удар без пометки — принят.
+        ecs::Registry reg;
+        const ecs::Entity atk = reg.create();
+        { ecs::Transform tf; tf.position = { 0.f, 0.f, 2.f }; reg.add(atk, tf); }
+        auto defender = [&] {
+            const ecs::Entity d = reg.create();
+            ecs::Transform tf; reg.add(d, tf);
+            reg.add(d, ecs::Stamina{});
+            reg.add(d, combat::StatusEffects{});
+            combat::GuardState g;
+            g.up = true; g.raisedFor = 1.f; g.armed = false; g.facing = { 0.f, 0.f, 1.f };
+            reg.add(d, g);
+            return d;
+        };
+        auto hit = [&](ecs::Entity d, bool breaks) {
+            combat::DamageInstance dmg;
+            dmg.amount = boar.attackDamage;
+            dmg.sourceEntity = (u32)atk;
+            dmg.targetEntity = (u32)d;
+            dmg.breaksGuard = breaks;
+            const combat::GuardResult r = combat::resolveGuard(reg, d, dmg);
+            return std::pair<combat::GuardResult, f32>{ r, dmg.amount };
+        };
+        const ecs::Entity d1 = defender(), d2 = defender();
+        const auto [blocked, kept] = hit(d1, false);
+        const auto [broken, passed] = hit(d2, true);
+        check(blocked == combat::GuardResult::Blocked && kept < boar.attackDamage,
+              "обычный удар защита принимает");
+        check(broken == combat::GuardResult::Broken && passed == boar.attackDamage &&
+              reg.get<combat::StatusEffects>(d2)->stunTime > 0.f && !reg.get<combat::GuardState>(d2)->up,
+              "бросок защиту пробивает: урон целиком, защита упала, защитник оглушён");
+    }
+
+    // ---- 4. Разбойник — фехтовальщик: защита спереди ----
+    {
+        const mobs::MobDef& bandit = mr.get(mobs::MOB_BANDIT);
+        check(bandit.style.role == CombatRole::Fencer, "разбойник — фехтовальщик");
+
+        // Бой с чучелом: защита поднята у цели и смотрит на неё; в
+        // замахе и guardOpen секунд после удара — опущена.
+        u32 up = 0, upSwinging = 0, upOpen = 0, open = 0, facing = 0;
+        bool stunDrops = false;
+        fight(mobs::MOB_BANDIT, 4.f, 6.f, [&](ecs::Registry& reg, ecs::Entity w, ecs::Entity dummy, f32 t) {
+            const auto* ai = reg.get<mobs::MobAI>(w);
+            const auto* g = reg.get<combat::GuardState>(w);
+            if (!ai || !g) return;
+            if (g->up) {
+                ++up;
+                if (ai->swing.busy()) ++upSwinging;
+                if (ai->roleTime > 0.f) ++upOpen;
+                glm::vec3 to = reg.get<ecs::Transform>(dummy)->position - reg.get<ecs::Transform>(w)->position;
+                to.y = 0.f;
+                if (glm::length(to) > 0.05f && glm::dot(g->facing, glm::normalize(to)) > 0.9f) ++facing;
+            } else if (ai->roleTime > 0.f) {
+                ++open;
+            }
+            // Отбили его удар — оглушён: защита падает.
+            if (t > 5.f && t < 5.02f) reg.get<combat::StatusEffects>(w)->stunTime = 1.f;
+            if (t > 5.05f && t < 5.07f) stunDrops = !g->up;
+        });
+        std::snprintf(m, sizeof(m),
+                      "фехтовальщик: защита поднята %u тактов (к цели — %u), в замахе — %u, "
+                      "в окне после удара — %u; окно открыто %u тактов",
+                      up, facing, upSwinging, upOpen, open);
+        check(up > 60 && facing == up && upSwinging == 0 && upOpen == 0 && open > 20, m);
+        check(stunDrops, "оглушённый (отбили его удар) защиту опускает");
+
+        // Защита держит спереди, сбоку и со спины — нет; серия ударов
+        // спереди и финишер её пробивают.
+        ecs::Registry reg;
+        const ecs::Entity b = mobs::spawnMob(world, reg, mobs::MOB_BANDIT, dummyAt, 0);
+        auto* g = b.valid() ? reg.get<combat::GuardState>(b) : nullptr;
+        auto* sta = b.valid() ? reg.get<ecs::Stamina>(b) : nullptr;
+        check(g && sta && !g->parryKnown && reg.get<combat::EquippedWeapon>(b),
+              "у фехтовальщика — защита, меч и выносливость; отбивать он не умеет");
+        if (g && sta) {
+            const glm::vec3 bp = reg.get<ecs::Transform>(b)->position;
+            auto attackerAt = [&](const glm::vec3& off) {
+                const ecs::Entity a = reg.create();
+                ecs::Transform tf; tf.position = bp + off; reg.add(a, tf);
+                return a;
+            };
+            const ecs::Entity front = attackerAt({ 2.f, 0.f, 0.f }), back = attackerAt({ -2.f, 0.f, 0.f }),
+                              side = attackerAt({ 0.f, 0.f, 2.f });
+            auto hit = [&](ecs::Entity from, bool breaks) {
+                g->tick(1.f / 60.f, true, glm::vec3(1.f, 0.f, 0.f));
+                combat::DamageInstance d;
+                d.amount = 8.f;
+                d.sourceEntity = (u32)from;
+                d.targetEntity = (u32)b;
+                d.breaksGuard = breaks;
+                const combat::GuardResult r = combat::resolveGuard(reg, b, d);
+                return std::pair<combat::GuardResult, f32>{ r, d.amount };
+            };
+            const auto [rf, af] = hit(front, false);
+            const auto [rb, ab] = hit(back, false);
+            const auto [rs, as] = hit(side, false);
+            check(rf == combat::GuardResult::Blocked && af < 8.f, "удар спереди защита принимает");
+            check(rb == combat::GuardResult::None && ab == 8.f && rs == combat::GuardResult::None && as == 8.f,
+                  "удар сбоку и со спины проходит целиком");
+            sta->current = sta->max;
+            u32 n = 0;
+            combat::GuardResult last = combat::GuardResult::Blocked;
+            while (n < 10 && last == combat::GuardResult::Blocked) { last = hit(front, false).first; ++n; }
+            std::snprintf(m, sizeof(m), "серия ударов спереди пробила защиту на %u-м", n);
+            check(last == combat::GuardResult::Broken && n >= 2 && n <= 6, m);
+            sta->current = sta->max;
+            check(hit(front, true).first == combat::GuardResult::Broken,
+                  "финишер (удар, который защита не держит) пробивает её сразу");
+        }
+        withoutRole(mobs::MOB_BANDIT, [&] {
+            ecs::Registry r2;
+            const ecs::Entity p = mobs::spawnMob(world, r2, mobs::MOB_BANDIT, dummyAt, 0);
+            check(p.valid() && !r2.get<combat::GuardState>(p),
+                  "разбойник без роли защиты не держит — сверка, что проверка может упасть");
+        });
+        // Что финишер игрока пробивает защиту — по делу, нажатием, в
+        // testAbilitiesAreEarned (tests_player.cpp).
+    }
+
+    // ---- 5. Скелет — лучник: дистанция, натяжение, стрела ----
+    {
+        const mobs::MobDef& skel = mr.get(mobs::MOB_SKELETON);
+        const mobs::CombatStyle& st = skel.style;
+        check(st.role == CombatRole::Archer && st.keepMin >= 6.f && st.keepMax <= 12.f,
+              "скелет — лучник, держит 6–12 блоков");
+
+        struct Shots {
+            u32 arrows = 0, hits = 0, blocked = 0, afterWall = 0;
+            f32 firstDrawAt = -1.f, firstArrowAt = -1.f, endDist = 0.f;
+            bool chased = false;
+        };
+        // Лучник в `dist` блоках от чучела; `guard` — чучело держит
+        // защиту к нему лицом; `wall` — после первой стрелы между ними
+        // встаёт стена.
+        auto shoot = [&](f32 dist, bool guard, bool wall, f32 secs) {
+            Shots r;
+            const i32 wx = (i32)std::floor(dummyAt.x) + 3;
+            bool walled = false;
+            auto setWall = [&](u16 b) {
+                for (i32 z = (i32)dummyAt.z - 12; z <= (i32)dummyAt.z + 12; ++z)
+                    for (i32 y = F; y < F + 4; ++y) world.setVoxel(wx, y, z, b);
+            };
+            ecs::Registry reg;
+            const ecs::Entity dummy = makeDummy(reg, dummyAt);
+            if (guard) {
+                combat::GuardState g;
+                g.up = true; g.raisedFor = 1.f; g.facing = { 1.f, 0.f, 0.f }; g.parryKnown = false;
+                reg.add(dummy, g);
+                reg.add(dummy, ecs::Stamina{ 1000.f, 1000.f, 0.f });
+            }
+            const ecs::Entity a = mobs::spawnMob(world, reg, mobs::MOB_SKELETON,
+                                                 dummyAt + glm::vec3(dist, 0.f, 0.f), 0);
+            if (!a.valid()) return r;
+            f32 lastHp = 1000.f;
+            usize lastPool = 0;
+            for (int i = 0; i < (int)(secs / dt); ++i) {
+                const f32 t = (f32)i * dt;
+                mobs::updateMobs(world, reg, sim::one({ dummy, dummyAt }), dt);
+                combat::updateProjectiles(world, reg, dt);
+                combat::tickStatuses(reg, dt);
+                restDummy(reg, dummy);
+                const auto* ai = reg.get<mobs::MobAI>(a);
+                if (r.firstDrawAt < 0.f && ai && ai->swing.winding()) r.firstDrawAt = t;
+                const usize pool = reg.pool<combat::Projectile>().size();
+                if (pool > lastPool) {
+                    r.arrows += (u32)(pool - lastPool);
+                    if (walled) r.afterWall += (u32)(pool - lastPool);
+                    if (r.firstArrowAt < 0.f) r.firstArrowAt = t;
+                }
+                lastPool = pool;
+                if (wall && !walled && r.arrows > 0 && pool == 0) {
+                    // Стрела долетела — стена встаёт между ними.
+                    setWall(world::STONE);
+                    walled = true;
+                }
+                if (walled)
+                    if (const auto* ag = reg.get<ecs::AIAgent>(a); ag && ag->state == ecs::AIAgent::Chase)
+                        r.chased = true;
+                const f32 hpNow = reg.get<ecs::Health>(dummy)->current;
+                if (hpNow < lastHp) ++r.hits;
+                lastHp = hpNow;
+                if (auto* g = reg.get<combat::GuardState>(dummy))
+                    if (g->takeResult() == combat::GuardResult::Blocked) ++r.blocked;
+            }
+            glm::vec3 d = reg.get<ecs::Transform>(a)->position - dummyAt; d.y = 0.f;
+            r.endDist = glm::length(d);
+            if (walled) setWall(world::AIR);
+            return r;
+        };
+
+        const Shots open = shoot(9.f, false, false, 5.f);
+        std::snprintf(m, sizeof(m), "лучник в 9 блоках: натягивает с %.2f с, первая стрела на %.2f с, "
+                      "стрел %u, попаданий %u", (double)open.firstDrawAt, (double)open.firstArrowAt,
+                      open.arrows, open.hits);
+        check(open.firstDrawAt >= 0.f && open.firstArrowAt >= open.firstDrawAt + skel.windupTime - 0.05f &&
+              open.arrows >= 2 && open.hits >= 1, m);
+
+        const Shots close = shoot(2.5f, false, false, 4.f);
+        std::snprintf(m, sizeof(m), "лучник вплотную (2,5 блока): за 4 с отошёл на %.1f блока",
+                      (double)close.endDist);
+        check(close.endDist >= st.keepMin - 1.f, m);
+
+        // Дальше keep_max, но в пределах тревоги (aggro_range 16).
+        const Shots far = shoot(15.f, false, false, 6.f);
+        std::snprintf(m, sizeof(m), "лучник в 15 блоках: подошёл на %.1f, стрел %u",
+                      (double)far.endDist, far.arrows);
+        check(far.endDist <= st.keepMax + 1.f && far.arrows >= 1, m);
+
+        // Стрельба началась — и цель ушла за стену: стрел больше нет,
+        // лучник идёт в погоню, чтобы её увидеть.
+        const Shots cover = shoot(9.f, false, true, 3.f);
+        std::snprintf(m, sizeof(m), "цель за стеной: до стены стрел %u, после — %u, погоня — %s",
+                      cover.arrows - cover.afterWall, cover.afterWall, cover.chased ? "да" : "нет");
+        check(cover.arrows >= 1 && cover.afterWall == 0 && cover.chased, m);
+
+        const Shots shield = shoot(9.f, true, false, 5.f);
+        std::snprintf(m, sizeof(m), "защита к лучнику: стрел %u, принято защитой %u",
+                      shield.arrows, shield.blocked);
+        check(shield.arrows >= 1 && shield.blocked >= 1, m);
+
+        Shots plain;
+        withoutRole(mobs::MOB_SKELETON, [&] { plain = shoot(9.f, false, false, 3.f); });
+        std::snprintf(m, sizeof(m), "скелет без роли: стрел %u — сверка, что проверка может упасть",
+                      plain.arrows);
+        check(plain.arrows == 0, m);
+    }
+
+    // ---- 6. Гоблин, слизень, ведьма ----
+    // Бой одной твари с чучелом, которое смотрит туда, куда велит `look`
+    // (участник со взглядом, sim::ParticipantView::look).
+    auto fightLooking = [&](u16 mob, f32 dist, f32 secs, auto&& lookAt, auto&& each) {
+        ecs::Registry reg;
+        const ecs::Entity dummy = makeDummy(reg, dummyAt);
+        const ecs::Entity w = mobs::spawnMob(world, reg, mob, dummyAt + glm::vec3(dist, 0.f, 0.f), 0);
+        if (!w.valid()) return false;
+        for (int i = 0; i < (int)(secs / dt); ++i) {
+            const glm::vec3 look = lookAt(reg.get<ecs::Transform>(w)->position);
+            mobs::updateMobs(world, reg, sim::one({ dummy, dummyAt, look }), dt);
+            combat::tickStatuses(reg, dt);
+            restDummy(reg, dummy);
+            each(reg, w, dummy, (f32)i * dt);
+        }
+        return true;
+    };
+    {
+        const mobs::MobDef& gob = mr.get(mobs::MOB_GOBLIN);
+        check(gob.style.role == CombatRole::Stalker, "гоблин — нападает со спины");
+        auto watchHim = [&](const glm::vec3& at) {
+            glm::vec3 d = at - dummyAt; d.y = 0.f;
+            return glm::length(d) > 1e-3f ? glm::normalize(d) : glm::vec3(1.f, 0.f, 0.f);
+        };
+        auto lookAway = [&](const glm::vec3& at) { return -watchHim(at); };
+        struct Stalk { f32 hitAt = -1.f, closest = 1e9f, swept = 0.f; };
+        // swept — чистый угол обхода (со знаком): дрожание на месте его
+        // не набирает.
+        auto stalk = [&](auto&& lookFn, f32 secs) {
+            Stalk r;
+            f32 lastHp = 1000.f, lastAng = 0.f;
+            bool first = true;
+            fightLooking(mobs::MOB_GOBLIN, 4.f, secs, lookFn,
+                         [&](ecs::Registry& reg, ecs::Entity w, ecs::Entity dummy, f32 t) {
+                glm::vec3 d = reg.get<ecs::Transform>(w)->position - dummyAt; d.y = 0.f;
+                r.closest = std::min(r.closest, glm::length(d));
+                const f32 ang = std::atan2(d.x, d.z);
+                if (!first) {
+                    f32 da = ang - lastAng;
+                    if (da > 3.14159f) da -= 6.28318f;
+                    if (da < -3.14159f) da += 6.28318f;
+                    r.swept += da;
+                }
+                first = false;
+                lastAng = ang;
+                const f32 hpNow = reg.get<ecs::Health>(dummy)->current;
+                if (hpNow < lastHp && r.hitAt < 0.f) r.hitAt = t;
+                lastHp = hpNow;
+            });
+            return r;
+        };
+        const Stalk watched = stalk(watchHim, 5.f);
+        std::snprintf(m, sizeof(m), "гоблин под взглядом 5 с: удар на %.2f с, ближе всего %.1f, "
+                      "обошёл вокруг на %.2f рад", (double)watched.hitAt, (double)watched.closest,
+                      (double)watched.swept);
+        check(watched.hitAt < 0.f && watched.closest > gob.attackRange + 0.5f &&
+              std::fabs(watched.swept) > 0.5f, m);
+        const Stalk away = stalk(lookAway, 4.f);
+        std::snprintf(m, sizeof(m), "отвернулись: гоблин ударил на %.2f с", (double)away.hitAt);
+        check(away.hitAt >= 0.f, m);
+        Stalk plain;
+        withoutRole(mobs::MOB_GOBLIN, [&] { plain = stalk(watchHim, 5.f); });
+        std::snprintf(m, sizeof(m), "гоблин без роли под взглядом бьёт на %.2f с — сверка",
+                      (double)plain.hitAt);
+        check(plain.hitAt >= 0.f, m);
+    }
+    {
+        const mobs::MobDef& sl = mr.get(mobs::MOB_SLIME);
+        check(sl.style.role == CombatRole::Sticky, "слизень — вязкий");
+        auto slowed = [&] {
+            f32 most = 0.f, amount = 0.f;
+            fight(mobs::MOB_SLIME, 2.f, 4.f, [&](ecs::Registry& reg, ecs::Entity, ecs::Entity dummy, f32) {
+                const auto* se = reg.get<combat::StatusEffects>(dummy);
+                if (se && se->slowTime > most) { most = se->slowTime; amount = se->slowAmount; }
+            });
+            return std::pair<f32, f32>{ most, amount };
+        };
+        const auto [time, amount] = slowed();
+        std::snprintf(m, sizeof(m), "удар слизня: замедление %.2f на %.1f с", (double)amount, (double)time);
+        check(time >= sl.style.slowTime - 0.1f && std::fabs(amount - sl.style.slow) < 1e-3f, m);
+        std::pair<f32, f32> plain{ 0.f, 0.f };
+        withoutRole(mobs::MOB_SLIME, [&] { plain = slowed(); });
+        check(plain.first == 0.f, "слизень без роли не замедляет — сверка");
+
+        // Игрока замедление и правда замедляет.
+        auto walk = [&](bool slow) {
+            ecs::Registry reg;
+            player::Player pl;
+            pl.init(reg, dummyAt);
+            pl.cameraMode = player::CameraMode::FirstPerson;
+            if (slow)
+                if (auto* se = reg.get<combat::StatusEffects>(pl.entity())) { se->slowTime = 10.f; se->slowAmount = 0.5f; }
+            player::PlayerInput in;
+            in.moveAxis = { 0.f, 1.f };
+            for (int i = 0; i < 60; ++i) pl.update(world, in, dt, 0.f, 0.f);
+            glm::vec3 d = pl.controller.state().position - dummyAt; d.y = 0.f;
+            return glm::length(d);
+        };
+        const f32 fast = walk(false), slow = walk(true);
+        std::snprintf(m, sizeof(m), "игрок за секунду: обычно %.2f блока, замедленный %.2f", (double)fast, (double)slow);
+        check(fast > 2.f && slow < fast * 0.7f, m);
+    }
+    {
+        const mobs::MobDef& wi = mr.get(mobs::MOB_WITCH);
+        check(wi.style.role == CombatRole::Poisoner && wi.healPeriod > 0.f, "ведьма — отравительница, лечится");
+        // Ведьма при 40 % здоровья: когда лечение готовится и когда
+        // приходит; `hitAt` — секунда, на которой её бьют (< 0 — не бьют).
+        struct Heal { f32 prepAt = -1.f, healedAt = -1.f; };
+        auto heal = [&](f32 hitAt) {
+            Heal r;
+            f32 lastHp = 0.f;
+            bool hit = false;
+            fight(mobs::MOB_WITCH, 6.f, 4.f, [&](ecs::Registry& reg, ecs::Entity w, ecs::Entity dummy, f32 t) {
+                auto* hp = reg.get<ecs::Health>(w);
+                const auto* ai = reg.get<mobs::MobAI>(w);
+                if (t == 0.f) { hp->current = hp->max * 0.4f; lastHp = hp->current; return; }
+                if (r.prepAt < 0.f && ai->healPrep > 0.f) r.prepAt = t;
+                if (hitAt >= 0.f && !hit && r.prepAt >= 0.f && t >= r.prepAt + hitAt) {
+                    combat::DamageInstance d;
+                    d.amount = 2.f;
+                    d.sourceEntity = (u32)dummy;
+                    combat::applyDamage(reg, w, d);
+                    hit = true;
+                }
+                if (hp->current > lastHp + 0.5f && r.healedAt < 0.f) r.healedAt = t;
+                lastHp = hp->current;
+            });
+            return r;
+        };
+        const Heal calm = heal(-1.f);
+        std::snprintf(m, sizeof(m), "ведьма: готовит лечение с %.2f с, лечится на %.2f с (подготовка %.1f)",
+                      (double)calm.prepAt, (double)calm.healedAt, (double)wi.style.healPrep);
+        check(calm.prepAt >= 0.f && calm.healedAt >= calm.prepAt + wi.style.healPrep - 0.05f, m);
+        const Heal knocked = heal(0.4f);
+        std::snprintf(m, sizeof(m), "удар во время подготовки: лечение на %.2f с — сбито",
+                      (double)knocked.healedAt);
+        check(knocked.prepAt >= 0.f && knocked.healedAt < 0.f, m);
+        Heal plain;
+        withoutRole(mobs::MOB_WITCH, [&] { plain = heal(-1.f); });
+        std::snprintf(m, sizeof(m), "ведьма без роли лечится сразу (на %.2f с), подготовки нет — сверка",
+                      (double)plain.healedAt);
+        check(plain.prepAt < 0.f && plain.healedAt >= 0.f && plain.healedAt < 0.1f, m);
+    }
+
+    // ---- 7. Подача: подготовку видно и слышно ----
+    {
+        // Поза: та же тварь в тот же миг — в подготовке и без неё —
+        // рисуется по-разному.
+        auto posesDiffer = [&](u16 mob, auto&& prepare) {
+            ecs::Registry reg;
+            const ecs::Entity w = mobs::spawnMob(world, reg, mob, dummyAt, 0);
+            if (!w.valid()) return false;
+            render::MobRenderer rr;
+            rr.buildModels();
+            rr.rebuild(reg, 1.f);
+            const auto calm = rr.frame();
+            prepare(*reg.get<mobs::MobAI>(w));
+            rr.rebuild(reg, 1.f);
+            const auto& prep = rr.frame();
+            if (calm.size() != prep.size()) return true;
+            for (usize i = 0; i < calm.size(); ++i)
+                if (glm::length(calm[i].second.pos - prep[i].second.pos) > 1e-4f ||
+                    glm::length(calm[i].second.rot - prep[i].second.rot) > 1e-4f) return true;
+            return false;
+        };
+        check(posesDiffer(mobs::MOB_BOAR, [](mobs::MobAI& ai) {
+                  ai.rolePhase = mobs::RolePhase::ChargePrep; ai.roleTime = 0.5f; }),
+              "кабан, роющий землю, стоит в своей позе");
+        check(posesDiffer(mobs::MOB_WITCH, [](mobs::MobAI& ai) { ai.healPrep = 0.5f; }),
+              "ведьма, готовящая лечение, стоит в своей позе");
+
+        // Роет землю — комья из-под ног ещё до броска.
+        world::particles().reset();
+        u32 atCharge = 0;
+        bool seen = false;
+        fight(mobs::MOB_BOAR, 7.f, 3.f, [&](ecs::Registry& reg, ecs::Entity w, ecs::Entity, f32) {
+            const auto* ai = reg.get<mobs::MobAI>(w);
+            if (!seen && ai && ai->rolePhase == mobs::RolePhase::Charge) {
+                seen = true;
+                atCharge = world::particles().liveCount();
+            }
+        });
+        std::snprintf(m, sizeof(m), "до броска из-под кабана вылетело %u комьев", atCharge);
+        check(seen && atCharge > 0, m);
+        world::particles().reset();
+
+        // Замедление игрока — свой знак: «клей», а не холод.
+        const std::string hud = readSource("app/src/main/cpp/src/ui/ui_system_hud.cpp");
+        const std::string ru = readSource("app/src/main/data/content/lang/ru.toml");
+        check(hud.find("cfg::tr(\"GLUE\")") != std::string::npos && ru.find("\"GLUE\" = \"КЛЕЙ\"") != std::string::npos,
+              "замедление на экране — «КЛЕЙ», не «ЛЁД»");
+    }
+
+    // ---- 8. Роли — вместе с архетипами и стаями; по ключам; цена такта ----
+    {
+        // Стая волков с архетипами: роль загонщика — у каждого, а бьют
+        // разом по-прежнему не больше двух.
+        // Ключ стаи, в которой архетипы разные.
+        u64 gid = 0;
+        for (u64 k = 31; k < 400 && gid == 0; ++k) {
+            ecs::Registry probe;
+            const u64 g = content::creatureIdentity(SEED, k);
+            mobs::spawnGroup(world, probe, mobs::MOB_WOLF, dummyAt + glm::vec3(6.f, 0.f, 0.f), g,
+                             mobs::GROUP_MAX, 99);
+            std::set<u8> kinds;
+            auto& pt = probe.pool<mobs::MobTag>();
+            for (usize i = 0; i < pt.size(); ++i) kinds.insert(pt.get(pt.entityAt((u32)i))->archetype);
+            if (kinds.size() >= 2) gid = g;
+        }
+        check(gid != 0, "стая с разными архетипами нашлась");
+        ecs::Registry reg;
+        const ecs::Entity dummy = makeDummy(reg, dummyAt);
+        const u32 n = mobs::spawnGroup(world, reg, mobs::MOB_WOLF, dummyAt + glm::vec3(6.f, 0.f, 0.f),
+                                       gid, mobs::GROUP_MAX, 99);
+        u32 retreats = 0, overTwo = 0, bites = 0;
+        f32 lastHp = 1000.f;
+        std::set<u8> archetypes;
+        auto& tags = reg.pool<mobs::MobTag>();
+        for (usize i = 0; i < tags.size(); ++i) archetypes.insert(tags.get(tags.entityAt((u32)i))->archetype);
+        for (int i = 0; i < 60 * 10; ++i) {
+            mobs::updateMobs(world, reg, sim::one({ dummy, dummyAt }), dt);
+            combat::tickStatuses(reg, dt);
+            restDummy(reg, dummy);
+            u32 attacking = 0;
+            auto& ais = reg.pool<mobs::MobAI>();
+            for (usize k = 0; k < ais.size(); ++k) {
+                const ecs::Entity e = ais.entityAt((u32)k);
+                if (ais.get(e)->rolePhase == mobs::RolePhase::Retreat) ++retreats;
+                if (const auto* ag = reg.get<ecs::AIAgent>(e); ag && ag->state == ecs::AIAgent::Attack) ++attacking;
+            }
+            if (attacking > mobs::GROUP_MAX_ATTACKERS) ++overTwo;
+            const f32 hpNow = reg.get<ecs::Health>(dummy)->current;
+            if (hpNow < lastHp) ++bites;
+            lastHp = hpNow;
+        }
+        std::snprintf(m, sizeof(m), "стая из %u волков (архетипов %zu): укусов %u, тактов в отскоке %u, "
+                      "тактов, где бьют больше двух, — %u", n, archetypes.size(), bites, retreats, overTwo);
+        check(n >= 2 && archetypes.size() >= 2 && bites >= 3 && retreats > 0 && overTwo * 20 < 600, m);
+    }
+    {
+        // По ключам: тот же бой дважды — те же места и то же здоровье до
+        // бита.
+        auto trace = [&](u16 mob, f32 dist) {
+            std::vector<f32> out;
+            fight(mob, dist, 4.f, [&](ecs::Registry& reg, ecs::Entity w, ecs::Entity dummy, f32 t) {
+                // Ведьма — раненой: в бою участвует и её лечение.
+                if (t == 0.f && mob == mobs::MOB_WITCH)
+                    reg.get<ecs::Health>(w)->current = reg.get<ecs::Health>(w)->max * 0.4f;
+                const glm::vec3 p = reg.get<ecs::Transform>(w)->position;
+                out.push_back(p.x); out.push_back(p.z);
+                out.push_back(reg.get<ecs::Health>(dummy)->current);
+            });
+            return out;
+        };
+        bool same = true;
+        for (const auto& [mob, dist] : std::initializer_list<std::pair<u16, f32>>{
+                 { mobs::MOB_WOLF, 3.f }, { mobs::MOB_BOAR, 7.f }, { mobs::MOB_BANDIT, 4.f },
+                 { mobs::MOB_SKELETON, 9.f }, { mobs::MOB_GOBLIN, 4.f }, { mobs::MOB_SLIME, 2.f },
+                 { mobs::MOB_WITCH, 3.f } }) {
+            const auto a = trace(mob, dist), b = trace(mob, dist);
+            same = same && a == b && !a.empty();
+        }
+        check(same, "бой с каждой ролью повторяется до бита: случайность — по ключам");
+    }
+    {
+        // Цена такта: тридцать тварей всех ролей — с ролями и без них.
+        const u16 kinds[] = { mobs::MOB_WOLF, mobs::MOB_BOAR, mobs::MOB_BANDIT, mobs::MOB_SKELETON,
+                              mobs::MOB_GOBLIN, mobs::MOB_SLIME, mobs::MOB_WITCH };
+        auto tick = [&] {
+            ecs::Registry reg;
+            const ecs::Entity who = makeDummy(reg, dummyAt);
+            for (u32 i = 0; i < 30; ++i) {
+                const f32 ang = (f32)i * 0.209f;
+                mobs::spawnMob(world, reg, kinds[i % 7],
+                               dummyAt + glm::vec3(std::cos(ang) * 10.f, 0.f, std::sin(ang) * 10.f), 0);
+            }
+            const auto t0 = std::chrono::steady_clock::now();
+            for (int f = 0; f < 120; ++f) {
+                mobs::updateMobs(world, reg, sim::one({ who, dummyAt, glm::vec3(1.f, 0.f, 0.f) }), dt);
+                combat::updateProjectiles(world, reg, dt);
+            }
+            return std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        };
+        f64 roleMs = 1e9, plainMs = 1e9;
+        for (int r = 0; r < 3; ++r) roleMs = std::min(roleMs, tick());
+        std::vector<std::pair<u16, mobs::MobDef>> keep;
+        std::vector<std::string> names;
+        for (u16 k : kinds) { keep.push_back({ k, mr.get(k) }); names.push_back(mr.get(k).name); }
+        for (usize i = 0; i < keep.size(); ++i) {
+            mobs::MobDef plain = keep[i].second;
+            plain.style = {};
+            mobs::MobRegistry::define(keep[i].first, plain, names[i]);
+        }
+        for (int r = 0; r < 3; ++r) plainMs = std::min(plainMs, tick());
+        for (usize i = 0; i < keep.size(); ++i) mobs::MobRegistry::define(keep[i].first, keep[i].second, names[i]);
+        std::snprintf(m, sizeof(m), "120 тактов 30 тварей всех ролей: с ролями %.1f мс, без ролей %.1f мс",
+                      roleMs, plainMs);
+        check(roleMs < plainMs * 1.5 + 3.0, m);
+    }
+
+    // ---- 9. Отход и бросок — не за край: обрыв и вода (долг 3.2.7) ----
+    // Последним: ямы портят площадку. Яма — от столбца x0 по ходу dirX
+    // на всю ширину: десять блоков вниз (глубже mobs SAFE_DROP) или
+    // вода вровень с полом.
+    {
+        auto pit = [&](i32 x0, i32 dirX, u16 fill) {
+            for (i32 z = -30; z <= 30; ++z)
+                for (i32 k = 0; k < 14; ++k) {
+                    const i32 x = x0 + k * dirX;
+                    for (i32 y = F - 10; y < F; ++y) world.setVoxel(x, y, z, fill);
+                    world.setVoxel(x, F - 11, z, world::STONE);
+                }
+        };
+        // Самое низкое место твари за бой и самое дальнее по x.
+        struct Edge { f32 lowY = 1e9f, farX = -1e9f, nearX = 1e9f; u32 backing = 0, faced = 0; };
+        auto track = [&](Edge& r, const glm::vec3& p) {
+            r.lowY = std::min(r.lowY, p.y);
+            r.farX = std::max(r.farX, p.x);
+            r.nearX = std::min(r.nearX, p.x);
+        };
+
+        // Волк: укусил — отскакивает к +x, а там с 13-го столбца обрыв.
+        pit(13, 1, world::AIR);
+        Edge wolf;
+        u32 retreatTicks = 0;
+        const bool wolfRan = fight(mobs::MOB_WOLF, 3.f, 6.f,
+                                   [&](ecs::Registry& reg, ecs::Entity w, ecs::Entity, f32) {
+            track(wolf, reg.get<ecs::Transform>(w)->position);
+            if (reg.get<mobs::MobAI>(w)->rolePhase == mobs::RolePhase::Retreat) ++retreatTicks;
+        });
+        std::snprintf(m, sizeof(m), "волк отскакивает к обрыву: тактов отскока %u, ниже пола на %.2f, "
+                      "дальше всего — x %.2f (край — 13)", retreatTicks, (double)(F - wolf.lowY),
+                      (double)wolf.farX);
+        check(wolfRan && retreatTicks > 10 && wolf.lowY > (f32)F - 0.5f && wolf.farX < 13.f, m);
+
+        // Лучник вплотную пятится к +x, а там вода; пятится лицом к цели.
+        // Поворот модели — как в представлении (entity::advanceBodies).
+        pit(13, 1, world::WATER);
+        Edge skel;
+        constexpr u32 TURN_TICKS = 15;
+        const bool skelRan = fight(mobs::MOB_SKELETON, 2.5f, 4.f,
+                                   [&](ecs::Registry& reg, ecs::Entity a, ecs::Entity dummy, f32) {
+            const glm::vec3 p = reg.get<ecs::Transform>(a)->position;
+            track(skel, p);
+            auto* fc = reg.get<ecs::Facing>(a);
+            const glm::vec3 v = reg.get<ecs::Velocity>(a)->linear;
+            if (!fc) return;
+            orient::advanceFacing(*fc, v, dt);
+            glm::vec3 to = reg.get<ecs::Transform>(dummy)->position - p; to.y = 0.f;
+            const f32 sp = std::sqrt(v.x * v.x + v.z * v.z);
+            // Первые такты отхода модель ещё доворачивается — не в счёт.
+            if (sp > 0.5f && glm::dot(glm::vec3(v.x, 0.f, v.z), to) < -0.3f * sp * glm::length(to) &&
+                ++skel.backing > TURN_TICKS &&
+                std::fabs(orient::angleDelta(fc->yaw, std::atan2(to.x, to.z))) < 0.35f)
+                ++skel.faced;
+        });
+        std::snprintf(m, sizeof(m), "лучник пятится к воде: тактов отхода %u, из них лицом к цели %u; "
+                      "ниже пола на %.2f, дальше всего — x %.2f (вода — с 13)", skel.backing, skel.faced,
+                      (double)(F - skel.lowY), (double)skel.farX);
+        check(skelRan && skel.backing > TURN_TICKS + 20 && skel.faced * 10 >= (skel.backing - TURN_TICKS) * 7 &&
+                  skel.lowY > (f32)F - 0.5f && skel.farX < 13.f, m);
+        pit(13, 1, world::AIR);
+        for (i32 z = -30; z <= 30; ++z)
+            for (i32 x = 13; x < 27; ++x) world.setVoxel(x, F - 1, z, world::STONE);
+
+        // Кабан: цель уходит с линии броска, он проскакивает — а за ней,
+        // с 5-го столбца к −x, обрыв.
+        pit(5, -1, world::AIR);
+        Edge boar;
+        bool stepped = false;
+        const bool boarRan = fight(mobs::MOB_BOAR, 7.f, 5.f,
+                                   [&](ecs::Registry& reg, ecs::Entity w, ecs::Entity dummy, f32) {
+            track(boar, reg.get<ecs::Transform>(w)->position);
+            if (!stepped && reg.get<mobs::MobAI>(w)->rolePhase == mobs::RolePhase::Charge) {
+                reg.get<ecs::Transform>(dummy)->position.z += 3.f;
+                stepped = true;
+            }
+        });
+        std::snprintf(m, sizeof(m), "кабан проскакивает к обрыву: ниже пола на %.2f, ближе всего к "
+                      "краю — x %.2f (край — 6)", (double)(F - boar.lowY), (double)boar.nearX);
+        check(boarRan && stepped && boar.lowY > (f32)F - 0.5f && boar.nearX > 6.f, m);
+
+        // Кабан проскочил цель на charge_overshoot и тормозит — а на пути
+        // торможения, с 3-го столбца к −x, обрыв. Бросок кончается раньше
+        // края (на 5,5), съезжает он уже в развороте: стоять обязан и там.
+        for (i32 z = -30; z <= 30; ++z) {
+            world.setVoxel(5, F - 1, z, world::STONE);
+            world.setVoxel(4, F - 1, z, world::STONE);
+        }
+        Edge slid;
+        bool aside = false, turned = false;
+        const bool slidRan = fight(mobs::MOB_BOAR, 7.f, 5.f,
+                                   [&](ecs::Registry& reg, ecs::Entity w, ecs::Entity dummy, f32) {
+            track(slid, reg.get<ecs::Transform>(w)->position);
+            const auto phase = reg.get<mobs::MobAI>(w)->rolePhase;
+            if (!aside && phase == mobs::RolePhase::Charge) {
+                reg.get<ecs::Transform>(dummy)->position.z += 3.f;
+                aside = true;
+            }
+            if (phase == mobs::RolePhase::ChargeTurn) turned = true;
+        });
+        std::snprintf(m, sizeof(m), "кабан тормозит к обрыву после проскока: разворот — %s, ниже пола на "
+                      "%.2f, ближе всего к краю — x %.2f (край — 4)", turned ? "да" : "нет",
+                      (double)(F - slid.lowY), (double)slid.nearX);
+        check(slidRan && aside && turned && slid.lowY > (f32)F - 0.5f && slid.nearX > 4.f, m);
+
+        // Раненый волк бежит от цели к +x, а там с 14-го столбца обрыв:
+        // бегство сворачивает вдоль края (safeStep), а не прыгает с него.
+        pit(14, 1, world::AIR);
+        Edge fled;
+        bool fleeing = false;
+        const bool fledRan = fight(mobs::MOB_WOLF, 3.f, 5.f,
+                                   [&](ecs::Registry& reg, ecs::Entity w, ecs::Entity, f32 t) {
+            auto* hp = reg.get<ecs::Health>(w);
+            if (t == 0.f) hp->current = hp->max * 0.2f;
+            if (reg.get<ecs::AIAgent>(w)->state == ecs::AIAgent::Flee) fleeing = true;
+            // Вдоль ямы (она — от z −30 до 30): обогнув её конец, волк
+            // идёт по твёрдому, и дальше x 14 там можно.
+            const glm::vec3 wp = reg.get<ecs::Transform>(w)->position;
+            fled.lowY = std::min(fled.lowY, wp.y);
+            if (std::fabs(wp.z - dummyAt.z) < 20.f) fled.farX = std::max(fled.farX, wp.x);
+        });
+        std::snprintf(m, sizeof(m), "раненый волк бежит к обрыву: бегство — %s, ниже пола на %.2f, "
+                      "дальше всего вдоль ямы — x %.2f (край — 14)", fleeing ? "да" : "нет",
+                      (double)(F - fled.lowY), (double)fled.farX);
+        check(fledRan && fleeing && fled.lowY > (f32)F - 0.5f && fled.farX < 14.f, m);
+    }
+
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
 // «Первые пять минут» (решение автора 8 октября 2026): страж отдаёт
 // первое оружие — с ним защита, — и учит парировать; стартовая деревня
 // при первом подходе — под нападением, один раз на мир.
@@ -2970,12 +3914,12 @@ void testStartVillageRaid() {
             check(lost.raidAlive(reg3) > 0, "вернулся — деревня снова в беде");
         }
 
-        // ---- 6. Одна пала, остальные ушли — отбито ----
+        // ---- 6. Одна пала, остальные ушли — не отбито ----
         //
         // Стража или участник убили одну тварь, остальных убрал
-        // деспавн. Временный выбор (TODO.md, «Решения, требующие
-        // автора»): отбито — иначе стаю можно звать снова и снова,
-        // убивая часть и давая остальным уйти.
+        // деспавн. Отбито — только когда пали все (решение автора
+        // 12 октября 2026): стая, которой дали уйти, не побеждена, и
+        // при новом подходе деревня снова в беде.
         {
             mobs::Spawner part;
             ecs::Registry reg4;
@@ -2990,8 +3934,10 @@ void testStartVillageRaid() {
                 check(!part.takeRaidEnded() && part.raidMobs().size() == pack.size() - 1,
                       "одна пала — нападение ещё идёт");
                 walkAway(part, reg4, pe4, pack);
-                check(part.raidMobs().empty() && part.takeRaidEnded() && part.raidHappened(seed),
-                      "одна пала, остальные ушли — отбито, ключ сгорел");
+                check(part.raidMobs().empty() && !part.takeRaidEnded() && !part.raidHappened(seed),
+                      "одна пала, остальные ушли — не отбито: страж не зовёт, ключ цел");
+                part.update(world, reg4, sim::one({ pe4, near }), day, seed, 0.6f);
+                check(part.raidAlive(reg4) > 0, "вернулся — деревня снова в беде");
             }
         }
     }

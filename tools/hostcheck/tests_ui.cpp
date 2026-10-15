@@ -7,6 +7,7 @@
 #include "tests_common.h"
 #include "controls/desktop_controls.h"
 #include "controls/bindings.h"
+#include "ui/logo_icon.h"
 
 // ------------------------------------------------------------
 // Переключатели настроек
@@ -1124,40 +1125,66 @@ void testScrollFling() {
         check(r.final == 0.f, m);
     }
 
-    // ---- Настоящее касание: список ремесла ----
+    // ---- Настоящее касание: сетка ремесла ----
     //
-    // Тем путём, каким приходит палец: `routeTouch` и кадры UI.
+    // Тем путём, каким приходит палец: `routeTouch` и кадры UI. В сетке
+    // — только то, что можно сделать сейчас (решение автора 13 октября
+    // 2026), поэтому сумка — с запасом всего, что просят рецепты у
+    // наковальни и на ходу, и уровень — с запасом. Такая сетка на
+    // обычном экране влезает целиком; листается она там, где холст не
+    // влез (Р16): плотный экран и крупный масштаб интерфейса — клеток в
+    // ряду меньше, рядов на экране меньше.
     {
         world::blocks();
         items::items();
         const config::Settings savedCfg = config::settingsConst();
         config::settings() = config::Settings{};
+        config::settings().uiScale = 1.30f;
 
-        constexpr i32 W = 2400, H = 1080, DPI = 440;
+        constexpr i32 W = 1280, H = 720, DPI = 480;
         ecs::Registry reg;
         player::Player pl;
         pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
         world::ChunkManager wd(0x5150Bull, 1);
+        if (auto* prog = pl.progression()) prog->level = 20;
+        auto* inv = pl.inventory();
+        for (const crafting::Recipe& r : crafting::recipes().all()) {
+            if (r.station != crafting::StationType::None &&
+                r.station != crafting::StationType::Anvil) continue;
+            for (const crafting::RecipeIngredient& in : r.inputs)
+                if (inv->countOf(in.itemId) < 64) inv->addItem(in.itemId, 64);
+            if (r.tool != world::Tool::None) {
+                const u16 tool = items::simplestTool(r.tool, 3);
+                if (inv->countOf(tool) == 0) inv->addItem(tool, 1);
+            }
+        }
 
         ui::UiSystem sys;
         sys.setDensityDpi(DPI);
         sys.setScreenSize(W, H);
+        sys.openMotion = false;
         sys.openCrafting(crafting::StationType::Anvil);
         auto frame = [&]() { sys.tickUi(1.f / 60.f); sys.buildFrame(pl, wd, 60.f); };
         frame();
 
         const ui::HudLayout& L = sys.layout();
-        const f32 rowStep = L.dp(ui::theme::TOUCH_REGULAR_DP) + L.dp(ui::theme::SPACE_S_DP);
+        // Шаг ряда — от клетки первого ряда до клетки второго.
+        u32 cols = 1;
+        while (cols < sys.craftCellCount() &&
+               std::fabs(sys.craftCell(cols).y - sys.craftCell(0).y) < 0.5f) ++cols;
+        const f32 rowStep = cols < sys.craftCellCount()
+                          ? sys.craftCell(cols).y - sys.craftCell(0).y
+                          : L.dp(ui::theme::TOUCH_REGULAR_DP);
         const f32 max = sys.craftScrollMax();
-        std::snprintf(m, sizeof(m), "список ремесла длиннее окна (запас %.0f, строк %.1f)",
-                      (double)max, (double)(max / rowStep));
-        check(max > 6.f * rowStep, m);
+        std::snprintf(m, sizeof(m), "сетка ремесла длиннее окна (клеток %u, столбцов %u, запас %.1f ряда)",
+                      sys.craftCellCount(), cols, (double)(max / rowStep));
+        check(max > 2.5f * rowStep, m);
 
         const ui::Rect area = L.paneLeft();
         const f32 x = area.x + area.w * 0.5f;
 
-        // Палец ведёт список на две строки за полсекунды и отрывается
-        // на ходу — как листают, чтобы найти рецепт ниже.
+        // Палец ведёт сетку на ряд за полсекунды и отрывается на ходу —
+        // как листают, чтобы найти вещь ниже.
         auto swipe = [&](i32 id, f32 fromY, f32 dist, int frames) {
             sys.routeTouch(id, x, fromY, 0);
             frame();
@@ -1172,21 +1199,21 @@ void testScrollFling() {
         };
 
         const f32 y0 = area.y + area.h * 0.8f;
-        const f32 down = swipe(21, y0, -2.f * rowStep, 30);
+        const f32 down = swipe(21, y0, -1.f * rowStep, 30);
         std::snprintf(m, sizeof(m),
-                      "свайп на две строки: список ушёл на %.1f строки из %.1f",
+                      "свайп на ряд: сетка ушла на %.1f ряда из %.1f",
                       (double)(down / rowStep), (double)(max / rowStep));
-        check(down > 1.5f * rowStep, m);
-        check(down < 3.5f * rowStep, m);
-        check(down < max - rowStep, "середина списка достижима: до конца не уехал");
+        check(down > 0.6f * rowStep, m);
+        check(down < 2.0f * rowStep, m);
+        check(down < max - 0.3f * rowStep, "середина сетки достижима: до конца не уехала");
 
-        // И обратно: вверх на строку — не к самому началу.
+        // И обратно: вверх на полряда — не к самому началу.
         const f32 y1 = area.y + area.h * 0.3f;
-        const f32 up = swipe(22, y1, 1.f * rowStep, 30);
+        const f32 up = swipe(22, y1, 0.5f * rowStep, 30);
         std::snprintf(m, sizeof(m),
-                      "свайп обратно на строку: смещение %.1f строки (было %.1f)",
+                      "свайп обратно на полряда: смещение %.1f ряда (было %.1f)",
                       (double)(up / rowStep), (double)(down / rowStep));
-        check(up > 0.3f * rowStep && up < down - 0.3f * rowStep, m);
+        check(up > 0.1f * rowStep && up < down - 0.15f * rowStep, m);
 
         config::settings() = savedCfg;
     }
@@ -3023,6 +3050,12 @@ void testUiThemeObeysItsOwnRules() {
             }
         }
         check(low == 0, "весь текст проходит порог контраста на всех фонах");
+        // Книга: чернила на бумаге — те же пороги.
+        check(wcagContrast(th::BookInk, th::BookPage) >= 4.5 &&
+              wcagContrast(th::BookInkAccent, th::BookPage) >= 4.5 &&
+              wcagContrast(th::BookInkSoft, th::BookPage) >= 3.0 &&
+              wcagContrast(th::BookInkSoft, th::BookPageShade) >= 3.0,
+              "книга: чернила на странице проходят порог контраста");
 
         // Иерархия обязана читаться: вторичный заметно тусклее
         // основного, недоступный — вторичного.
@@ -3258,11 +3291,12 @@ void testInteractPromptUnlocksScreens() {
     check(body.find("openEnchant(") != NONE,
           "подсказка открывает зачарование");
 
-    // ---- 3. Она реагирует на близость, а не висит всегда ----
-    check(body.find("nearbyStation") != NONE && body.find("nearbyAltar") != NONE,
-          "подсказка смотрит на близость станка и алтаря");
-    check(body.find("if (!station && !altar) return;") != NONE,
-          "и не показывается, когда рядом ничего нет");
+    // ---- 3. Она реагирует на цель взгляда, а не висит всегда ----
+    check(body.find("nearbyStation") != NONE && body.find("nearbyAltar") != NONE &&
+          body.find("lookTalk") != NONE && body.find("lookGather") != NONE,
+          "подсказка смотрит на станок, алтарь, жителя и растение под прицелом");
+    check(body.find("if (!station && !altar && !talk && !gather) return;") != NONE,
+          "и не показывается, когда под прицелом ничего нет");
 
     // ---- 4. Она нажимается ----
     check(body.find("pushInteractiveRect") != NONE,
@@ -3538,6 +3572,37 @@ void testPauseMenuIsGroupedAndComplete() {
         rig.sys.onBackPressed();
         rig.sys.nearbyAltar = false;
         check(rig.sys.screen == ui::Screen::Hud, "и закрывается в HUD");
+
+        // Житель под прицелом — «Говорить» и его имя; касание — то же
+        // нажатие взаимодействия, что кнопка (решение автора 13 октября
+        // 2026), экран не меняется: разговор открывает такт.
+        u32 talks = 0;
+        rig.sys.onInteract = [&]() { ++talks; };
+        rig.sys.lookTalk = "Мира";
+        {
+            std::vector<std::string> seen;
+            rig.sys.setTextSink(&seen);
+            rig.frame();
+            rig.sys.setTextSink(nullptr);
+            bool verb = false, name = false;
+            for (const auto& t : seen) {
+                verb |= t == config::T(config::StrKey::Hud_Talk);
+                name |= t == "Мира";
+            }
+            check(verb && name, "житель под прицелом — подсказка «Говорить» с его именем");
+        }
+        rig.tap([&] { return rig.sys.layout().interactPrompt(); });
+        check(talks == 1 && rig.sys.screen == ui::Screen::Hud,
+              "касание подсказки — нажатие взаимодействия, а не свой экран");
+        // Станок под прицелом — он, а не житель.
+        rig.sys.nearbyStation = crafting::StationType::Anvil;
+        rig.tap([&] { return rig.sys.layout().interactPrompt(); });
+        check(talks == 1 && rig.sys.screen == ui::Screen::Crafting,
+              "станок и житель сразу — подсказка про станок");
+        rig.sys.onBackPressed();
+        rig.sys.nearbyStation = crafting::StationType::None;
+        rig.sys.lookTalk.clear();
+        rig.sys.onInteract = nullptr;
 
         // Блок задания не ложится на кнопки HUD и пояс.
         rig.frame();
@@ -4220,12 +4285,36 @@ void testHeavyLoadButton() {
     {
         check(g.heavyFullDetail && g.objectDetailNow() == config::ObjectDetail::Full,
               "«Без упрощения вдали» включён — детализация Full");
+        // Ползунку «Полная детальность до» при нём решать нечего: строка
+        // приглушённая, «везде», касание её не двигает.
+        reveal(ui::GfxRow::LodDistance);
+        const i32 lodBefore = g.lodDistance;
+        rig.tap([&] {
+            const ui::Rect r = rig.sys.graphicsRowRect((u32)ui::GfxRow::LodDistance);
+            return ui::Rect{ r.x + r.w * 0.9f, r.y, r.w * 0.1f, r.h };
+        });
+        std::vector<std::string> sink;
+        rig.sys.setTextSink(&sink);
+        rig.frame();
+        rig.sys.setTextSink(nullptr);
+        check(g.lodDistance == lodBefore && onScreen(sink, "везде"),
+              "ползунок «Полная детальность до» — «везде» и касаний не берёт");
         reveal(ui::GfxRow::HeavyFullDetail);
         rig.tap([&] { return rig.sys.graphicsRowRect((u32)ui::GfxRow::HeavyFullDetail); });
         check(!g.heavyFullDetail && g.objectDetailNow() == g.objectDetail,
               "касание — выключен, детализация выбранная");
         rig.tap([&] { return rig.sys.graphicsRowRect((u32)ui::GfxRow::HeavyFullDetail); });
         check(g.heavyFullDetail, "второе касание — снова включён");
+    }
+    // «Живая вода» — тумблер: рябь и волны в шейдере воды.
+    {
+        check(g.heavyLiveWater && g.liveWater(), "«Живая вода» включена");
+        reveal(ui::GfxRow::HeavyLiveWater);
+        rig.tap([&] { return rig.sys.graphicsRowRect((u32)ui::GfxRow::HeavyLiveWater); });
+        check(!g.heavyLiveWater && !g.liveWater() && g.heavyLoad && !rig.sys.confirm.active,
+              "касание — выключена, без вопроса, вода гладкая");
+        rig.tap([&] { return rig.sys.graphicsRowRect((u32)ui::GfxRow::HeavyLiveWater); });
+        check(g.heavyLiveWater, "второе касание — снова включена");
     }
     // «Шире живой мир» — тумблер.
     {
@@ -4261,7 +4350,8 @@ void testHeavyLoadButton() {
     rig.tap([&] { return rig.sys.graphicsRowRect((u32)ui::GfxRow::HeavyLoad); });
     check(!g.heavyLoad && !rig.sys.confirm.active, "выключение — сразу, без вопроса");
     check(g.heavyFarView && g.viewDistanceMax() == 20 && g.heavyFullDetail &&
-              g.objectDetailNow() == g.objectDetail && config::settings().heavyWideWorld &&
+              g.objectDetailNow() == g.objectDetail && g.heavyLiveWater && !g.liveWater() &&
+              config::settings().heavyWideWorld &&
               !config::settings().wideWorld(),
           "выключение кнопки — обычные пределы, выбор тумблеров цел");
 
@@ -4272,12 +4362,14 @@ void testHeavyLoadButton() {
         a.graphics.heavyLoad = true;
         a.graphics.heavyFarView = false;
         a.graphics.heavyFullDetail = false;
+        a.graphics.heavyLiveWater = false;
         a.heavyWideWorld = false;
         check(a.save(path), "настройки записаны");
         config::Settings b;
         check(b.load(path) && b.graphics.heavyLoad, "heavy_load прочитан обратно");
-        check(!b.graphics.heavyFarView && !b.graphics.heavyFullDetail && !b.heavyWideWorld,
-              "heavy_far_view, heavy_full_detail и heavy_wide_world прочитаны обратно");
+        check(!b.graphics.heavyFarView && !b.graphics.heavyFullDetail &&
+                  !b.graphics.heavyLiveWater && !b.heavyWideWorld,
+              "heavy_far_view, heavy_full_detail, heavy_live_water и heavy_wide_world прочитаны обратно");
         std::remove(path.c_str());
     }
 
@@ -5770,7 +5862,8 @@ void testInputBindsScreen() {
         const u32 r = rowOf(rig.sys, Ac::Jump);
         reveal(rig, r);
         rig.tap([&]() { return rig.sys.bindsLayout().keyCell(r); });
-        const bool waiting = rig.sys.bindCaptureActive() && !rig.sys.bindCaptureWantsPad()
+        const bool waiting = rig.sys.bindCaptureActive()
+                          && rig.sys.bindCaptureColumn() == ui::BindColumn::Key
                           && rig.sys.bindCaptureAction() == Ac::Jump;
         rig.sys.captureKey(K::G);
         rig.frame();
@@ -5784,7 +5877,7 @@ void testInputBindsScreen() {
     {
         // Занятая клавиша — обменом.
         const K oldAttack = bindsNow().key[(u32)Ac::Attack];
-        rig.sys.startBindCapture(Ac::Attack, false);
+        rig.sys.startBindCapture(Ac::Attack, ui::BindColumn::Key);
         rig.sys.captureKey(K::W);
         const auto b = bindsNow();
         check(b.key[(u32)Ac::Attack] == K::W && b.key[(u32)Ac::MoveForward] == oldAttack,
@@ -5792,7 +5885,7 @@ void testInputBindsScreen() {
     }
     {
         // Закреплённая — отказ с подписью, Esc — отмена.
-        rig.sys.startBindCapture(Ac::Dash, false);
+        rig.sys.startBindCapture(Ac::Dash, ui::BindColumn::Key);
         rig.sys.captureKey(K::F3);
         std::vector<std::string> seen;
         rig.sys.setTextSink(&seen);
@@ -5806,7 +5899,7 @@ void testInputBindsScreen() {
         check(!rig.sys.bindCaptureActive() && bindsNow().key[(u32)Ac::Dash] == K::LCtrl
               && rig.sys.screen == ui::Screen::InputBinds,
               "Esc — отмена ожидания, экран остаётся, клавиша прежняя");
-        rig.sys.startBindCapture(Ac::Dash, false);
+        rig.sys.startBindCapture(Ac::Dash, ui::BindColumn::Key);
         rig.sys.onBackPressed();
         check(!rig.sys.bindCaptureActive() && rig.sys.screen == ui::Screen::InputBinds,
               "«назад» тоже отменяет ожидание, а не закрывает экран");
@@ -5817,7 +5910,8 @@ void testInputBindsScreen() {
         const u32 r = rowOf(rig.sys, Ac::Block);
         reveal(rig, r);
         rig.tap([&]() { return rig.sys.bindsLayout().padCell(r); });
-        const bool waiting = rig.sys.bindCaptureActive() && rig.sys.bindCaptureWantsPad();
+        const bool waiting = rig.sys.bindCaptureActive()
+                          && rig.sys.bindCaptureColumn() == ui::BindColumn::Pad;
         const P oldBlock = bindsNow().pad[(u32)Ac::Block];
         rig.sys.capturePad(P::Start);
         const bool refused = rig.sys.bindCaptureActive();
@@ -5826,6 +5920,50 @@ void testInputBindsScreen() {
         check(waiting && refused && b.pad[(u32)Ac::Block] == P::PadY
               && b.pad[(u32)Ac::Interact] == oldBlock,
               "защита на Y, Start закреплён; взаимодействие — на прежнюю кнопку защиты");
+    }
+
+    // ---- Кнопка мыши: столбец между клавишей и геймпадом ----
+    {
+        using M = platform::MouseButton;
+        const u32 r = rowOf(rig.sys, Ac::Dash);
+        reveal(rig, r);
+        const ui::BindsLayout L = rig.sys.bindsLayout();
+        check(L.keyX + L.keyW <= L.mouseX + 0.5f && L.mouseX + L.mouseW <= L.padX + 0.5f &&
+              L.mouseW > 0.f, "столбец мыши — между клавишей и геймпадом");
+        rig.tap([&]() { return rig.sys.bindsLayout().mouseCell(r); });
+        const bool waiting = rig.sys.bindCaptureActive()
+                          && rig.sys.bindCaptureColumn() == ui::BindColumn::Mouse
+                          && rig.sys.bindCaptureAction() == Ac::Dash;
+        rig.sys.captureKey(K::Escape);
+        const bool cancelled = !rig.sys.bindCaptureActive();
+        rig.sys.startBindCapture(Ac::Dash, ui::BindColumn::Mouse);
+        rig.sys.captureKey(K::G);
+        const bool keyIgnored = rig.sys.bindCaptureActive() && bindsNow().key[(u32)Ac::Dash] == K::LCtrl;
+        rig.sys.captureMouse(M::X2);
+        const auto b = bindsNow();
+        check(waiting && cancelled && keyIgnored && !rig.sys.bindCaptureActive() &&
+              b.actionForMouse(M::X2) == Ac::Dash && b.key[(u32)Ac::Dash] == K::LCtrl,
+              "касание ячейки мыши «Рывок»: Esc — отмена, клавиша — мимо, Мышь 5 — встала");
+        std::vector<std::string> seen;
+        rig.sys.setTextSink(&seen);
+        rig.frame();
+        rig.sys.setTextSink(nullptr);
+        bool shown = false;
+        for (const auto& t : seen) shown |= t == config::T(config::StrKey::Mouse_X2);
+        check(shown, "в ячейке — подпись кнопки словарём");
+
+        // Взгляд — у самой мыши: ячейки-кнопки у него нет.
+        const u32 lr = rowOf(rig.sys, Ac::LookUp);
+        reveal(rig, lr);
+        rig.tap([&]() { return rig.sys.bindsLayout().mouseCell(lr); });
+        check(!rig.sys.bindCaptureActive(), "у взгляда кнопки мыши нет — ячейка не нажимается");
+
+        // Левая встаёт тоже: экран ждёт кнопку мыши — любая его.
+        rig.sys.startBindCapture(Ac::Interact, ui::BindColumn::Mouse);
+        rig.sys.captureMouse(M::Left);
+        const auto b2 = bindsNow();
+        check(b2.actionForMouse(M::Left) == Ac::Interact && !b2.hasMouse[(u32)Ac::Attack],
+              "левая — на взаимодействие; у удара кнопки мыши больше нет");
     }
 
     // ---- «По умолчанию» — с вопросом ----
@@ -6498,6 +6636,116 @@ void testInputBindings() {
           d.actionForKey(K::Space) == Ac::MoveForward && d.actionForPad(P::PadA) == Ac::Block,
           "одна клавиша у двух действий в файле — обмен, ни одно действие не теряет клавишу");
 
+    // Кнопки мыши — у каждого действия своя, кроме взгляда (решение
+    // автора 13 октября 2026): левая — удар, правая — защита.
+    {
+        using M = platform::MouseButton;
+        controls::Bindings mb = controls::Bindings::defaults();
+        check(mb.actionForMouse(M::Left) == Ac::Attack && mb.actionForMouse(M::Right) == Ac::Block &&
+              mb.actionForMouse(M::Middle) == Ac::Count && mb.actionForMouse(M::X1) == Ac::Count &&
+              mb.actionForMouse(M::X2) == Ac::Count,
+              "мышь по умолчанию: левая — удар, правая — защита, прочие свободны");
+        check(!mb.bindMouse(Ac::LookUp, M::X1) && !mb.hasMouse[(u32)Ac::LookUp],
+              "взгляд — у самой мыши: на кнопку его не повесить");
+        check(mb.bindMouse(Ac::Dash, M::X1) && mb.actionForMouse(M::X1) == Ac::Dash,
+              "рывок — на боковую кнопку");
+        check(mb.bindMouse(Ac::Block, M::Left) && mb.actionForMouse(M::Left) == Ac::Block &&
+              mb.actionForMouse(M::Right) == Ac::Attack,
+              "занятая кнопка — обменом: удар на прежней кнопке защиты");
+        check(mb.bindMouse(Ac::Jump, M::Right) && mb.actionForMouse(M::Right) == Ac::Jump &&
+              !mb.hasMouse[(u32)Ac::Attack] && mb.key[(u32)Ac::Attack] == K::F,
+              "у прыжка кнопки не было — удар остаётся без мыши, клавиша у него своя");
+
+        config::Settings ms;
+        mb.storeTo(ms);
+        bool none = false;
+        for (const auto& kv : ms.inputBinds)
+            none |= kv.first == "bind_mouse_attack" && kv.second == "None";
+        check(ms.inputBinds.size() == 4 && none,
+              "в настройках — четыре отличия; снятая кнопка — «None»");
+        const std::string mpath = "build/hostcheck/binds_mouse.cfg";
+        ms.save(mpath);
+        config::Settings mr;
+        mr.load(mpath);
+        const controls::Bindings mback = controls::Bindings::from(mr);
+        bool msame = true;
+        for (u32 i = 0; i < controls::ACTION_COUNT; ++i)
+            msame &= mback.hasMouse[i] == mb.hasMouse[i] &&
+                     (!mb.hasMouse[i] || mback.mouse[i] == mb.mouse[i]);
+        check(msame, "кнопки мыши переживают settings.cfg");
+
+        config::Settings mj;
+        mj.inputBinds = { { "bind_mouse_look_up", "MouseLeft" }, { "bind_mouse_jump", "Zzz" },
+                          { "bind_mouse_dash", "Mouse5" } };
+        const controls::Bindings jm = controls::Bindings::from(mj);
+        check(!jm.hasMouse[(u32)Ac::LookUp] && !jm.hasMouse[(u32)Ac::Jump] &&
+              jm.actionForMouse(M::Left) == Ac::Attack && jm.actionForMouse(M::X2) == Ac::Dash,
+              "взгляд на кнопке и неизвестная кнопка из файла пропускаются");
+        bool labels = true;
+        for (M b : { M::Left, M::Right, M::Middle, M::X1, M::X2 }) {
+            M back = M::Left;
+            labels &= controls::mouseName(b) && controls::mouseByName(controls::mouseName(b), back) &&
+                      back == b && std::strlen(ui::mouseLabel(b)) > 0;
+        }
+        check(labels && std::string(ui::mouseLabel(M::Left)) == config::T(config::StrKey::Mouse_Left),
+              "у каждой кнопки — имя для файла и подпись словарём");
+    }
+
+    // Удержание кнопок мыши (находка проверяющего PR #184): отпускается
+    // ровно то, что кнопка взяла при нажатии, — даже если раскладку
+    // сменили, пока её держали; пустая кнопка ничего не отпускает.
+    {
+        using M = platform::MouseButton;
+        controls::Bindings mb = controls::Bindings::defaults();
+        // Тот же путь, что у игры (controls::mouseStep): нажатие — по
+        // раскладке, отпускание — то, что взяли при нажатии.
+        controls::MouseHolds holds;
+        const controls::MouseHold down = controls::mouseStep(mb, holds, M::Right, true);
+        holds.press(M::Right, down.action);
+        check(down.action == Ac::Block && holds.at(M::Right).held() &&
+              holds.at(M::Right).action == Ac::Block,
+              "правая держит защиту, пока нажата");
+        mb.bindMouse(Ac::Jump, M::Right);
+        check(controls::mouseStep(mb, holds, M::Right, true).action == Ac::Jump,
+              "раскладку сменили: новое нажатие правой — уже прыжок");
+        const controls::MouseHold r = controls::mouseStep(mb, holds, M::Right, false);
+        check(r.action == Ac::Block && r.btn == 0 && !holds.at(M::Right).held(),
+              "сменили раскладку посреди удержания — отпускается защита, взятая при нажатии");
+        check(!controls::mouseStep(mb, holds, M::Right, false).held() &&
+              !controls::mouseStep(mb, holds, M::Middle, false).held(),
+              "второе отпускание и кнопка без дела ничего не отпускают");
+
+        holds.press(M::Left, Ac::Attack, 7u);
+        const controls::MouseHold l = holds.release(M::Left);
+        check(l.action == Ac::Attack && l.btn == 7u,
+              "удар держит экранную кнопку — её и отпускают");
+
+        holds.press(M::X1, Ac::Dash);
+        holds.press(M::Middle, Ac::Jump);
+        u32 released = 0;
+        bool right = true;
+        holds.releaseAll([&](const controls::MouseHold& h) {
+            ++released;
+            right &= h.action == Ac::Dash || h.action == Ac::Jump;
+        });
+        bool none = true;
+        for (M b : { M::Left, M::Right, M::Middle, M::X1, M::X2 }) none &= !holds.at(b).held();
+        check(released == 2 && right && none,
+              "меню или потеря фокуса — отпускается всё, что держали, ничего не залипает");
+
+        const std::string mc = readSource("app/src/main/cpp/src/main.cpp");
+        check(mc.find("controls::mouseStep(binds_, mouseHolds_, b, down)") != std::string::npos &&
+                  mc.find("binds_.actionForMouse(b)") == std::string::npos &&
+                  mc.find("mouseHolds_.press(b,") != std::string::npos &&
+                  mc.find("mouseHolds_.releaseAll(") != std::string::npos,
+              "игра держит кнопки мыши этим учётом");
+    }
+
+    // Вид камеры — F5 (решение автора 13 октября 2026); Ctrl — рывок.
+    check(controls::Bindings::defaults().actionForKey(K::F5) == Ac::CameraView &&
+          controls::Bindings::defaults().actionForKey(K::LCtrl) == Ac::Dash,
+          "F5 — вид камеры, Ctrl — рывок");
+
     // У каждого действия — имя для файла и название для игрока.
     bool named = true;
     for (u32 i = 0; i < controls::ACTION_COUNT; ++i)
@@ -6971,7 +7219,12 @@ void testRoughEdgesSmoothed() {
         check(firstStation > 0, "в реестре есть и ручные рецепты, и рецепты станков");
 
         UiRig rig(2400, 1080, 420);
-        if (auto* inv = rig.pl.inventory()) inv->addItem(items::ITEM_WOOD, 12);
+        // В сетке — только то, что можно сделать сейчас: брёвна и топор
+        // (палки и доски тешут им).
+        if (auto* inv = rig.pl.inventory()) {
+            inv->addItem(items::ITEM_WOOD, 12);
+            inv->addItem(items::simplestTool(world::Tool::Axe, 1), 1);
+        }
         rig.sys.screen = ui::Screen::Crafting;
         rig.sys.selectedRecipeIdx = 0;
         const auto hand = seenOn(rig);
@@ -6994,16 +7247,24 @@ void testRoughEdgesSmoothed() {
                                                   s.find("Станок:") == 0;
         check(!stationLine, "у ручного рецепта строки станка нет");
 
+        // Рецепт станка в сетке — только у станка (в сетке лишь то, что
+        // можно сделать сейчас, решение автора 13 октября 2026), и там
+        // он первым, а справа сказано, какой станок нужен.
         if (firstStation > 0) {
-            rig.sys.selectedRecipeIdx = firstStation;
-            const auto away = seenOn(rig);
-            check(has(away, want), "у рецепта станка — какой станок нужен");
-
+            const crafting::Recipe& sr = all[(usize)firstStation];
+            auto* inv = rig.pl.inventory();
+            for (const auto& in : sr.inputs) inv->addItem(in.itemId, (u16)(in.count * 2));
+            if (sr.tool != world::Tool::None) inv->addItem(items::simplestTool(sr.tool, 3), 1);
+            if (auto* prog = rig.pl.progression()) prog->level = std::max<u32>(prog->level, sr.requiredLevel);
+            rig.sys.nearbyStation = crafting::StationType::None;
+            rig.sys.selectedRecipeIdx = -1;
+            rig.frame();
+            const u32 away = rig.sys.craftCellCount();
             rig.sys.nearbyStation = st;
             rig.sys.selectedRecipeIdx = 0;
             const auto at = seenOn(rig);
-            check(has(at, want), "у станка его рецепт — первым");
-            check(has(at, crafting::stationName(st)), "и строка рецепта помечена станком");
+            check(rig.sys.craftCellCount() > away, "у станка в сетке прибавились его рецепты");
+            check(has(at, want), "у станка его рецепт — первым, и справа — какой станок нужен");
         }
     }
 
@@ -10235,6 +10496,10 @@ void testHudWasFinallyLookedAt() {
             if (!(b.x + b.w <= a.x + 0.5f || a.x + a.w <= b.x + 0.5f)) ++overlap;
         }
         check(overlap == 0, "и не налезают друг на друга");
+        // И не закрывают строку уровня под полосой опыта: прежде стояли
+        // прямо на ней («УР 1 ОПЫТ 0 / 150»).
+        const ui::Rect xl = L.xpLine();
+        check(ic.y >= xl.y + xl.h - 0.5f, "значки — под строкой уровня, а не на ней");
     }
 
     // ---- 4. Имя цели не накрывает след удара и деления фаз ----
@@ -10574,6 +10839,115 @@ void testHotbarCaptionNamesTheSelectedItem() {
     check(at != NONE && end != NONE &&
           src.substr(at, end - at).find("hotbarCaption(inv, player.equipped)") != NONE,
           "пояс подписывается этой функцией");
+}
+
+// ------------------------------------------------------------
+// Значок окна и панели задач на компьютере — из вектора логотипа,
+// нарисованный программой (решение автора 12 октября 2026): растра нет
+// ни в программе, ни в репозитории. Грани — те же, что в
+// docs/brand/galdhold_logo.svg: рисунок один.
+// ------------------------------------------------------------
+void testLogoIconFromVector() {
+    group("значок окна: монограмма из вектора логотипа, без растра");
+    char m[200];
+
+    // ---- Грани — как в векторе логотипа ----
+    const std::string svg = readSource("docs/brand/galdhold_logo.svg");
+    check(!svg.empty(), "вектор логотипа на месте");
+    u32 nf = 0, np = 0;
+    const ui::LogoFace* faces = ui::logoFaces(nf);
+    const f32* pts = ui::logoPoints(np);
+    auto attr = [](const std::string& tag, const char* name) {
+        const std::string key = std::string(" ") + name + "=\"";
+        const usize a = tag.find(key);
+        if (a == std::string::npos) return std::string();
+        const usize b = tag.find('"', a + key.size());
+        return tag.substr(a + key.size(), b - a - key.size());
+    };
+    u32 face = 0;
+    bool sameFaces = true;
+    for (usize at = svg.find("<polygon"); at != std::string::npos; at = svg.find("<polygon", at + 1), ++face) {
+        const std::string tag = svg.substr(at, svg.find("/>", at) - at);
+        if (face >= nf) { sameFaces = false; break; }
+        const ui::LogoFace& f = faces[face];
+        // Вершины.
+        std::vector<f32> v;
+        const std::string points = attr(tag, "points");
+        for (const char* c = points.c_str(); *c;) {
+            char* end = nullptr;
+            const f32 x = std::strtof(c, &end);
+            if (end == c) { ++c; continue; }
+            v.push_back(x);
+            c = end;
+        }
+        if (v.size() != 2 * (usize)f.count) { sameFaces = false; continue; }
+        for (u32 k = 0; k < 2 * f.count; ++k)
+            if (std::fabs(v[k] - pts[2 * f.first + k]) > 1e-3f) sameFaces = false;
+        // Градиент грани.
+        const std::string fill = attr(tag, "fill");
+        const std::string id = fill.size() > 6 ? fill.substr(5, fill.size() - 6) : std::string();
+        const usize g = svg.find("<linearGradient id=\"" + id + "\"");
+        if (g == std::string::npos) { sameFaces = false; continue; }
+        const std::string gt = svg.substr(g, svg.find("</linearGradient>", g) - g);
+        const f32 gx[4] = { std::strtof(attr(gt, "x1").c_str(), nullptr), std::strtof(attr(gt, "y1").c_str(), nullptr),
+                            std::strtof(attr(gt, "x2").c_str(), nullptr), std::strtof(attr(gt, "y2").c_str(), nullptr) };
+        if (std::fabs(gx[0] - f.x1) > 1e-3f || std::fabs(gx[1] - f.y1) > 1e-3f ||
+            std::fabs(gx[2] - f.x2) > 1e-3f || std::fabs(gx[3] - f.y2) > 1e-3f) sameFaces = false;
+        const usize s0 = gt.find("stop-color=\"#"), s1 = gt.find("stop-color=\"#", s0 + 1);
+        if (s0 == std::string::npos || s1 == std::string::npos) { sameFaces = false; continue; }
+        const u32 from = (u32)std::strtoul(gt.substr(s0 + 13, 6).c_str(), nullptr, 16);
+        const u32 to = (u32)std::strtoul(gt.substr(s1 + 13, 6).c_str(), nullptr, 16);
+        if (from != f.from || to != f.to) sameFaces = false;
+    }
+    std::snprintf(m, sizeof(m), "грани значка — грани вектора логотипа: %u из %u, вершины и градиенты те же", face, nf);
+    check(sameFaces && face == nf && nf > 0, m);
+
+    // ---- Картинка ----
+    for (i32 size : { 32, 64, 256 }) {
+        std::vector<u8> a, b;
+        ui::drawLogoIcon(size, a);
+        ui::drawLogoIcon(size, b);
+        const usize n = (usize)size * (usize)size;
+        if (a.size() != n * 4) {
+            std::snprintf(m, sizeof(m), "значок %d: размер картинки", size);
+            check(false, m);
+            continue;
+        }
+        auto px = [&](i32 x, i32 y) { return &a[((usize)y * (usize)size + (usize)x) * 4]; };
+        usize white = 0, dark = 0, grey = 0, opaque = 0;
+        for (usize i = 0; i < n; ++i) {
+            const u8* p = &a[i * 4];
+            if (p[3] < 255) continue;
+            ++opaque;
+            if (p[0] > 245 && p[1] > 245 && p[2] > 245) ++white;
+            else if (p[0] < 0x40 && p[1] < 0x50 && p[2] < 0x70) ++dark;          // G — тёмно-синяя
+            else if (std::abs(p[0] - p[2]) < 24 && p[0] > 0x40) ++grey;           // H — серая
+        }
+        const f32 mark = (f32)(dark + grey) / (f32)std::max<usize>(opaque, 1);
+        std::snprintf(m, sizeof(m), "значок %dx%d: углы прозрачны, поле белое, монограмма — %.0f%% поля, "
+                      "G тёмная (%zu), H серая (%zu)", size, size, (double)(mark * 100.f), dark, grey);
+        check(px(0, 0)[3] == 0 && px(size - 1, size - 1)[3] == 0 && px(size / 2, size / 2)[3] == 255 &&
+                  white > 0 && dark > 0 && grey > 0 && mark > 0.2f && mark < 0.7f, m);
+        std::snprintf(m, sizeof(m), "значок %dx%d рисуется одинаково", size, size);
+        check(a == b, m);
+    }
+
+    // ---- В игре и в окне ----
+    const std::string mainSrc = stripComments(readSource("app/src/main/cpp/src/main.cpp"));
+    const usize def = mainSrc.find("void setWindowIcon()");
+    check(def != std::string::npos && mainSrc.find("ui::drawLogoIcon(", def) != std::string::npos &&
+              mainSrc.find("window_.setIcon(", def) != std::string::npos,
+          "игра рисует значок из вектора и отдаёт окну");
+    const usize place = mainSrc.find("if (services_.desktop() && !windowPlaced_)");
+    check(place != std::string::npos && mainSrc.find("setWindowIcon();", place) < mainSrc.find("windowPlaced_ = true;", place),
+          "на компьютере — при первом окне запуска");
+    const std::string sdl = readSource("app/src/main/cpp/src/platform/sdl/sdl_platform.cpp");
+    check(sdl.find("SDL_SetWindowIcon(window_, base)") != std::string::npos &&
+              sdl.find("SDL_AddSurfaceAlternateImage(base, alt)") != std::string::npos,
+          "окно SDL ставит значок и крупные картинки к нему");
+    const std::string rc = readSource("tools/windows/version.rc.in");
+    check(!rc.empty() && rc.find("ICON") == std::string::npos && rc.find(".ico") == std::string::npos,
+          "в ресурсах программы Windows значка нет — только нарисованный");
 }
 
 // ------------------------------------------------------------

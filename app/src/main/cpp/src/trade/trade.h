@@ -23,11 +23,15 @@ namespace trade {
 ///   isSellable      — скупает ли торговец этот предмет у игрока
 ///
 /// Запаса здесь нет: товар лежит на складе поселения.
+///   fromStock       — со склада деревни; false — вещь самого торговца
+///                     (книга): не со склада и по своей стоимости, одна
+///                     штука тому, у кого её нет (offerBook)
 struct TradeEntry {
     u16 itemId         = 0;
     u32 basePrice      = 1;
     bool isBuyable     = true;   // NPC → игрок
     bool isSellable    = true;   // игрок → NPC
+    bool fromStock     = true;
 };
 
 /// Прилавок. Живёт на NPC-торговце.
@@ -52,6 +56,12 @@ struct TradeInventory {
 void setupCounter(TradeInventory& out, settlement::Profession job,
                   settlement::SettlementId home);
 
+/// Книга на прилавке: не со склада деревни, по стоимости предмета
+/// (у книги рецептов — около 15 монет), одна штука и только тому, у
+/// кого её нет ни в сумке, ни на полке (решение автора 13 октября
+/// 2026). Предлагает торговец стартовой деревни (npc_spawner).
+void offerBook(TradeInventory& out, u16 bookItem);
+
 /// Склад прилавка: поселение торговца, если оно построено. Поселения —
 /// служба реестра (ecs::Registry::service<settlement::Settlements>).
 settlement::Settlement* marketOf(ecs::Registry& reg, ecs::Entity traderEntity);
@@ -73,6 +83,7 @@ enum class TradeResult : u8 {
     InventoryFull,
     NotAllowed,
     NoRoom,          ///< склад деревни по этому предмету полон
+    AlreadyOwned,    ///< книга уже есть: в сумке или на полке
 };
 
 /// Сообщение о результате сделки — для строки статуса.

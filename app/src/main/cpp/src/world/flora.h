@@ -47,6 +47,18 @@ struct FloraProfile {
 
 const FloraProfile& floraProfile(BiomeId b);
 
+/// Какие ягоды растут в биоме (решение автора 14 октября 2026):
+/// красные — лес и луг, синие — тайга, тундра и горы, жёлтые — степь
+/// и болото. false — ягодных кустов здесь нет.
+bool berryOfBiome(BiomeId b, Berry& out);
+
+/// Какой подлесок встаёт на место: ягодный куст — где ягоды растут,
+/// жребий места (berryRoll, 0..1) выпал на долю ягодных и земля
+/// (ground — блок под ним) ягодному годится; иначе — куст биома
+/// (FloraProfile::shrub), и на чужой земле место не пустеет. berry —
+/// вид ягод ягодного.
+FloraKind understoryKind(BiomeId biome, u16 ground, f32 berryRoll, Berry& berry);
+
 /// Рощевость места 0..1: где лес собран в массив, где прогалина.
 /// Медленное поле — рощи в сотню-другую блоков, поляны между ними.
 f32 floraGrove(const TerrainGenerator& terrain, i32 wx, i32 wz);
@@ -81,8 +93,8 @@ void pruneFlora(Chunk& chunk);
 template <class VoxelFn>
 void collectBlockModels(VoxelFn&& voxel, std::vector<FloraInstance>& out);
 
-/// Видно ли растение при текущих вокселях: цела ли земля под ним, не
-/// занято ли место, стоит ли ствол. voxel(x, y, z) — блок в локальных
+/// Видно ли растение при текущих вокселях: не сорвано ли оно, цела
+/// ли земля под ним, не занято ли место, стоит ли ствол. voxel(x, y, z) — блок в локальных
 /// координатах чанка (y — мировая высота).
 template <class VoxelFn>
 bool floraStillStands(const FloraInstance& f, VoxelFn&& voxel);
@@ -93,6 +105,8 @@ bool floraGroundOk(FloraKind k, u16 ground);
 
 template <class VoxelFn>
 bool floraStillStands(const FloraInstance& f, VoxelFn&& voxel) {
+    // Сорвано или срезано — до того, как отрастёт (VoxelWorld::editFlora).
+    if (f.variant == FLORA_GONE) return false;
     const i32 y = f.y;
     if (f.kind == FloraKind::Torch)
         return y >= 0 && y < CHUNK_SIZE_Y && voxel(f.lx, y, f.lz) == TORCH;

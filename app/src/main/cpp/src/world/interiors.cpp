@@ -28,6 +28,8 @@ const char* householdName(Household h) {
         case Household::Woodcutter: return "woodcutter";
         case Household::Miner:      return "miner";
         case Household::Hunter:     return "hunter";
+        case Household::Innkeeper:  return "innkeeper";
+        case Household::Master:     return "master";
         case Household::Store:      return "store";
         case Household::Tavern:     return "tavern";
         case Household::Workshop:   return "workshop";
@@ -89,6 +91,13 @@ void villageRoster(const VillageSite& v, i32 sx, i32 sz, u64 worldSeed,
     if (style == VillageStyle::Farmstead) villagers += 3;
     for (i32 i = 0; i < villagers; ++i)
         out.push_back(settlerCraft(style, worldSeed, sx, sz, (u32)out.size()));
+    // Хозяева общих построек — сверх прежних жителей и в конце списка
+    // (решение автора 13 октября 2026): у каждой таверны и мастерской
+    // свой хозяин, склад — общий.
+    Household halls[VILLAGE_HALLS_MAX];
+    const u32 nh = villageHalls(v, halls);
+    for (u32 i = 0; i < nh; ++i)
+        if (keeperOf(halls[i]) != Household::Count) out.push_back(keeperOf(halls[i]));
 }
 
 u32 villageHalls(const VillageSite& v, Household out[VILLAGE_HALLS_MAX]) {
@@ -137,7 +146,8 @@ void houseOwners(const VillageSite& v, u32 n, const std::vector<Household>& rost
     u32 q = 0;
     for (u32 pass = 0; pass < 2; ++pass)
         for (usize k = 0; k < roster.size() && q < VILLAGE_PLOTS_MAX; ++k)
-            if ((roster[k] == Household::Guard) == (pass == 1)) queue[q++] = (i32)k;
+            if (!isKeeper(roster[k]) && (roster[k] == Household::Guard) == (pass == 1))
+                queue[q++] = (i32)k;
     // Староста не всегда в доме «на востоке»: круг начинается с
     // участка по зерну деревни.
     const u32 start = (v.seed >> 3) % n;
@@ -148,12 +158,21 @@ void houseOwners(const VillageSite& v, u32 n, const std::vector<Household>& rost
     }
 }
 
+i32 hallKeeperPlot(const VillageSite& v, u32 n, const std::vector<Household>& roster,
+                   u32 keeper) {
+    if (keeper >= roster.size() || !isKeeper(roster[keeper])) return -1;
+    if (n > VILLAGE_PLOTS_MAX) n = VILLAGE_PLOTS_MAX;
+    for (u32 i = 0; i < n; ++i)
+        if (keeperOf(hallAtPlot(v, n, i)) == roster[keeper]) return (i32)i;
+    return -1;
+}
+
 // ============================================================
 // Обстановка
 // ============================================================
 //
 // Комната — сетка W x D клеток пола внутри стен (у домов деревни — от
-// 3 x 3 до 6 x 6, у комнаты вообще — до ROOM_MAX). Вещи ставятся группами — «где спать», «где есть»,
+// 4 x 2 до 8 x 8 по плану дома, у комнаты вообще — до ROOM_MAX). Вещи ставятся группами — «где спать», «где есть»,
 // «рабочее место» — и каждая группа ставится целиком или не ставится
 // вовсе: стол без стула для еды, стул без стола — россыпь, а не
 // обстановка. После группы — проверка прохода: от двери до каждой
@@ -266,8 +285,8 @@ static_assert(groupsValid(), "таблица групп интерьеров");
 
 /// Что в доме по хозяину: обязательные группы и из чего добрать.
 /// Обязательные ставятся по порядку: где спать, рабочее место — по
-/// ним видно, чей дом, — потом остальное; в тесной комнате 3 x 3 до
-/// стола у селянина может и не дойти.
+/// ним видно, чей дом, — потом остальное; в тесной комнате до стола у
+/// селянина может и не дойти.
 struct RolePlan {
     Group base[3];
     u8    nBase;
@@ -285,10 +304,16 @@ constexpr RolePlan ROLE_PLANS[] = {
     /* Woodcutter */ { { Group::Sleep, Group::WoodTools, Group::Meal }, 3, { Group::Hearth, Group::Pantry }, 2 },
     /* Miner      */ { { Group::Sleep, Group::MineTools, Group::Meal }, 3, { Group::Hearth, Group::Pantry }, 2 },
     /* Hunter     */ { { Group::Sleep, Group::HuntTools, Group::Meal }, 3, { Group::Hearth, Group::Pantry }, 2 },
+    // Хозяева общих построек живут в них и своего дома не получают
+    // (houseOwners); планы — на случай, если дом всё же их.
+    /* Innkeeper  */ { { Group::Sleep, Group::Feast }, 2, { Group::Hearth, Group::Pantry }, 2 },
+    /* Master     */ { { Group::Sleep, Group::Workbench }, 2, { Group::Meal, Group::Pantry }, 2 },
     /* Store      */ { { Group::Goods, Group::Pantry }, 2, { Group::Goods, Group::Pantry }, 2 },
-    // Общие постройки: кровати нет — в них не живут.
+    // Общие постройки. Трактирщик спит наверху, в комнате постояльцев
+    // (LODGING_PLAN); мастер — в самой мастерской, у верстака
+    // (решение автора 13 октября 2026). В складе не живут.
     /* Tavern     */ { { Group::Feast, Group::Hearth }, 2, { Group::Feast, Group::Pantry, Group::Meal }, 3 },
-    /* Workshop   */ { { Group::Workbench, Group::Goods }, 2, { Group::Pantry, Group::Hearth, Group::Meal }, 3 },
+    /* Workshop   */ { { Group::Workbench, Group::Sleep, Group::Goods }, 3, { Group::Pantry, Group::Hearth, Group::Meal }, 3 },
     /* Warehouse  */ { { Group::Goods, Group::Pantry, Group::Goods }, 3, { Group::Goods, Group::Pantry }, 2 },
 };
 static_assert(sizeof(ROLE_PLANS) / sizeof(ROLE_PLANS[0]) == (usize)Household::Count,
@@ -406,7 +431,8 @@ u32 candidates(const Planner& pl, Spot spot, u32 turn, i32 cu[], i32 cv[]) {
     i32 au[GRID * GRID], av[GRID * GRID];
     u32 k = 0;
     // Только у стены: клетки у стороны без стены (лестница) — не
-    // «у стены» и не угол, туда встают лишь «посреди».
+    // «у стены» и не угол, а в середину (внутренние клетки) не входят:
+    // туда не встаёт ничего — это проход вдоль лестницы.
     auto add = [&](i32 u, i32 v, bool wallOnly = true) {
         if (!pl.freeAt(u, v)) return;
         if (wallOnly && !pl.byWall(u, v)) return;
@@ -516,22 +542,6 @@ bool placeGroup(Planner& pl, Group g, u64 key, u32 what) {
 }
 
 } // namespace
-
-Room roomOf(const VillagePlot& p, i32 floorY) {
-    Room r;
-    r.x = p.x + 1;
-    r.z = p.z + 1;
-    r.w = p.w - 2;
-    r.d = p.d - 2;
-    r.floorY = floorY;
-    switch (p.face) {
-        case Facing::NegZ: r.doorX = p.doorX;       r.doorZ = r.z;           break;
-        case Facing::PosZ: r.doorX = p.doorX;       r.doorZ = r.z + r.d - 1; break;
-        case Facing::NegX: r.doorX = r.x;           r.doorZ = p.doorZ;       break;
-        default:           r.doorX = r.x + r.w - 1; r.doorZ = p.doorZ;       break;
-    }
-    return r;
-}
 
 u32 furnishPlan(const Room& room, Household role, VillageStyle style, u64 key,
                 PlacedProp out[HOUSE_PROPS_MAX], RoomUse use) {

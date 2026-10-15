@@ -72,6 +72,7 @@
 #include "render/iso_png.h"
 #include "ui/preview_atlas.h"
 #include "ui/control_icons.h"
+#include "ui/logo_icon.h"
 #include "render/iso_save.h"
 
 #include "player/player.h"
@@ -113,6 +114,7 @@
 #include "npc/npc_ai.h"
 #include "npc/dialogue.h"
 
+#include "items/gathering.h"
 #include "items/item_pickup.h"
 #include "items/throwable.h"
 #include "items/item_use.h"
@@ -247,6 +249,9 @@ struct Engine final : platform::App {
     /// экран сменился (окно на другом мониторе, другой режим экрана) —
     /// посчитать заново.
     cfg::FramePacing                       pacing_{};
+    /// pacing_ уже настраивался в этом запуске (applyFrameRate): смена
+    /// синхронизации после этого — действие игрока.
+    bool                                   pacingKnown_ = false;
     f32                                    pacingRefreshHz_ = -1.f;
     /// Часы такта симуляции (DECISIONS Р7): физика, ИИ, бой и мир
     /// идут ровными тактами, кадр — как получится.
@@ -299,6 +304,9 @@ struct Engine final : platform::App {
 
     save::SaveManager                      saveMgr;
     save::WorldDeltaStore                  worldDelta;
+    /// Отросшее за такт (WorldDeltaStore::regrow) — буфер, чтобы не
+    /// заводить вектор каждый такт.
+    std::vector<save::FloraRegrowth>       regrown_;
 
     // Phase 14/15: audio
     audio::MusicDirector                   musicDirector;
@@ -490,10 +498,11 @@ struct Engine final : platform::App {
     /// Последний указатель — мышь, а не палец: только тогда курсор
     /// захватывается.
     bool mouseLast_ = false;
-    /// Какую кнопку держит левая кнопка мыши; 0 — никакую.
-    u32  mouseLeftBtn_ = 0;
-    /// Держит ли правая кнопка мыши защиту.
-    bool mouseRightHeld_ = false;
+    /// Что держит кнопка мыши: действие раскладки, а у удара — и
+    /// экранную кнопку, которую он нажал (удар или добыча — по месту).
+    /// Отпускание — туда же, куда нажатие, как бы ни сменилась раскладка
+    /// и цель под прицелом.
+    controls::MouseHolds mouseHolds_;
     controls::WheelSteps wheel_{};
 
     // ---- Клавиши и кнопки по раскладке игрока (К5, W4) ----
@@ -509,6 +518,8 @@ struct Engine final : platform::App {
     i32  navKey_ = controls::NAV_NONE;
     controls::MenuNavRepeat navRepeat_{};
     bool shiftHeld_ = false;
+    /// Левый Alt зажат: колесо двигает камеру, а не пояс.
+    bool altHeld_ = false;
 
     bool evJump_    = false;
     bool evBreak_   = false;
@@ -522,6 +533,10 @@ struct Engine final : platform::App {
 
     /// Подсказку «добывают удержанием» показывали: один раз за сессию.
     bool mineHoldHintShown_ = false;
+    /// Первая ветка рукой: сказать, что ствол валит топор.
+    bool branchHintShown_ = false;
+    /// Первая ветка с куста: сказать, что куст срезают лезвием.
+    bool bushHintShown_ = false;
     /// Подобранное за кадр — для строки «+3 Камень».
     std::vector<items::PickedUp> pickedUp_;
 
@@ -611,9 +626,9 @@ struct Engine final : platform::App {
     // ============================================================
     /// Вертикальная синхронизация из настроек и частота экрана
     /// (config::framePacing, Р15) — в четыре места сразу: режим показа,
-    /// программный предел (ожидание в конце кадра), просьба к экрану о
-    /// частоте (90 и 120 без неё не бывает) и цель — бюджет кадра
-    /// автонастройки и динамического разрешения.
+    /// программный предел (ожидание в конце кадра; у игры — 0, предела
+    /// нет), просьба к экрану о частоте (90 и 120 без неё не бывает) и
+    /// цель — бюджет кадра автонастройки и динамического разрешения.
     void applyFrameRate() {
         pacingRefreshHz_ = window_.refreshRate();
         const cfg::FramePacing p = cfg::framePacing(cfg::settingsConst().graphics.vsync,
@@ -623,12 +638,38 @@ struct Engine final : platform::App {
             LOGI("Кадры: синхронизация %s, экран %.0f Гц%s — цель %.0f кадров%s",
                  p.vsync ? "включена" : "выключена", (double)pacingRefreshHz_,
                  pacingRefreshHz_ > 0.f ? "" : " (неизвестно, считаем 60)",
-                 (double)p.targetFps, p.capFps ? ", программный предел" : ", держит экран");
+                 (double)p.targetFps,
+                 p.vsync ? ", держит экран" : p.capFps ? ", программный предел" : ", без предела");
+        // Игрок включил синхронизацию на частом экране — автонастройка
+        // будет держать его частоту ценой графики, и он должен это знать
+        // (решение автора 12 октября 2026, Р15). Первая настройка запуска
+        // — не включение: синхронизация была включена и раньше.
+        if (pacingKnown_ && ui && cfg::vsyncLowersGraphics(pacing_, p, cfg::settingsConst().graphics)) {
+            LOGI("Кадры: синхронизация на экране %.0f Гц — графика снизится ради частоты экрана",
+                 (double)pacingRefreshHz_);
+            ui->noteVsyncHighRate();
+        }
         pacing_ = p;
+        pacingKnown_ = true;
         vk.setVsync(p.vsync);
         pacer.setCap(p.capFps);
         window_.requestFrameRate(p.hintHz);
         if (render) render->setTargetFps(p.targetFps);
+    }
+
+    /// Значок окна и панели задач — монограмма из вектора логотипа,
+    /// нарисованная сейчас (решение автора 12 октября 2026): растра нет
+    /// ни в программе, ни в репозитории, `.ico` в ресурсах тоже. 32 —
+    /// обычный масштаб, крупнее — для высокой плотности.
+    void setWindowIcon() {
+        static constexpr i32 SIZES[] = { 32, 64, 128, 256 };
+        std::vector<u8> pix[std::size(SIZES)];
+        platform::Window::IconImage images[std::size(SIZES)];
+        for (usize i = 0; i < std::size(SIZES); ++i) {
+            ui::drawLogoIcon(SIZES[i], pix[i]);
+            images[i] = { pix[i].data(), SIZES[i], SIZES[i] };
+        }
+        window_.setIcon(images, (u32)std::size(SIZES));
     }
 
     /// APP_CMD_INIT_WINDOW: окно появилось (платформа уже взяла его).
@@ -652,12 +693,17 @@ struct Engine final : platform::App {
         crash::step("чтение настроек");
         cfg::settings().load(settingsPath);
         cfg::L().setLanguage(cfg::settingsConst().language);
+        // Толща воды в мешере — с первого чанка, а не с первого кадра:
+        // иначе всё, что успело построиться, мешалось бы дважды
+        // (RenderSystem сверяет её с живой водой каждый кадр).
+        world::setMeshWaterDepth(cfg::settingsConst().graphics.liveWater());
         // Окно — каким его оставили: размер и полный экран (К5, W5). Один
         // раз за запуск: полная сборка заново (потеря устройства, окно, не
         // вернувшееся на прежнее устройство) окно с места не двигает.
         if (services_.desktop() && !windowPlaced_) {
             window_.setWindowedSize(cfg::settingsConst().windowW, cfg::settingsConst().windowH);
             window_.setFullscreen(cfg::settingsConst().fullscreen);
+            setWindowIcon();
             windowPlaced_ = true;
         }
         // Выключатель журнала применяется ПЕРВЫМ после чтения: всё,
@@ -757,6 +803,9 @@ struct Engine final : platform::App {
         ui->onCopyLogs = [this]() { copyLogsToClipboard(); };
         ui->onContinue   = [this]() { enterGameFromMenu(); };
         ui->onExitToMenu = [this]() { exitToMenu(); };
+        // Подсказка «Говорить» под прицелом — то же нажатие, что кнопка
+        // взаимодействия: команда участника на такт (Р3).
+        ui->onInteract = [this]() { evInteract_ = true; };
         ui->onSave = [this]() { saveWorld(); };
         ui->onSaveRequested = [this](u32 p, u32 s) { doSave(p, s); };
         ui->onLoadRequested = [this](u32 p, u32 s) { doLoad(p, s); };
@@ -1631,10 +1680,19 @@ struct Engine final : platform::App {
         if (world && render)
             for (const auto& c : world->loadedCoords()) render->forgetChunk(c);
 
-        // Мобы, жители, лут и снаряды принадлежали ТОМУ миру. Игрок
-        // переходит в новый со всем, что у него в карманах.
-        if (player && registry.alive(player->entity()))
-            registry.destroyAllExcept(player->entity());
+        // Мобы, жители, лут и снаряды принадлежали ТОМУ миру, а сумка,
+        // уровень, навыки, способности, задания и репутация — ТОМУ
+        // герою. Новый мир — новый участник, как при первом запуске
+        // (решение автора 12 октября 2026): «Первые пять минут» идут
+        // заново. Участник заводится ниже, в точке появления этого мира;
+        // загрузка сейва с другим зерном идёт этой же дорогой, и
+        // участник из сейва ложится уже на нового (saveMgr.apply).
+        // Дальность камеры — привычка руки, а не мира: она остаётся.
+        const bool hadPlayer = player != nullptr;
+        const f32  camDist   = hadPlayer ? player->thirdPersonDistance : 0.f;
+        registry.clear();
+        spatialHash.invalidate();   // держал дескрипторы только что убитых
+        firstStepsDone_ = false;
 
         worldSeed = seed;
         world = std::make_unique<world::ChunkManager>(
@@ -1682,8 +1740,13 @@ struct Engine final : platform::App {
         for (const world::MarkerBlock& b : startMarker.blocks)
             worldDelta.recordBlock(b.x, b.y, b.z, b.block, b.was);
         registry.setService<world::StartMarker>(&startMarker);
-        // Точка возвращения и счёт смертей — этого мира, не прошлого.
-        if (player) player->enterWorld(playerSpawn);
+        // Новый участник — тем же путём, что при первом запуске: точка
+        // возвращения, счёт смертей, сумка и всё остальное — с нуля.
+        if (hadPlayer) {
+            player = std::make_unique<player::Player>();
+            player->init(registry, playerSpawn);
+            player->thirdPersonDistance = camDist;
+        }
 
         // Погода у нового мира своя, и догоняется она сразу: плавный
         // переход от погоды ПРОШЛОГО мира не имел бы смысла.
@@ -3022,6 +3085,13 @@ struct Engine final : platform::App {
 
         playtime.tick(dt);
         dayCycle.tick(dt);
+        // Сорванное и срезанное отрастает по часам мира (ROADMAP
+        // 3.4.14): хранилище отпускает правки с вышедшим сроком, и
+        // построенные чанки получают растение назад. Заодно у
+        // хранилища — часы для сроков новых правок этого такта.
+        worldDelta.regrow(dayCycle.worldSeconds(), regrown_);
+        for (const save::FloraRegrowth& r : regrown_)
+            world->restoreFlora(r.wx, r.y, r.wz, (world::FloraKind)r.kind, r.variant);
         weather.update(world->generator(),
                        player->controller.state().position,
                        dayCycle.worldSeconds(),
@@ -3184,7 +3254,8 @@ struct Engine final : platform::App {
         participants_.clear();
         participantCenters_.clear();
         if (!player) return;
-        participants_.push_back({ player->entity(), player->controller.state().position });
+        participants_.push_back({ player->entity(), player->controller.state().position,
+                                  player->lookDir() });
         for (const sim::ParticipantView& p : participants_)
             participantCenters_.push_back(p.position);
     }
@@ -3197,6 +3268,9 @@ struct Engine final : platform::App {
         c.move  = touch.moveAxis();
         c.yaw   = cameraYawPitch.x;
         c.pitch = cameraYawPitch.y;
+        // Прицел поднимается по стреле, на которой камера стоит
+        // (PlayerCommand::cameraBoom).
+        c.cameraBoom = render ? render->camera().thirdPersonBoom() : -1.f;
         if (touch.isButtonHeld(btnJump_))   c.held |= player::HOLD_JUMP;
         if (touch.isButtonHeld(btnAttack_)) c.held |= player::HOLD_ATTACK;
         if (touch.isButtonHeld(btnBlock_))  c.held |= player::HOLD_BLOCK;
@@ -3457,10 +3531,28 @@ struct Engine final : platform::App {
             }
             // Ткнул и отпустил — блок не поддался. Добывают
             // удержанием, и сказать об этом надо один раз.
+            // Первая ветка — и слово, откуда берут остальное дерево.
+            if (me.branch && ui && !branchHintShown_) {
+                branchHintShown_ = true;
+                ui->notify(cfg::tr("Branches break off by hand; fell the trunk with an axe"),
+                           ui::theme::NotifyPriority::Normal);
+            } else if (me.branch && me.fromBush && ui && !bushHintShown_) {
+                // Вторая ветка с куста — и слово, чем его срезают целиком
+                // (ROADMAP 3.4.14).
+                bushHintShown_ = true;
+                ui->notify(cfg::tr("A bush is cut down with an axe or a dagger"),
+                           ui::theme::NotifyPriority::Normal);
+            }
             if (me.shortTap && ui && !mineHoldHintShown_) {
                 mineHoldHintShown_ = true;
                 ui->notify(cfg::tr("Hold the button to mine"),
                            ui::theme::NotifyPriority::Normal);
+            }
+            // Сорвано рукой (Player::tryInteract): шорох листвы и
+            // горсть листочков там, где росло (ROADMAP 3.4.14).
+            if (const player::Player::Gathered g = player->takeGathered(); g.any) {
+                audio::events().blockBreak(world::LEAVES, g.at);
+                world::blockBreakBurst(glm::ivec3(glm::floor(g.at)), world::LEAVES);
             }
         }
 
@@ -3508,6 +3600,17 @@ struct Engine final : platform::App {
         // (entity::advanceBodies; тот же проход — у мира ролика).
         entity::advanceBodies(registry, dt);
 
+        // Взаимодействие с тем, что под прицелом, такт отметил — экран
+        // открывает представление: станок — ремесло у него, алтарь —
+        // зачарование (Player::takeUse).
+        if (ui) {
+            const player::Player::PendingUse use = player->takeUse();
+            if (use.kind == player::Player::UseKind::Craft)
+                ui->openCrafting((crafting::StationType)use.station);
+            else if (use.kind == player::Player::UseKind::Altar)
+                ui->openEnchant();
+        }
+
         if (!uiBlockingInput) {
             // Phase 14: звук шагов
             if (player->controller.state().onGround) {
@@ -3542,13 +3645,30 @@ struct Engine final : platform::App {
                 else
                     ui->target = combat::FocusView{};
 
-                ui->nearbyStation = crafting::detectNearbyStation(
-                    *world, player->controller.state().position, 3.0f);
-
-                // Алтарь — блок деревни, и ищется он, как станок, по
-                // блокам рядом.
-                ui->nearbyAltar = world::altarNearby(
-                    *world, player->controller.state().position, 3.0f);
+                // Станок, алтарь и житель — только под прицелом и в
+                // досягаемости (Player::lookTarget): поиска по радиусу
+                // вокруг игрока нет (решение автора 13 октября 2026).
+                const player::Player::LookTarget& look = player->lookTarget();
+                using With = player::Player::InteractWith;
+                const With with = player::Player::interactWith(look);
+                const bool beingNear = with == With::Being;
+                const bool blockNear = with == With::Block;
+                ui->nearbyStation = blockNear ? crafting::stationOfBlock(look.block.blockType)
+                                              : crafting::StationType::None;
+                ui->nearbyAltar = blockNear && look.block.blockType == world::ENCHANT_ALTAR;
+                ui->lookTalk.clear();
+                ui->lookGather.clear();
+                if (with == With::Plant) {
+                    const u16 item = items::plantPickItem(look.plant.kind, look.plant.variant);
+                    if (item != items::ITEM_NONE) ui->lookGather = items::items().name(item);
+                }
+                if (beingNear) {
+                    const auto* tag = registry.get<npc::NpcTag>(look.entity);
+                    const auto* nai = registry.get<npc::NpcAI>(look.entity);
+                    if (tag && nai && nai->state != npc::NpcAI::Dead &&
+                        npc::npcRegistry().get(tag->id).name)
+                        ui->lookTalk = npc::npcRegistry().name(tag->id);
+                }
             }
         }
 
@@ -3634,7 +3754,8 @@ struct Engine final : platform::App {
         // разойтись с текущим миром уже не может.
         cam.setWorldSeed(worldSeed);
 
-        cam.followTarget(*world, player->lookDir());
+        // Стрела смотрит взглядом этого кадра, а не такта (camera.h).
+        cam.followTarget(*world, cam.forward(), dt);
 
         // Phase 14: audio update
         {
@@ -3787,7 +3908,7 @@ struct Engine final : platform::App {
             // и рамка обещала бы действие, которого нет.
             const bool aiming = !player->dead &&
                                 (!ui || (!ui->atMainMenu && ui->screen == ui::Screen::Hud));
-            const physics::RayHit hit = aiming ? player->targetBlock(*world)
+            const physics::RayHit hit = aiming ? player->mineTarget(*world)
                                                : physics::RayHit{};
             const render::ParticleBudget budget =
                 render::particleBudget(effectiveGraphics().particles);
@@ -3804,7 +3925,23 @@ struct Engine final : platform::App {
             entityLayer_.setParticles(particleInstances.data(),
                                       (u32)particleInstances.size());
 
-            render->setOutline(render::aimOutline(*world, hit, player.get()));
+            // Существо под прицелом — обводкой по силуэту (решение
+            // автора 13 октября 2026): житель — цветом акцента, враг —
+            // красным, прочее — светлым (render::outlineColor). Только
+            // если оно на луче первым: за кустом или факелом цель —
+            // они, и взаимодействие уйдёт в них (Player::interactWith),
+            // а рамки у блока за существом нет.
+            const player::Player::LookTarget& look = player->lookTarget();
+            const bool beingFirst = aiming && look.entity.valid() &&
+                                    (!hit.hit || look.entityDist < hit.distance);
+            render::OutlineKind kind = render::OutlineKind::None;
+            if (beingFirst)
+                kind = registry.get<npc::NpcTag>(look.entity) ? render::OutlineKind::Friend
+                     : registry.get<ecs::EnemyTag>(look.entity) ? render::OutlineKind::Enemy
+                     : render::OutlineKind::Neutral;
+            entityLayer_.setOutline(look.entity, kind);
+            render->setOutline(render::aimOutline(*world, beingFirst ? physics::RayHit{} : hit,
+                                                  player.get()));
             render::gameLights(player.get(), gameLights_);
             render->setTransientLights(gameLights_.data(), (u32)gameLights_.size());
             overlayPlayer_ = player.get();
@@ -3871,7 +4008,9 @@ struct Engine final : platform::App {
                 saveWorld();
         }
         hasFocus = gained;
-        if (!gained) { releaseMouseButtons(); releaseHeldActions(); }
+        // Alt+Tab уводит окно раньше, чем Alt отпущен: отпускания оно уже
+        // не увидит, и колесо осталось бы на камере.
+        if (!gained) { releaseMouseButtons(); releaseHeldActions(); altHeld_ = false; }
         updateRunning();
     }
 
@@ -3937,40 +4076,55 @@ struct Engine final : platform::App {
         }
     }
 
+    // Кнопки мыши — по раскладке игрока (К5, W4): по умолчанию левая —
+    // удар, правая — защита.
     bool onMouseButton(platform::MouseButton b, bool down, f32, f32) override {
-        using platform::MouseButton;
+        using A = controls::Action;
         mouseLast_ = true;
         noteNonTouchInput();
-        if (b == MouseButton::Left) {
-            if (!down) {
-                // Отпускание — той кнопке, которую нажали.
-                if (!mouseLeftBtn_) return false;
-                touch.injectGamepadButton(mouseLeftBtn_, false);
-                mouseLeftBtn_ = 0;
-                return true;
-            }
-            // Свободный курсор — палец: им жмут интерфейс.
-            if (!window_.mouseCaptured()) return false;
-            const bool aimed = player && world && player->targetBlock(*world).hit;
-            mouseLeftBtn_ = controls::leftClickAction(enemyInReach(), aimed) ==
-                                    controls::LeftClick::Break
-                                ? btnBreak_ : btnAttack_;
-            touch.injectGamepadButton(mouseLeftBtn_, true);
+        if ((u32)b >= controls::MouseHolds::BUTTONS) return false;
+        // Экран «Клавиши и кнопки» ждёт кнопку мыши — она его, любая.
+        if (ui && ui->bindCaptureActive() && ui->bindCaptureColumn() == ui::BindColumn::Mouse) {
+            if (down) ui->captureMouse(b);
             return true;
         }
-        if (b == MouseButton::Right) {
-            if (!down) {
-                if (!mouseRightHeld_) return false;
-                touch.injectGamepadButton(btnBlock_, false);
-                mouseRightHeld_ = false;
-                return true;
-            }
-            if (!window_.mouseCaptured()) return false;
-            touch.injectGamepadButton(btnBlock_, true);
-            mouseRightHeld_ = true;
+        // Нажатие — по раскладке, отпускание — то, что взяли при нажатии.
+        const controls::MouseHold step = controls::mouseStep(binds_, mouseHolds_, b, down);
+        if (!down) {
+            if (!step.held()) return false;
+            releaseMouseHold(step);
             return true;
         }
-        return false;
+        const A a = step.action;
+        // Свободный курсор — палец: левой жмут интерфейс. Прочие кнопки
+        // в меню — только экраны: ими же экран и закрывают, как клавишей.
+        if (!window_.mouseCaptured()) {
+            if (b == platform::MouseButton::Left) return false;
+            if (a != A::Inventory && a != A::Quests && a != A::Pause) return false;
+        }
+        // В игре кнопка без действия тоже взята: левая иначе пришла бы
+        // касанием в середину экрана.
+        if (a == A::Count) return true;
+        if (a == A::Attack) {
+            // Удар — по месту: по блоку под прицелом, когда бить некого,
+            // — добыча. Цель добычи — и блок, и куст: по кусту кнопка
+            // ломает ветки, а не машет впустую.
+            const bool aimed = player && world && player->mineTarget(*world).hit;
+            const u32 btn = controls::leftClickAction(enemyInReach(), aimed) == controls::LeftClick::Break
+                          ? btnBreak_ : btnAttack_;
+            mouseHolds_.press(b, a, btn);
+            touch.injectGamepadButton(btn, true);
+        } else {
+            mouseHolds_.press(b, a);
+            performAction(a, true);
+        }
+        return true;
+    }
+
+    /// Отпустить то, что держит кнопка мыши.
+    void releaseMouseHold(const controls::MouseHold& h) {
+        if (h.btn) touch.injectGamepadButton(h.btn, false);
+        else if (h.held()) performAction(h.action, false);
     }
 
     void onMouseWheel(f32 dy) override {
@@ -3979,10 +4133,17 @@ struct Engine final : platform::App {
         if (!ui) return;
         // В меню колесо листает список под курсором.
         if (ui->wheelScroll(dy)) return;
-        // Колесо в игре — по поясу, тем же действием, что касание ячейки.
+        // Колесо в игре — по поясу, тем же действием, что касание ячейки;
+        // с левым Alt — дальность камеры, как щипок на телефоне (решение
+        // автора 13 октября 2026), и она запоминается так же.
         if (!player || ui->atMainMenu || ui->screen != ui::Screen::Hud) return;
         const i32 steps = wheel_.take(dy);
         if (steps == 0) return;
+        if (altHeld_) {
+            player->wheelCamera(steps);
+            cfg::settings().cameraDistance = player->thirdPersonDistance;
+            return;
+        }
         const auto* inv = player->inventory();
         if (!inv) return;
         player::ScreenAction a;
@@ -3998,6 +4159,7 @@ struct Engine final : platform::App {
     bool onKeyboard(platform::KeyCode k, bool down) override {
         noteNonTouchInput();
         if (k == platform::KeyCode::LShift || k == platform::KeyCode::RShift) shiftHeld_ = down;
+        if (k == platform::KeyCode::LAlt) altHeld_ = down;
         // Экран «Клавиши и кнопки» ждёт клавишу — она его, вся, даже F11
         // и Esc: закреплённую он отклонит с подписью, Esc — отмена.
         if (ui && ui->bindCaptureActive()) {
@@ -4078,8 +4240,7 @@ struct Engine final : platform::App {
     /// Отпустить всё, что держит мышь: курсор отпущен (открылось меню),
     /// окно ушло из фокуса — кнопка, нажатая в игре, не должна залипнуть.
     void releaseMouseButtons() {
-        if (mouseLeftBtn_) { touch.injectGamepadButton(mouseLeftBtn_, false); mouseLeftBtn_ = 0; }
-        if (mouseRightHeld_) { touch.injectGamepadButton(btnBlock_, false); mouseRightHeld_ = false; }
+        mouseHolds_.releaseAll([this](const controls::MouseHold& h) { releaseMouseHold(h); });
     }
 
     /// Захват курсора — по тому, что на экране (controls::wantsMouseCapture).
@@ -4091,7 +4252,7 @@ struct Engine final : platform::App {
         in.dead      = player && player->dead;
         in.touchLast = !mouseLast_;
         const bool want = hasFocus && controls::wantsMouseCapture(in);
-        if (!want && (mouseLeftBtn_ || mouseRightHeld_)) releaseMouseButtons();
+        if (!want) releaseMouseButtons();
         window_.setMouseCaptured(want);
         // Ввод текста — только пока есть поле: иначе система открывала
         // бы свой способ ввода на каждую клавишу игры.
@@ -4146,6 +4307,8 @@ struct Engine final : platform::App {
             case A::Inventory: if (down) toggleScreen(ui::Screen::Inventory); break;
             case A::Quests:    if (down) toggleScreen(ui::Screen::QuestLog);  break;
             case A::Pause:     if (down && ui) ui->togglePause();             break;
+            // Тем же переключателем, что экранная кнопка камеры.
+            case A::CameraView: touch.injectGamepadButton(btnCamera_, down);   break;
             default:
                 if (down && a >= A::Hotbar1 && a <= A::Hotbar9)
                     hotbarKey((u32)a - (u32)A::Hotbar1);
@@ -4808,8 +4971,8 @@ struct Engine final : platform::App {
                 const auto& gs = render->graphicsState();
                 LOGI("графика: пресет %s%s | угол %.0f° | сцена %ux%u (%u%%) на экране %ux%u, "
                      "%s%s | сглаживание %s, отсчётов %u | тени %s: каскадов %u, карта %u, "
-                     "чанков %u, растений %u, существ и вещей %u | свет %u | растительность %s, вода %s, небо %s, "
-                     "частицы %s, углы %s, существа %s, детали %s | синхронизация %s, цель %.0f "
+                     "чанков %u, растений %u, существ и вещей %u | свет %u | растительность %s, живая вода %s, небо %s, "
+                     "частицы %s, углы %s, существа %s, детали %s до %d м | синхронизация %s, цель %.0f "
                      "кадров, ожидание предела %.1f мс | дальность %d | пересборок конвейеров %u",
                      cfg::toKey(g.preset),
                      (std::string(g.autoTune ? ", автонастройка " + std::to_string(gs.tuneDepth) + "/" +
@@ -4823,9 +4986,9 @@ struct Engine final : platform::App {
                      cfg::toKey(g.antiAliasing), gs.samples,
                      cfg::toKey(g.shadows), gs.shadowCascades, gs.shadowMapSize,
                      gs.shadowChunks, gs.shadowFlora, gs.shadowModels, gs.lights,
-                     cfg::toKey(g.vegetation), cfg::toKey(g.water), cfg::toKey(g.sky),
+                     cfg::toKey(g.vegetation), g.liveWater() ? "вкл" : "выкл", cfg::toKey(g.sky),
                      cfg::toKey(g.particles), cfg::toKey(g.ao),
-                     cfg::toKey(g.entityDistance), cfg::toKey(g.objectDetailNow()),
+                     cfg::toKey(g.entityDistance), cfg::toKey(g.objectDetailNow()), g.lodDistance,
                      g.vsync ? "вкл" : "выкл", (double)pacing_.targetFps, avg(dbg::PaceMs),
                      g.viewDistance, gs.pipelineRebuilds);
             }
@@ -4867,7 +5030,8 @@ Java_com_dpsmpx_galdhold_MainActivity_nativeWorldPicked(JNIEnv* env, jclass, jst
 extern "C" void android_main(android_app* app) {
     // Первым делом — журнал: всё, что случится раньше, увидеть нельзя.
     crash::init("Galdhold",
-                app->activity ? app->activity->internalDataPath : nullptr, BUILD_STAMP);
+                app->activity ? app->activity->internalDataPath : nullptr, BUILD_STAMP,
+                BUILD_VERSION);
 
     LOGI("================================================");
     LOGI(" Galdhold: android_main (Phase 1-15)");
@@ -4902,7 +5066,7 @@ static int runWithoutWindow(const std::vector<std::string>& assets,
                             const std::string& data, u32 frames, u32 loseDeviceAt) {
     sys::makeDir(data.c_str());   // есть — не беда
     platform::HeadlessPlatform platform(assets, data, 1280, 720);
-    crash::init("Galdhold", data.c_str(), BUILD_STAMP);
+    crash::init("Galdhold", data.c_str(), BUILD_STAMP, BUILD_VERSION);
     LOGI("Galdhold без окна: %u кадров, данные: %s", frames, data.c_str());
     content::registerAll(platform.assets);
 
@@ -4985,7 +5149,7 @@ int main(int argc, char** argv) {
             // Вторая копия: две писали бы одни настройки и сохранения
             // (Н15). Окна у неё нет — словами, на языке игрока, и выход.
             const std::string data = platform.services.dataDir();
-            crash::init("Galdhold", nullptr, BUILD_STAMP);   // журнал первой копии не трогаем
+            crash::init("Galdhold", nullptr, BUILD_STAMP, BUILD_VERSION);   // журнал первой копии не трогаем
             cfg::settings().load(data + "/settings.cfg");
             cfg::L().setLanguage(cfg::settingsConst().language);
             platform.services.showFatalError("Galdhold", cfg::T(cfg::StrKey::Start_AlreadyRunning));
@@ -4995,7 +5159,7 @@ int main(int argc, char** argv) {
         // Vulkan для окна нет — окна игры не будет. Каталог данных
         // уже известен: туда журнал, оттуда — язык игрока.
         const std::string data = platform.services.dataDir();
-        crash::init("Galdhold", data.c_str(), BUILD_STAMP);
+        crash::init("Galdhold", data.c_str(), BUILD_STAMP, BUILD_VERSION);
         LOGI(" Galdhold: компьютер (SDL3), сборка %s", crash::build());
         LOGE("Vulkan: недоступен — игра не запустится");
         cfg::settings().load(data + "/settings.cfg");
@@ -5007,7 +5171,7 @@ int main(int argc, char** argv) {
 
     // Журнал — в каталог данных, как на телефоне.
     const std::string data = platform.services.dataDir();
-    crash::init("Galdhold", data.c_str(), BUILD_STAMP);
+    crash::init("Galdhold", data.c_str(), BUILD_STAMP, BUILD_VERSION);
     LOGI("================================================");
     LOGI(" Galdhold: компьютер (SDL3)");
 #ifdef VOXEL_BUILD_SHA

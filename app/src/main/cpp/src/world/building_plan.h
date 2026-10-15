@@ -36,6 +36,9 @@ struct PlanOp {
         Level,
         /// Коробка lo..hi целиком одним блоком.
         Fill,
+        /// Коробка lo..hi одним блоком — только там, где воздух: пол
+        /// коридора подземелья под пещерой, а не поверх породы.
+        FillAir,
     };
     Kind       kind  = Kind::Fill;
     glm::ivec3 lo{ 0 }, hi{ 0 };
@@ -63,6 +66,17 @@ struct BuildingPlan {
         ops.push_back({ PlanOp::Kind::Fill, lo, hi, block });
     }
     void put(const glm::ivec3& at, u16 block) { fill(at, at, block); }
+    void fillAir(const glm::ivec3& lo, const glm::ivec3& hi, u16 block) {
+        ops.push_back({ PlanOp::Kind::FillAir, lo, hi, block });
+    }
+    /// Кольцо шириной в блок — стороны квадрата полуширины r вокруг
+    /// (cx, cz) на высотах y0..y1.
+    void ring(i32 cx, i32 cz, i32 r, i32 y0, i32 y1, u16 block) {
+        fill({ cx - r, y0, cz - r }, { cx + r, y1, cz - r }, block);
+        fill({ cx - r, y0, cz + r }, { cx + r, y1, cz + r }, block);
+        fill({ cx - r, y0, cz - r + 1 }, { cx - r, y1, cz + r - 1 }, block);
+        fill({ cx + r, y0, cz - r + 1 }, { cx + r, y1, cz + r - 1 }, block);
+    }
 };
 
 /// Форма кровли.
@@ -75,7 +89,7 @@ enum class RoofForm : u8 {
 
 /// Что роль хозяина и ключ дома решают об облике: форма, высота,
 /// пристройки, проёмы, материалы, этажи. Дом в один этаж — одна
-/// комната, та же, что у участка (roomOf).
+/// комната во весь участок внутри стен.
 struct HouseShape {
     i32      wallH = 4;            ///< стены, блоков
     RoofForm roofForm = RoofForm::Gable;
@@ -116,9 +130,57 @@ HouseShape houseShape(Household role, u64 key, const VillageMaterials& kit);
 BuildingPlan housePlan(const FeatureContext& ctx, i32 wx, i32 wz, i32 w, i32 d, u32 rng,
                        Facing face, const HouseShape& shape);
 
+/// Дом деревни на участке `plot` раскладки (villagePlots): хозяин,
+/// ключ дома и план. Одно правило для генератора, проверок и замеров —
+/// прежде его повторяли четыре места. `roster`, `owner` — из
+/// villageRoster и houseOwners той же деревни; (sx, sz) — её ячейка.
+struct VillageHouse {
+    Household    role = Household::Farmer;
+    u64          key = 0;
+    BuildingPlan plan;
+};
+VillageHouse villageHouse(const FeatureContext& ctx, const VillageSite& v, i32 sx, i32 sz,
+                          const VillagePlot& plot, u32 index,
+                          const std::vector<Household>& roster, const i32 owner[]);
+
+/// Утварь заднего двора и вывеска у дорожки — по хозяину и укладу
+/// (3.2.5, шаг 7; docs/VILLAGE_STYLE_GUIDE.md §3.3). Двор — пять на пять
+/// клеток от угла (yardCorner): u, v — клетка вещи от угла, вещи не
+/// налезают друг на друга и не выходят за двор.
+enum class YardItem : u8 {
+    Garden,        ///< грядка 3 × 3: вскопанная земля со всходами
+    Haystack,      ///< стог 2 × 2
+    Woodpile,      ///< поленница 3 в ряд, в два яруса
+    DryingRack,    ///< сушильня: две стойки и жердь, 3 в ряд
+    HitchingRail,  ///< коновязь: две стойки и перекладина, 4 в ряд
+    Fence,         ///< изгородь по двум сторонам двора
+};
+struct YardPiece {
+    YardItem item = YardItem::Fence;
+    i32      u = 0, v = 0;
+    bool     alongX = true;   ///< ряд вдоль X двора (иначе вдоль Z)
+};
+struct YardKit {
+    YardPiece pieces[4];
+    u32       count = 0;
+    bool      sign = false;   ///< вывеска у дорожки от двери: лавка, таверна
+};
+YardKit yardOf(Household role, VillageStyle style, u32 rng);
+
 /// Пол дома на участке: земля после рек в его середине. Одна на план
 /// дома и раскладку деревни, которая по нему выбирает место.
 i32 houseFloorY(const FeatureContext& ctx, i32 wx, i32 wz, i32 w, i32 d);
+
+/// Постройки вне деревни — тем же планом (3.2.5, шаг 9): сторожевая
+/// башня среза, руина, алтарь, подземелье с колодцем входа и сторожкой.
+/// Те же блоки, что прежде клали их штампы, — теперь данными, одной
+/// укладкой stampPlan. (cx, cz) — середина постройки (Layout), seed —
+/// её зерно. Замок и дерево-данж — своими штампами: их форма — функция
+/// клетки (castle::column, treedung::Shape), а не набор коробок.
+BuildingPlan watchtowerPlan(const TerrainGenerator& terrain, i32 cx, i32 cz);
+BuildingPlan ruinPlan(const TerrainGenerator& terrain, i32 cx, i32 cz, u32 seed);
+BuildingPlan altarPlan(const TerrainGenerator& terrain, i32 cx, i32 cz);
+BuildingPlan dungeonPlan(const TerrainGenerator& terrain, i32 cx, i32 cz, u32 seed);
 
 /// Положить в чанк свою часть плана.
 void stampPlan(Chunk& c, const FeatureContext& ctx, const BuildingPlan& plan);

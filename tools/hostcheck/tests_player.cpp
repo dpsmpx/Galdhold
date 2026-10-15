@@ -5,6 +5,7 @@
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.
 // ============================================================
 #include "tests_common.h"
+#include "sim/keyed_random.h"
 
 // ------------------------------------------------------------
 // Смерть стоит.
@@ -819,6 +820,29 @@ void testJoystickZoneAndPinch() {
               pl.thirdPersonDistance == player::Player::CAM_DIST_MIN,
               "отдаление от первого лица выводит в третье, на метр");
 
+        // Колесо с левым Alt (решение автора 13 октября 2026): щелчок от
+        // себя — ближе, к себе — дальше, в тех же пределах; сверх метра —
+        // первое лицо, щелчок к себе из него — третье на метр.
+        pl.cameraMode = player::CameraMode::ThirdPerson;
+        pl.thirdPersonDistance = 5.f;
+        pl.wheelCamera(1);
+        check(std::fabs(pl.thirdPersonDistance - 5.f / player::Player::WHEEL_ZOOM) < 1e-4f,
+              "щелчок колеса от себя — ближе");
+        pl.wheelCamera(-2);
+        check(std::fabs(pl.thirdPersonDistance - 5.f * player::Player::WHEEL_ZOOM) < 1e-3f,
+              "два щелчка к себе — дальше");
+        pl.wheelCamera(-40);
+        check(pl.thirdPersonDistance == player::Player::CAM_DIST_MAX, "колесом дальше десяти не отойти");
+        pl.wheelCamera(40);
+        check(pl.cameraMode == player::CameraMode::FirstPerson,
+              "колесом от себя до упора — вид от первого лица");
+        pl.wheelCamera(3);
+        check(pl.cameraMode == player::CameraMode::FirstPerson, "от первого лица ближе некуда");
+        pl.wheelCamera(-1);
+        check(pl.cameraMode == player::CameraMode::ThirdPerson &&
+              pl.thirdPersonDistance == player::Player::CAM_DIST_MIN,
+              "щелчок к себе от первого лица — третье лицо на метр");
+
         // Настройка хранит дальность и не даёт выйти из пределов.
         config::Settings st;
         st.cameraDistance = 25.f;
@@ -1321,75 +1345,97 @@ void testWellIsRespawnPoint() {
 
 
 // ------------------------------------------------------------
-// Новый мир — своя точка возвращения и свой счёт смертей (долг из
-// TODO.md, проверяющий 8 октября 2026): makeWorld переносит игрока
-// со всем, что у него в карманах, но колодец и смерти — прежнего
-// мира. Без enterWorld смерть во втором мире уносила к колодцу
-// первого, а пауза показывала его счёт рядом с нулевым временем.
+// Новый мир — новый участник (решение автора 12 октября 2026).
+//
+// makeWorld уносил героя в новый мир целиком: сумку, кошелёк, уровень,
+// способности, задания. «Первые пять минут» — оружие от стража,
+// способности по одной — во втором мире так не начинались, а задания
+// прошлого мира висели в журнале. Теперь мир уходит вместе со всеми
+// своими сущностями, и участник заводится заново тем же путём, что при
+// первом запуске (Player::init). Ниже — то же, что делает makeWorld,
+// и сверка его исходника.
 // ------------------------------------------------------------
-void testNewWorldOwnRespawn() {
-    group("новый мир: своя точка возвращения и свой счёт смертей");
+void testNewWorldNewParticipant() {
+    group("новый мир: новый участник, как при первом запуске");
 
     world::blocks();
     items::items();
-    jobs::gJobs.start(1);
+    ecs::Registry reg;
     {
-        world::ChunkManager world(0x5EC0DDull, 1);
-        ecs::Registry reg;
-        player::Player pl;
+        player::Player old;
         const glm::vec3 first{ 0.5f, 80.f, 0.5f };
-        pl.init(reg, first);
+        old.init(reg, first);
 
-        // Прожитое в первом мире: запомненный колодец, две смерти,
-        // добыча в сумке.
-        auto* rp = reg.get<ecs::Respawn>(pl.entity());
-        auto* dc = reg.get<ecs::DeathCount>(pl.entity());
-        auto* inv = pl.inventory();
-        check(rp && dc && inv, "у игрока есть точка возвращения, счёт смертей и сумка");
-        if (!rp || !dc || !inv) { jobs::gJobs.stop(); return; }
+        // Прожитое в первом мире: колодец, две смерти, добыча, монеты,
+        // уровень, задание в журнале — и тварь рядом.
+        auto* rp  = reg.get<ecs::Respawn>(old.entity());
+        auto* dc  = reg.get<ecs::DeathCount>(old.entity());
+        auto* inv = old.inventory();
+        auto* wal = old.wallet();
+        auto* prog = old.progression();
+        auto* log = reg.get<quests::QuestLog>(old.entity());
+        check(rp && dc && inv && wal && prog && log,
+              "у героя есть точка возвращения, счёт смертей, сумка, кошелёк, уровень и журнал");
+        if (!rp || !dc || !inv || !wal || !prog || !log) return;
         rp->point = glm::vec3(120.5f, 70.f, -40.5f);
         rp->set = true;
         dc->value = 2;
         inv->addItem(items::ITEM_FLINT_PICKAXE, 1);
-
-        const glm::vec3 spawn{ 300.5f, 90.f, 300.5f };
-        pl.enterWorld(spawn);
-        check(glm::length(pl.controller.state().position - spawn) < 1e-4f,
-              "игрок стоит в точке появления нового мира");
-        check(rp->set && glm::length(rp->point - spawn) < 1e-4f,
-              "точка возвращения — она же, а не колодец прежнего мира");
-        check(dc->value == 0, "счёт смертей нового мира — с нуля");
-        check(inv->countOf(items::ITEM_FLINT_PICKAXE) == 1,
-              "сумка переехала вместе с игроком");
-
-        // Смерть во втором мире возвращает к его точке появления.
-        pl.controller.setPosition(spawn + glm::vec3(30.f, 0.f, 30.f));
-        auto* hp = reg.get<ecs::Health>(pl.entity());
-        check(hp != nullptr, "здоровье есть");
-        if (hp) {
-            hp->current = 0.f;
-            bool back = false;
-            for (int i = 0; i < 60 * 6 && !back; ++i) {
-                pl.update(world, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
-                if (pl.justRespawned) back = true;
-            }
-            const glm::vec3 now = pl.controller.state().position;
-            char m[160];
-            std::snprintf(m, sizeof(m),
-                          "смерть во втором мире — к его точке появления (до неё %.2f м)",
-                          (double)glm::length(glm::vec2(now.x - spawn.x, now.z - spawn.z)));
-            check(back && glm::length(glm::vec2(now.x - spawn.x, now.z - spawn.z)) < 1.f, m);
-            check(dc->value == 1, "и считается уже в счёт нового мира");
-        }
+        wal->gold = 500;
+        prog->level = 7;
+        quests::Quest q{};
+        q.id = 1;
+        q.state = quests::QuestState::Active;
+        const ecs::Entity qe = reg.create();
+        reg.add(qe, q);
+        log->addActive(qe);
+        log->addHistory(q);
+        const ecs::Entity mob = reg.create();
+        reg.add(mob, ecs::Transform{});
+        reg.add(mob, ecs::EnemyTag{});
     }
-    jobs::gJobs.stop();
 
-    const std::string mc = readSource("app/src/main/cpp/src/main.cpp");
-    const size_t mw = mc.find("void makeWorld(u64 seed)");
-    const size_t ew = mc.find("player->enterWorld(playerSpawn)", mw);
+    // То же, что makeWorld: мир уходит со всеми сущностями, участник —
+    // заново в точке появления нового мира.
+    reg.clear();
+    const glm::vec3 spawn{ 300.5f, 90.f, 300.5f };
+    player::Player pl;
+    pl.init(reg, spawn);
+
+    check(reg.aliveCount() == 1 && reg.alive(pl.entity()),
+          "в новом мире — один новый участник, твари прошлого ушли");
+    check(reg.byStableId(reg.stableId(pl.entity())) == pl.entity(),
+          "устойчивый номер участника — снова его");
+    const auto* rp  = reg.get<ecs::Respawn>(pl.entity());
+    const auto* dc  = reg.get<ecs::DeathCount>(pl.entity());
+    const auto* log = reg.get<quests::QuestLog>(pl.entity());
+    check(glm::length(pl.controller.state().position - spawn) < 1e-4f,
+          "стоит в точке появления нового мира");
+    check(rp && glm::length(rp->point - spawn) < 1e-4f,
+          "точка возвращения — она, а не колодец прошлого мира");
+    check(dc && dc->value == 0, "счёт смертей — с нуля");
+    check(pl.inventory() && pl.inventory()->countOf(items::ITEM_FLINT_PICKAXE) == 0,
+          "сумка пуста — прошлой добычи нет");
+    check(pl.wallet() && pl.wallet()->gold == 0, "кошелёк пуст");
+    check(pl.progression() && pl.progression()->level == 1, "уровень первый");
+    check(log && log->activeQuests.empty() && log->history.empty(),
+          "заданий прошлого мира в журнале нет — ни идущих, ни сданных");
+
+    const std::string mc = stripComments(readSource("app/src/main/cpp/src/main.cpp"));
+    const size_t mw  = mc.find("void makeWorld(u64 seed)");
     const size_t end = mc.find("void createWorld(", mw);
-    check(mw != std::string::npos && ew != std::string::npos && ew < end,
-          "makeWorld переводит игрока в новый мир через enterWorld");
+    const std::string body = (mw != std::string::npos && end != std::string::npos)
+                                 ? mc.substr(mw, end - mw) : std::string();
+    check(!body.empty(), "makeWorld найден");
+    check(body.find("registry.clear()") != std::string::npos &&
+          body.find("destroyAllExcept") == std::string::npos,
+          "makeWorld уносит из прошлого мира все сущности, героя тоже");
+    const size_t made = body.find("player = std::make_unique<player::Player>()");
+    const size_t init = body.find("player->init(registry, playerSpawn)");
+    check(made != std::string::npos && init != std::string::npos && made < init,
+          "и заводит нового участника в точке появления");
+    check(body.find("firstStepsDone_ = false") != std::string::npos,
+          "первая цель выдаётся заново");
 }
 
 // ------------------------------------------------------------
@@ -3166,6 +3212,16 @@ void testPlayerBuiltStations() {
             wd.setVoxel(3, F, 3, world::ALCHEMY_TABLE);
             check(crafting::detectNearbyStation(wd, at, 3.f) == crafting::StationType::Alchemy,
                   "из двух станков — ближний");
+            // Экран открыт у того станка, на который смотрели: сверяют
+            // именно его, хоть другой и ближе (player/screen_action.cpp).
+            check(crafting::detectNearbyStation(wd, at, 3.f, crafting::StationType::Workbench) ==
+                      crafting::StationType::Workbench &&
+                  crafting::detectNearbyStation(wd, at, 3.f, crafting::StationType::Anvil) ==
+                      crafting::StationType::None,
+                  "заявленный станок находится и за ближним другим; которого нет — нет");
+            const std::string sa = readSource("app/src/main/cpp/src/player/screen_action.cpp");
+            check(sa.find("detectNearbyStation(s.world, at, reach, claimed) == claimed") != std::string::npos,
+                  "ремесло у станка сверяет заявленный станок, а не ближайший");
             check(crafting::detectNearbyStation(wd, at + glm::vec3(12.f, 0.f, 0.f), 3.f) ==
                   crafting::StationType::None, "отошёл — станка нет");
 
@@ -3177,6 +3233,124 @@ void testPlayerBuiltStations() {
                   "алтарь рядом находится и станком не считается");
             check(!world::altarNearby(wd, at + glm::vec3(12.f, 0.f, 0.f), 3.f),
                   "отошёл — алтаря нет");
+        }
+    }
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+// Взаимодействие — взглядом (решение автора 13 октября 2026).
+//
+// Говорить с жителем, открыть станок или алтарь — только с тем, что
+// под прицелом и в досягаемости: поиска по радиусу вокруг игрока
+// больше нет. Житель за спиной или за стеной — не собеседник, хотя
+// стоит в трёх шагах.
+// ------------------------------------------------------------
+void testInteractByGaze() {
+    group("взаимодействие: только под прицелом, стена закрывает, досягаемость 4 м");
+    world::blocks();
+    items::items();
+    using P = player::Player;
+    using With = P::InteractWith;
+    char m[200];
+
+    // ---- Правило: что из цели взгляда берёт взаимодействие ----
+    {
+        ecs::Registry r;
+        P::LookTarget t;
+        check(P::interactWith(t) == With::None, "под прицелом ничего — взаимодействовать не с чем");
+        t.entity = r.create();
+        t.entityDist = 3.f;
+        check(P::interactWith(t) == With::Being, "существо в трёх шагах — с ним");
+        t.block.hit = true;
+        t.block.distance = 2.f;
+        check(P::interactWith(t) == With::Block, "блок ближе существа — с блоком: оно за ним");
+        t.block.distance = 3.5f;
+        check(P::interactWith(t) == With::Being, "существо перед блоком — с существом");
+        t.entityDist = 4.5f;
+        t.block.distance = 5.f;
+        check(P::interactWith(t) == With::None, "и то и другое дальше 4 м — ни с чем");
+    }
+
+    jobs::gJobs.start(2);
+    {
+        world::ChunkManager wd(0x6A2E1ull, 1);
+        i32 F = 0;
+        const bool ok = flatArena(wd, F);
+        check(ok, "площадка построена");
+        if (ok) {
+            ecs::Registry reg;
+            P pl;
+            pl.init(reg, glm::vec3(4.5f, (f32)F, 4.5f));
+            pl.cameraMode = player::CameraMode::FirstPerson;
+            // Рыскание 0 — взгляд вдоль +Z; тангаж меньше нуля — вниз.
+            auto look = [&](f32 yaw, f32 pitch) {
+                for (int i = 0; i < 3; ++i)
+                    pl.update(wd, player::PlayerInput{}, 1.f / 60.f, yaw, pitch);
+                return pl.lookTarget();
+            };
+            auto talking = [&]() {
+                const npc::ActiveDialogue* d = pl.activeDialogue();
+                return d && d->active;
+            };
+
+            const ecs::Entity v = npc::spawnNpc(wd, reg, npc::NPC_VILLAGER,
+                                                glm::vec3(4.5f, (f32)F, 7.5f), 0);
+            check(v.valid(), "житель стоит в трёх шагах впереди");
+            if (v.valid()) {
+                P::LookTarget t = look(0.f, 0.f);
+                std::snprintf(m, sizeof(m), "житель под прицелом в %.2f м", (double)t.entityDist);
+                check(t.entity == v && t.entityDist <= P::INTERACT_REACH, m);
+                pl.tryInteract(reg, wd);
+                check(talking(), "кнопка взаимодействия — разговор с ним");
+                npc::endDialogue(reg, (u32)pl.entity());
+
+                t = look(1.5708f, 0.f);
+                pl.tryInteract(reg, wd);
+                check(!t.entity.valid() && !talking(),
+                      "отвернулся — житель в трёх шагах, но не под прицелом: разговора нет");
+
+                for (i32 y = F; y < F + 3; ++y) wd.setVoxel(4, y, 6, world::STONE);
+                t = look(0.f, 0.f);
+                pl.tryInteract(reg, wd);
+                check(!t.entity.valid() && !talking(),
+                      "стена между — жителя не видно и не заговорить");
+                for (i32 y = F; y < F + 3; ++y) wd.setVoxel(4, y, 6, world::AIR);
+
+                if (auto* tf = reg.get<ecs::Transform>(v)) tf->position.z = 10.5f;
+                t = look(0.f, 0.f);
+                pl.tryInteract(reg, wd);
+                std::snprintf(m, sizeof(m), "в шести шагах — под прицелом (%.2f м), но дальше "
+                              "досягаемости: разговора нет", (double)t.entityDist);
+                check(t.entity == v && t.entityDist > P::INTERACT_REACH && !talking(), m);
+                // Уходит в сторону — дальше станок и алтарь.
+                if (auto* tf = reg.get<ecs::Transform>(v)) tf->position.x = 20.5f;
+            }
+
+            // Станок и алтарь у пола: взгляд вниз упирается в них.
+            wd.setVoxel(4, F, 6, world::WORKBENCH);
+            look(0.f, -0.5f);
+            pl.tryInteract(reg, wd);
+            P::PendingUse use = pl.takeUse();
+            check(use.kind == P::UseKind::Craft &&
+                  use.station == (u8)crafting::StationType::Workbench,
+                  "верстак под прицелом — ремесло у него");
+            check(pl.takeUse().kind == P::UseKind::None, "отметка забрана — второй раз её нет");
+            wd.setVoxel(4, F, 6, world::ENCHANT_ALTAR);
+            look(0.f, -0.5f);
+            pl.tryInteract(reg, wd);
+            check(pl.takeUse().kind == P::UseKind::Altar, "алтарь под прицелом — зачарование");
+            look(1.5708f, -0.5f);
+            pl.tryInteract(reg, wd);
+            check(pl.takeUse().kind == P::UseKind::None, "отвернулся от алтаря — не открыть");
+            wd.setVoxel(4, F, 6, world::AIR);
+            wd.setVoxel(4, F, 9, world::WORKBENCH);
+            const P::LookTarget far = look(0.f, -0.25f);
+            pl.tryInteract(reg, wd);
+            std::snprintf(m, sizeof(m), "верстак в %.2f м — виден, но дальше досягаемости",
+                          (double)far.block.distance);
+            check(far.block.hit && far.block.distance > P::INTERACT_REACH &&
+                  pl.takeUse().kind == P::UseKind::None, m);
         }
     }
     jobs::gJobs.stop();
@@ -3911,9 +4085,12 @@ void testResourcesReachable() {
     char m[200];
 
     std::vector<bool> have(items::ITEM_MAX_DEFS, false);
-    // Природные блоки, которые есть в мире.
+    // Природные блоки, которые есть в мире. Листвы-блока среди них нет:
+    // крона дерева и куст — модели (world/flora_types.h); с них — ветки
+    // рукой (items::branchDrops, ниже). Пока листва числилась здесь,
+    // проверка не видела, что первой палки в мире не достать.
     const u16 natural[] = { world::DIRT, world::GRASS, world::DRY_GRASS, world::SAND,
-                            world::GRAVEL, world::SNOW, world::ICE, world::LEAVES,
+                            world::GRAVEL, world::SNOW, world::ICE,
                             world::TRUNK, world::STONE, world::IRON_ORE, world::GOLD_ORE,
                             world::CACTUS_CORE };
     // Мирные звери — кулаком.
@@ -3930,6 +4107,25 @@ void testResourcesReachable() {
     auto run = [&](bool stations) {
         for (bool grew = true; grew; ) {
             grew = false;
+            // Ветки рукой — с дерева и с куста (решение автора 13 октября 2026).
+            for (bool bush : { false, true })
+                for (int k = 0; k < 64; ++k) {
+                    std::vector<items::ItemStack> out;
+                    items::branchDrops(bush, out, (u64)k);
+                    for (const auto& st : out)
+                        if (!have[st.itemId]) { have[st.itemId] = true; grew = true; }
+                }
+            // Собранное рукой — ягоды, цветы, волокно (ROADMAP 3.4.14).
+            for (int k = 0; k < 16; ++k) {
+                std::vector<items::ItemStack> out;
+                for (u8 b = 0; b < (u8)world::Berry::Count; ++b)
+                    items::plantPickDrops(world::FloraKind::BerryBush,
+                                          world::berryBushVariant((world::Berry)b, false), out, (u64)k);
+                for (u8 v = 0; v < 4; ++v) items::plantPickDrops(world::FloraKind::Flowers, v, out, (u64)k);
+                items::plantPickDrops(world::FloraKind::Grass, 0, out, (u64)k);
+                for (const auto& st : out)
+                    if (!have[st.itemId]) { have[st.itemId] = true; grew = true; }
+            }
             for (u16 b : natural) {
                 if (!canHarvest(b)) continue;
                 for (int k = 0; k < 64; ++k) {
@@ -3965,7 +4161,8 @@ void testResourcesReachable() {
                     (u16)items::ITEM_WOOD, (u16)items::ITEM_STONE,
                     (u16)items::ITEM_STONE_PICKAXE, (u16)items::ITEM_IRON_ORE,
                     (u16)items::ITEM_TORCH, (u16)items::ITEM_PLANK,
-                    (u16)items::ITEM_MEAT_COOKED }) {
+                    (u16)items::ITEM_MEAT_COOKED, (u16)items::ITEM_TWINE,
+                    (u16)items::ITEM_BANDAGE, (u16)items::ITEM_BERRY_BLUE }) {
         std::snprintf(m, sizeof(m), "в поле достижимо: %s", items::items().get(id).name);
         check(have[id], m);
     }
@@ -4109,6 +4306,763 @@ void testMiningTakesTime() {
             const u32 felled = mgr.setVoxel(bx + 3, surf + 2, bz, world::AIR);
             check(felled == 4 && mgr.getVoxel(bx + 3, surf + 4, bz) == world::AIR,
                   "и валится весь");
+        }
+    }
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+// Ветки рукой (решение автора 13 октября 2026): с дерева, пока нечем
+// рубить, и с куста — палка и иногда листья, растение стоит. Палок
+// иначе было не достать: деревья и кусты — модели без блоков листвы.
+// ------------------------------------------------------------
+void testBranchesByHand() {
+    group("ветки: рукой с дерева и куста, ствол — топором");
+
+    world::blocks();
+    items::items();
+    char m[200];
+
+    // Что даёт ветка: палку всегда, листья — иногда.
+    {
+        u32 sticks = 0, leaves = 0, other = 0;
+        for (bool bush : { false, true })
+            for (u64 k = 0; k < 200; ++k) {
+                std::vector<items::ItemStack> out;
+                items::branchDrops(bush, out, k);
+                for (const auto& st : out) {
+                    if (st.itemId == items::ITEM_STICK) sticks += st.count;
+                    else if (st.itemId == items::ITEM_LEAVES) leaves += st.count;
+                    else ++other;
+                }
+            }
+        std::snprintf(m, sizeof(m), "400 веток: палок %u, листьев %u", sticks, leaves);
+        check(sticks == 400 && leaves > 100 && leaves < 300 && other == 0, m);
+    }
+
+    jobs::gJobs.start(2);
+    {
+        world::ChunkManager mgr(0x3171EULL, 2);
+        bool ready = false;
+        for (int i = 0; i < 500 && !ready; ++i) {
+            mgr.update({ 8.f, 70.f, 8.f });
+            ready = mgr.isReadyAt(8, 8);
+            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        check(ready, "чанк сгенерирован");
+        if (!ready) { jobs::gJobs.stop(); return; }
+
+        ecs::Registry reg;
+        player::Player pl;
+        const i32 surf = mgr.generator().surfaceHeight(8, 8);
+        pl.init(reg, glm::vec3(8.5f, (f32)surf + 4.f, 8.5f));
+        pl.cameraMode = player::CameraMode::FirstPerson;
+        const glm::vec3 eye = pl.aimOrigin();
+        const i32 bx = (i32)std::floor(eye.x), by = (i32)std::floor(eye.y),
+                  bz = (i32)std::floor(eye.z);
+        mgr.setVoxel(bx, by, bz - 1, world::AIR);
+        mgr.setVoxel(bx, by, bz - 2, world::TRUNK);
+
+        auto pickups = [&](u16 item) {
+            u32 n = 0;
+            auto& pool = reg.pool<items::ItemPickup>();
+            for (usize i = 0; i < pool.size(); ++i) {
+                const auto* p = pool.get(pool.entityAt((u32)i));
+                if (p && p->stack.itemId == item) n += p->stack.count;
+            }
+            return n;
+        };
+
+        // Пустыми руками по стволу: ветка, а дерево стоит.
+        const f32 dt = 1.f / 60.f;
+        player::MineEvents ev;
+        f32 t = 0.f;
+        bool refused = false;
+        for (int i = 0; i < 60 * 3 && !ev.branch; ++i) {
+            ev = pl.mine(mgr, i == 0, true, dt);
+            refused |= ev.refused;
+            t += dt;
+        }
+        std::snprintf(m, sizeof(m), "рукой по стволу — ветка за %.2f с (нужно %.2f)", (double)t,
+                      (double)items::TREE_BRANCH_SECONDS);
+        check(ev.branch && ev.broke && !refused &&
+              std::fabs(t - items::TREE_BRANCH_SECONDS) < 0.1f, m);
+        check(mgr.getVoxel(bx, by, bz - 2) == world::TRUNK, "дерево стоит");
+        check(pickups(items::ITEM_STICK) == 1, "и упала палка");
+        // Палка — у грани удара, а не в стволе: подбор её достаёт.
+        {
+            bool outside = true;
+            auto& pool = reg.pool<items::ItemPickup>();
+            for (usize i = 0; i < pool.size(); ++i) {
+                const ecs::Entity e = pool.entityAt((u32)i);
+                const auto* tf = reg.get<ecs::Transform>(e);
+                if (!tf) continue;
+                const glm::ivec3 c = glm::ivec3(glm::floor(tf->position));
+                if (mgr.getVoxel(c.x, c.y, c.z) == world::TRUNK) outside = false;
+            }
+            check(outside, "ветка падает у грани удара, а не внутри ствола");
+        }
+        // Держат дальше — следующая ветка.
+        ev = {};
+        for (int i = 0; i < 60 * 3 && !ev.branch; ++i) ev = pl.mine(mgr, false, true, dt);
+        check(ev.branch && pickups(items::ITEM_STICK) == 2, "держат дальше — ещё ветка");
+        pl.mine(mgr, false, false, 5.f);
+
+        // С топором ствол валится, как и прежде.
+        pl.inventory()->addItem(items::ITEM_FLINT_HATCHET, 1);
+        ev = {};
+        for (int i = 0; i < 60 * 10 && !ev.broke; ++i) ev = pl.mine(mgr, i == 0, true, dt);
+        check(ev.broke && !ev.branch && mgr.getVoxel(bx, by, bz - 2) == world::AIR,
+              "с топором дерево валится");
+    }
+    jobs::gJobs.stop();
+
+    // Куст — модель без блока: луч по блокам его не видит, его находит
+    // ChunkManager::bushOnRay по записям растений.
+    {
+        constexpr u64 SEED = 0xB05B;
+        world::ChunkManager mgr(SEED, 1);
+        const auto& gen = mgr.generator();
+        std::vector<world::TerrainGenerator::Column> cols;
+        bool found = false;
+        glm::ivec3 bush{ 0 };
+        for (i32 r = 0; r < 12 && !found; ++r)
+            for (i32 cz = -r; cz <= r && !found; ++cz)
+                for (i32 cx = -r; cx <= r && !found; ++cx) {
+                    if (std::max(std::abs(cx), std::abs(cz)) != r) continue;
+                    auto ch = std::make_unique<world::Chunk>();
+                    ch->coord = { cx, 0, cz };
+                    world::computeChunkColumns(gen, cx, cz, cols);
+                    world::generateChunkVoxels(*ch, gen, cols.data(), SEED);
+                    // Куст без соседей в трёх блоках и не у края чанка:
+                    // луч к нему не заденет чужой.
+                    auto bushy = [](world::FloraKind k) {
+                        return k == world::FloraKind::Bush || k == world::FloraKind::DryBush ||
+                               k == world::FloraKind::BerryBush;
+                    };
+                    for (const auto& f : ch->flora) {
+                        if (f.kind != world::FloraKind::Bush || f.lx < 4 || f.lx > 27 ||
+                            f.lz < 4 || f.lz > 27) continue;
+                        bool alone = true;
+                        for (const auto& o : ch->flora)
+                            if (&o != &f && bushy(o.kind) && std::abs((i32)o.lx - (i32)f.lx) <= 3 &&
+                                std::abs((i32)o.lz - (i32)f.lz) <= 3) alone = false;
+                        if (!alone) continue;
+                        bush = { cx * world::CHUNK_SIZE + f.lx, f.y, cz * world::CHUNK_SIZE + f.lz };
+                        found = true;
+                        break;
+                    }
+                }
+        check(found, "куст в мире нашёлся");
+        if (!found) return;
+
+        jobs::gJobs.start(2);
+        const glm::vec3 at{ (f32)bush.x + 0.5f, (f32)bush.y + 1.f, (f32)bush.z + 0.5f };
+        bool ready = false;
+        for (int i = 0; i < 800 && !ready; ++i) {
+            mgr.update(at);
+            ready = mgr.isReadyAt(bush.x, bush.z) && mgr.pendingJobs() == 0;
+            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        check(ready, "чанк куста загружен");
+        if (ready) {
+            const glm::vec3 from{ (f32)bush.x + 0.5f, (f32)bush.y + 0.5f, (f32)bush.z - 2.5f };
+            glm::ivec3 cell{ 0 };
+            f32 dist = 0.f;
+            const bool hit = mgr.bushOnRay(from, { 0.f, 0.f, 1.f }, 5.5f, cell, dist);
+            std::snprintf(m, sizeof(m), "луч на куст в (%d, %d, %d) — %s на %.2f", bush.x, bush.y,
+                          bush.z, hit ? "попал" : "мимо", (double)dist);
+            // Луч начат в 2,5 блока перед клеткой куста, а коробка куста
+            // (0,8 от середины клетки) выступает из клетки на 0,3: до неё 2,2.
+            check(hit && cell == bush && std::fabs(dist - 2.2f) < 0.05f, m);
+            check(!mgr.bushOnRay(from + glm::vec3(0.f, 2.f, 0.f), { 0.f, 0.f, 1.f }, 5.5f, cell, dist),
+                  "луч над кустом — мимо");
+            check(!mgr.bushOnRay(from, { 0.f, 0.f, -1.f }, 5.5f, cell, dist) ||
+                      cell != bush,
+                  "луч от куста — не в него");
+        }
+        jobs::gJobs.stop();
+    }
+}
+
+// ------------------------------------------------------------
+// Собирательство (ROADMAP 3.4.14).
+//
+// Что чем берётся: ягоды, цветы и траву рвут рукой, куст срезают
+// топором или коротким клинком, длинным мечом — нет. Что падает и
+// каким растение становится. Отрастание — по часам мира, срок — по
+// ключу места. Ягодные кусты в мире — по биому и одинаково у двух
+// генераторов того же мира. Настоящий игрок у настоящего куста:
+// сорвал — ягоды в сумке, срезал — куст исчез; мир это помнит и
+// после перестройки чанка, и после сохранения, а к сроку куст
+// отрастает с ягодами. Собранное идёт в рецепты, к торговцам и в
+// поручения старосты.
+// ------------------------------------------------------------
+void testGathering() {
+    group("собирательство: что чем, отрастание, память мира, сумка и рецепты");
+
+    world::blocks();
+    items::items();
+    crafting::recipes();
+    using world::Berry;
+    using world::FloraKind;
+    char m[240];
+    const u8 RED        = world::berryBushVariant(Berry::Red, false);
+    const u8 RED_PICKED = world::berryBushVariant(Berry::Red, true);
+
+    // ---- 1. Что чем берётся ----
+    check(items::plantPickable(FloraKind::BerryBush, RED) &&
+          !items::plantPickable(FloraKind::BerryBush, RED_PICKED),
+          "ягоды рвут рукой, пока они на кусте");
+    check(items::plantPickable(FloraKind::Flowers, 2) && items::plantPickable(FloraKind::Grass, 0) &&
+          items::plantPickable(FloraKind::TallGrass, 1) && items::plantPickable(FloraKind::Fern, 0),
+          "цветок, трава и папоротник — тоже рукой");
+    check(!items::plantPickable(FloraKind::Bush, 0) && !items::plantPickable(FloraKind::Oak, 0) &&
+          !items::plantPickable(FloraKind::Flowers, world::FLORA_GONE),
+          "простой куст, дерево и сорванное — нет");
+    check(items::plantCuttable(FloraKind::Bush) && items::plantCuttable(FloraKind::DryBush) &&
+          items::plantCuttable(FloraKind::BerryBush) && !items::plantCuttable(FloraKind::Grass) &&
+          !items::plantCuttable(FloraKind::Oak),
+          "срезают только кусты");
+    {
+        const u16 dagger = items::items().get(items::ITEM_IRON_DAGGER).payload.weaponId;
+        const u16 sword  = items::items().get(items::ITEM_IRON_SWORD).payload.weaponId;
+        check(combat::weapons().get(dagger).shortBlade && !combat::weapons().get(sword).shortBlade,
+              "короткий клинок — у кинжала; у длинного меча — нет");
+
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+        items::Inventory& inv = *pl.inventory();
+        auto hand = [&]() { return reg.get<combat::EquippedWeapon>(pl.entity()); };
+        check(!items::planPlantCut(inv, hand(), FloraKind::BerryBush).possible,
+              "голыми руками куст не срезать — только ветка");
+        items::ItemStack sw;
+        sw.itemId = items::ITEM_IRON_SWORD;
+        sw.count = 1;
+        inv.putStack(items::INV_HOTBAR_OFFSET, sw);
+        items::useItemFromSlot(reg, pl.entity(), items::INV_HOTBAR_OFFSET);
+        check(!items::planPlantCut(inv, hand(), FloraKind::Bush).possible,
+              "длинным мечом в руке — тоже нет");
+        // В сумку, а не на пояс: лезвие в выбранной ячейке пояса берётся
+        // первым, и кинжал в руке тогда не соперник.
+        items::ItemStack fh;
+        fh.itemId = items::ITEM_FLINT_HATCHET;
+        fh.count = 1;
+        inv.putStack(0, fh);
+        const items::HarvestPlan flint = items::planPlantCut(inv, hand(), FloraKind::Bush);
+        check(flint.possible && flint.toolItem == items::ITEM_FLINT_HATCHET &&
+              std::fabs(flint.seconds - items::gathering().bladeSeconds / items::toolSpeed(1)) < 1e-4f,
+              "кремнёвым топориком из сумки — срезается");
+        items::ItemStack dg;
+        dg.itemId = items::ITEM_IRON_DAGGER;
+        dg.count = 1;
+        inv.putStack(items::INV_HOTBAR_OFFSET + 1, dg);
+        check(items::useItemFromSlot(reg, pl.entity(), items::INV_HOTBAR_OFFSET + 1) ==
+                  items::UseResult::Equipped, "кинжал в руке");
+        const items::HarvestPlan dag = items::planPlantCut(inv, hand(), FloraKind::BerryBush);
+        std::snprintf(m, sizeof(m), "кинжал режет быстрее кремня (%.2f с против %.2f)",
+                      (double)dag.seconds, (double)flint.seconds);
+        check(dag.possible && dag.place == items::ToolPlace::Wielded && dag.seconds < flint.seconds, m);
+        check(!items::planPlantCut(inv, hand(), FloraKind::Grass).possible,
+              "траву не срезают — её рвут");
+    }
+
+    // ---- 2. Что падает и каким растение становится ----
+    {
+        auto count = [](const std::vector<items::ItemStack>& v, u16 id) {
+            u32 n = 0;
+            for (const auto& s : v) if (s.itemId == id) n += s.count;
+            return n;
+        };
+        u32 lo = 99, hi = 0, wrong = 0;
+        for (u64 k = 0; k < 200; ++k) {
+            std::vector<items::ItemStack> out;
+            items::plantPickDrops(FloraKind::BerryBush, world::berryBushVariant(Berry::Blue, false), out,
+                                  k);
+            const u32 n = count(out, items::ITEM_BERRY_BLUE);
+            if (n == 0 || out.size() != 1) ++wrong;
+            lo = std::min(lo, n);
+            hi = std::max(hi, n);
+        }
+        std::snprintf(m, sizeof(m), "горсть синих ягод — от %u до %u, чужого нет", lo, hi);
+        check(wrong == 0 && lo == 2 && hi == 4, m);
+        std::vector<items::ItemStack> out;
+        items::plantPickDrops(FloraKind::BerryBush, RED_PICKED, out, 1);
+        check(out.empty(), "с обобранного — ничего");
+        const u16 COLOR[4] = { items::ITEM_FLOWER_RED, items::ITEM_FLOWER_YELLOW,
+                               items::ITEM_FLOWER_WHITE, items::ITEM_FLOWER_VIOLET };
+        bool colors = true;
+        for (u8 v = 0; v < 4; ++v) {
+            out.clear();
+            items::plantPickDrops(FloraKind::Flowers, v, out, 7);
+            colors = colors && out.size() == 1 && out[0].itemId == COLOR[v] && out[0].count == 1;
+        }
+        check(colors, "цветок — своего цвета: красный, жёлтый, белый, лиловый");
+        out.clear();
+        items::plantPickDrops(FloraKind::Grass, 0, out, 3);
+        bool fiber = count(out, items::ITEM_FIBER) == 1;
+        out.clear();
+        items::plantPickDrops(FloraKind::Fern, 0, out, 3);
+        fiber = fiber && count(out, items::ITEM_FIBER) == 2;
+        check(fiber, "трава и папоротник — волокно");
+        out.clear();
+        items::plantCutDrops(FloraKind::BerryBush, world::berryBushVariant(Berry::Yellow, false), out, 5);
+        check(count(out, items::ITEM_STICK) == 2 && count(out, items::ITEM_LEAVES) == 1 &&
+              count(out, items::ITEM_BERRY_YELLOW) >= 2,
+              "срезанный ягодный куст — палки, листья и его ягоды");
+        out.clear();
+        items::plantCutDrops(FloraKind::BerryBush, world::berryBushVariant(Berry::Yellow, true), out, 5);
+        check(count(out, items::ITEM_BERRY_YELLOW) == 0 && count(out, items::ITEM_STICK) == 2,
+              "обобранный — без ягод");
+        check(items::plantAfterPick(FloraKind::BerryBush, RED) == RED_PICKED &&
+              items::plantAfterPick(FloraKind::Flowers, 1) == world::FLORA_GONE &&
+              items::plantAfterPick(FloraKind::Grass, 0) == world::FLORA_GONE,
+              "сорвали ягоды — куст обобран; цветок и трава — исчезают");
+        check(items::plantPickItem(FloraKind::BerryBush, world::berryBushVariant(Berry::Yellow, false)) ==
+                  items::ITEM_BERRY_YELLOW &&
+              items::plantPickItem(FloraKind::Fern, 0) == items::ITEM_FIBER &&
+              items::plantPickItem(FloraKind::BerryBush, RED_PICKED) == items::ITEM_NONE,
+              "подсказка «Сорвать» называет то, что получишь");
+        // Подсказка — из того же файла, что добыча: что бы ни стояло в
+        // разделе pick, она называет то, что и правда выпадает.
+        bool hintDrops = true;
+        const std::pair<FloraKind, u8> picked[] = {
+            { FloraKind::BerryBush, RED }, { FloraKind::BerryBush, world::berryBushVariant(Berry::Blue, false) },
+            { FloraKind::Flowers, 0 }, { FloraKind::Flowers, 3 }, { FloraKind::Grass, 0 },
+            { FloraKind::TallGrass, 0 }, { FloraKind::Fern, 0 } };
+        for (const auto& [kind, variant] : picked) {
+            const u16 hint = items::plantPickItem(kind, variant);
+            out.clear();
+            for (u64 k = 0; k < 8; ++k) items::plantPickDrops(kind, variant, out, k);
+            hintDrops = hintDrops && hint != items::ITEM_NONE && count(out, hint) > 0;
+        }
+        check(hintDrops, "подсказка «Сорвать» — среди того, что сорванное даёт");
+    }
+
+    // ---- 2а. Числа — из content/gathering.toml (Р8): дошли до правила ----
+    {
+        struct Mem : platform::Assets {
+            std::string text;
+            bool read(const char* path, std::vector<u8>& out) const override {
+                (void)path;
+                out.assign(text.begin(), text.end());
+                return true;
+            }
+        } mem;
+        const std::string common =
+            "regrow_spread = 0.0\n"
+            "[regrow]\nberries = 4.0\nbush = 5.0\nflower = 3.0\ngrass = 3.0\n"
+            "[berries]\nred = \"berry_red\"\nblue = \"berry_blue\"\nyellow = \"berry_yellow\"\n"
+            "[flowers]\ncolors = [\"flower_red\", \"flower_yellow\", \"flower_white\", \"flower_violet\"]\n"
+            "[pick.berry_bush]\ndrops = [ { item = \"berries\", min = 5, max = 5 } ]\n"
+            "[pick.flowers]\ndrops = [ { item = \"flower\" } ]\n"
+            "[pick.tall_grass]\ndrops = [ { item = \"fiber\" } ]\n"
+            "[pick.fern]\ndrops = [ { item = \"fiber\" } ]\n"
+            "[cut.bush]\ndrops = [ { item = \"stick\" } ]\n"
+            "[cut.dry_bush]\ndrops = [ { item = \"stick\" } ]\n"
+            "[cut.berry_bush]\ndrops = [ { item = \"stick\" } ]\n";
+        // Первая запись травы — палки, а не волокно, как в игре: подсказка
+        // «Сорвать» обязана взять её из файла.
+        mem.text = "blade_seconds = 6.0\n" + common +
+                   "[pick.grass]\ndrops = [ { item = \"stick\", min = 3, max = 3 } ]\n";
+        data::Errors err;
+        check(items::loadGathering(mem, err), "файл с другими числами читается");
+        std::vector<items::ItemStack> out;
+        items::plantPickDrops(FloraKind::Grass, 0, out, 1);
+        const bool grass = out.size() == 1 && out[0].itemId == items::ITEM_STICK && out[0].count == 3 &&
+                           items::plantPickItem(FloraKind::Grass, 0) == items::ITEM_STICK;
+        out.clear();
+        items::plantPickDrops(FloraKind::BerryBush, RED, out, 1);
+        const bool berries = out.size() == 1 && out[0].itemId == items::ITEM_BERRY_RED && out[0].count == 5;
+        const f64 D = (f64)world::DayCycle::DAY_LENGTH_SEC;
+        check(grass && berries && items::gathering().bladeSeconds == 6.f &&
+              items::plantRegrowSeconds(FloraKind::BerryBush, false, 77) == 4.0 * D,
+              "добыча, подсказка «Сорвать», время на куст и срок отрастания — из файла");
+
+        // Ошибки файла названы, и прежние числа остаются.
+        mem.text = "blade_seconds = 2.0\n" + common +
+                   "[pick.grass]\ndrops = [ { item = \"berries\" } ]\n"
+                   "[pick.oak]\ndrops = [ { item = \"stick\" } ]\n";
+        data::Errors bad;
+        check(!items::loadGathering(mem, bad), "файл с ошибками не проходит");
+        bool sub = false, oak = false;
+        for (const std::string& e : bad.list()) {
+            sub = sub || e.find("berries") != std::string::npos;
+            oak = oak || e.find("oak") != std::string::npos;
+        }
+        check(sub && oak, "названы ягоды не к месту и растение, которого нет");
+        check(items::gathering().bladeSeconds == 6.f, "при ошибке остаются прежние числа");
+        mem.text = "blade_seconds = 2.0\n" + common;
+        data::Errors missing;
+        check(!items::loadGathering(mem, missing), "растение без раздела — ошибка: с травы ничего бы не падало");
+
+        // Одна ошибка — одно сообщение: запись без item и время не числом.
+        mem.text = "blade_seconds = \"долго\"\n" + common +
+                   "[pick.grass]\ndrops = [ { min = 2 } ]\n";
+        data::Errors once;
+        check(!items::loadGathering(mem, once), "файл без item и с временем не числом не проходит");
+        u32 itemMsgs = 0, bladeMsgs = 0;
+        for (const std::string& e : once.list()) {
+            if (e.find("item") != std::string::npos) ++itemMsgs;
+            if (e.find("blade_seconds") != std::string::npos) ++bladeMsgs;
+        }
+        std::snprintf(m, sizeof(m), "сообщений о нехватке item — %u, о blade_seconds — %u", itemMsgs, bladeMsgs);
+        check(itemMsgs == 1 && bladeMsgs == 1, m);
+
+        const platform::DirAssets gameData({ "app/src/main/data" });
+        data::Errors again;
+        check(items::loadGathering(gameData, again) && items::gathering().bladeSeconds == 3.f,
+              "настоящий файл собирательства читается снова");
+    }
+
+    // ---- 3. Отрастание — по часам мира ----
+    {
+        const f64 D = (f64)world::DayCycle::DAY_LENGTH_SEC;
+        // Ключ — перемешанный, как у игры (Player: regrowKey клетки):
+        // доля берётся из старших бит, и у ключей 0…99 подряд она одна.
+        // Края — с допуском на округление доли в f32.
+        const f64 eps = 1e-5 * D;
+        bool inRange = true, same = true, varies = false;
+        const f64 first = items::plantRegrowSeconds(FloraKind::BerryBush, false, sim::subKey(0x9A7Eull, 0));
+        for (u64 k = 0; k < 100; ++k) {
+            const u64 key = sim::subKey(0x9A7Eull, k);
+            const f64 b = items::plantRegrowSeconds(FloraKind::BerryBush, false, key);
+            const f64 f = items::plantRegrowSeconds(FloraKind::Flowers, false, key);
+            const f64 c = items::plantRegrowSeconds(FloraKind::BerryBush, true, key);
+            inRange = inRange && b >= 1.8 * D - eps && b <= 2.2 * D + eps &&
+                      f >= 2.7 * D - eps && f <= 3.3 * D + eps &&
+                      c >= 4.5 * D - eps && c <= 5.5 * D + eps;
+            same = same && items::plantRegrowSeconds(FloraKind::BerryBush, false, key) == b;
+            varies = varies || b != first;
+        }
+        check(inRange, "ягоды — двое суток, цветок — трое, срезанный куст — пять (±10 %)");
+        check(same && varies, "срок — по ключу: тот же ключ — тот же срок, разные места — разные");
+    }
+
+    // ---- 4. Ягодные кусты в мире: по биому, одинаково у двух генераторов ----
+    {
+        u32 bushes = 0, wrongBerry = 0, picked = 0, differ = 0, compared = 0;
+        std::array<u32, (u32)Berry::Count> kinds{};
+        std::vector<world::TerrainGenerator::Column> cols, cols2;
+        for (u64 seed : { 1ull, 777ull }) {
+            world::TerrainGenerator gen(seed), gen2(seed);
+            for (i32 i = 0; i < 30; ++i) {
+                const i32 cx = -400 + (i % 6) * 131 + (i32)(seed % 11);
+                const i32 cz = -300 + (i / 6) * 149 - (i32)(seed % 5);
+                auto a = std::make_unique<world::Chunk>();
+                a->coord = { cx, 0, cz };
+                world::computeChunkColumns(gen, cx, cz, cols);
+                world::generateChunkVoxels(*a, gen, cols.data(), seed);
+                if (i < 6) {
+                    // Второй генератор того же мира — тот же список.
+                    auto b = std::make_unique<world::Chunk>();
+                    b->coord = { cx, 0, cz };
+                    world::computeChunkColumns(gen2, cx, cz, cols2);
+                    world::generateChunkVoxels(*b, gen2, cols2.data(), seed);
+                    ++compared;
+                    // Пустой список — без memcmp: data() у пустого может
+                    // быть нулём, а memcmp нуля не принимает (UBSan).
+                    if (a->flora.size() != b->flora.size() ||
+                        (!a->flora.empty() &&
+                         std::memcmp(a->flora.data(), b->flora.data(),
+                                     a->flora.size() * sizeof(world::FloraInstance)) != 0)) ++differ;
+                }
+                for (const world::FloraInstance& f : a->flora) {
+                    if (f.kind != FloraKind::BerryBush) continue;
+                    ++bushes;
+                    ++kinds[(u32)world::berryOf(f.variant)];
+                    Berry want = Berry::Red;
+                    const world::BiomeId biome =
+                        cols[(usize)f.lx * world::CHUNK_SIZE + f.lz].climate.biome;
+                    if (!world::berryOfBiome(biome, want) || world::berryOf(f.variant) != want)
+                        ++wrongBerry;
+                    if (world::berriesPicked(f.variant)) ++picked;
+                }
+            }
+        }
+        std::snprintf(m, sizeof(m), "ягодных кустов %u (красных %u, синих %u, жёлтых %u)", bushes,
+                      kinds[0], kinds[1], kinds[2]);
+        check(bushes > 0, m);
+        check(wrongBerry == 0, "ягоды на кусте — те, что растут в его биоме");
+        check(picked == 0, "генератор ставит куст с ягодами, а не обобранный");
+        std::snprintf(m, sizeof(m), "два генератора того же мира ставят то же (%u из %u разошлись)",
+                      differ, compared);
+        check(differ == 0, m);
+
+        // Чужая земля: жребий ягод выпал, а ягодному кусту на песке не
+        // расти — место отдаётся кусту биома, а не пустеет.
+        Berry b = Berry::Red;
+        check(world::understoryKind(world::Savanna, world::SAND, 0.01f, b) == FloraKind::DryBush &&
+                  world::floraGroundOk(FloraKind::DryBush, world::SAND),
+              "степь, песок, жребий ягод выпал — встаёт сухой куст, место не пустеет");
+        check(world::understoryKind(world::Savanna, world::DRY_GRASS, 0.01f, b) ==
+                  FloraKind::BerryBush && b == Berry::Yellow,
+              "на сухой траве степи — ягодный куст с жёлтыми ягодами");
+        check(world::understoryKind(world::Forest, world::GRASS, 0.9f, b) == FloraKind::Bush &&
+                  world::understoryKind(world::Desert, world::SAND, 0.01f, b) == FloraKind::DryBush,
+              "жребий не выпал или ягод в краю нет — куст биома");
+        // Генератор и правда спрашивает её: иначе проверка функции
+        // прошла бы и без него.
+        {
+            const std::string fl = stripComments(readSource("app/src/main/cpp/src/world/flora.cpp"));
+            const usize from = fl.find("void placeFlora(");
+            const usize to   = from == std::string::npos ? from : fl.find("\n}\n", from);
+            const usize call = from == std::string::npos ? from : fl.find("understoryKind(", from);
+            check(call != std::string::npos && call < to, "подлесок генератора выбирает understoryKind");
+        }
+
+        // Куст с ягодами видно и издалека: ягоды есть на каждой ступени
+        // детальности, а у обобранного их нет.
+        bool visible = true;
+        for (u32 lod = 0; lod < render::FLORA_LODS; ++lod) {
+            const render::VoxelModel ripe = render::buildFloraModel(FloraKind::BerryBush, RED, lod);
+            const render::VoxelModel bare = render::buildFloraModel(FloraKind::BerryBush, RED_PICKED, lod);
+            std::set<u32> leafColors(bare.cells.begin(), bare.cells.end());
+            bool extra = false;
+            for (u32 c : ripe.cells) extra = extra || (c != 0u && !leafColors.count(c));
+            visible = visible && extra;
+        }
+        check(visible, "ягоды на кусте видны на всех ступенях детальности, у обобранного — нет");
+    }
+
+    // ---- 5. Настоящий игрок у настоящего куста; мир помнит ----
+    constexpr u64 SEED = 0xBE77B;
+    glm::ivec3 bush{ 0 };
+    u8 ripeVariant = 0;
+    bool found = false;
+    {
+        world::TerrainGenerator gen(SEED);
+        std::vector<world::TerrainGenerator::Column> cols;
+        for (i32 r = 0; r < 14 && !found; ++r)
+            for (i32 cz = -r; cz <= r && !found; ++cz)
+                for (i32 cx = -r; cx <= r && !found; ++cx) {
+                    if (std::max(std::abs(cx), std::abs(cz)) != r) continue;
+                    auto ch = std::make_unique<world::Chunk>();
+                    ch->coord = { cx, 0, cz };
+                    world::computeChunkColumns(gen, cx, cz, cols);
+                    world::generateChunkVoxels(*ch, gen, cols.data(), SEED);
+                    for (const auto& f : ch->flora) {
+                        if (f.kind != FloraKind::BerryBush || f.lx < 4 || f.lx > 27 || f.lz < 6 ||
+                            f.lz > 27) continue;
+                        bush = { cx * world::CHUNK_SIZE + f.lx, f.y, cz * world::CHUNK_SIZE + f.lz };
+                        ripeVariant = f.variant;
+                        found = true;
+                        break;
+                    }
+                }
+    }
+    check(found, "ягодный куст в мире нашёлся");
+    if (!found) return;
+
+    jobs::gJobs.start(2);
+    {
+        world::ChunkManager mgr(SEED, 1);
+        save::WorldDeltaStore deltas;
+        deltas.attach(mgr);
+        deltas.setClock(1000.0);
+        const world::ChunkCoord cc{ bush.x >> 5, bush.z >> 5 };
+        auto waitChunk = [&](world::ChunkManager& w) {
+            const glm::vec3 at{ (f32)bush.x + 0.5f, (f32)bush.y + 1.f, (f32)bush.z + 0.5f };
+            bool ready = false;
+            for (int i = 0; i < 900 && !ready; ++i) {
+                w.update(at);
+                ready = w.isReadyAt(bush.x, bush.z) && w.pendingJobs() == 0;
+                if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            return ready;
+        };
+        auto variantIn = [&](const world::ChunkManager& w) -> i32 {
+            std::vector<world::FloraInstance> fl;
+            if (!w.floraOf(cc, fl)) return -1;
+            for (const auto& f : fl)
+                if (f.kind == FloraKind::BerryBush && f.lx == (bush.x & 31) && f.lz == (bush.z & 31) &&
+                    f.y == bush.y) return f.variant;
+            return -2;
+        };
+        check(waitChunk(mgr), "чанк куста загружен");
+        check(variantIn(mgr) == ripeVariant, "куст стоит с ягодами");
+
+        // Траншея к кусту с юга: игрок стоит на блок ниже, взгляд —
+        // по горизонтали в середину куста; мелочь на пути уходит
+        // вместе с землёй.
+        for (i32 z = bush.z - 3; z <= bush.z - 1; ++z) {
+            mgr.setVoxel(bush.x, bush.y - 2, z, world::STONE);
+            for (i32 y = bush.y - 1; y <= bush.y + 2; ++y) mgr.setVoxel(bush.x, y, z, world::AIR);
+        }
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3((f32)bush.x + 0.5f, (f32)bush.y - 1.f, (f32)bush.z - 2.5f));
+        pl.cameraMode = player::CameraMode::FirstPerson;
+        auto look = [&]() {
+            for (int i = 0; i < 3; ++i) pl.update(mgr, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+            return pl.lookTarget();
+        };
+        auto pickups = [&](u16 item) {
+            u32 n = 0;
+            auto& pool = reg.pool<items::ItemPickup>();
+            for (usize i = 0; i < pool.size(); ++i) {
+                const auto* p = pool.get(pool.entityAt((u32)i));
+                if (p && p->stack.itemId == item) n += p->stack.count;
+            }
+            return n;
+        };
+        const u16 berry = items::berryItem(world::berryOf(ripeVariant));
+
+        player::Player::LookTarget t = look();
+        std::snprintf(m, sizeof(m), "ягодный куст под прицелом (%s, %.2f м)",
+                      t.hasPlant ? "есть" : "нет", (double)t.plant.dist);
+        check(t.hasPlant && t.plant.cell == bush && t.plant.kind == FloraKind::BerryBush, m);
+        check(player::Player::interactWith(t) == player::Player::InteractWith::Plant,
+              "взаимодействие — с ним: сорвать");
+        pl.tryInteract(reg, mgr);
+        const u32 got = pickups(berry);
+        std::snprintf(m, sizeof(m), "сорвал — у куста %u ягод его вида", got);
+        check(got >= 2 && got <= 4, m);
+        check(variantIn(mgr) == world::berryBushVariant(world::berryOf(ripeVariant), true),
+              "куст обобран");
+        const player::Player::Gathered g = pl.takeGathered();
+        const auto* gest = reg.get<player::Gesture>(pl.entity());
+        check(g.any && g.kind == FloraKind::BerryBush && gest && gest->reach > 0.9f,
+              "сбор отмечен для звука, рука тянется");
+        check(deltas.totalFloraMods() == 1, "правка в хранилище мира");
+        look();
+        pl.tryInteract(reg, mgr);
+        check(pickups(berry) == got, "с обобранного второй раз ягод нет");
+
+        // В сумку: сорванное падает у растения, а прицел достаёт дальше,
+        // чем тянет подбор (MAGNET_RADIUS), — игрок шагает к кусту, и
+        // подбор тянет упавшее к нему.
+        if (auto* tf = reg.get<ecs::Transform>(pl.entity())) {
+            const glm::vec3 c = glm::vec3(bush) + glm::vec3(0.5f, 0.f, 0.5f);
+            glm::vec3 d = tf->position - c;
+            d.y = 0.f;
+            const glm::vec3 dir = glm::length(d) > 1e-3f ? glm::normalize(d) : glm::vec3(0.f, 0.f, -1.f);
+            const glm::vec3 near{ c.x + dir.x * 1.2f, tf->position.y, c.z + dir.z * 1.2f };
+            for (int i = 0; i < 60 * 4; ++i)
+                items::updatePickups(mgr, reg, sim::one({ pl.entity(), near }), 1.f / 60.f);
+        }
+        std::snprintf(m, sizeof(m), "ягоды дошли до сумки (%u из %u)",
+                      pl.inventory()->countOf(berry), got);
+        check(pl.inventory()->countOf(berry) == got, m);
+
+        // Срезать кинжалом: куста нет, палки — на земле, кинжал изношен.
+        items::ItemStack dg;
+        dg.itemId = items::ITEM_IRON_DAGGER;
+        dg.count = 1;
+        pl.inventory()->putStack(items::INV_HOTBAR_OFFSET + 2, dg);
+        items::useItemFromSlot(reg, pl.entity(), items::INV_HOTBAR_OFFSET + 2);
+        look();
+        player::MineEvents ev;
+        for (int i = 0; i < 60 * 5 && !ev.cut; ++i) ev = pl.mine(mgr, i == 0, true, 1.f / 60.f);
+        check(ev.cut && ev.broke && !ev.branch, "кинжалом куст срезан, а не обломана ветка");
+        check(variantIn(mgr) == world::FLORA_GONE, "куста нет");
+        check(pickups(items::ITEM_STICK) == 2 && pickups(berry) == 0,
+              "упали палки, ягод нет — куст был обобран");
+        const auto* eq = reg.get<combat::EquippedWeapon>(pl.entity());
+        check(eq && eq->wear == 1, "кинжал износился на один");
+        check(deltas.totalFloraMods() == 1, "в хранилище — та же правка, теперь «срезан»");
+
+        // Чанк перестроен из зерна и правок — куста по-прежнему нет.
+        mgr.regenerateLoaded();
+        check(waitChunk(mgr) && variantIn(mgr) == world::FLORA_GONE,
+              "после перестройки чанка срезанный куст не вернулся");
+
+        // Сохранение и загрузка в новый мир того же зерна.
+        save::ByteWriter w;
+        deltas.write(w);
+        save::WorldDeltaStore loaded;
+        save::ByteReader r(w.data());
+        check(loaded.read(r), "правки прочитаны");
+        world::ChunkManager mgr2(SEED, 1);
+        loaded.attach(mgr2);
+        check(waitChunk(mgr2) && variantIn(mgr2) == world::FLORA_GONE,
+              "после сохранения и загрузки куста нет");
+
+        // Отрастание: к пяти суткам (±10 %) — куст снова с ягодами.
+        const f64 D = (f64)world::DayCycle::DAY_LENGTH_SEC;
+        std::vector<save::FloraRegrowth> due;
+        loaded.regrow(1000.0 + 4.4 * D, due);
+        check(due.empty() && variantIn(mgr2) == world::FLORA_GONE, "четыре с лишним дня — ещё нет");
+        loaded.regrow(1000.0 + 5.6 * D, due);
+        for (const save::FloraRegrowth& rg : due)
+            mgr2.restoreFlora(rg.wx, rg.y, rg.wz, (FloraKind)rg.kind, rg.variant);
+        check(due.size() == 1 && variantIn(mgr2) == ripeVariant && loaded.totalFloraMods() == 0,
+              "через пять суток куст вырос заново — с ягодами, правки нет");
+
+        // ---- 6. Собранное — в рецептах, у торговцев и в поручениях ----
+        {
+            const crafting::Recipe* twine = nullptr;
+            for (const auto* rc : crafting::recipes().findByOutput(items::ITEM_TWINE)) twine = rc;
+            check(twine && twine->inputs.size() == 1 && twine->inputs[0].itemId == items::ITEM_FIBER,
+                  "бечёвку вьют из волокна");
+            ecs::Registry creg;
+            player::Player cp;
+            cp.init(creg, glm::vec3(0.f, 64.f, 0.f));
+            cp.inventory()->addItem(items::ITEM_FIBER, 3);
+            crafting::CraftContext ctx{};
+            ctx.inventory = cp.inventory();
+            check(twine && crafting::craft(ctx, *twine) == crafting::CraftStatus::Ok &&
+                  cp.inventory()->countOf(items::ITEM_TWINE) == 1 &&
+                  cp.inventory()->countOf(items::ITEM_FIBER) == 0,
+                  "из трёх волокон — бечёвка, на ходу");
+            bool bandage = false, flowerPotion = false, cloth = false;
+            for (const auto* rc : crafting::recipes().findByOutput(items::ITEM_BANDAGE))
+                for (const auto& in : rc->inputs) bandage |= in.itemId == items::ITEM_FLOWER_WHITE;
+            for (const auto* rc : crafting::recipes().findByOutput(items::ITEM_POTION_HEALTH_SMALL))
+                for (const auto& in : rc->inputs)
+                    flowerPotion |= in.itemId == items::ITEM_FLOWER_RED &&
+                                    rc->station == crafting::StationType::Alchemy;
+            for (const auto* rc : crafting::recipes().findByOutput(items::ITEM_CLOTH))
+                for (const auto& in : rc->inputs) cloth |= in.itemId == items::ITEM_TWINE;
+            check(bandage && flowerPotion && cloth,
+                  "повязка — с белым цветком, зелье — из красного у алхимика, ткань — из бечёвки");
+            check(items::items().isFood(items::ITEM_BERRY_RED) &&
+                  items::items().get(items::ITEM_BERRY_RED).restoreHealth > 0.f,
+                  "ягоды — еда");
+
+            auto deals = [](settlement::Profession p, u16 item) {
+                const auto& d = settlement::professions().get(p).deals;
+                return std::find(d.begin(), d.end(), item) != d.end();
+            };
+            check(deals(settlement::Profession::Innkeeper, items::ITEM_BERRY_BLUE) &&
+                  deals(settlement::Profession::Healer, items::ITEM_FLOWER_VIOLET) &&
+                  deals(settlement::Profession::Healer, items::ITEM_BANDAGE),
+                  "трактирщик торгует ягодами, знахарь — цветами и повязками");
+
+            // Поручения старосты: собранное — в малых, и цель считается
+            // по сумке, как у блоков.
+            quests::QuestGenOptions opts{};
+            opts.giverPos = bush;
+            opts.playerLevel = 1;
+            opts.allowKill = false;
+            opts.allowExplore = false;
+            opts.allowCollect = true;
+            opts.allowGather = true;
+            u32 gather = 0, heavy = 0;
+            ecs::Entity sample{};
+            for (u64 sd = 1; sd <= 60; ++sd) {
+                opts.seed = sd * 7919ull;
+                const ecs::Entity qe = quests::generateQuest(reg, mgr, opts);
+                const auto* q = reg.get<quests::Quest>(qe);
+                if (!q || q->tmpl.targetItemId == items::ITEM_NONE) continue;
+                ++gather;
+                if (q->tmpl.difficulty > quests::QuestDifficulty::Easy) ++heavy;
+                if (!sample.valid()) sample = qe;
+            }
+            std::snprintf(m, sizeof(m), "староста просит собранное (%u из 60), только в малых", gather);
+            check(gather > 0 && heavy == 0, m);
+            if (auto* q = reg.get<quests::Quest>(sample)) {
+                check(quests::questTitle(*q).find(items::items().name(q->tmpl.targetItemId)) !=
+                          std::string::npos,
+                      "в названии — что собрать");
+                q->state = quests::QuestState::Active;
+                if (auto* log = pl.questLog()) log->activeQuests.push_back(sample);
+                pl.inventory()->addItem(q->tmpl.targetItemId, (u16)q->tmpl.requiredCount);
+                quests::syncCarriedProgress(reg, (u32)pl.entity());
+                check(q->state == quests::QuestState::Completed,
+                      "собранное в сумке — поручение выполнено");
+            }
         }
     }
     jobs::gJobs.stop();
@@ -4346,9 +5300,21 @@ void testAbilitiesAreEarned() {
               "шкала впервые полна — финишер получен");
 
         // Финишер тратит Резонанс самого участника: шкала пуста, второе
-        // нажатие ничего не делает.
+        // нажатие ничего не делает. И пробивает защиту — по делу, а не
+        // по тексту исходника: перед участником разбойник, защита
+        // поднята к нему.
+        const glm::vec3 me = pl.controller.state().position;
+        const ecs::Entity bandit = mobs::spawnMob(world, reg, mobs::MOB_BANDIT, me + glm::vec3(1.5f, 0.f, 0.f), 0);
+        if (auto* bg = bandit.valid() ? reg.get<combat::GuardState>(bandit) : nullptr)
+            bg->tick(1.f / 60.f, true, glm::vec3(-1.f, 0.f, 0.f));
+        const auto* bgBefore = bandit.valid() ? reg.get<combat::GuardState>(bandit) : nullptr;
+        check(bgBefore && bgBefore->up, "разбойник перед участником держит защиту");
         step(fin, 1);
         check(!rs->finisherReady && rs->value <= 0.f, "финишер потратил шкалу");
+        const auto* bgAfter = bandit.valid() ? reg.get<combat::GuardState>(bandit) : nullptr;
+        check(bgAfter && !bgAfter->up && bgAfter->pending == combat::GuardResult::Broken,
+              "финишер пробивает поднятую защиту сразу — удар, который она не держит");
+        if (bandit.valid()) reg.destroy(bandit);
         const f32 cd = rs->finisherCooldown;
         step(fin, 1);
         check(!rs->finisherReady && rs->finisherCooldown <= cd,
@@ -4599,16 +5565,174 @@ void testThirdPersonCrosshairRaised() {
                       "стена за спиной: камера в %.2f м вместо 5.5, луч прицела мимо камеры на %.4f м",
                       (double)dist, (double)miss);
         check(dist < 2.5f && miss < 1e-3f, m);
+
+        // Стрела у стены: к стене — сразу, от неё — плавно, без хлопков
+        // туда-сюда (поручение автора 13 октября 2026: камера от третьего
+        // лица не дёргается). Стена ушла — за кадр камера отходит на
+        // малую долю пути, за секунду — почти до места.
+        {
+            const f32 frame = 1.f / 144.f;
+            cam.followTarget(world, cam.forward(), frame);
+            const f32 atWall = glm::length(cam.position() - pivot);
+            for (i32 y = (i32)pivot0.y - 4; y <= (i32)pivot0.y + 4; ++y)
+                for (i32 x = 6; x <= 10; ++x) world.setVoxel(x, y, wz, world::AIR);
+            cam.followTarget(world, cam.forward(), frame);
+            const f32 oneFrame = glm::length(cam.position() - pivot);
+            for (int i = 0; i < 144; ++i) cam.followTarget(world, cam.forward(), frame);
+            const f32 oneSecond = glm::length(cam.position() - pivot);
+            std::snprintf(m, sizeof(m), "стена ушла: камера %.2f → за кадр %.2f → за секунду %.2f м",
+                          (double)atWall, (double)oneFrame, (double)oneSecond);
+            check(oneFrame > atWall && oneFrame < atWall + 0.3f && oneSecond > 5.4f, m);
+            // Стена вернулась — сразу к ней, без плавного въезда в камень.
+            for (i32 y = (i32)pivot0.y - 4; y <= (i32)pivot0.y + 4; ++y)
+                for (i32 x = 6; x <= 10; ++x) world.setVoxel(x, y, wz, world::STONE);
+            cam.followTarget(world, cam.forward(), frame);
+            check(glm::length(cam.position() - pivot) < 2.5f, "стена вернулась — камера сразу у неё");
+            // Первое лицо и обратно — сразу на место (F5 — мгновенно).
+            for (i32 y = (i32)pivot0.y - 4; y <= (i32)pivot0.y + 4; ++y)
+                for (i32 x = 6; x <= 10; ++x) world.setVoxel(x, y, wz, world::AIR);
+            cam.setFirstPerson(true);
+            cam.followTarget(world, cam.forward(), frame);
+            cam.setFirstPerson(false);
+            cam.followTarget(world, cam.forward(), frame);
+            check(std::fabs(glm::length(cam.position() - pivot) - 5.5f) < 0.05f,
+                  "из первого лица в третье — сразу на свою дальность");
+
+            // Приблизили колесом с 10 м до 3, а между ними стена: стрела
+            // ещё длиннее новой дальности, и луч обязан видеть стену и
+            // там — иначе камера на полсекунды въезжала в неё.
+            cam.setFirstPerson(true);
+            cam.followTarget(world, cam.forward(), frame);
+            cam.setFirstPerson(false);
+            cam.setThirdPersonDistance(10.f);
+            cam.followTarget(world, cam.forward(), frame);
+            const f32 far = glm::length(cam.position() - pivot);
+            const i32 wz6 = (i32)std::floor(pivot0.z - 6.f);
+            for (i32 y = (i32)pivot0.y - 4; y <= (i32)pivot0.y + 4; ++y)
+                for (i32 x = 6; x <= 10; ++x) world.setVoxel(x, y, wz6, world::STONE);
+            const f32 clear = physics::cameraBoom(world, pivot, -cam.forward(), 10.f);
+            cam.setThirdPersonDistance(3.f);
+            cam.followTarget(world, cam.forward(), frame);
+            const f32 zoomed = glm::length(cam.position() - pivot);
+            std::snprintf(m, sizeof(m), "приблизили 10 → 3 м при стене в %.2f м: камера %.2f → %.2f м",
+                          (double)clear, (double)far, (double)zoomed);
+            check(far > 9.9f && clear < 6.f && zoomed <= clear + 1e-3f, m);
+            for (i32 y = (i32)pivot0.y - 4; y <= (i32)pivot0.y + 4; ++y)
+                for (i32 x = 6; x <= 10; ++x) world.setVoxel(x, y, wz6, world::AIR);
+            cam.setThirdPersonDistance(pl.thirdPersonDistance);
+
+            // Прицел поднят по стреле, на которой камера стоит (команда
+            // участника), а не по той, что хотела бы быть.
+            player::PlayerInput in;
+            in.cameraBoom = 2.f;
+            pl.update(world, in, 1.f / 60.f, yaw, pitch);
+            // Игрок за такт сместился (падает): опорная точка — после него.
+            const glm::vec3 pivot2 = pl.controller.state().position +
+                                     glm::vec3(0.f, pl.thirdPersonHeight, 0.f);
+            const glm::vec3 at = pivot2 - pl.lookDir() * 2.f;
+            const glm::vec3 o2 = pl.aimOrigin() - at;
+            const f32 miss2 = glm::length(o2 - pl.aimDir() * glm::dot(o2, pl.aimDir()));
+            std::snprintf(m, sizeof(m), "камера на стреле 2 м: луч прицела мимо неё на %.4f м",
+                          (double)miss2);
+            check(miss2 < 1e-3f, m);
+        }
         const std::string ch = readSource("app/src/main/cpp/src/render/camera.h");
         check(ch.find("physics::cameraBoom(") != std::string::npos,
               "камера встаёт по тому же правилу, по которому поднят прицел");
+    }
+
+    // Взгляд почти отвесно вниз — под прицелом блок под ногами, и в
+    // прыжке блок встаёт в клетку под телом (автор, 13 октября 2026:
+    // блок себе под ноги было не поставить). Площадка — в воздухе над
+    // миром: луч видит только её.
+    {
+        const i32 fy = (i32)top + 10;
+        for (i32 z = 5; z <= 11; ++z)
+            for (i32 x = 5; x <= 11; ++x) world.setVoxel(x, fy, z, world::STONE);
+        const glm::vec3 stand{ 8.5f, (f32)fy + 1.f, 8.5f };
+        const f32 yaw = 0.7f;
+        for (const bool third : { true, false }) {
+            ecs::Registry reg;
+            player::Player pl;
+            pl.init(reg, stand);
+            pl.thirdPersonDistance = 5.5f;
+            pl.thirdPersonAimRaise = a70;
+            pl.cameraMode = third ? player::CameraMode::ThirdPerson : player::CameraMode::FirstPerson;
+            const char* who = third ? "от третьего лица" : "от первого лица";
+            char m[220];
+
+            if (third) {
+                // Выше AIM_DOWN_FROM подъём целый — и на экране тоже.
+                pl.update(world, player::PlayerInput{}, 1.f / 60.f, yaw, -1.0f);
+                const f32 full = std::acos(std::clamp(glm::dot(pl.lookDir(), pl.aimDir()), -1.f, 1.f));
+                const physics::RayHit ahead = pl.targetBlock(world);
+                std::snprintf(m, sizeof(m),
+                              "наклон −1,0: прицел выше взгляда на %.3f рад, на экране — %.3f; "
+                              "луч упал в (%d, %d, %d) — перед героем, не под ноги",
+                              (double)full, (double)pl.crosshairRaiseNow(),
+                              ahead.block.x, ahead.block.y, ahead.block.z);
+                check(std::fabs(full - a70) < 1e-3f &&
+                      std::fabs(pl.crosshairRaiseNow() - player::CROSSHAIR_RAISE) < 1e-5f &&
+                      ahead.hit && ahead.block != glm::ivec3(8, fy, 8), m);
+
+                // Посередине схода — подъём меньше, прицел ниже, и луч
+                // по-прежнему идёт из камеры через прицел.
+                const f32 mid = 0.5f * (player::AIM_DOWN_FROM + player::AIM_DOWN_FULL);
+                pl.update(world, player::PlayerInput{}, 1.f / 60.f, yaw, mid);
+                const f32 part = std::acos(std::clamp(glm::dot(pl.lookDir(), pl.aimDir()), -1.f, 1.f));
+                const glm::vec3 feet = pl.controller.state().position;
+                const glm::vec3 cam = feet + glm::vec3(0.f, pl.thirdPersonHeight, 0.f) -
+                                      pl.lookDir() * pl.thirdPersonDistance;
+                const glm::vec3 off = pl.aimOrigin() - cam;
+                const f32 miss = glm::length(off - pl.aimDir() * glm::dot(off, pl.aimDir()));
+                const f32 r = pl.crosshairRaiseNow();
+                std::snprintf(m, sizeof(m),
+                              "наклон %.3f: подъём %.3f из %.3f, прицел на экране %.3f из %.3f, "
+                              "луч мимо камеры на %.4f",
+                              (double)mid, (double)part, (double)a70, (double)r,
+                              (double)player::CROSSHAIR_RAISE, (double)miss);
+                check(part > 0.01f && part < a70 - 0.01f && miss < 1e-3f &&
+                      std::fabs(r - player::CROSSHAIR_RAISE * std::tan(part) / std::tan(a70)) < 1e-4f,
+                      m);
+            }
+
+            pl.update(world, player::PlayerInput{}, 1.f / 60.f, yaw, -1.5f);
+            const physics::RayHit under = pl.targetBlock(world);
+            std::snprintf(m, sizeof(m),
+                          "%s, взгляд вниз: под прицелом (%d, %d, %d) грань (%d, %d, %d) — "
+                          "ждали (8, %d, 8) сверху",
+                          who, under.block.x, under.block.y, under.block.z,
+                          under.normal.x, under.normal.y, under.normal.z, fy);
+            check(under.hit && under.block == glm::ivec3(8, fy, 8) &&
+                  under.normal == glm::ivec3(0, 1, 0), m);
+            if (third)
+                check(pl.crosshairRaiseNow() == 0.f &&
+                      glm::length(pl.aimDir() - pl.lookDir()) < 1e-5f,
+                      "от третьего лица отвесно вниз прицел — в середине экрана, луч — взгляд камеры");
+
+            std::snprintf(m, sizeof(m), "%s стоя блок под себя не встаёт — он задел бы тело", who);
+            check(!pl.tryPlaceBlock(world, world::STONE) &&
+                  world.getVoxel(8, fy + 1, 8) == world::AIR, m);
+
+            // В прыжке ноги выше клетки — блок встаёт в клетку под телом.
+            pl.controller.setPosition(stand + glm::vec3(0.f, 1.2f, 0.f));
+            pl.update(world, player::PlayerInput{}, 1.f / 60.f, yaw, -1.5f);
+            std::snprintf(m, sizeof(m), "%s в прыжке блок встал в клетку под телом", who);
+            check(pl.tryPlaceBlock(world, world::STONE) &&
+                  world.getVoxel(8, fy + 1, 8) == world::STONE, m);
+            world.setVoxel(8, fy + 1, 8, world::AIR);
+        }
+        for (i32 z = 5; z <= 11; ++z)
+            for (i32 x = 5; x <= 11; ++x) world.setVoxel(x, fy, z, world::AIR);
     }
     jobs::gJobs.stop();
 
     const std::string hud = readSource("app/src/main/cpp/src/ui/ui_system_hud.cpp");
     const std::string mc = readSource("app/src/main/cpp/src/main.cpp");
-    check(hud.find("player::CROSSHAIR_RAISE") != std::string::npos &&
+    check(hud.find("player.crosshairRaiseNow()") != std::string::npos &&
           mc.find("crosshairRaiseAngle(cam.fov())") != std::string::npos &&
-          mc.find("followTarget(*world, player->lookDir())") != std::string::npos,
-          "прицел рисуется поднятым; камера смотрит взглядом, а не прицелом");
+          mc.find("followTarget(*world, cam.forward(), dt)") != std::string::npos &&
+          mc.find("c.cameraBoom = render ? render->camera().thirdPersonBoom() : -1.f;") != std::string::npos,
+          "прицел рисуется поднятым; камера смотрит взглядом кадра, а не прицелом и не тактом; "
+          "стрела камеры — в команде участника");
 }

@@ -207,6 +207,17 @@ constexpr UiColor SpBed = rgba(0x16, 0x2A, 0x16, 255);
 constexpr UiColor Xp    = rgba(0xA8, 0x68, 0xE0, 255);
 constexpr UiColor XpBed = rgba(0x24, 0x16, 0x34, 255);
 
+// -- книга (ui_system_book.cpp): развёрнутая книга, а не ещё одно окно --
+// Переплёт кожи, страницы бумаги, текст чернилами. Контраст чернил к
+// странице — как у текста к панели (проверка темы).
+constexpr UiColor BookCover     = rgba(0x5B, 0x36, 0x24, 255);
+constexpr UiColor BookCoverEdge = rgba(0x3B, 0x22, 0x16, 255);
+constexpr UiColor BookPage      = rgba(0xEA, 0xDF, 0xC4, 255);
+constexpr UiColor BookPageShade = rgba(0xD2, 0xC4, 0xA2, 255);  ///< у корешка и обрез
+constexpr UiColor BookInk       = rgba(0x2B, 0x22, 0x19, 255);  ///< основной текст
+constexpr UiColor BookInkSoft   = rgba(0x5C, 0x4B, 0x3A, 255);  ///< подписи, номера страниц
+constexpr UiColor BookInkAccent = rgba(0x7A, 0x2E, 0x1F, 255);  ///< заголовки глав
+
 // -- прозрачность --
 constexpr u8 ALPHA_SCRIM    = 184;  ///< 0.72 — затемнение под модальным
 constexpr u8 ALPHA_PANEL    = 240;  ///< 0.94 — панель поверх мира

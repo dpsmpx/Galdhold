@@ -7,10 +7,13 @@
 #include "../ecs/components.h"
 #include "../combat/components.h"
 #include "../combat/status_effects.h"
+#include "../combat/guard.h"
+#include "../combat/projectile.h"
 #include "../progression/progression.h"
 #include "../items/item_pickup.h"
 #include "../items/loot_table.h"
 #include "../world/block_types.h"
+#include "../world/particles.h"
 #include "../audio/audio_events.h"
 #include "../core/log.h"
 #include "../sim/entity_key.h"
@@ -179,7 +182,9 @@ Prey findPrey(ecs::Registry& reg,
 /// ядовитая тварь не должна требовать второй ветки.
 void mobAttackPlayer(ecs::Registry& reg, ecs::Entity attacker,
                      ecs::Entity target, f32 damage,
-                     f32 poisonDps = 0.f, f32 poisonTime = 0.f)
+                     f32 poisonDps = 0.f, f32 poisonTime = 0.f,
+                     bool breaksGuard = false,
+                     f32 slowAmount = 0.f, f32 slowTime = 0.f)
 {
     auto* h = reg.get<ecs::Health>(target);
     if (!h || h->current <= 0.f) return;
@@ -198,11 +203,120 @@ void mobAttackPlayer(ecs::Registry& reg, ecs::Entity attacker,
                                       : combat::DamageType::Physical;
     dmg.poisonDps  = poisonDps;
     dmg.poisonTime = poisonTime;
+    dmg.breaksGuard = breaksGuard;
+    dmg.slowAmount   = slowAmount;
+    dmg.slowDuration = slowTime;
     // Кто ударил — теперь известно. Ноль стоял здесь всегда, и
     // житель, которого грызёт волк, не мог узнать, кто его грызёт.
     dmg.sourceEntity = (u32)attacker;
     dmg.targetEntity = (u32)target;
     combat::applyDamage(reg, target, dmg);
+}
+
+/// Куда смотрит цель: у участника — его взгляд (ParticipantView::look),
+/// у прочих — куда идут (скорость такта). Поворот модели не годится: его
+/// двигает кадр, а не такт (Р3), и без рендера он стоит. Ноль —
+/// неизвестно.
+glm::vec3 lookOf(ecs::Registry& reg, sim::Participants who, ecs::Entity target) {
+    for (const sim::ParticipantView& p : who)
+        if (p.entity == target) return p.look;
+    if (const auto* v = reg.get<ecs::Velocity>(target)) {
+        const glm::vec3 d{ v->linear.x, 0.f, v->linear.z };
+        if (glm::dot(d, d) > 0.04f) return glm::normalize(d);
+    }
+    return glm::vec3(0.f);
+}
+
+/// Есть ли преграда выше шага на пути броска: твёрдое на середине роста
+/// прямо по ходу. Ступень, которую берут шагом, и стена, вдоль которой
+/// скользят, — не преграда.
+bool chargeBlocked(world::ChunkManager& world, const glm::vec3& pos, const glm::vec3& dir,
+                   const MobDef& def) {
+    const glm::vec3 p = pos + dir * (def.bodyRadius + 0.35f) +
+                        glm::vec3(0.f, std::max(def.bodyHeight * 0.6f, 1.1f), 0.f);
+    world::VoxelReader rd(world);
+    return world::blocks().isSolid(rd.at((i32)std::floor(p.x), (i32)std::floor(p.y),
+                                         (i32)std::floor(p.z)));
+}
+
+/// Сколько блоков твари падать не страшно; глубже — обрыв.
+constexpr i32 SAFE_DROP = 3;
+
+/// Край по ходу: в шаге впереди — обрыв глубже SAFE_DROP, вода или
+/// лава. Стена и ступень — не край: их берёт и обходит движение.
+/// Тварь уже в воде — края нет: выбираться ей куда угодно. Чанк не
+/// построен — стена: он читается твёрдым (граница мира,
+/// ChunkManager::boundaryBlock), туда не отходят и не падают.
+bool edgeAhead(world::VoxelReader& rd, const glm::vec3& pos, const glm::vec3& dir,
+               const MobDef& def) {
+    const auto& blocks = world::blocks();
+    const i32 feet = (i32)std::floor(pos.y + 0.01f);
+    if (blocks.get(rd.at((i32)std::floor(pos.x), feet, (i32)std::floor(pos.z))).isLiquid())
+        return false;
+    const glm::vec3 p = pos + dir * (def.bodyRadius + 0.6f);
+    const i32 x = (i32)std::floor(p.x), z = (i32)std::floor(p.z);
+    for (i32 y = feet + 1; y >= feet - 1 - SAFE_DROP; --y) {
+        const world::BlockDef& b = blocks.get(rd.at(x, y, z));
+        if (b.isLiquid()) return true;
+        if (b.isSolid) return false;
+    }
+    return true;
+}
+
+bool edgeAhead(world::ChunkManager& world, const glm::vec3& pos, const glm::vec3& dir,
+               const MobDef& def) {
+    world::VoxelReader rd(world);
+    return edgeAhead(rd, pos, dir, def);
+}
+
+/// Куда отходить, не сорвавшись: прямо по dir, а там край (edgeAhead) —
+/// под 45°, потом под 90° в одну и в другую сторону. Некуда — нуль:
+/// стоит у края, а не прыгает с него. Без поиска пути: отход — на
+/// несколько шагов, путь ради них не ищут.
+glm::vec3 safeStep(world::ChunkManager& world, const glm::vec3& pos, const glm::vec3& dir,
+                   const MobDef& def) {
+    constexpr f32 DIAG = 0.70710678f;
+    const glm::vec3 side{ -dir.z, 0.f, dir.x };
+    const glm::vec3 tries[] = { dir, (dir + side) * DIAG, (dir - side) * DIAG, side, -side };
+    world::VoxelReader rd(world);
+    for (const glm::vec3& d : tries)
+        if (!edgeAhead(rd, pos, d, def)) return d;
+    return glm::vec3(0.f);
+}
+
+/// Выстрел лучника: стрела из-под глаз в середину цели, с поправкой
+/// на падение — та же тяжесть, что у стрел игрока (combat::Projectile).
+/// Стрела — снаряд враждебной стороны: её принимает защита цели.
+void mobShoot(ecs::Registry& reg, ecs::Entity shooter, const MobDef& def,
+              const glm::vec3& from, const glm::vec3& targetPos)
+{
+    constexpr f32 ARROW_GRAVITY = combat::PROJECTILE_GRAVITY;
+    const glm::vec3 origin = from + glm::vec3(0.f, def.eyeHeight * 0.9f, 0.f);
+    glm::vec3 aim = targetPos + glm::vec3(0.f, 1.0f, 0.f);
+    const f32 dist = glm::length(aim - origin);
+    const f32 t = dist / std::max(1.f, def.style.shotSpeed);
+    aim.y += 0.5f * ARROW_GRAVITY * t * t;
+    glm::vec3 dir = aim - origin;
+    const f32 len = glm::length(dir);
+    if (len < 1e-3f) return;
+    dir /= len;
+
+    combat::ProjectileSpawnParams p;
+    p.weaponId     = def.weaponId;
+    p.origin       = origin + dir * 0.6f;
+    p.direction    = dir;
+    p.ownerEntity  = (u32)shooter;
+    p.ownerFaction = combat::Faction::Hostile;
+    p.damage.amount       = def.attackDamage;
+    p.damage.type         = combat::DamageType::Physical;
+    p.damage.sourceEntity = (u32)shooter;
+    p.speed       = def.style.shotSpeed;
+    p.gravity     = ARROW_GRAVITY;
+    p.lifeTime    = 3.f;
+    p.colorRGBA   = 0xC0A080FF;
+    p.scale       = 0.15f;
+    combat::spawnProjectile(reg, p);
+    audio::events().arrowShoot(origin);
 }
 
 } // namespace
@@ -267,6 +381,9 @@ void updateMobs(world::ChunkManager& world,
         auto* se = reg.get<combat::StatusEffects>(e);
 
         if (!ai || !tf || !vel || !hp || !tag || !agent) continue;
+        // Пятиться лицом к цели — решение этого такта: ставит его ход
+        // ниже, если пятится.
+        if (auto* fc = reg.get<ecs::Facing>(e)) fc->faceSet = false;
 
         const MobDef& def = mobRegistry().get(tag->id);
         if (tag->id == MOB_NONE) continue;
@@ -286,7 +403,9 @@ void updateMobs(world::ChunkManager& world,
         if (ai->damageFlash > 0.f) ai->damageFlash = std::max(0.f, ai->damageFlash - dt);
         if (ai->attackCooldown > 0.f) ai->attackCooldown -= dt;
         if (ai->repathCooldown > 0.f) ai->repathCooldown -= dt;
+        if (ai->roleTime > 0.f) ai->roleTime -= dt;
         ai->stateTime += dt;
+        const CombatStyle& style = def.style;
 
         glm::vec3 pos = tf->position;
         const physics::CreatureBody body = bodyOf(def);
@@ -410,6 +529,18 @@ void updateMobs(world::ChunkManager& world,
         }
         const f32 distToPlayer = glm::length(targetPos - pos);
 
+        // Гоблин (stalker): стережёт ли цель его взглядом — он в конусе
+        // её взгляда. Не знаем, куда она смотрит, — не стережёт.
+        ai->watched = false;
+        if (style.role == CombatRole::Stalker && targetEntity.valid()) {
+            glm::vec3 look = lookOf(reg, who, targetEntity); look.y = 0.f;
+            glm::vec3 toMe = pos - targetPos; toMe.y = 0.f;
+            const f32 ll = glm::length(look), lm = glm::length(toMe);
+            if (ll > 1e-3f && lm > 1e-3f)
+                ai->watched = glm::dot(look / ll, toMe / lm) >
+                              std::cos(style.watchAngle * 0.01745329252f);
+        }
+
         // Отход раненого — по порогу архетипа: осторожный уходит рано,
         // отчаянный (0) не уходит вовсе.
         const bool wantFlee = isHostile &&
@@ -430,7 +561,26 @@ void updateMobs(world::ChunkManager& world,
         // доводит тем более: иначе стан ничего не решал бы — тварь
         // замерла бы и всё равно ударила, когда замах дотикает.
         if (stunned || agent->state != AIAgent::Attack) ai->swing.cancel();
+        // Фаза роли живёт только в погоне: оглушённый, бегущий и
+        // забывший цель начинают её заново.
+        if (stunned || agent->state != AIAgent::Chase) ai->rolePhase = RolePhase::None;
         const bool swingStruck = ai->swing.tick(dt);
+
+        // ---- Фехтовальщик: защита спереди ----
+        //
+        // Поднята в бою у цели, к цели лицом; опущена в замахе и
+        // guardOpen секунд после удара — окно для ответа — и у
+        // оглушённого (пробитого или отбитого). С поднятой защитой
+        // подходит медленнее, как и игрок. Выносливость, которой её
+        // держат, восстанавливает он сам: прогрессии у тварей нет.
+        // Сама защита ставится после хода автомата (ниже): замах,
+        // начатый в этом такте, обязан её опустить в этом же такте.
+        combat::GuardState* fencerGuard = style.role == CombatRole::Fencer
+                                        ? reg.get<combat::GuardState>(e) : nullptr;
+        if (fencerGuard && fencerGuard->up) speedMult *= combat::GUARD_SPEED_MULT;
+        if (style.role == CombatRole::Fencer)
+            if (auto* sta = reg.get<ecs::Stamina>(e))
+                sta->current = std::min(sta->max, sta->current + sta->regen * dt);
 
         if (stunned) {
             vel->linear.x *= std::exp(-8.f * dt);
@@ -445,9 +595,32 @@ void updateMobs(world::ChunkManager& world,
         if (def.healPeriod > 0.f && def.healAmount > 0.f) {
             ai->healCooldown -= dt;
             auto* mh = reg.get<ecs::Health>(e);
-            if (mh && mh->current > 0.f && ai->healCooldown <= 0.f &&
-                mh->current < mh->max * def.healBelow)
-            {
+            const bool wants = mh && mh->current > 0.f && ai->healCooldown <= 0.f &&
+                               mh->current < mh->max * def.healBelow;
+            if (style.role == CombatRole::Poisoner && mh) {
+                // Отравительница лечится не сразу: стоит и готовит
+                // лечение healPrep секунд — это видно и слышно; удар в
+                // это время его сбивает, и следующая попытка — через
+                // полсрока.
+                if (ai->healPrep > 0.f) {
+                    if (mh->current < ai->healFrom - 0.01f) {
+                        ai->healPrep = 0.f;
+                        ai->healCooldown = def.healPeriod * style.healRetry;
+                        audio::events().mobHurt(tf->position);
+                    } else if ((ai->healPrep -= dt) <= 0.f) {
+                        ai->healPrep = 0.f;
+                        mh->current = std::min(mh->max, mh->current + def.healAmount);
+                        ai->healCooldown = def.healPeriod;
+                        // Лечение видно: зелёная вспышка на ней.
+                        combat::spawnHitFx(reg, tf->position + glm::vec3(0.f, def.bodyHeight * 0.6f, 0.f),
+                                           0x60FF90FF, 0.3f, 1.4f, 0.4f);
+                    }
+                } else if (wants) {
+                    ai->healPrep = style.healPrep;
+                    ai->healFrom = mh->current;
+                    audio::events().spellCast(tf->position, (u8)combat::DamageType::Poison);
+                }
+            } else if (wants) {
                 mh->current = std::min(mh->max, mh->current + def.healAmount);
                 ai->healCooldown = def.healPeriod;
             }
@@ -545,6 +718,200 @@ void updateMobs(world::ChunkManager& world,
                 break;
             }
             case AIAgent::Chase: {
+                // Привязь: защитник своего места дальше него не гонится —
+                // возвращается домой. Раньше ролей: архетип работает
+                // поверх роли, и ни отход, ни выстрел привязь не
+                // обходят.
+                if (!nearHome(pos) || !nearHome(targetPos)) {
+                    agent->state = AIAgent::Patrol;
+                    ai->wanderTarget = ai->homePos;
+                    ai->stateTime = 0.f;
+                    ai->target = ecs::Entity{};
+                    ai->targetCooldown = 2.f;
+                    break;
+                }
+                // Загонщик после укуса отскакивает: бежит от цели, пока
+                // не отойдёт на retreat блоков от места укуса или не
+                // выйдет срок, — и снова в наскок. Бить его — пока он в
+                // укусе. Таран отходит так же — на разбег, дальше
+                // chargeMin от цели.
+                if (ai->rolePhase == RolePhase::Retreat) {
+                    glm::vec3 moved = pos - ai->roleAt; moved.y = 0.f;
+                    const bool backed = style.role == CombatRole::Charger
+                                      ? distToPlayer >= style.chargeMin + 1.f
+                                      : glm::length(moved) >= style.retreat;
+                    if (ai->roleTime > 0.f && !backed) {
+                        glm::vec3 away = pos - targetPos; away.y = 0.f;
+                        const f32 len = glm::length(away);
+                        if (len > 0.05f) {
+                            // Не за край: обрыв, вода — в сторону или
+                            // стоит (safeStep).
+                            away = safeStep(world, pos, away / len, def);
+                            vel->linear.x = away.x * def.chaseSpeed * speedMult;
+                            vel->linear.z = away.z * def.chaseSpeed * speedMult;
+                        }
+                        break;
+                    }
+                    ai->rolePhase = RolePhase::None;
+                    ai->repathCooldown = 0.f;
+                }
+                // Таран: с разбега — роет землю, бросается по прямой,
+                // промахнувшись, разворачивается; врезавшись в преграду,
+                // оглушён (после движения, ниже). Блок бросок не держит —
+                // ответ на него — уйти с линии.
+                if (style.role == CombatRole::Charger) {
+                    glm::vec3 to = targetPos - pos; to.y = 0.f;
+                    const f32 flat = glm::length(to);
+                    auto face = [&](const glm::vec3& d) {
+                        if (auto* fc = reg.get<ecs::Facing>(e); fc && d.x * d.x + d.z * d.z > 1e-4f)
+                            fc->moveYaw = std::atan2(d.x, d.z);
+                    };
+                    if (ai->rolePhase == RolePhase::ChargePrep) {
+                        vel->linear.x *= std::exp(-10.f * dt);
+                        vel->linear.z *= std::exp(-10.f * dt);
+                        face(to);
+                        // Роет землю — комья из-под ног и шорох, четыре
+                        // раза в секунду: подготовку видно и слышно.
+                        const f32 before = ai->roleTime + dt;
+                        if (std::floor(before * 4.f) != std::floor(ai->roleTime * 4.f)) {
+                            const glm::ivec3 under{ (i32)std::floor(pos.x), (i32)std::floor(pos.y) - 1,
+                                                    (i32)std::floor(pos.z) };
+                            const u16 ground = world.getVoxel(under.x, under.y, under.z);
+                            if (ground != world::AIR) {
+                                world::blockBreakBurst(under, ground);
+                                audio::events().footstep(ground, pos);
+                            }
+                        }
+                        if (ai->roleTime > 0.f) break;
+                        ai->rolePhase = RolePhase::Charge;
+                        ai->roleTime  = style.chargeTime;
+                        ai->roleDir   = flat > 0.05f ? to / flat : glm::vec3(0.f, 0.f, 1.f);
+                        audio::events().swingHeavy(tf->position);
+                        break;
+                    }
+                    if (ai->rolePhase == RolePhase::Charge) {
+                        vel->linear.x = ai->roleDir.x * style.chargeSpeed * speedMult;
+                        vel->linear.z = ai->roleDir.z * style.chargeSpeed * speedMult;
+                        face(ai->roleDir);
+                        // Попал — цель на линии броска, в досягаемости
+                        // и не дальше тела в сторону: шаг вбок уводит.
+                        const f32 ahead = glm::dot(to, ai->roleDir);
+                        const f32 side  = glm::length(to - ai->roleDir * ahead);
+                        if (ahead > -0.3f && ahead < def.attackRange &&
+                            side < def.bodyRadius + 0.5f) {
+                            mobAttackPlayer(reg, e, targetEntity, def.attackDamage,
+                                            0.f, 0.f, /*breaksGuard=*/true);
+                            ai->attackCooldown = MOB_ATTACK_COOLDOWN;
+                            ai->rolePhase = RolePhase::Retreat;
+                            ai->roleTime  = (style.chargeMin + 1.f) / std::max(1.f, def.chaseSpeed) * 1.5f;
+                            break;
+                        }
+                        // Край по ходу — обрыв, вода — встаёт как
+                        // вкопанный и разворачивается: с разбега в
+                        // пропасть не прыгает.
+                        if (edgeAhead(world, pos, ai->roleDir, def)) {
+                            vel->linear.x = vel->linear.z = 0.f;
+                            ai->rolePhase = RolePhase::ChargeTurn;
+                            ai->roleTime  = style.chargeTurn;
+                            ai->attackCooldown = std::max(ai->attackCooldown, style.chargeTurn);
+                            break;
+                        }
+                        // Проскочил мимо или выдохся — тормозит и
+                        // разворачивается.
+                        if (ai->roleTime <= 0.f || ahead < -style.chargeOvershoot) {
+                            ai->rolePhase = RolePhase::ChargeTurn;
+                            ai->roleTime  = style.chargeTurn;
+                            ai->attackCooldown = std::max(ai->attackCooldown, style.chargeTurn);
+                        }
+                        break;
+                    }
+                    if (ai->rolePhase == RolePhase::ChargeTurn) {
+                        vel->linear.x *= std::exp(-3.f * dt);
+                        vel->linear.z *= std::exp(-3.f * dt);
+                        // И на торможении не съезжает за край.
+                        const glm::vec3 slide{ vel->linear.x, 0.f, vel->linear.z };
+                        const f32 sl = glm::length(slide);
+                        if (sl > 0.05f && edgeAhead(world, pos, slide / sl, def))
+                            vel->linear.x = vel->linear.z = 0.f;
+                        if (ai->roleTime > 0.f) break;
+                        ai->rolePhase = RolePhase::None;
+                        ai->repathCooldown = 0.f;
+                    }
+                    // Край на линии броска — вода, обрыв — не разбегается:
+                    // бросок оборвался бы с первого шага, и он рыл бы
+                    // землю у берега без конца. Идёт к цели, как все, —
+                    // поиском пути (кабан плавает).
+                    if (ai->attackCooldown <= 0.f && flat >= style.chargeMin &&
+                        flat <= style.chargeMax && !edgeAhead(world, pos, to / flat, def) &&
+                        hasLOS(world, pos + glm::vec3(0, def.eyeHeight, 0),
+                               targetPos + glm::vec3(0, 1.f, 0))) {
+                        ai->rolePhase = RolePhase::ChargePrep;
+                        ai->roleTime  = style.chargePrep;
+                        audio::events().mobAttack(tf->position);
+                        vel->linear.x *= std::exp(-10.f * dt);
+                        vel->linear.z *= std::exp(-10.f * dt);
+                        face(to);
+                        break;
+                    }
+                }
+                // Готовит лечение — стоит лицом к цели.
+                if (ai->healPrep > 0.f) {
+                    vel->linear.x *= std::exp(-8.f * dt);
+                    vel->linear.z *= std::exp(-8.f * dt);
+                    break;
+                }
+                // Гоблин под взглядом не нападает: кружит на краю
+                // взгляда в circle блоках от цели, уходя из-под него.
+                // Отвернулась — бросок.
+                if (style.role == CombatRole::Stalker && ai->watched &&
+                    distToPlayer < style.circle + STALKER_ENGAGE_MARGIN) {
+                    glm::vec3 radial = pos - targetPos; radial.y = 0.f;
+                    const f32 r = glm::length(radial);
+                    radial = r > 0.05f ? radial / r : glm::vec3(1.f, 0.f, 0.f);
+                    const glm::vec3 tangent{ -radial.z, 0.f, radial.x };
+                    glm::vec3 look = lookOf(reg, who, targetEntity); look.y = 0.f;
+                    // Сторона — та, что уводит из-под взгляда; взгляд
+                    // прямо на нём — прежняя: иначе шум округления менял
+                    // бы сторону каждый такт.
+                    const f32 lean = glm::dot(tangent, look);
+                    if (std::fabs(lean) > 0.15f || ai->roleDir.x == 0.f)
+                        ai->roleDir.x = lean > 0.f ? -1.f : 1.f;
+                    const f32 fix = std::clamp(style.circle - r, -1.f, 1.f);
+                    const glm::vec3 d = glm::normalize(tangent * ai->roleDir.x + radial * fix);
+                    vel->linear.x = d.x * def.chaseSpeed * style.circleSpeed * speedMult;
+                    vel->linear.z = d.z * def.chaseSpeed * style.circleSpeed * speedMult;
+                    break;
+                }
+                // Лучник: вплотную пятится; на своей дистанции и видя
+                // цель — натягивает лук (Attack); дальше или за
+                // укрытием — подходит, как все. Пятиться некуда — позади
+                // край — стреляет в упор.
+                if (style.role == CombatRole::Archer) {
+                    glm::vec3 away = pos - targetPos; away.y = 0.f;
+                    const f32 len = glm::length(away);
+                    const glm::vec3 step = distToPlayer < style.keepMin && len > 0.05f
+                                         ? safeStep(world, pos, away / len, def)
+                                         : glm::vec3(0.f);
+                    if (step.x != 0.f || step.z != 0.f) {
+                        vel->linear.x = step.x * def.walkSpeed * speedMult;
+                        vel->linear.z = step.z * def.walkSpeed * speedMult;
+                        // Лицом к цели, а не спиной к ней: лук — на неё.
+                        if (auto* fc = reg.get<ecs::Facing>(e)) {
+                            fc->faceSet = true;
+                            fc->faceYaw = std::atan2(-away.x, -away.z);
+                        }
+                        break;
+                    }
+                    if (distToPlayer <= style.keepMax &&
+                        hasLOS(world, pos + glm::vec3(0, def.eyeHeight, 0),
+                               targetPos + glm::vec3(0, 1.f, 0))) {
+                        vel->linear.x *= std::exp(-8.f * dt);
+                        vel->linear.z *= std::exp(-8.f * dt);
+                        agent->state = AIAgent::Attack;
+                        ai->stateTime = 0.f;
+                        break;
+                    }
+                }
                 // Группа: бить одну цель одновременно могут не больше
                 // GROUP_MAX_ATTACKERS; остальные — и тот, кто держит
                 // дистанцию, пока бьются другие, — ждут на кольце.
@@ -562,16 +929,6 @@ void updateMobs(world::ChunkManager& world,
                         }
                         break;
                     }
-                }
-                // Привязь: защитник своего места дальше него не гонится —
-                // возвращается домой.
-                if (!nearHome(pos) || !nearHome(targetPos)) {
-                    agent->state = AIAgent::Patrol;
-                    ai->wanderTarget = ai->homePos;
-                    ai->stateTime = 0.f;
-                    ai->target = ecs::Entity{};
-                    ai->targetCooldown = 2.f;
-                    break;
                 }
                 if (distToPlayer < def.attackRange) {
                     agent->state = AIAgent::Attack;
@@ -701,7 +1058,28 @@ void updateMobs(world::ChunkManager& world,
                 // удара, и тварь бьёт воздух. Раньше урон приходил в
                 // тот же кадр, когда истекал откат, — отойти было
                 // физически не от чего.
-                if (swingStruck) {
+                // Готовит лечение — замаха нет.
+                if (ai->healPrep > 0.f) {
+                    ai->swing.cancel();
+                    break;
+                }
+                // Гоблин под взглядом замах не начинает — назад, кружить.
+                if (style.role == CombatRole::Stalker && ai->watched && !ai->swing.busy()) {
+                    agent->state = AIAgent::Chase;
+                    ai->stateTime = 0.f;
+                    break;
+                }
+                const bool archer = style.role == CombatRole::Archer;
+                // Видит ли лучник цель — нужно только ему.
+                const bool sees = archer &&
+                    hasLOS(world, pos + glm::vec3(0, def.eyeHeight, 0),
+                           targetPos + glm::vec3(0, 1.f, 0));
+                if (swingStruck && archer) {
+                    // Лук натянут — стрела, если цель видна; за
+                    // укрытием — тетиву отпускает вхолостую.
+                    if (sees) mobShoot(reg, e, def, pos, targetPos);
+                    ai->attackCooldown = style.shotCooldown;
+                } else if (swingStruck) {
                     const f32 reach = ai->swingIsSlam
                                     ? def.slamRadius
                                     : def.attackRange + 0.4f;
@@ -710,9 +1088,12 @@ void updateMobs(world::ChunkManager& world,
                             mobAttackPlayer(reg, e, targetEntity,
                                             def.slamDamage * dmgMult);
                         } else {
+                            const bool sticky = style.role == CombatRole::Sticky;
                             mobAttackPlayer(reg, e, targetEntity,
                                             def.attackDamage * dmgMult,
-                                            def.poisonDps, def.poisonTime);
+                                            def.poisonDps, def.poisonTime, false,
+                                            sticky ? style.slow : 0.f,
+                                            sticky ? style.slowTime : 0.f);
                         }
                     } else {
                         // Промах слышно: свист вхолостую — это и есть
@@ -726,6 +1107,17 @@ void updateMobs(world::ChunkManager& world,
                     ai->attackCooldown = cooldown *
                                          (ai->swingIsSlam ? 1.6f : 1.f);
                     ai->swingIsSlam = false;
+                    // Фехтовальщик после удара открыт: защита опущена.
+                    if (style.role == CombatRole::Fencer) ai->roleTime = style.guardOpen;
+                    // Загонщик: укус — и сразу отскок, попал он или нет.
+                    if (style.role == CombatRole::Skirmisher) {
+                        ai->rolePhase = RolePhase::Retreat;
+                        ai->roleTime  = style.retreatTime;
+                        ai->roleAt    = pos;
+                        agent->state  = AIAgent::Chase;
+                        ai->stateTime = 0.f;
+                        break;
+                    }
                 }
 
                 // ---- Начало замаха ----
@@ -738,9 +1130,10 @@ void updateMobs(world::ChunkManager& world,
                     // достаёшь, незачем: теперь промах означает, что
                     // цель УШЛА из-под удара, а не что тварь машет в
                     // пустоту от нечего делать.
-                    const f32 reach = slam ? def.slamRadius
-                                           : def.attackRange + 0.4f;
-                    if (distToPlayer < reach) {
+                    const f32 reach = slam   ? def.slamRadius
+                                    : archer ? style.keepMax + 2.f
+                                             : def.attackRange + 0.4f;
+                    if (distToPlayer < reach && (!archer || sees)) {
                         ai->swingIsSlam = slam;
                         if (slam) {
                             ai->slamCounter = 0;
@@ -764,7 +1157,23 @@ void updateMobs(world::ChunkManager& world,
                 // догонять, а не стоять до истечения полутора секунд.
                 // Пока замах идёт, тварь стои́т: удар начат, и
                 // доводить его она обязана с места.
-                if (!ai->swing.busy() && distToPlayer > def.attackRange) {
+                // Лучник уходит из выстрела, когда цель вышла из его
+                // дистанции или за укрытие.
+                // Слишком близко — уходит, только если есть куда: позади
+                // край — остаётся стрелять в упор, а не мечется между
+                // погоней и выстрелом каждый такт.
+                bool tooClose = false;
+                if (archer && distToPlayer < style.keepMin - 1.f) {
+                    glm::vec3 away = pos - targetPos; away.y = 0.f;
+                    const f32 len = glm::length(away);
+                    const glm::vec3 step = len > 0.05f ? safeStep(world, pos, away / len, def) : glm::vec3(0.f);
+                    tooClose = step.x != 0.f || step.z != 0.f;
+                }
+                const bool leave = archer
+                    ? (distToPlayer > style.keepMax + 2.f || tooClose || !sees ||
+                       !nearHome(targetPos))
+                    : distToPlayer > def.attackRange;
+                if (!ai->swing.busy() && leave) {
                     agent->state = AIAgent::Chase;
                     ai->stateTime = 0.f;
                     ai->repathCooldown = 0.f;
@@ -774,9 +1183,16 @@ void updateMobs(world::ChunkManager& world,
                 break;
             }
             case AIAgent::Flee: {
+                // Готовит лечение и на бегу — стоит: подготовку видно,
+                // и ударом её можно сбить.
+                if (ai->healPrep > 0.f) {
+                    vel->linear.x *= std::exp(-8.f * dt);
+                    vel->linear.z *= std::exp(-8.f * dt);
+                    break;
+                }
                 glm::vec3 away = pos - targetPos; away.y = 0;
                 f32 d = glm::length(away);
-                if (d > 0.1f) away /= d;
+                if (d > 0.1f) away = safeStep(world, pos, away / d, def);
                 vel->linear.x = away.x * def.chaseSpeed * speedMult;
                 vel->linear.z = away.z * def.chaseSpeed * speedMult;
 
@@ -796,6 +1212,17 @@ void updateMobs(world::ChunkManager& world,
             }
         }
 
+        // ---- Фехтовальщик: защита — по состоянию после хода ----
+        if (fencerGuard) {
+            glm::vec3 toT = targetPos - pos; toT.y = 0.f;
+            const f32 len = glm::length(toT);
+            const bool want = (agent->state == AIAgent::Chase || agent->state == AIAgent::Attack) &&
+                              !stunned && !ai->swing.busy() && ai->roleTime <= 0.f &&
+                              distToPlayer < style.guardRange && len > 0.05f;
+            fencerGuard->tick(dt, want, want ? toT / len : fencerGuard->facing);
+            (void)fencerGuard->takeResult();
+        }
+
         // ---- Движение ----
         //
         // Тем же разрешением столкновений, каким ходит игрок:
@@ -806,6 +1233,20 @@ void updateMobs(world::ChunkManager& world,
         const bool wantsMove = glm::dot(wish, wish) > 0.04f;
         physics::stepCreature(world, ai->motion, tf->position, vel->linear,
                               body, dt, wantsMove);
+
+        // Таран врезался в преграду — оглушён: окно для удара. И на
+        // торможении после броска, пока несётся быстрее бега. Преграда —
+        // твёрдое выше шага прямо по ходу (chargeBlocked): ступень он
+        // берёт с ходу, вдоль стены скользит.
+        const bool rushing = ai->rolePhase == RolePhase::Charge ||
+            (ai->rolePhase == RolePhase::ChargeTurn &&
+             vel->linear.x * vel->linear.x + vel->linear.z * vel->linear.z > def.chaseSpeed * def.chaseSpeed);
+        if (rushing && ai->motion.hitWall && chargeBlocked(world, tf->position, ai->roleDir, def)) {
+            ai->rolePhase = RolePhase::None;
+            if (se) se->stunTime = std::max(se->stunTime, style.chargeStun);
+            vel->linear.x = vel->linear.z = 0.f;
+            audio::events().hitBlock(world::STONE, tf->position);
+        }
 
         // Упёрлись и не идём — прыжок. Ступенью берётся один блок,
         // прыжком — расщелина и забор в полтора. Без этого стая

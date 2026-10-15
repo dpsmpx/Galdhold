@@ -27,7 +27,10 @@ namespace {
 /// Кузнец работает как переносная мастерская: у него открываются
 /// рецепты наковальни, даже если своей наковальни рядом нет.
 bool smithNearby(ecs::Registry& reg, const glm::vec3& at) {
-    constexpr f32 REACH = 4.f;
+    // С кузнецом заговаривают взглядом с досягаемости до его тела
+    // (Player::INTERACT_REACH); от ступней до его середины — с
+    // полублоком запаса, как у станка.
+    const f32 REACH = Player::INTERACT_REACH + 0.5f;
     auto& pool = reg.pool<npc::NpcTag>();
     for (usize i = 0; i < pool.size(); ++i) {
         const ecs::Entity e = pool.entityAt((u32)i);
@@ -46,11 +49,19 @@ bool smithNearby(ecs::Registry& reg, const glm::vec3& at) {
 /// спустя, и за этот такт можно отойти.
 crafting::StationType stationAt(ActionScene s, const glm::vec3& at,
                                 crafting::StationType claimed) {
-    const crafting::StationType here = crafting::detectNearbyStation(s.world, at, 3.f);
-    if (here != crafting::StationType::None) return here;
+    // Станок открывают взглядом с досягаемости (Player::INTERACT_REACH,
+    // по лучу от прицела); от ступней по горизонтали он не дальше её с
+    // полублоком запаса.
+    const f32 reach = Player::INTERACT_REACH + 0.5f;
+    // Экран открыт у того станка, на который смотрели. Рядом может
+    // стоять и другой, ближе (верстак бок о бок с наковальней), —
+    // сверяется именно заявленный, а не ближайший.
+    if (claimed != crafting::StationType::None &&
+        crafting::detectNearbyStation(s.world, at, reach, claimed) == claimed)
+        return claimed;
     if (claimed == crafting::StationType::Anvil && smithNearby(s.reg, at))
         return crafting::StationType::Anvil;
-    return crafting::StationType::None;
+    return crafting::detectNearbyStation(s.world, at, reach);
 }
 
 /// Перенос пальцем: положить сколько влезет, остальное снять с
@@ -150,8 +161,9 @@ ScreenOutcome perform(ActionScene s, Player& actor, const ScreenAction& a) {
     }
 
     case ScreenActionKind::Enchant:
-        // Как у станка: за такт от нажатия можно отойти от алтаря.
-        o.result = world::altarNearby(s.world, pos, 3.f)
+        // Как у станка: за такт от нажатия можно отойти от алтаря;
+        // открывают его взглядом с досягаемости.
+        o.result = world::altarNearby(s.world, pos, Player::INTERACT_REACH + 0.5f)
             ? (i32)world::applyEnchantment(s.reg, actor.entity(), (u16)a.recipe)
             : (i32)world::EnchantResult::NoAltar;
         break;

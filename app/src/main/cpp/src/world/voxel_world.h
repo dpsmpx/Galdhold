@@ -41,6 +41,17 @@ struct ChunkCoordHash {
 using BlockModifyCallback =
     std::function<void(i32 wx, i32 wy, i32 wz, u16 newId, u16 oldId)>;
 
+/// Правка растения: сорвали ягоды или цветок, срезали куст
+/// (VoxelWorld::editFlora). Запись растения — по месту (колонка и
+/// высота) и виду; variant — что стало (FLORA_GONE — растения нет),
+/// oldVariant — что было до правки. hold — через сколько секунд мира
+/// правка отпускает растение: оно отрастает. Миру срок ни к чему, он
+/// передаёт его хранилищу правок — у того часы мира. false — хранилище
+/// правку не приняло (предел чанка): мир её отменяет, иначе после
+/// выгрузки чанка растение вернулось бы, а собранное осталось.
+using FloraModifyCallback =
+    std::function<bool(i32 wx, i32 y, i32 wz, FloraKind kind, u8 variant, u8 oldVariant, f64 hold)>;
+
 /// Источник правок игрока для только что сгенерированного чанка.
 ///
 /// Зовётся из задачи генерации, под уникальным замком вокселей чанка,
@@ -239,6 +250,11 @@ public:
     /// чанке. Нужно ровно одно — снова встать в очередь.
     void requeueMesh(const std::shared_ptr<Chunk>& chunk);
 
+    /// Перемешать все построенные чанки: сменилось то, что мешер кладёт
+    /// в квады, — толща воды (world::setMeshWaterDepth). Старые меши
+    /// рисуются, пока не придут новые; заказ — от ближних к `near`.
+    void remeshAll(const glm::vec3& near);
+
     /// ---- Управление вокселями ----
     ///
     /// Ствол дерева (BlockDef::fellsWhole) держится целиком: тронули
@@ -259,6 +275,47 @@ public:
     void setBlockModifyCallback(BlockModifyCallback cb) {
         std::lock_guard lk(callbackMtx_);
         blockModifyCb_ = std::move(cb);
+    }
+
+    /// ---- Растения: правки записей ----
+    ///
+    /// Растение — не блок, а запись в списке чанка (Chunk::flora). Его
+    /// срывают и срезают правкой записи: ей ставится вариант — у
+    /// ягодного куста «обобран», у сорванного FLORA_GONE. Запись
+    /// ищется по месту (колонка, высота) и виду в построенном чанке;
+    /// чанк перемешивается. false — чанк не построен, такого растения
+    /// в нём нет или хранилище правку не приняло (тогда она отменена);
+    /// old — прежний вариант.
+    ///
+    /// editFlora — правка участника: о ней узнаёт хранилище правок
+    /// (setFloraModifyCallback), hold — через сколько секунд мира
+    /// растение отрастёт. restoreFlora — растение отросло: хранилище
+    /// само отпустило правку, сообщать ему нечего.
+    bool editFlora(i32 wx, i32 y, i32 wz, FloraKind kind, u8 variant, f64 hold, u8* old = nullptr);
+    bool restoreFlora(i32 wx, i32 y, i32 wz, FloraKind kind, u8 variant);
+
+    /// Растения построенного чанка — копия, снятая под замком вокселей
+    /// (forEachFlora): записи правит editFlora из потока игры, а читают
+    /// их и задачи меширования. false — чанк не построен.
+    bool floraOf(ChunkCoord coord, std::vector<FloraInstance>& out) const;
+
+    /// То же без копии: fn(const FloraInstance&) — по каждой записи
+    /// построенного чанка, под разделяемым замком его вокселей. В fn
+    /// нельзя трогать воксели и замки мира — замок держится. Нужен
+    /// тому, кто спрашивает каждый такт и берёт из сотен записей
+    /// единицы (луч взгляда). false — чанк не построен.
+    template <class Fn>
+    bool forEachFlora(ChunkCoord coord, Fn&& fn) const {
+        const std::shared_ptr<Chunk> c = findChunk(coord.x, coord.z);
+        if (!c || !c->generated.load(std::memory_order_acquire)) return false;
+        std::shared_lock lk(c->voxelMutex);
+        for (const FloraInstance& f : c->flora) fn(f);
+        return true;
+    }
+
+    void setFloraModifyCallback(FloraModifyCallback cb) {
+        std::lock_guard lk(callbackMtx_);
+        floraModifyCb_ = std::move(cb);
     }
 
     /// ---- Правки игрока при генерации ----
@@ -423,6 +480,8 @@ private:
     /// Один блок, без обрушения ствола. Возвращает прежний блок
     /// (UNKNOWN — блока нет: вне мира или чанка).
     u16 setOneVoxel(i32 wx, i32 wy, i32 wz, u16 block);
+    /// Общее у editFlora и restoreFlora: правка записи и перемешивание.
+    bool setFloraVariant(i32 wx, i32 y, i32 wz, FloraKind kind, u8 variant, u8& old);
     /// Контекст задачи владеет чанком: задача не может застать его
     /// уничтоженным, даже если игрок ушёл и чанк выгружен.
     struct JobCtx {
@@ -534,6 +593,7 @@ private:
 
     /// Callback (Phase 11)
     BlockModifyCallback       blockModifyCb_;
+    FloraModifyCallback       floraModifyCb_;
     ChunkDeltaSource          deltaSource_;
     mutable std::mutex        callbackMtx_;
 

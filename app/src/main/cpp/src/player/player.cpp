@@ -4,6 +4,7 @@
  */
 #include "player.h"
 #include "player_rig.h"
+#include "gesture.h"
 #include "../combat/projectile.h"
 #include "../ecs/components.h"
 #include "../content/stable_kinds.h"
@@ -15,11 +16,15 @@
 #include "../combat/hit_detection.h"
 #include "../combat/spells.h"
 #include "../progression/resource_regen.h"
+#include "../items/gathering.h"
 #include "../items/item_pickup.h"
 #include "../items/item_use.h"
+#include "../books/book.h"
 #include "../items/throwable.h"
 #include "../quests/quest.h"
 #include "../npc/npc_ai.h"
+#include "../mobs/mob_ai.h"
+#include "../crafting/crafting.h"
 #include "../world/block_types.h"
 #include "../audio/audio_events.h"
 #include "../world/particles.h"
@@ -52,6 +57,7 @@ void Player::init(ecs::Registry& reg, const glm::vec3& spawnPos, u32 participant
     reg.add(entity_, ecs::Facing{ 0.f, 0.f, 12.f });
     reg.add(entity_, ecs::Gait{ 0.f, rig().strideLength });
     reg.add(entity_, ecs::Locomotion{});
+    reg.add(entity_, Gesture{});
     reg.add(entity_, ecs::Health{100.f, 100.f, 1.f, 0.f});
     reg.add(entity_, ecs::Mana{80.f, 80.f, 3.f});
     reg.add(entity_, ecs::Stamina{100.f, 100.f, 10.f});
@@ -116,6 +122,9 @@ void Player::init(ecs::Registry& reg, const glm::vec3& spawnPos, u32 participant
     // Защита, парирование, финишер и рывок получают по ходу игры, а не
     // с начала (решение автора 8 октября 2026, «Первые пять минут»).
     reg.add(entity_, progression::Abilities{});
+    // Прочитанные книги — пусто: книгу рецептов покупают в стартовой
+    // деревне (ROADMAP 3.3.7).
+    reg.add(entity_, books::Library{});
 
     // Точка возвращения по умолчанию — там, где начали. Иначе первая
     // же смерть до ближайшего колодца уносила бы в нулевые координаты.
@@ -247,14 +256,85 @@ bool Player::dropItem(u32 slotIndex) {
 // ============================================================
 // tryInteract
 // ============================================================
+namespace {
+/// Отбор растений, которые рвут рукой, — для луча (plantOnRay).
+bool pickableWant(world::FloraKind kind, u8 variant) { return items::plantPickable(kind, variant); }
+} // namespace
+
+void Player::updateLook(world::ChunkManager& world) {
+    look_ = LookTarget{};
+    if (!reg_ || dead) return;
+    look_.block = mineTarget(world);
+    look_.hasPlant = world.plantOnRay(aimOrigin(), aimDir_, INTERACT_REACH, &pickableWant, look_.plant);
+
+    // Существо — ближайшее, в которое упирается луч прицела, и не за
+    // стеной: дальше первого твёрдого блока на луче оно не цель.
+    const glm::vec3 o = aimOrigin(), d = aimDir_;
+    const physics::RayHit wall = physics::raycastVoxels(world, o, d, LOOK_RANGE);
+    f32 best = wall.hit ? wall.distance : LOOK_RANGE;
+    auto& cols = reg_->pool<ecs::Collider>();
+    for (usize i = 0; i < cols.size(); ++i) {
+        const ecs::Entity e = cols.entityAt((u32)i);
+        if (e == entity_) continue;
+        // Только существа: жители и твари, живые.
+        const auto* ai = reg_->get<npc::NpcAI>(e);
+        if (!ai && !reg_->get<mobs::MobTag>(e)) continue;
+        if (ai && ai->state == npc::NpcAI::Dead) continue;
+        if (const auto* hp = reg_->get<ecs::Health>(e); hp && hp->current <= 0.f) continue;
+        const auto* tf = reg_->get<ecs::Transform>(e);
+        if (!tf) continue;
+        const glm::vec3 h = cols.at((u32)i).halfExtents;
+        const glm::vec3 mn = tf->position - glm::vec3(h.x, 0.f, h.z);
+        const glm::vec3 mx = tf->position + glm::vec3(h.x, h.y * 2.f, h.z);
+        const f32 t = physics::rayBox(o, d, mn, mx, best);
+        if (t < 0.f || t >= best) continue;
+        best = t;
+        look_.entity = e;
+        look_.entityDist = t;
+    }
+}
+
+Player::InteractWith Player::interactWith(const LookTarget& t, f32 reach) {
+    // Растение, которое рвут, само бывает целью добычи (ягодный куст):
+    // тогда блок под прицелом — оно же, на том же расстоянии.
+    constexpr f32 SAME = 1e-3f;
+    const bool being = t.entity.valid() && t.entityDist <= reach &&
+                       (!t.block.hit || t.entityDist <= t.block.distance);
+    const bool plant = t.hasPlant && t.plant.dist <= reach &&
+                       (!t.block.hit || t.plant.dist <= t.block.distance + SAME);
+    if (being && (!plant || t.entityDist <= t.plant.dist)) return InteractWith::Being;
+    if (plant) return InteractWith::Plant;
+    if (t.block.hit && t.block.distance <= reach) return InteractWith::Block;
+    return InteractWith::None;
+}
+
 void Player::tryInteract(ecs::Registry& reg, world::ChunkManager& world) {
     auto* dlg = reg.get<npc::ActiveDialogue>(entity_);
     if (!dlg) return;
     if (dlg->active) return;
 
-    glm::vec3 pos = controller.state().position;
-    ecs::Entity npcE = npc::findInteractableNpc(reg, pos, 3.5f);
-    if (!npcE.valid()) return;
+    // Только то, что под прицелом и в досягаемости: житель, станок,
+    // алтарь. Поиска по радиусу вокруг игрока больше нет (решение
+    // автора 13 октября 2026). Существо ближе блока — оно и цель.
+    const InteractWith with = interactWith(look_);
+    if (with == InteractWith::Plant) {
+        pickPlant(world);
+        return;
+    }
+    if (with == InteractWith::Block) {
+        const auto st = crafting::stationOfBlock(look_.block.blockType);
+        if (st != crafting::StationType::None) {
+            pendingUse_ = { UseKind::Craft, (u8)st };
+            audio::events().uiClick();
+        } else if (look_.block.blockType == world::ENCHANT_ALTAR) {
+            pendingUse_ = { UseKind::Altar, 0 };
+            audio::events().uiClick();
+        }
+    }
+    if (with != InteractWith::Being) return;
+    const ecs::Entity npcE = look_.entity;
+    const auto* nai = reg.get<npc::NpcAI>(npcE);
+    if (!nai || nai->state == npc::NpcAI::Dead) return;
 
     auto* tag = reg.get<npc::NpcTag>(npcE);
     if (!tag) return;
@@ -319,6 +399,7 @@ void Player::updateImpl(world::ChunkManager& world,
     watchArmor();
     if (dead) {
         controller.update(world, physics::MoveInput{}, dt);
+        look_ = LookTarget{};   // мёртвый никуда не смотрит
         return;
     }
 
@@ -394,6 +475,9 @@ void Player::updateImpl(world::ChunkManager& world,
     // блока: держать его можно сколько угодно, но пока держишь — не
     // убежишь и не догонишь.
     if (guarding) wish *= combat::GUARD_SPEED_MULT;
+    // Замедление (удар слизня): идёт медленнее, пока оно действует, —
+    // тем же статусом, что замедляет тварей.
+    if (seNow && seNow->slowTime > 0.f) wish *= std::clamp(1.f - seNow->slowAmount, 0.1f, 1.f);
 
     // ---- Оглушение ----
     //
@@ -550,26 +634,45 @@ void Player::updateImpl(world::ChunkManager& world,
     // От третьего лица прицел выше середины экрана (CROSSHAIR_RAISE):
     // луч прицела — луч камеры через него. Камера висит позади точки
     // на высоте thirdPersonHeight — на thirdPersonDistance, а у стены
-    // ближе (physics::cameraBoom, то же правило, что у камеры); луч
+    // ближе: там, где камера участника стоит (PlayerInput::cameraBoom),
+    // а не знаем — по physics::cameraBoom, тому же правилу; луч
     // через поднятый прицел повёрнут вверх на угол и на глубине игрока
     // проходит выше этой точки на дальность · tg(угла) — оттуда он и
     // начинается.
+    //
+    // Взгляд почти отвесно вниз — подъём сходит на нет (AIM_DOWN_FROM):
+    // поднятый луч из-за плеча падал перед героем, и блок под ноги было
+    // не взять и не поставить.
     const f32 cp = std::cos(cameraPitch);
     const f32 sp = std::sin(cameraPitch);
     lookDir_ = { cp * sy, sp, cp * cy };
     aimDir_ = lookDir_;
     aimLift_ = glm::vec3(0.f);
+    aimRaise_ = 0.f;
     if (cameraMode == CameraMode::ThirdPerson && thirdPersonAimRaise > 0.f) {
+        const f32 t = std::clamp((AIM_DOWN_FROM - cameraPitch) / (AIM_DOWN_FROM - AIM_DOWN_FULL),
+                                 0.f, 1.f);
+        const f32 down = t * t * (3.f - 2.f * t);
         // Вверх не дальше отвеса: луч, перевалившийся через зенит,
         // смотрел бы за спину.
-        const f32 raise = std::min(thirdPersonAimRaise, std::max(0.f, 1.55f - cameraPitch));
+        const f32 raise = std::min(thirdPersonAimRaise * (1.f - down),
+                                   std::max(0.f, 1.55f - cameraPitch));
+        aimRaise_ = raise;
         const glm::vec3 up{ -sp * sy, cp, -sp * cy };
         aimDir_ = lookDir_ * std::cos(raise) + up * std::sin(raise);
         const glm::vec3 pivot = controller.state().position +
                                 glm::vec3(0.f, thirdPersonHeight, 0.f);
-        const f32 boom = physics::cameraBoom(world, pivot, -lookDir_, thirdPersonDistance);
+        // Стрела — там, где камера участника стоит на самом деле (она
+        // отходит от стены плавно); не знаем — по стене.
+        const f32 boom = input.cameraBoom >= 0.f
+                       ? input.cameraBoom
+                       : physics::cameraBoom(world, pivot, -lookDir_, thirdPersonDistance);
         aimLift_ = up * (boom * std::tan(raise));
     }
+
+    // Цель взгляда — тем же прицелом: обводка, подсказка и
+    // взаимодействие ниже по такту.
+    updateLook(world);
 
     // ---- Синхронизация ECS ----
     if (auto* tf = reg_->get<ecs::Transform>(entity_)) {
@@ -585,6 +688,8 @@ void Player::updateImpl(world::ChunkManager& world,
     }
 
     // ---- Interact ----
+    if (auto* g = reg_->get<Gesture>(entity_))
+        g->reach = std::max(0.f, g->reach - dt / GATHER_GESTURE_S);
     if (input.interactPressed && !dialogueOpen) {
         tryInteract(*reg_, world);
     }
@@ -664,40 +769,93 @@ void Player::updateImpl(world::ChunkManager& world,
             if (mult > 0.f) {
                 mult *= d.finisherDamageMult;
 
-                std::vector<combat::HitTarget> hits;
-                combat::sphereHits(world, *reg_, hash, attackOrigin,
-                                   5.5f,
-                                   combat::Faction::Player,
-                                   entity_,
-                                   hits);
-
+                // Форма — по оружию в руке (content/finishers.toml): разрез
+                // меча дугой перед собой, удар топора в землю перед
+                // собой, выпад копья полосой вдаль, тычок кинжала и
+                // кулака вплотную, у стрелкового и магического — всплеск
+                // вокруг. Вперёд — куда смотрит камера, по горизонтали:
+                // наклон камеры не дальше ±1,5 рад, и горизонтальная часть
+                // взгляда есть всегда. Поворот модели (ecs::Facing) не
+                // годится: его двигает кадр, а не такт.
                 const combat::WeaponDef& wdef =
                     combat::weapons().get(equipped.weaponId);
+                const combat::FinisherDef& fd =
+                    combat::finisherDef(combat::finisherFormOf(wdef));
+                glm::vec3 fwd{ lookDir_.x, 0.f, lookDir_.z };
+                fwd = glm::length(fwd) > 1e-4f ? glm::normalize(fwd) : glm::vec3(0.f, 0.f, 1.f);
+                const glm::vec3 center = combat::finisherCenter(fd, attackOrigin, fwd);
+
+                // Кандидаты — шаром, что заведомо накрывает зону формы;
+                // кого задело — решает сама форма, с краем тела.
+                std::vector<combat::HitTarget> nearby;
+                combat::sphereHits(world, *reg_, hash, attackOrigin,
+                                   fd.ahead + fd.reach + fd.width + 1.f,
+                                   combat::Faction::Player,
+                                   entity_,
+                                   nearby);
+                std::vector<combat::HitTarget> hits;
+                for (const auto& h : nearby)
+                    if (combat::finisherReaches(fd, attackOrigin, fwd, h.center, h.radius))
+                        hits.push_back(h);
+
                 for (const auto& h : hits) {
                     combat::DamageInstance dd{};
-                    dd.amount       = wdef.baseDamage * mult * d.meleeDamageMult;
+                    dd.amount       = wdef.baseDamage * mult * d.meleeDamageMult * fd.damage;
                     dd.type         = wdef.damageType;
                     dd.isCritical   = true;
                     dd.criticalMult = wdef.critMult + d.critDamageBonus;
                     dd.sourceEntity = (u32)entity_;
                     dd.targetEntity = (u32)h.entity;
+                    // Добивание защиту не спрашивает — пробивает её
+                    // (фехтовальщик, 3.2.7).
+                    dd.breaksGuard  = true;
                     combat::applyDamage(*reg_, h.entity, dd);
 
                     if (auto* v = reg_->get<ecs::Velocity>(h.entity)) {
-                        glm::vec3 kd = h.center - attackOrigin;
+                        // От места удара; у полосы выпада — вперёд.
+                        glm::vec3 kd = fd.width > 0.f ? fwd : h.center - center;
                         kd.y = 0.f;
-                        f32 l = glm::length(kd);
-                        if (l > 0.01f) kd /= l;
-                        v->linear += kd * 6.f;
-                        v->linear.y += 3.5f;
+                        const f32 l = glm::length(kd);
+                        kd = l > 0.01f ? kd / l : fwd;
+                        v->linear += kd * fd.push;
+                        v->linear.y += fd.lift;
                     }
                 }
-                combat::spawnHitFx(*reg_, attackOrigin,
-                                   0xFFCC00FF, 0.6f, 3.5f, 0.45f);
+
+                // Вспышки — по форме: полоса — вдоль взгляда, дуга — по
+                // сектору, иначе — шар в месте удара.
+                const u32 col = fd.color;
+                if (fd.width > 0.f) {
+                    for (i32 i = 1; i <= 4; ++i)
+                        combat::spawnHitFx(*reg_, attackOrigin + fwd * (fd.reach * (f32)i / 4.f),
+                                           col, 0.4f, 1.6f, 0.4f);
+                } else if (fd.arc < 360.f) {
+                    const f32 half = fd.arc * 0.5f * 0.01745329252f;
+                    const glm::vec3 side{ fwd.z, 0.f, -fwd.x };
+                    for (i32 i = 0; i <= 4; ++i) {
+                        const f32 a = -half + 2.f * half * (f32)i / 4.f;
+                        const glm::vec3 dir = fwd * std::cos(a) + side * std::sin(a);
+                        combat::spawnHitFx(*reg_, attackOrigin + dir * (fd.reach * 0.7f),
+                                           col, 0.4f, 1.8f, 0.4f);
+                    }
+                } else {
+                    combat::spawnHitFx(*reg_, center, col, 0.6f, fd.reach * 0.65f, 0.45f);
+                }
+                // Удар в землю — комья из-под места удара.
+                if (fd.ground) {
+                    world::VoxelReader rd(world);
+                    const glm::ivec3 cell{ (i32)std::floor(center.x),
+                                           (i32)std::floor(controller.state().position.y) - 1,
+                                           (i32)std::floor(center.z) };
+                    const u16 under = rd.at(cell.x, cell.y, cell.z);
+                    if (under != world::AIR && under != world::UNKNOWN &&
+                        world::blocks().isSolid(under))
+                        world::blockBreakBurst(cell, under);
+                }
                 lastAction.hitCount = (i32)hits.size();
                 // Добивание — самый сильный удар в игре, и кадр
-                // обязан это сказать.
-                cameraShake_ += 0.55f;
+                // обязан это сказать; сила — по форме.
+                cameraShake_ += fd.shake;
             }
         }
     }
@@ -849,16 +1007,6 @@ glm::vec3 Player::eyePosition() const {
     return controller.state().position + glm::vec3(0.f, firstPersonEye, 0.f);
 }
 
-void Player::enterWorld(const glm::vec3& spawn) {
-    controller.setPosition(spawn);
-    if (!reg_) return;
-    if (auto* rp = reg_->get<ecs::Respawn>(entity_)) {
-        rp->point = spawn;
-        rp->set   = true;
-    }
-    if (auto* dc = reg_->get<ecs::DeathCount>(entity_)) *dc = ecs::DeathCount{};
-}
-
 
 void Player::zoomCamera(f32 factor) {
     if (!(factor > 0.f)) return;
@@ -890,9 +1038,35 @@ void Player::zoomCamera(f32 factor) {
     thirdPersonDistance = std::min(want, CAM_DIST_MAX);
 }
 
+void Player::wheelCamera(i32 steps) {
+    for (; steps > 0; --steps) {
+        if (cameraMode == CameraMode::FirstPerson) return;
+        if (thirdPersonDistance <= CAM_DIST_MIN) {
+            cameraMode = CameraMode::FirstPerson;
+            return;
+        }
+        thirdPersonDistance = std::max(thirdPersonDistance / WHEEL_ZOOM, CAM_DIST_MIN);
+    }
+    for (; steps < 0; ++steps) {
+        if (cameraMode == CameraMode::FirstPerson) {
+            cameraMode = CameraMode::ThirdPerson;
+            thirdPersonDistance = CAM_DIST_MIN;
+            continue;
+        }
+        thirdPersonDistance = std::min(thirdPersonDistance * WHEEL_ZOOM, CAM_DIST_MAX);
+    }
+}
+
 f32 crosshairRaiseAngle(f32 fovDeg) {
     const f32 half = std::clamp(fovDeg, 20.f, 150.f) * 0.5f * 0.01745329252f;
     return std::atan(CROSSHAIR_RAISE * std::tan(half));
+}
+
+f32 Player::crosshairRaiseNow() const {
+    if (cameraMode == CameraMode::FirstPerson) return 0.f;
+    if (thirdPersonAimRaise <= 0.f) return CROSSHAIR_RAISE;
+    // Смещение на экране — по тангенсу угла: tg(подъёма) = доля · tg(половины обзора).
+    return CROSSHAIR_RAISE * std::tan(aimRaise_) / std::tan(thirdPersonAimRaise);
 }
 
 glm::vec3 Player::aimOrigin() const {
@@ -905,6 +1079,32 @@ glm::vec3 Player::aimOrigin() const {
 physics::RayHit Player::targetBlock(world::ChunkManager& world, f32 reach) const {
     return physics::raycastVoxels(world, aimOrigin(), aimDir_, reach,
                                   physics::RayMode::Pick);
+}
+
+physics::RayHit Player::mineTarget(world::ChunkManager& world, bool* bush,
+                                   world::ChunkManager::PlantHit* which) const {
+    physics::RayHit hit = targetBlock(world);
+    if (bush) *bush = false;
+    // Куст — модель без блока, луч по блокам его не видит. Ближе блока —
+    // цель он: с него обламывают ветки и его срезают, и цель зовётся
+    // листвой — её звук и крошка.
+    world::ChunkManager::PlantHit b;
+    if (!world.plantOnRay(aimOrigin(), aimDir_, TARGET_REACH, &world::isBush, b) ||
+        (hit.hit && b.dist >= hit.distance))
+        return hit;
+    if (which) *which = b;
+    hit.hit       = true;
+    hit.block     = b.cell;
+    hit.blockType = world::LEAVES;
+    hit.distance  = b.dist;
+    // Грань — навстречу лучу по его главной оси.
+    i32 axis = 0;
+    for (i32 a = 1; a < 3; ++a)
+        if (std::fabs(aimDir_[a]) > std::fabs(aimDir_[axis])) axis = a;
+    hit.normal = glm::ivec3(0);
+    hit.normal[axis] = aimDir_[axis] > 0.f ? -1 : 1;
+    if (bush) *bush = true;
+    return hit;
 }
 
 MineEvents Player::mine(world::ChunkManager& world, bool pressed, bool held, f32 dt) {
@@ -924,7 +1124,9 @@ MineEvents Player::mine(world::ChunkManager& world, bool pressed, bool held, f32
     }
     mining.holdTime += dt;
 
-    const physics::RayHit hit = targetBlock(world);
+    bool onBush = false;
+    world::ChunkManager::PlantHit bush;
+    const physics::RayHit hit = mineTarget(world, &onBush, &bush);
     if (!hit.hit) {
         mining.active = false;
         return ev;
@@ -938,18 +1140,31 @@ MineEvents Player::mine(world::ChunkManager& world, bool pressed, bool held, f32
     if (hit.block != mining.block || hit.blockType != mining.blockType ||
         mining.idle > MINE_FORGET)
     {
+        // Удержание кнопки не прерывается: держат дальше после добытого
+        // блока или ветки — это не «короткое касание», и подсказка
+        // «держите кнопку» не к месту.
+        const f32 hold = mining.holdTime;
         mining = Mining{};
         mining.block     = hit.block;
         mining.blockType = hit.blockType;
-        mining.holdTime  = dt;
+        mining.holdTime  = hold;
     }
 
     auto* inv = reg_->get<items::Inventory>(entity_);
     const auto* hand = reg_->get<combat::EquippedWeapon>(entity_);
-    const items::HarvestPlan plan = inv
+    const items::HarvestPlan plan = inv && !onBush
         ? items::planHarvest(*inv, hand, hit.blockType)
         : items::HarvestPlan{};
-    if (!plan.possible) {
+    // Куст срезают топором или коротким клинком (ROADMAP 3.4.14).
+    const items::HarvestPlan cut = inv && onBush
+        ? items::planPlantCut(*inv, hand, bush.kind)
+        : items::HarvestPlan{};
+    // Ветки рукой (решение автора 13 октября 2026): с куста, который
+    // нечем срезать, и с дерева, которое нечем рубить. Растение стоит,
+    // ствол валит только топор.
+    const bool cutting = onBush && cut.possible;
+    const bool branch = (onBush && !cutting) || (hit.blockType == world::TRUNK && !plan.possible);
+    if (!plan.possible && !branch && !cutting) {
         // Нечем. Говорим об этом один раз — на нажатии, а не каждый
         // кадр удержания.
         mining.active   = false;
@@ -962,13 +1177,17 @@ MineEvents Player::mine(world::ChunkManager& world, bool pressed, bool held, f32
         return ev;
     }
 
+    const f32 seconds = cutting ? cut.seconds
+                      : !branch ? plan.seconds
+                      : onBush  ? items::BUSH_BRANCH_SECONDS
+                                : items::TREE_BRANCH_SECONDS;
     mining.active   = true;
     mining.idle     = 0.f;
-    mining.seconds  = plan.seconds;
-    mining.toolItem = plan.toolItem;
+    mining.seconds  = seconds;
+    mining.toolItem = cutting ? cut.toolItem : branch ? items::ITEM_NONE : plan.toolItem;
     // Сменили инструмент посреди удара — набитая ДОЛЯ сохраняется,
     // остаток идёт уже с новой скоростью.
-    mining.progress += dt / std::max(plan.seconds, 1e-3f);
+    mining.progress += dt / std::max(seconds, 1e-3f);
 
     mining.hitTimer -= dt;
     if (mining.hitTimer <= 0.f) {
@@ -976,8 +1195,18 @@ MineEvents Player::mine(world::ChunkManager& world, bool pressed, bool held, f32
         mining.hitTimer = MINE_HIT_PERIOD;
     }
 
-    if (mining.progress >= 1.f || plan.seconds <= MINE_INSTANT) {
-        harvest(world, hit, plan);
+    if (mining.progress >= 1.f || seconds <= MINE_INSTANT) {
+        if (cutting) {
+            ev.cut       = cutBush(world, bush, cut);
+            ev.blockType = world::LEAVES;
+        } else if (branch) {
+            pullBranch(hit.block, hit.normal, onBush);
+            ev.branch    = true;
+            ev.fromBush  = onBush;
+            ev.blockType = world::LEAVES;
+        } else {
+            harvest(world, hit, plan);
+        }
         ev.broke = true;
         ev.hit   = false;
         const f32 hold = mining.holdTime;
@@ -987,6 +1216,84 @@ MineEvents Player::mine(world::ChunkManager& world, bool pressed, bool held, f32
         mining.holdTime = hold;
     }
     return ev;
+}
+
+u64 Player::harvestKey(const glm::ivec3& cell) const {
+    // Ключ — добытчик, такт и место блока: одно и то же место в разные
+    // такты даёт разное, а один и тот же удар — одно и то же у всех.
+    const u64 where = ((u64)(u32)cell.x << 40) ^ ((u64)(u32)cell.y << 20) ^ (u64)(u32)cell.z;
+    return reg_ ? sim::randomKey(reg_->sim().seed, content::RAND_HARVEST,
+                                 reg_->stableId(entity_), reg_->sim().tick, where)
+                : where;
+}
+
+u64 Player::regrowKey(const glm::ivec3& cell) const {
+    const u64 where = ((u64)(u32)cell.x << 40) ^ ((u64)(u32)cell.y << 20) ^ (u64)(u32)cell.z;
+    return reg_ ? sim::randomKey(reg_->sim().seed, content::RAND_REGROW, where, reg_->sim().tick)
+                : where;
+}
+
+bool Player::cutBush(world::ChunkManager& world, const world::ChunkManager::PlantHit& bush,
+                     const items::HarvestPlan& plan) {
+    // Срезанный куст отрастает через пять суток мира (решение автора
+    // 14 октября 2026); до того его нет и в сохранении.
+    const f64 hold = items::plantRegrowSeconds(bush.kind, true, regrowKey(bush.cell));
+    u8 was = 0;
+    if (!world.editFlora(bush.cell.x, bush.cell.y, bush.cell.z, bush.kind, world::FLORA_GONE, hold,
+                         &was) || was == world::FLORA_GONE)
+        return false;
+    std::vector<items::ItemStack> drops;
+    items::plantCutDrops(bush.kind, was, drops, harvestKey(bush.cell));
+    dropHarvest(glm::vec3(bush.cell) + glm::vec3(0.5f, 0.4f, 0.5f), drops, 1);
+    if (plan.place == items::ToolPlace::Slot)         wearSlot(plan.slot, 1);
+    else if (plan.place == items::ToolPlace::Wielded) wearWeapon(1);
+    return true;
+}
+
+bool Player::pickPlant(world::ChunkManager& world) {
+    if (!look_.hasPlant) return false;
+    // Цель взгляда посчитана прошлым тактом: растение могли сорвать или
+    // оно отросло. Переспрашиваем — то же место, тот же вид.
+    world::ChunkManager::PlantHit p;
+    if (!world.plantOnRay(aimOrigin(), aimDir_, INTERACT_REACH, &pickableWant, p) ||
+        p.cell != look_.plant.cell || p.kind != look_.plant.kind)
+        return false;
+    const u8 after = items::plantAfterPick(p.kind, p.variant);
+    const f64 hold = items::plantRegrowSeconds(p.kind, false, regrowKey(p.cell));
+    u8 was = 0;
+    if (!world.editFlora(p.cell.x, p.cell.y, p.cell.z, p.kind, after, hold, &was) || was != p.variant)
+        return false;
+    std::vector<items::ItemStack> drops;
+    items::plantPickDrops(p.kind, p.variant, drops, harvestKey(p.cell));
+    const glm::vec3 at = glm::vec3(p.cell) + glm::vec3(0.5f, 0.3f, 0.5f);
+    dropHarvest(at, drops, 1);
+    gathered_ = { true, p.kind, at };
+    if (auto* g = reg_->get<Gesture>(entity_)) g->reach = 1.f;
+    look_.hasPlant = false;
+    return true;
+}
+
+void Player::dropHarvest(const glm::vec3& centre, const std::vector<items::ItemStack>& drops,
+                         u32 felled) {
+    if (!reg_) return;
+    for (usize i = 0; i < drops.size(); ++i) {
+        // Каждая доля добычи — своим прыжком: горсть из трёх
+        // предметов, упавших в одну точку, читалась одним.
+        const f32 a = (f32)i * 2.39996f;
+        const f32 spread = i > 0 ? 0.9f : 0.f;
+        const glm::vec3 v{ std::cos(a) * spread, 2.2f, std::sin(a) * spread };
+        // Со срубленного дерева крона падает сверху, а не из пня.
+        const glm::vec3 at = centre + glm::vec3(0.f, i > 0 && felled > 1 ? 1.f : 0.f, 0.f);
+        items::spawnPickup(*reg_, at, drops[i], v);
+    }
+}
+
+void Player::pullBranch(const glm::ivec3& cell, const glm::ivec3& face, bool bush) {
+    std::vector<items::ItemStack> drops;
+    items::branchDrops(bush, drops, harvestKey(cell));
+    // Ветка падает у грани удара: из середины ствола — он стоит —
+    // подбор её не достал бы.
+    dropHarvest(glm::vec3(cell) + glm::vec3(0.5f) + glm::vec3(face) * 0.6f, drops, 1);
 }
 
 void Player::harvest(world::ChunkManager& world, const physics::RayHit& hit,
@@ -1001,27 +1308,8 @@ void Player::harvest(world::ChunkManager& world, const physics::RayHit& hit,
     // Подбирается она сама — лежащее рядом подтягивается к игроку
     // (items::updatePickups).
     std::vector<items::ItemStack> drops;
-    // Ключ — добытчик, такт и место блока: одно и то же место в разные
-    // такты даёт разное, а один и тот же удар — одно и то же у всех.
-    const u64 where = ((u64)(u32)hit.block.x << 40) ^ ((u64)(u32)hit.block.y << 20) ^
-                      (u64)(u32)hit.block.z;
-    const u64 key = reg_ ? sim::randomKey(reg_->sim().seed, content::RAND_HARVEST,
-                                          reg_->stableId(entity_), reg_->sim().tick, where)
-                         : where;
-    items::harvestDrops(hit.blockType, felled, drops, key);
-    const glm::vec3 centre{ (f32)hit.block.x + 0.5f,
-                            (f32)hit.block.y + 0.5f,
-                            (f32)hit.block.z + 0.5f };
-    for (usize i = 0; i < drops.size(); ++i) {
-        // Каждая доля добычи — своим прыжком: горсть из трёх
-        // предметов, упавших в одну точку, читалась одним.
-        const f32 a = (f32)i * 2.39996f;
-        const f32 spread = i > 0 ? 0.9f : 0.f;
-        const glm::vec3 v{ std::cos(a) * spread, 2.2f, std::sin(a) * spread };
-        // Со срубленного дерева крона падает сверху, а не из пня.
-        const glm::vec3 at = centre + glm::vec3(0.f, i > 0 && felled > 1 ? 1.f : 0.f, 0.f);
-        items::spawnPickup(*reg_, at, drops[i], v);
-    }
+    items::harvestDrops(hit.blockType, felled, drops, harvestKey(hit.block));
+    dropHarvest(glm::vec3(hit.block) + glm::vec3(0.5f), drops, felled);
 
     // Инструмент изнашивается блоком, который он взял. Рука — нет.
     if (plan.toolItem == items::ITEM_NONE) return;

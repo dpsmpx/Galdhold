@@ -293,6 +293,8 @@ void VoxelWorld::jobMesh(void* data) {
         static thread_local std::vector<FloraInstance> flora;
         flora.clear();
         mgr->source_->models(*c, nb, flora);
+        // Сорванное (editFlora) не рисуется, что бы ни вернул источник.
+        std::erase_if(flora, [](const FloraInstance& f) { return f.variant == FLORA_GONE; });
 
         std::lock_guard mlk(c->meshMutex);
 
@@ -375,6 +377,27 @@ std::vector<MeshReady> VoxelWorld::pollMeshesReady(usize maxCount) {
                                                           std::memory_order_release);
     }
     return out;
+}
+
+void VoxelWorld::remeshAll(const glm::vec3& near) {
+    std::vector<ChunkCoord> coords;
+    {
+        auto lk = mapShared();
+        coords.reserve(chunks_.size());
+        for (const auto& [coord, chunk] : chunks_)
+            if (chunk && chunk->generated.load(std::memory_order_acquire)) coords.push_back(coord);
+    }
+    // Ближние — первыми: их видно, и новый меш нужен им раньше.
+    auto dist2 = [&](const ChunkCoord& c) {
+        const f32 dx = ((f32)c.x + 0.5f) * (f32)CHUNK_SIZE - near.x;
+        const f32 dz = ((f32)c.z + 0.5f) * (f32)CHUNK_SIZE - near.z;
+        return dx * dx + dz * dz;
+    };
+    std::sort(coords.begin(), coords.end(), [&](const ChunkCoord& a, const ChunkCoord& b) {
+        const f32 da = dist2(a), db = dist2(b);
+        return da != db ? da < db : (a.x != b.x ? a.x < b.x : a.z < b.z);
+    });
+    for (const ChunkCoord& c : coords) enqueueMesh(c);
 }
 
 void VoxelWorld::requeueMesh(const std::shared_ptr<Chunk>& chunk) {
@@ -726,6 +749,61 @@ u16 VoxelWorld::setOneVoxel(i32 wx, i32 wy, i32 wz, u16 block) {
     if (lz == 0)              enqueueMesh({cx, cz - 1});
     if (lz == CHUNK_SIZE - 1) enqueueMesh({cx, cz + 1});
     return old;
+}
+
+bool VoxelWorld::setFloraVariant(i32 wx, i32 y, i32 wz, FloraKind kind, u8 variant, u8& old) {
+    if (y < 0 || y >= CHUNK_SIZE_Y) return false;
+    const i32 cx = wx >> 5, cz = wz >> 5;
+    const std::shared_ptr<Chunk> c = findChunk(cx, cz);
+    if (!c || !c->generated.load(std::memory_order_acquire)) return false;
+    const u8 lx = (u8)(wx - (cx << 5)), lz = (u8)(wz - (cz << 5));
+    bool found = false;
+    {
+        // Список растений читают задачи меширования — под тем же
+        // замком, что и воксели.
+        std::unique_lock lk(c->voxelMutex);
+        for (FloraInstance& f : c->flora) {
+            if (f.lx != lx || f.lz != lz || f.y != (i16)y || f.kind != kind) continue;
+            old = f.variant;
+            f.variant = variant;
+            found = true;
+            break;
+        }
+    }
+    if (!found) return false;
+    if (old != variant) {
+        c->version.fetch_add(1, std::memory_order_release);
+        enqueueMesh({ cx, cz });
+    }
+    return true;
+}
+
+bool VoxelWorld::editFlora(i32 wx, i32 y, i32 wz, FloraKind kind, u8 variant, f64 hold, u8* old) {
+    u8 was = 0;
+    if (!setFloraVariant(wx, y, wz, kind, variant, was)) return false;
+    if (old) *old = was;
+    if (was == variant) return true;
+    bool kept = true;
+    {
+        std::lock_guard lk(callbackMtx_);
+        if (floraModifyCb_) kept = floraModifyCb_(wx, y, wz, kind, variant, was, hold);
+    }
+    if (!kept) {
+        u8 now = 0;
+        setFloraVariant(wx, y, wz, kind, was, now);
+        return false;
+    }
+    return true;
+}
+
+bool VoxelWorld::restoreFlora(i32 wx, i32 y, i32 wz, FloraKind kind, u8 variant) {
+    u8 was = 0;
+    return setFloraVariant(wx, y, wz, kind, variant, was);
+}
+
+bool VoxelWorld::floraOf(ChunkCoord coord, std::vector<FloraInstance>& out) const {
+    out.clear();
+    return forEachFlora(coord, [&](const FloraInstance& f) { out.push_back(f); });
 }
 
 // ============================================================

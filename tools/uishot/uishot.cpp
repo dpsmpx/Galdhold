@@ -37,6 +37,7 @@
 #include "controls/desktop_controls.h"
 #include "npc/dialogue.h"
 #include "ecs/registry.h"
+#include "books/book.h"
 #include "config/settings.h"
 #include "config/localization.h"
 #include "present/script.h"
@@ -223,6 +224,9 @@ struct Opts {
     ui::Screen screen = ui::Screen::Hud;
     int questCount = 1;          ///< сколько заданий положить в журнал
     int hurts = 0;               ///< сколько отметок урона показать
+    /// Значки состояний на HUD: огонь, замедление («клей»), оглушение,
+    /// яд — `--status fire,glue,stun,poison` (любые из них).
+    std::string status;
     bool items = false;           ///< сумка с одним предметом каждого вида
     /// Поношенные вещи: у инструментов и оружия износ от нуля до
     /// поломки — видно полосу прочности во всех её цветах.
@@ -238,8 +242,14 @@ struct Opts {
     f32  mining = 0.f;
     /// Строки подобранного под столбцом ресурсов.
     bool pickups = false;
+    /// Книга рецептов на полке: значок в паузе и в заголовке ремесла.
+    bool shelf = false;
+    /// Разворот открытой книги (--screen book), с нуля.
+    i32  spread = 0;
     /// Станок рядом — для экрана ремесла (0 — на ходу).
     int  station = 0;
+    /// Житель под прицелом: подсказка «Говорить» с этим именем.
+    std::string talk;
     /// Прокрутка списка ремесла, в пикселях: строка на полпути
     /// показывает, как список обрезается сверху и снизу.
     f32  scroll = 0.f;
@@ -437,6 +447,7 @@ int main(int argc, char** argv) {
             config::L().setLanguage(config::settings().language);
         }
         else if (k == "--hurts")  o.hurts = std::atoi(next());
+        else if (k == "--status") o.status = next();
         else if (k == "--screen") {
             const std::string v = next();
             if      (v == "hud")        o.screen = ui::Screen::Hud;
@@ -462,6 +473,7 @@ int main(int argc, char** argv) {
             else if (v == "legal")      o.screen = ui::Screen::Legal;
             else if (v == "binds")      o.screen = ui::Screen::InputBinds;
             else if (v == "debug")      o.screen = ui::Screen::Debug;
+            else if (v == "book")       o.screen = ui::Screen::Book;
             else if (v == "loading")    o.loading = true;
             else { std::printf("uishot: неизвестный экран «%s»\n", v.c_str()); return 1; }
         }
@@ -474,7 +486,10 @@ int main(int argc, char** argv) {
         else if (k == "--select") o.select = std::atoi(next());
         else if (k == "--mining") o.mining = (f32)std::atof(next());
         else if (k == "--pickups") o.pickups = true;
+        else if (k == "--shelf")  o.shelf = true;
+        else if (k == "--spread") o.spread = std::atoi(next());
         else if (k == "--station") o.station = std::atoi(next());
+        else if (k == "--talk")   o.talk = next();
         else if (k == "--scroll") o.scroll = (f32)std::atof(next());
         else if (k == "--fill")   o.targetFill = (f32)std::atof(next());
         else if (k == "--ghost")  o.targetGhost = (f32)std::atof(next());
@@ -745,6 +760,14 @@ int main(int argc, char** argv) {
     }
     if (o.select >= 0) sys.selectedInvSlot = o.select;
     if (o.station > 0) sys.nearbyStation = (crafting::StationType)o.station;
+    if (!o.talk.empty()) sys.lookTalk = o.talk;
+    if (o.shelf) {
+        if (!reg.get<books::Library>(pl.entity())) reg.add(pl.entity(), books::Library{});
+        reg.get<books::Library>(pl.entity())->add(books::BOOK_RECIPES);
+    }
+    // Книга — открыта на заданном развороте: раскладка страниц — по
+    // первому кадру, поэтому листают после него (см. ниже).
+    if (o.screen == ui::Screen::Book) sys.openBook(books::BOOK_RECIPES);
     // На экране ремесла выбрана первая строка: подробности справа
     // пустыми не снимешь.
     if (o.screen == ui::Screen::Crafting) sys.selectedRecipeIdx = 0;
@@ -855,6 +878,17 @@ int main(int argc, char** argv) {
         }
     }
 
+    // Значки состояний — каждый со своим цветом и подписью в четыре
+    // буквы (UiSystem::drawStatusIcons).
+    if (!o.status.empty()) {
+        auto has = [&](const char* w) { return o.status.find(w) != std::string::npos; };
+        combat::StatusEffects& se = pl.statuses;
+        if (has("fire"))   se.burnTime = 5.f;
+        if (has("glue"))   { se.slowTime = 5.f; se.slowAmount = 0.4f; }
+        if (has("stun"))   se.stunTime = 2.f;
+        if (has("poison")) se.poisonTime = 5.f;
+    }
+
     // Круглые кнопки — те же, что заводит Engine::setupButtons: из
     // общей раскладки и со своими значками. Без них снимок HUD
     // показывал бы экран без управления.
@@ -928,8 +962,16 @@ int main(int argc, char** argv) {
         sys.scrollCraftingTo(o.scroll);
         sys.buildFrame(pl, wd, 60.f);
     }
+    if (o.spread > 0 && o.screen == ui::Screen::Book) {
+        sys.turnBookPage(o.spread);
+        sys.buildFrame(pl, wd, 60.f);
+    }
     if (o.scroll > 0.f && o.screen == ui::Screen::Settings) {
         sys.scrollSettingsTo(o.scroll);
+        sys.buildFrame(pl, wd, 60.f);
+    }
+    if (o.scroll > 0.f && o.screen == ui::Screen::InputBinds) {
+        sys.bindsScroll.offset = std::min(sys.bindsScroll.maxOffset, o.scroll);
         sys.buildFrame(pl, wd, 60.f);
     }
     if (o.scroll > 0.f && (o.screen == ui::Screen::Worlds || o.screen == ui::Screen::SaveLoad)) {

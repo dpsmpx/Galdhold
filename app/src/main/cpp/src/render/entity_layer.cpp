@@ -9,10 +9,21 @@
 #include "../world/fire.h"
 #include "../world/flora_types.h"
 #include "../world/voxel_world.h"
+#include "../ui/ui_theme.h"
 #include <glm/glm.hpp>
 #include <vector>
 
 namespace render {
+
+u32 outlineColor(OutlineKind k) {
+    switch (k) {
+        case OutlineKind::Friend:  return ui::theme::Accent;
+        case OutlineKind::Enemy:   return ui::rgba(224, 74, 60, 255);
+        case OutlineKind::Neutral: return ui::rgba(232, 236, 242, 255);
+        case OutlineKind::None:    break;
+    }
+    return 0;
+}
 
 bool EntityLayer::init(vk::Context& ctx, const platform::Assets* assets,
                        VkDescriptorSetLayout layout) {
@@ -60,6 +71,10 @@ u32 EntityLayer::renderOpaque(vk::Context& ctx, VkDescriptorSet ds,
                               const math::Frustum& frustum) {
     npc_.render(ctx, ds);
     mob_.render(ctx, ds, frustum);
+    // Обводка цели — после моделей существ: их глубина прячет задние
+    // грани оболочки, и остаётся контур.
+    npc_.renderOutline(ctx, ds);
+    mob_.renderOutline(ctx, ds);
     // Только модели: свечение — в полупрозрачном проходе, после неба и
     // воды (см. ProjectileRenderer::renderTransparent).
     proj_.renderOpaque(ctx, ds);
@@ -92,6 +107,8 @@ u32 EntityLayer::renderShadow(VkCommandBuffer cmd, VkPipeline pipe, VkPipelineLa
 void EntityLayer::scenePipelines(std::vector<vk::GraphicsPipeline*>& out) {
     out.push_back(&mob_.modelRenderer().pipeline());
     out.push_back(&npc_.modelRenderer().pipeline());
+    out.push_back(&mob_.modelRenderer().outlinePipeline());
+    out.push_back(&npc_.modelRenderer().outlinePipeline());
     out.push_back(&item_.modelRenderer().pipeline());
     out.push_back(&proj_.glowPipeline());
     out.push_back(&proj_.modelRenderer().pipeline());

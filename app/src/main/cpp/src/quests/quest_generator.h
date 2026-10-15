@@ -34,6 +34,9 @@ struct QuestGenOptions {
     /// Подсказка к тайнику. Её даёт не всякий: клад помнят старики,
     /// а не первый встречный торговец.
     bool                allowTreasure = false;
+    /// Принести собранное — ягоды, цветы, волокно с округи (ROADMAP
+    /// 3.4.14). Просит староста: деревне это к столу и знахарю.
+    bool                allowGather   = false;
 
     /// seed для детерминированной генерации
     u64                 seed          = 0;
@@ -58,6 +61,11 @@ u16             pickMobId(world::ChunkManager& world,
                           const QuestGenOptions& options, u64 seed);
 u16             pickBlockId(world::ChunkManager& world,
                             const glm::ivec3& giverPos, u64 seed);
+/// Что из собранного растёт у места: ягоды края, цветы, если их тут
+/// много, волокно — везде, где трава (items/gathering.h).
+/// ITEM_NONE — собирать нечего.
+u16             pickGatherItem(world::ChunkManager& world,
+                               const glm::ivec3& giverPos, u64 seed);
 glm::ivec3      pickExploreLocation(world::ChunkManager& world,
                                     const glm::ivec3& giverPos,
                                     QuestDifficulty diff, u64 seed);

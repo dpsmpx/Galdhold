@@ -141,9 +141,10 @@ void UiSystem::drawHud(player::Player& player,
 void UiSystem::drawCrosshair(player::Player& player) {
     const bool fp = player.cameraMode == player::CameraMode::FirstPerson;
     // От третьего лица — выше середины (player::CROSSHAIR_RAISE): там
-    // его не закрывает персонаж. Луч прицела идёт через это же место.
+    // его не закрывает персонаж; при взгляде почти отвесно вниз — ниже,
+    // до середины. Луч прицела идёт через это же место.
     const f32 cx = std::round(screenW_ * 0.5f);
-    const f32 cy = std::round(screenH_ * 0.5f * (fp ? 1.f : 1.f - player::CROSSHAIR_RAISE));
+    const f32 cy = std::round(screenH_ * 0.5f * (1.f - player.crosshairRaiseNow()));
     const f32 arm = std::round(layout_.dp(fp ? 8.f : 6.f));
     const f32 th  = std::max(2.f, std::round(layout_.dp(fp ? 1.5f : 1.25f)));
     const u8  a   = fp ? 235 : 170;
@@ -539,24 +540,28 @@ void UiSystem::drawHudHints() {
 // Подсказка взаимодействия
 // ============================================================
 //
-// Игра каждый кадр считает, стоит ли игрок у станка или алтаря
-// (main.cpp: detectNearbyStation, altarNearby). По этому признаку
-// даже переключалась музыка. А показать было нечем: подсказки не
-// существовало, openEnchant не вызывался ниоткуда, а ремесло и
-// торговля висели на диалоге, который не проходится. Три готовых
-// экрана были недостижимы из-за отсутствия одной кнопки.
+// Что под прицелом и в досягаемости — станок, алтарь, житель или
+// растение, которое рвут рукой (main.cpp: Player::lookTarget), —
+// подсказка называет и открывает касанием. Поиска по радиусу нет:
+// взаимодействие — только с тем, на что смотрят (решение автора
+// 13 октября 2026).
 void UiSystem::drawInteractPrompt() {
     const bool station = nearbyStation != crafting::StationType::None;
     const bool altar   = nearbyAltar;
-    if (!station && !altar) return;
+    const bool talk    = !station && !altar && !lookTalk.empty();
+    const bool gather  = !station && !altar && !talk && !lookGather.empty();
+    if (!station && !altar && !talk && !gather) return;
 
-    // Станок ближе по смыслу: если рядом и то и другое, предлагаем его.
+    const char* verb = talk ? T(StrKey::Hud_Talk) : gather ? T(StrKey::Hud_Gather) : T(StrKey::Hud_Use);
     const char* what = station ? crafting::stationName(nearbyStation)
-                               : T(StrKey::Ench_Altar);
+                     : altar   ? T(StrKey::Ench_Altar)
+                     : talk    ? lookTalk.c_str()
+                               : lookGather.c_str();
 
     const Rect r = layout_.interactPrompt();
-    const int idx = ui_.pushInteractiveRect(r, [this, station]() {
+    const int idx = ui_.pushInteractiveRect(r, [this, station, talk, gather]() {
         if (station) openCrafting(nearbyStation);
+        else if (talk || gather) { if (onInteract) onInteract(); }
         else if (nearbyAltar) openEnchant();
     });
     const bool pressed = ui_.isInteractivePressed(idx);
@@ -568,16 +573,17 @@ void UiSystem::drawInteractPrompt() {
                     pressed ? theme::AccentPressed : theme::Accent);
 
     const UiColor fg = pressed ? theme::Ink : theme::TextPrimary;
-    const f32 lw = ui_.textWidth(T(StrKey::Hud_Use), theme::TEXT_LABEL);
-    ui_.text(T(StrKey::Hud_Use), r.x + (r.w - lw) * 0.5f,
+    const f32 lw = ui_.textWidth(verb, theme::TEXT_LABEL);
+    ui_.text(verb, r.x + (r.w - lw) * 0.5f,
              r.y + layout_.dp(theme::SPACE_S_DP),
              theme::TEXT_LABEL, pressed ? theme::Ink : theme::Accent);
 
-    const f32 nw = ui_.textWidth(what, theme::TEXT_BODY);
+    const f32 ns = ui_.fitScale(what, r.w - layout_.dp(theme::SPACE_S_DP) * 2.f, theme::TEXT_BODY);
+    const f32 nw = ui_.textWidth(what, ns);
     ui_.text(what, r.x + (r.w - nw) * 0.5f,
              r.y + r.h - layout_.dp(theme::SPACE_S_DP)
-                 - ui_.textHeight(theme::TEXT_BODY),
-             theme::TEXT_BODY, fg);
+                 - ui_.textHeight(ns),
+             ns, fg);
 }
 
 void UiSystem::drawXpBar(player::Player& player) {
@@ -607,7 +613,7 @@ void UiSystem::drawXpBar(player::Player& player) {
     const f32 sc  = theme::TEXT_LABEL;
     const f32 lw  = ui_.textWidth(lv, sc);
     const f32 xw  = ui_.textWidth(xpText, sc);
-    const f32 y   = r.y + r.h + layout_.dp(theme::SPACE_XS_DP);
+    const f32 y   = layout_.xpLine().y;
     // Под меню строки нет: там справа сверху кнопка закрытия, а
     // слева — сжатый столбец HUD, и строке негде встать ни там, ни
     // там. Уровень и опыт видны на самом экране игры.
@@ -856,7 +862,8 @@ void UiSystem::drawStatusIcons(player::Player& player) {
     // квадрат значка — 24 пикселя, и пять букв даже пикселем шрифта
     // (29 пикселей) в него не входят. «FROST», «ОГОНЬ», «МОРОЗ» и
     // «ОГЛУШ» вылезали за рамку.
-    if (se.slowTime > 0.f)   icon(rgba(80, 160, 240, 220), cfg::tr("COLD"));
+    // Замедляет игрока удар слизня (3.2.7) — «клей», а не холод.
+    if (se.slowTime > 0.f)   icon(rgba(110, 170, 150, 220), cfg::tr("GLUE"));
     if (se.stunTime > 0.f)   icon(rgba(240, 220, 80, 220), cfg::tr("STUN"));
     if (se.poisonTime > 0.f) icon(rgba(120, 220, 80, 220), cfg::tr("POIS"));
 }

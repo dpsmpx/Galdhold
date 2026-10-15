@@ -56,6 +56,7 @@ WeaponDef readWeapon(data::Table& t, std::string& name, data::Errors& err) {
     if (!t.has("shape")) t.fail(err, "shape", "обязательное поле не задано");
     d.guardFraction     = t.number("guard", 0.f, err);
     d.thrown            = t.boolean("thrown", false, err);
+    d.shortBlade        = t.boolean("short_blade", false, err);
 
     if (d.baseDamage < 0.f) t.fail(err, "damage", "урон не бывает отрицательным");
     if (d.reach <= 0.f)     t.fail(err, "reach", "должно быть больше нуля");

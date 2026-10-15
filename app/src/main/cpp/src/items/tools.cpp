@@ -150,6 +150,13 @@ void harvestDrops(u16 blockId, u32 felled, std::vector<ItemStack>& out, u64 key)
     }
 }
 
+void branchDrops(bool bush, std::vector<ItemStack>& out, u64 key) {
+    // Палка — всегда: за ней и тянутся. Листья — через раз, с куста чаще:
+    // он весь из листвы.
+    add(out, ITEM_STICK, 1);
+    if (sim::chanceOf(sim::subKey(key, 0), bush ? 0.6f : 0.4f)) add(out, ITEM_LEAVES, 1);
+}
+
 bool wearStack(ItemStack& s, u16 amount) {
     if (!s.wears() || amount == 0) return false;
     const u16 maxD = items().get(s.itemId).maxDurability;

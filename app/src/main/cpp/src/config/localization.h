@@ -31,7 +31,7 @@ enum class StrKey : u16 {
     Menu_Crafting, Menu_Trade, Menu_Worlds,
     // Главное меню и выход в него; группы паузы.
     Menu_MainMenu, Menu_Play, Menu_GameTitle,
-    Menu_GroupCharacter, Menu_GroupWorld, Menu_GroupStats,
+    Menu_GroupCharacter, Menu_GroupWorld, Menu_GroupStats, Menu_GroupBooks,
     // Презентация: кнопка в главном меню и её экран.
     Menu_Presentation, Present_Loading, Present_Next, Present_Stages,
 
@@ -101,7 +101,6 @@ enum class StrKey : u16 {
     Gfx_DynamicRes,
     Gfx_Vegetation,
     Gfx_VegetationAnim,
-    Gfx_Water,
     Gfx_Sky,
     Gfx_Particles,
     Gfx_Ao,
@@ -110,6 +109,8 @@ enum class StrKey : u16 {
     Gfx_AntiAliasing,
     Gfx_EntityDistance,
     Gfx_ObjectDetail,
+    Gfx_LodDistance,
+    Gfx_LodEverywhere,   ///< ползунок «Полная детальность до» при «Без упрощения вдали»
     Gfx_Low,
     Gfx_Medium,
     Gfx_High,
@@ -125,6 +126,7 @@ enum class StrKey : u16 {
     Notif_GraphicsRaised,
     Gfx_FrameFloor,
     Notif_GraphicsFloor,
+    Notif_VsyncHighRate,
     Gfx_HeavyLoad,
     Gfx_HeavyLoadOn,
     Gfx_HeavyConfirm,
@@ -132,6 +134,7 @@ enum class StrKey : u16 {
     Gfx_HeavyNoFloor,
     Gfx_HeavyFarView,
     Gfx_HeavyFullDetail,
+    Gfx_HeavyLiveWater,
     Gfx_HeavyWideWorld,
     Gfx_HeavyVoice,
     Gfx_Later,
@@ -197,13 +200,15 @@ enum class StrKey : u16 {
     // --- Клавиши и кнопки (К5, W4) ---
     Binds_Title, Binds_Action, Binds_Key, Binds_Pad,
     Binds_PressKey, Binds_PressPad, Binds_CancelKey, Binds_CancelPad,
-    Binds_Reserved, Binds_ResetAsk,
+    Binds_Reserved, Binds_ResetAsk, Binds_Mouse, Binds_PressMouse,
     // Названия клавиш, у которых на клавише не буква и не цифра.
     // Надписи, напечатанные на самой клавише (Shift, Ctrl, Alt, Tab,
     // Enter, Del), остаются латиницей и на русском экране — решение
     // автора 3 октября 2026 (ROADMAP/Версия 1.md, раздел 2, «Языки»).
     Key_Space, Key_Backspace, Key_Delete, Key_Tab, Key_Enter,
     Key_LShift, Key_RShift, Key_LCtrl, Key_RCtrl, Key_LAlt, Key_RAlt,
+    // Кнопки мыши: левая, правая, средняя, боковые.
+    Mouse_Left, Mouse_Right, Mouse_Middle, Mouse_X1, Mouse_X2,
     // Подсказки кнопок в меню (К5, W6): «назад» — общее Back.
     Hint_Select, Hint_Tabs, Hint_Adjust,
     // Экранная клавиатура спрятана — как набрать имя мира.
@@ -212,7 +217,7 @@ enum class StrKey : u16 {
     // --- Подсказка взаимодействия ---
     // Её не было вовсе, и это стоило игроку трёх экранов: близость
     // станка и алтаря считалась каждый кадр, а показать было нечем.
-    Hud_Use, Ench_Altar,
+    Hud_Use, Hud_Talk, Hud_Gather, Ench_Altar,
 
     // --- Уведомления про миры ---
     Notif_WorldCreated, Notif_WorldDeleted, World_SlotsFull, World_Replace,

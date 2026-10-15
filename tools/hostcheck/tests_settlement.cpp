@@ -8,6 +8,7 @@
 #include "content/identity.h"
 #include "content/random_streams.h"
 #include "settlement/situation.h"
+#include <unordered_set>
 
 // ------------------------------------------------------------
 // Деревня помнит.
@@ -2189,7 +2190,23 @@ void testCaravans() {
     //
     // У деревни убиты все земледельцы и вынесен хлеб. Одна — вымирает,
     // в регионе — соседи везут хлеб, и смертей от голода меньше.
+    //
+    // Жизни считаются по самим жителям деревни, где бы они ни были:
+    // в регионе голодный уходит к соседу (migrateDay) и жив там или в
+    // пути, а пришлые к ней — не её жители. Счёт по головам в самой
+    // деревне считал ушедшего погибшим.
     {
+        auto livesOf = [](const std::vector<settlement::Settlement>& all,
+                          const std::unordered_set<u64>& keys) {
+            u32 n = 0;
+            for (const settlement::Settlement& s : all) {
+                for (const settlement::Resident& res : s.residents)
+                    n += (res.alive && keys.count(res.key)) ? 1u : 0u;
+                for (const settlement::Migrant& m : s.leaving)
+                    n += (m.who.alive && keys.count(m.who.key)) ? 1u : 0u;
+            }
+            return n;
+        };
         i32 cases = 0, helped = 0, worse = 0;
         for (const R& r : regions) {
             auto v = regionOf(gen, r.rx, r.rz, SEED);
@@ -2197,6 +2214,8 @@ void testCaravans() {
                 if (v[i].links.empty()) continue;
                 auto region = v;
                 settlement::Settlement alone = v[i];
+                std::unordered_set<u64> own;
+                for (const settlement::Resident& res : v[i].residents) own.insert(res.key);
                 for (settlement::Settlement* s : { &region[i], &alone }) {
                     for (auto& res : s->residents)
                         if (res.job == settlement::Profession::Farmer) res.alive = false;
@@ -2205,8 +2224,9 @@ void testCaravans() {
                 settlement::advance(ptrs(region), 60.0 * DAY + 1.0);
                 settlement::advance(alone, 60.0 * DAY + 1.0);
                 ++cases;
-                if (region[i].alive() > alone.alive()) ++helped;
-                if (region[i].alive() < alone.alive()) ++worse;
+                const u32 inRegion = livesOf(region, own), byItself = livesOf({ alone }, own);
+                if (inRegion > byItself) ++helped;
+                if (inRegion < byItself) ++worse;
             }
         }
         char m[200];
@@ -2583,6 +2603,14 @@ void testMigration() {
     {
         i32 cases = 0, moved = 0, saved = 0, worse = 0;
         bool once = true, flow = true, causes = true, arrivedAlive = true;
+        // В голод добытчик еды уходит, только когда других не осталось:
+        // уйди он первым, дома еды станет меньше, а не ртов (migrateDay).
+        auto feeder = [](settlement::Profession p) {
+            for (const auto& o : settlement::professions().get(p).outputs)
+                if (items::items().isFood(o.itemId)) return true;
+            return false;
+        };
+        i32 feedersLeft = 0, feedersFirst = 0, othersLeft = 0;
         for (const R& r : regions) {
             const auto base = regionOf(gen, r.rx, r.rz, SEED);
             for (usize i = 0; i < base.size() && cases < 12; ++i) {
@@ -2596,10 +2624,26 @@ void testMigration() {
                 const auto before = people(v);
                 u64 out = 0, in = 0;
                 for (i32 d = 1; d <= 40; ++d) {
+                    const usize journalWas = v[i].journal.size();
                     const auto reps = settlement::advance(ptrs(v), (f64)d * DAY + 1.0);
                     for (const auto& rp : reps) { out += rp.emigrated; in += rp.immigrated; }
                     const auto now = people(v);
                     once = once && now == before;   // те же ключи, по одному разу
+                    // Кто ушёл из голодной за эти сутки и кто остался дома.
+                    bool idleHome = false;
+                    for (const auto& res : v[i].residents)
+                        idleHome = idleHome || (res.alive && res.job != settlement::Profession::Elder &&
+                                                !feeder(res.job));
+                    for (usize k = journalWas; k < v[i].journal.size(); ++k) {
+                        const auto& e = v[i].journal[k];
+                        if (e.type != settlement::EventType::Left) continue;
+                        for (const auto& mg : v[i].leaving) {
+                            if (mg.who.key != e.target) continue;
+                            if (!feeder(mg.who.job)) { ++othersLeft; continue; }
+                            ++feedersLeft;
+                            if (idleHome) ++feedersFirst;
+                        }
+                    }
                 }
                 settlement::advance(alone, 40.0 * DAY + 1.0);
                 u64 transit = 0;
@@ -2646,6 +2690,9 @@ void testMigration() {
         check(flow, "ушло = пришло + в пути");
         check(causes, "уход — из-за голода своего поселения, приход — из-за ухода того же жителя");
         check(arrivedAlive, "пришедший — в жителях соседа, пришлым, или ушёл оттуда дальше своим уходом");
+        std::snprintf(m, sizeof(m), "в голод ушло не добывающих еду %d, добытчиков %d, из них при "
+                      "не добывающих дома — %d", othersLeft, feedersLeft, feedersFirst);
+        check(othersLeft > 0 && feedersFirst == 0, m);
     }
 
     // ---- 2. Без работы — к соседу, у которого место есть ----
@@ -4165,4 +4212,147 @@ void testVisibleCircumstances() {
         check(trader && greet(*trader) == line(9), "торговцу продать почти нечего");
         reg.setService<settlement::Settlements>(nullptr);
     }
+}
+
+// ------------------------------------------------------------
+// Хозяева общих построек (3.2.6, решение автора 13 октября 2026):
+// трактирщик — в каждой деревне, мастер — где есть мастерская, оба
+// сверх прежних жителей и живут в своей постройке; склад — без
+// хозяина. Работают у себя, торгуют со склада своим товаром;
+// трактирщик и вечером в зале.
+// ------------------------------------------------------------
+void testHallKeepers() {
+    group("хозяева общих построек: трактирщик и мастер — у себя");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+    using P = settlement::Profession;
+    using H = world::Household;
+    char m[220];
+
+    constexpr u64 SEED = 0x7AB3Eull;
+    world::TerrainGenerator gen(SEED);
+
+    // ---- Состав и жильё — по базе, той же при каждом вопросе ----
+    int villages = 0, innOk = 0, shopVillages = 0, shopOk = 0, strayMasters = 0, wareTaken = 0;
+    int typesBad = 0, unstable = 0;
+    std::pair<i32, i32> anyCell{ 0, 0 };
+    for (i32 sz = -10; sz <= 10; ++sz)
+        for (i32 sx = -10; sx <= 10; ++sx) {
+            settlement::Settlement s, again;
+            if (!settlement::baseline(gen, sx, sz, SEED, s)) continue;
+            world::TerrainGenerator gen2(SEED);
+            settlement::baseline(gen2, sx, sz, SEED, again);
+            ++villages;
+            anyCell = { sx, sz };
+            H halls[world::VILLAGE_HALLS_MAX];
+            const u32 nh = world::villageHalls(s.site, halls);
+            bool hasShop = false;
+            for (u32 k = 0; k < nh; ++k) hasShop |= halls[k] == H::Workshop;
+            const u32 n = world::villagePlotCount(s.site);
+            u32 inns = 0, masters = 0;
+            bool innHome = true, shopHome = true;
+            for (usize i = 0; i < s.residents.size(); ++i) {
+                const settlement::Resident& r = s.residents[i];
+                const H at = r.house != settlement::NO_HOUSE ? world::hallAtPlot(s.site, n, r.house)
+                                                             : H::Count;
+                if (at == H::Warehouse) ++wareTaken;
+                if (r.job == P::Innkeeper) {
+                    ++inns;
+                    innHome = innHome && at == H::Tavern;
+                    if (r.npcType != npc::NPC_INNKEEPER) ++typesBad;
+                } else if (r.job == P::Master) {
+                    ++masters;
+                    shopHome = shopHome && at == H::Workshop;
+                    if (r.npcType != npc::NPC_CRAFTSMAN) ++typesBad;
+                } else if (at == H::Tavern || at == H::Workshop) {
+                    // В таверне и мастерской живёт только хозяин.
+                    innHome = shopHome = false;
+                }
+                if (i < again.residents.size() &&
+                    (again.residents[i].key != r.key || again.residents[i].job != r.job ||
+                     again.residents[i].house != r.house))
+                    ++unstable;
+            }
+            if (again.residents.size() != s.residents.size()) ++unstable;
+            if (inns == 1 && innHome) ++innOk;
+            if (hasShop) {
+                ++shopVillages;
+                if (masters == 1 && shopHome) ++shopOk;
+            } else if (masters != 0) {
+                ++strayMasters;
+            }
+        }
+    std::snprintf(m, sizeof(m), "в каждой деревне трактирщик живёт в таверне (%d из %d)", innOk, villages);
+    check(villages > 10 && innOk == villages, m);
+    std::snprintf(m, sizeof(m), "мастер — в каждой мастерской и только там (%d из %d, без мастерской с "
+                  "мастером %d)", shopOk, shopVillages, strayMasters);
+    check(shopVillages > 0 && shopOk == shopVillages && strayMasters == 0, m);
+    check(wareTaken == 0, "в складе не живут: хозяина у него нет");
+    check(typesBad == 0, "трактирщик и мастер — свои виды жителей");
+    check(unstable == 0, "хозяева и их жильё — те же при каждом вопросе (правило генератора)");
+
+    // ---- Работа: у себя, из склада, со своим прилавком ----
+    const settlement::ProfessionDef& inn = settlement::professions().get(P::Innkeeper);
+    const settlement::ProfessionDef& mst = settlement::professions().get(P::Master);
+    bool food = !inn.deals.empty();
+    for (u16 id : inn.deals) food = food && items::items().isFood(id);
+    check(inn.site == settlement::SiteKind::None && mst.site == settlement::SiteKind::None &&
+          !inn.outputs.empty() && !mst.outputs.empty() && !inn.inputs.empty() && !mst.inputs.empty(),
+          "трактирщик и мастер работают у себя — из того, что на складе");
+    check(food, "у трактирщика на прилавке — еда");
+    check(!mst.deals.empty() && items::items().get(mst.outputs[0].itemId).toolKind != world::Tool::None,
+          "мастер делает орудия и торгует ими");
+    check(inn.eveningShift && !mst.eveningShift,
+          "вечером в зале — трактирщик; мастер вечером, как все, — на миру");
+
+    // ---- Распорядок через поселение: приказ «у себя» и вечерняя смена ----
+    {
+        settlement::Settlements all;
+        const f64 day = (f64)world::DayCycle::DAY_LENGTH_SEC;
+        all.setTime(day * 3.0 + day * (f64)(settlement::WORK_FROM + 0.05f));
+        settlement::Settlement* s = all.at(gen, anyCell.first, anyCell.second, SEED);
+        bool ordered = false, atHome = false, evening = false, others = false;
+        if (s) {
+            for (const settlement::Resident& r : s->residents) {
+                if (r.job == P::Innkeeper) {
+                    glm::vec3 spot;
+                    ordered = all.workOrder(s->id, r.key, spot, &atHome);
+                    evening = all.eveningShift(s->id, r.key);
+                } else if (all.eveningShift(s->id, r.key)) {
+                    others = true;
+                }
+            }
+        }
+        check(s && ordered && atHome, "в рабочие часы трактирщику — работа у себя");
+        check(evening && !others, "вечерняя смена — только у трактирщика");
+    }
+
+    // ---- Разговоры по роли и вид жителя ----
+    // Имя — по-русски на время проверки: дальше проверки ждут
+    // английский по умолчанию.
+    const config::Language was = config::L().language();
+    config::L().setLanguage(config::Language::Russian);
+    bool talk = true;
+    for (u16 id : { (u16)npc::NPC_INNKEEPER, (u16)npc::NPC_CRAFTSMAN }) {
+        const npc::NpcDef& d = npc::npcRegistry().get(id);
+        bool trade = false;
+        for (const npc::DialogueNode& node : npc::dialogues().get(d.dialogueRoot).nodes)
+            for (const npc::DialogueChoice& c : node.choices)
+                trade = trade || c.action == npc::DialogueAction::OpenTrade;
+        talk = talk && d.role == npc::NpcRole::Trader && !d.defender && trade &&
+               std::strcmp(config::tr(d.name), d.name) != 0;
+    }
+    config::L().setLanguage(was);
+    check(talk, "у трактирщика и мастера — свой разговор с торговлей и имя по-русски");
+
+    // ---- Спавнер и ИИ: хозяин стоит в постройке, работает и вечером — там ----
+    const std::string sp = readSource("app/src/main/cpp/src/npc/npc_spawner.cpp");
+    const std::string ai = readSource("app/src/main/cpp/src/npc/npc_ai.cpp");
+    check(sp.find("keeperSpot(world.generator(), home->site, worldSeed, r.house, at)") != std::string::npos,
+          "спавнер ставит хозяина в его постройку");
+    check(ai.find("settlements->eveningShift(tag->home, tag->persistKey)") != std::string::npos &&
+          ai.find("ai->workSpot = atHome ? ai->homePos : spot;") != std::string::npos,
+          "работа «у себя» — там, где стоит сущность; вечером трактирщик не уходит к колодцу");
 }

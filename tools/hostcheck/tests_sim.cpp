@@ -664,15 +664,15 @@ void testDebugReport() {
 void testVsyncSetting() {
     group("настройки: вертикальная синхронизация доходит до цепочки");
 
-    // 1. По умолчанию синхронизация выключена: на экранах 60–120 Гц цель
-    //    — 60 кадров, автонастройка не снижает графику ради частоты,
-    //    которой игрок не просил.
+    // 1. По умолчанию синхронизация выключена: предела нет, а цель
+    //    автонастройки на экранах 60–120 Гц — 60 кадров: она не снижает
+    //    графику ради частоты, которой игрок не просил.
     {
         config::Settings s;
         check(!s.graphics.vsync, "по умолчанию синхронизация выключена");
         const config::FramePacing p = config::framePacing(s.graphics.vsync, 120.f);
-        check(!p.vsync && p.targetFps == 60.f && p.capFps == 60,
-              "экран 120 Гц без синхронизации — 60 кадров программным пределом");
+        check(!p.vsync && p.targetFps == 60.f && p.capFps == 0,
+              "экран 120 Гц без синхронизации — без предела, цель автонастройки 60");
     }
 
     // 2. Оба положения переживают запись и чтение.
@@ -747,8 +747,10 @@ void testVsyncSetting() {
 
     std::remove(path.c_str());
 
-    // 4. Цель кадра (решение автора 6 октября 2026): с синхронизацией —
-    //    частота экрана, без неё — половина её, но не ниже 60.
+    // 4. Цель кадра (решения автора 6 и 13 октября 2026): с
+    //    синхронизацией — частота экрана; без неё предела нет, цель
+    //    автонастройки — половина частоты экрана, но не ниже 60, а экран
+    //    просят о наибольшей частоте.
     {
         using config::framePacing;
         const config::FramePacing on = framePacing(true, 120.f);
@@ -757,13 +759,13 @@ void testVsyncSetting() {
         char m[160];
         struct Case { f32 hz, target; u32 cap; f32 hint; };
         const Case off[] = {
-            { 120.f,  60.f,  60,  60.f },
-            { 144.f,  72.f,  72,  72.f },
-            { 240.f, 120.f, 120, 120.f },
-            {  90.f,  60.f,  60,  60.f },
-            {  60.f,  60.f,  60,  60.f },
-            // Экран реже 60: цель всё равно 60, а просьба — не выше экрана.
-            {  50.f,  60.f,  60,  50.f },
+            { 120.f,  60.f, 0, 120.f },
+            { 144.f,  72.f, 0, 144.f },
+            { 240.f, 120.f, 0, 240.f },
+            {  90.f,  60.f, 0,  90.f },
+            {  60.f,  60.f, 0,  60.f },
+            // Экран реже 60: цель всё равно 60, а просьба — сам экран.
+            {  50.f,  60.f, 0,  50.f },
         };
         for (const Case& c : off) {
             const config::FramePacing p = framePacing(false, c.hz);
@@ -772,15 +774,13 @@ void testVsyncSetting() {
             check(!p.vsync && p.targetFps == c.target && p.capFps == c.cap && p.hintHz == c.hint, m);
         }
         const config::FramePacing ntsc = framePacing(false, 59.94f);
-        check(ntsc.targetFps == 60.f && ntsc.capFps == 60, "экран 59,94 Гц — те же 60");
-        const config::FramePacing odd = framePacing(false, 143.86f);
-        check(odd.capFps == 72, "предел — целым числом кадров: 143,86 Гц — 72");
+        check(ntsc.targetFps == 60.f && ntsc.capFps == 0, "экран 59,94 Гц — те же 60, без предела");
         // Платформа частоты не знает (окна без экрана) или прислала мусор.
         for (f32 hz : { 0.f, -1.f, std::numeric_limits<f32>::quiet_NaN(), 1e9f }) {
             const config::FramePacing a = framePacing(true, hz);
             const config::FramePacing b = framePacing(false, hz);
             if (!(a.targetFps == 60.f && a.hintHz == 0.f && b.targetFps == 60.f &&
-                  b.capFps == 60 && b.hintHz == 0.f)) {
+                  b.capFps == 0 && b.hintHz == 0.f)) {
                 std::snprintf(m, sizeof(m), "частота экрана %g — считается 60, экран не просим",
                               (double)hz);
                 check(false, m);
@@ -790,6 +790,61 @@ void testVsyncSetting() {
         check(render::frameBudgetMs(on.targetFps) == 1000.f / 120.f &&
               render::frameBudgetMs(0.f) == 1000.f / 60.f,
               "бюджет автонастройки — по цели кадра");
+    }
+
+    // 4а. Синхронизация на экране чаще 60 Гц (решение автора 12 октября
+    //     2026, журнал Redmi Note 13: цель 120, автонастройка сняла всю
+    //     лестницу): правило то же, но игроку говорится, что графика
+    //     снизится ради частоты экрана, — когда он её включил, экран
+    //     чаще 60 Гц и автонастройка её будет держать.
+    {
+        using config::framePacing;
+        using config::vsyncLowersGraphics;
+        config::GraphicsSettings g;
+        g.autoTune = true;
+        g.heavyLoad = false;
+        check(vsyncLowersGraphics(framePacing(false, 120.f), framePacing(true, 120.f), g),
+              "включил синхронизацию на 120 Гц с автонастройкой — сказать");
+        check(vsyncLowersGraphics(framePacing(false, 90.f), framePacing(true, 90.f), g),
+              "и на 90 Гц");
+        check(!vsyncLowersGraphics(framePacing(false, 60.f), framePacing(true, 60.f), g),
+              "на 60 Гц цель та же, что без синхронизации, — молчать");
+        check(!vsyncLowersGraphics(framePacing(true, 120.f), framePacing(true, 144.f), g),
+              "синхронизация была и раньше (другой экран) — не включение");
+        check(!vsyncLowersGraphics(framePacing(true, 120.f), framePacing(false, 120.f), g),
+              "выключил — молчать");
+        config::GraphicsSettings manual = g;
+        manual.autoTune = false;
+        check(!vsyncLowersGraphics(framePacing(false, 120.f), framePacing(true, 120.f), manual),
+              "автонастройка выключена — графику не тронут, молчать");
+        config::GraphicsSettings heavy = g;
+        heavy.heavyLoad = true;
+        check(!vsyncLowersGraphics(framePacing(false, 120.f), framePacing(true, 120.f), heavy),
+              "тяжёлая нагрузка — автонастройка не действует, молчать");
+
+        const auto wasLanguage = config::L().language();
+        config::L().setLanguage(config::Language::Russian);
+        const std::string text = config::T(config::StrKey::Notif_VsyncHighRate);
+        check(text == "Синхронизация выше 60 Гц: графика снизится ради частоты экрана",
+              "слова игроку — короткие и по делу");
+        ui::UiSystem sys;
+        sys.noteVsyncHighRate();
+        check(!sys.notices().empty() && sys.notices().front().text == text &&
+                  sys.notices().front().priority == ui::theme::NotifyPriority::Normal,
+              "уведомление — не рядовое: игрок должен успеть прочесть");
+        config::L().setLanguage(wasLanguage);
+
+        const std::string mainSrc = stripComments(readSource("app/src/main/cpp/src/main.cpp"));
+        const usize at = mainSrc.find("void applyFrameRate()");
+        const usize end = at == std::string::npos ? at : mainSrc.find("\n    }\n", at);
+        const std::string body = at == std::string::npos || end == std::string::npos
+                                     ? std::string() : mainSrc.substr(at, end - at);
+        const usize ask = body.find("cfg::vsyncLowersGraphics(pacing_, p,");
+        const usize tell = body.find("ui->noteVsyncHighRate()");
+        const usize assign = body.find("pacing_ = p;");
+        check(ask != std::string::npos && tell != std::string::npos && assign != std::string::npos &&
+                  ask < assign && body.find("pacingKnown_ &&") != std::string::npos,
+              "игра спрашивает правило до смены pacing_ и не говорит при первой настройке запуска");
     }
 
     // 5. Цепочка показа берёт режим из настройки, а не из зашитой
@@ -1388,7 +1443,10 @@ void testCommands() {
         c.move = { 0.f, 1.f };
         c.held = player::HOLD_SPRINT | player::HOLD_ATTACK;
         c.pressed = player::PRESS_JUMP | player::PRESS_BLOCK;
+        c.cameraBoom = 2.5f;
         const player::PlayerInput in = player::toInput(c);
+        check(in.cameraBoom == 2.5f && player::toInput(player::PlayerCommand{}).cameraBoom < 0.f,
+              "стрела камеры участника доходит до прицела; не знаем — меньше нуля");
         check(in.moveAxis.y == 1.f && in.sprint && in.attackHeld && in.jumpPressed,
               "движение, бег, удержание удара и прыжок доходят до игрока");
         check(in.blockHeld && !in.attackPressed && !in.dashPressed,
@@ -1755,7 +1813,7 @@ void testContentFiles() {
     {
         const auto& R = crafting::recipes();
         const auto& sticks = R.get(1);
-        check(R.count() == 50 && sticks.id == 1 && std::string(sticks.name) == "Sticks" &&
+        check(R.count() == 56 && sticks.id == 1 && std::string(sticks.name) == "Sticks" &&
               sticks.output.itemId == items::ITEM_STICK && sticks.output.count == 4 &&
               sticks.tool == world::Tool::Axe && sticks.toolTier == 1 &&
               sticks.inputs.size() == 1 && sticks.inputs[0].itemId == items::ITEM_WOOD,
@@ -1818,6 +1876,27 @@ void testContentFiles() {
             if (e.find("[wolf.drops 1] chance") != std::string::npos) chance = true;
         }
         check(mob && chance, "названы чужой вид и невозможный шанс");
+
+        // Запись добычи: отрицательный min — ошибка на min (в u16 он стал
+        // бы 65535 и прошёл бы); max сверх предела стопки — на max; без
+        // max — ровно min; у каждой ошибки — одно сообщение.
+        mem.text = "[wolf]\ndrops = [ { item = \"bone\", min = -2 }, { item = \"bone\", min = 2, max = 70000 },"
+                   " { item = \"bone\", min = 3 } ]\n";
+        data::Errors cerr;
+        check(!items::LootRegistry::load(mem, cerr), "добыча с плохими числами не проходит");
+        u32 minErr = 0, maxErr = 0, other = 0;
+        for (const std::string& e : cerr.list()) {
+            if (e.find("[wolf.drops 1] min") != std::string::npos) ++minErr;
+            else if (e.find("[wolf.drops 2] max") != std::string::npos) ++maxErr;
+            else ++other;
+        }
+        char m[160];
+        std::snprintf(m, sizeof(m), "ошибки записи добычи: на min — %u, на max — %u, прочих — %u",
+                      minErr, maxErr, other);
+        check(minErr == 1 && maxErr == 1 && other == 0, m);
+        const items::LootTable& wl = items::loot().get(mobs::MOB_WOLF);
+        check(wl.entries.size() == 3 && wl.entries[2].minCount == 3 && wl.entries[2].maxCount == 3,
+              "без max — ровно min");
 
         const platform::DirAssets gameData({ "app/src/main/data" });
         data::Errors again;

@@ -4,6 +4,8 @@
  */
 #include "world_delta.h"
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <shared_mutex>
 #include <atomic>
 #include <memory>
@@ -24,6 +26,25 @@ namespace {
 // Должно совпадать с world::chunkIndex() из chunk.h.
 inline u32 linearIndex(i32 lx, i32 ly, i32 lz) {
     return (u32)((ly * CHUNK_SIZE + lz) * CHUNK_SIZE + lx);
+}
+
+constexpr f64 NEVER = std::numeric_limits<f64>::infinity();
+
+/// Предел правок растений чанка — один при записи и чтении: правка
+/// сверх него не записывается, иначе сохранение не прочиталось бы.
+constexpr usize FLORA_MODS_MAX = (usize)CHUNK_SIZE * CHUNK_SIZE * 4;
+
+/// Правки растений одного места — по колонке, высоте и виду.
+inline bool sameSpot(const FloraMod& m, u8 lx, u8 lz, i16 y, u8 kind) {
+    return m.lx == lx && m.lz == lz && m.y == y && m.kind == kind;
+}
+
+/// Порядок записи правок растений: по месту, затем по виду.
+inline bool floraBefore(const FloraMod& a, const FloraMod& b) {
+    if (a.lz != b.lz) return a.lz < b.lz;
+    if (a.lx != b.lx) return a.lx < b.lx;
+    if (a.y != b.y) return a.y < b.y;
+    return a.kind < b.kind;
 }
 
 
@@ -54,7 +75,7 @@ void WorldDeltaStore::recordBlock(i32 wx, i32 wy, i32 wz, u16 newId, u16 oldId) 
             if (m.orig != UNKNOWN && m.orig == newId) {
                 mods[i] = mods.back();
                 mods.pop_back();
-                if (mods.empty()) deltas_.erase(it);
+                if (it->second.empty()) deltas_.erase(it);
             }
             return;
         }
@@ -70,9 +91,109 @@ void WorldDeltaStore::recordBlock(i32 wx, i32 wy, i32 wz, u16 newId, u16 oldId) 
 }
 
 
+bool WorldDeltaStore::recordFlora(i32 wx, i32 y, i32 wz, u8 kind, u8 variant, u8 oldVariant,
+                                  f64 hold) {
+    if (y < 0 || y >= CHUNK_SIZE_Y) return true;
+    const i32 cx = wx >> 5, cz = wz >> 5;
+    const u8 lx = (u8)(wx - (cx << 5)), lz = (u8)(wz - (cz << 5));
+
+    std::lock_guard lk(mtx_);
+    const f64 until = clock_ + (std::isfinite(hold) && hold > 0.0 ? hold : 0.0);
+    const ChunkCoord key{ cx, cz };
+    auto it = deltas_.find(key);
+    if (it != deltas_.end()) {
+        auto& fl = it->second.flora;
+        for (usize i = 0; i < fl.size(); ++i) {
+            FloraMod& m = fl[i];
+            if (!sameSpot(m, lx, lz, (i16)y, kind)) continue;
+            // Растение вернули к тому, что было по генерации, — правки
+            // больше нет.
+            if (m.origKnown && m.orig == variant) {
+                fl[i] = fl.back();
+                fl.pop_back();
+                if (it->second.empty()) deltas_.erase(it);
+                return true;
+            }
+            // Срок — от последней правки: обобранный куст срезали — он
+            // отрастает как срезанный, с этой минуты.
+            m.variant = variant;
+            m.until = until;
+            nextDue_ = std::min(nextDue_, until);
+            return true;
+        }
+    }
+    // Первая правка места: до неё стояло сгенерированное.
+    if (variant == oldVariant) return true;
+    if (it != deltas_.end() && it->second.flora.size() >= FLORA_MODS_MAX) {
+        LOGW("WorldDelta: предел правок растений чанка (%zu) — правка не записана",
+             FLORA_MODS_MAX);
+        return false;
+    }
+
+    auto& d = it != deltas_.end() ? it->second : deltas_[key];
+    d.coord = key;
+    FloraMod m;
+    m.lx = lx; m.lz = lz; m.y = (i16)y; m.kind = kind;
+    m.variant = variant;
+    m.until = until;
+    m.orig = oldVariant;
+    m.origKnown = true;
+    d.flora.push_back(m);
+    nextDue_ = std::min(nextDue_, until);
+    return true;
+}
+
+void WorldDeltaStore::setClock(f64 worldSeconds) {
+    std::lock_guard lk(mtx_);
+    clock_ = worldSeconds;
+}
+
+void WorldDeltaStore::updateNextDue() {
+    nextDue_ = NEVER;
+    for (const auto& [_, d] : deltas_)
+        for (const FloraMod& m : d.flora) nextDue_ = std::min(nextDue_, m.until);
+}
+
+void WorldDeltaStore::regrow(f64 now, std::vector<FloraRegrowth>& due) {
+    due.clear();
+    std::lock_guard lk(mtx_);
+    clock_ = now;
+    if (now < nextDue_) return;
+    for (auto it = deltas_.begin(); it != deltas_.end();) {
+        auto& fl = it->second.flora;
+        for (usize i = 0; i < fl.size();) {
+            const FloraMod& m = fl[i];
+            if (m.until > now) { ++i; continue; }
+            // Чанк с загрузки не строился — и отросшее встанет из зерна.
+            if (m.origKnown) {
+                FloraRegrowth r;
+                r.wx = it->first.x * CHUNK_SIZE + m.lx;
+                r.wz = it->first.z * CHUNK_SIZE + m.lz;
+                r.y = m.y;
+                r.kind = m.kind;
+                r.variant = m.orig;
+                due.push_back(r);
+            }
+            fl[i] = fl.back();
+            fl.pop_back();
+        }
+        if (it->second.empty()) it = deltas_.erase(it);
+        else ++it;
+    }
+    updateNextDue();
+    // Порядок — по месту, а не по обходу хеш-таблицы.
+    std::sort(due.begin(), due.end(), [](const FloraRegrowth& a, const FloraRegrowth& b) {
+        if (a.wx != b.wx) return a.wx < b.wx;
+        if (a.wz != b.wz) return a.wz < b.wz;
+        if (a.y != b.y) return a.y < b.y;
+        return a.kind < b.kind;
+    });
+}
+
 void WorldDeltaStore::clearAll() {
     std::lock_guard lk(mtx_);
     deltas_.clear();
+    nextDue_ = NEVER;
 }
 
 void WorldDeltaStore::applyTo(world::ChunkCoord coord, world::Chunk& chunk) {
@@ -96,7 +217,29 @@ void WorldDeltaStore::applyTo(world::ChunkCoord coord, world::Chunk& chunk) {
         voxel = m.block;
         ++i;
     }
-    if (mods.empty()) deltas_.erase(it);
+
+    // Растения: та же запись, что поставил генератор, — по месту и
+    // виду. Её нет — генератор здесь больше не сажает, и правке
+    // делать нечего.
+    auto& fl = it->second.flora;
+    for (usize i = 0; i < fl.size();) {
+        FloraMod& m = fl[i];
+        world::FloraInstance* inst = nullptr;
+        for (world::FloraInstance& f : chunk.flora)
+            if (sameSpot(m, f.lx, f.lz, f.y, (u8)f.kind)) { inst = &f; break; }
+        if (inst && !m.origKnown) {
+            m.orig = inst->variant;
+            m.origKnown = true;
+        }
+        if (!inst || m.variant == m.orig) {
+            fl[i] = fl.back();
+            fl.pop_back();
+            continue;
+        }
+        inst->variant = m.variant;
+        ++i;
+    }
+    if (it->second.empty()) deltas_.erase(it);
 }
 
 WorldDeltaStore::~WorldDeltaStore() {
@@ -114,6 +257,11 @@ void WorldDeltaStore::attach(world::VoxelWorld& world) {
     world.setBlockModifyCallback([a](i32 wx, i32 wy, i32 wz, u16 newId, u16 oldId) {
         std::lock_guard lk(a->m);
         if (a->store) a->store->recordBlock(wx, wy, wz, newId, oldId);
+    });
+    world.setFloraModifyCallback([a](i32 wx, i32 y, i32 wz, world::FloraKind kind, u8 variant,
+                                     u8 oldVariant, f64 hold) {
+        std::lock_guard lk(a->m);
+        return !a->store || a->store->recordFlora(wx, y, wz, (u8)kind, variant, oldVariant, hold);
     });
     world.setChunkDeltaSource([a](world::ChunkCoord c, world::Chunk& chunk) {
         std::lock_guard lk(a->m);
@@ -147,6 +295,7 @@ void WorldDeltaStore::write(ByteWriter& w, const std::vector<world::ChunkCoord>&
     w.varU32(present);
 
     std::vector<BlockMod> mods;
+    std::vector<FloraMod> flora;
     for (const ChunkCoord& c : coords) {
         auto it = deltas_.find(c);
         if (it == deltas_.end()) continue;
@@ -159,6 +308,18 @@ void WorldDeltaStore::write(ByteWriter& w, const std::vector<world::ChunkCoord>&
         for (const auto& m : mods) {
             w.varU32(m.index);
             w.writeU16(m.block);
+        }
+        // Растения — по месту; срок — время мира, когда отрастут.
+        flora = it->second.flora;
+        std::sort(flora.begin(), flora.end(), floraBefore);
+        w.varU32((u32)flora.size());
+        for (const auto& m : flora) {
+            w.writeU8(m.lx);
+            w.writeU8(m.lz);
+            w.writeU16((u16)m.y);
+            w.writeU8(m.kind);
+            w.writeU8(m.variant);
+            w.writeF64(m.until);
         }
     }
 }
@@ -199,10 +360,32 @@ bool WorldDeltaStore::readMore(ByteReader& r) {
             m.orig = UNKNOWN;
             d.mods.push_back(m);
         }
-        if (!d.mods.empty()) parsed[d.coord] = std::move(d);
+
+        u32 floraCount = 0;
+        if (!r.varU32v(floraCount)) return false;
+        if (floraCount > FLORA_MODS_MAX) {
+            LOGE("WorldDelta: слишком много правок растений: %u", floraCount);
+            return false;
+        }
+        d.flora.reserve(floraCount);
+        for (u32 j = 0; j < floraCount; ++j) {
+            FloraMod m;
+            u16 y = 0;
+            if (!r.u8v(m.lx) || !r.u8v(m.lz) || !r.u16v(y) || !r.u8v(m.kind) ||
+                !r.u8v(m.variant) || !r.f64v(m.until))
+                return false;
+            m.y = (i16)y;
+            if (m.lx >= CHUNK_SIZE || m.lz >= CHUNK_SIZE) return false;
+            if (m.y < 0 || m.y >= CHUNK_SIZE_Y) return false;
+            if (!std::isfinite(m.until)) return false;
+            m.origKnown = false;
+            d.flora.push_back(m);
+        }
+        if (!d.empty()) parsed[d.coord] = std::move(d);
     }
     std::lock_guard lk(mtx_);
     for (auto& [coord, d] : parsed) deltas_[coord] = std::move(d);
+    updateNextDue();
     return true;
 }
 
@@ -210,6 +393,13 @@ usize WorldDeltaStore::totalMods() const {
     std::lock_guard lk(mtx_);
     usize total = 0;
     for (const auto& [_, d] : deltas_) total += d.mods.size();
+    return total;
+}
+
+usize WorldDeltaStore::totalFloraMods() const {
+    std::lock_guard lk(mtx_);
+    usize total = 0;
+    for (const auto& [_, d] : deltas_) total += d.flora.size();
     return total;
 }
 

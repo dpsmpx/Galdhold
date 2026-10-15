@@ -191,6 +191,12 @@ void UiSystem::noteAutoTune(i32 delta, f64 now) {
            theme::NotifyPriority::Low);
 }
 
+void UiSystem::noteVsyncHighRate() {
+    // Не рядовое: игрок сам щёлкнул переключатель и должен успеть
+    // прочесть, чем он заплатит (решение автора 12 октября 2026, Р15).
+    notify(cfg::T(StrKey::Notif_VsyncHighRate), theme::NotifyPriority::Normal);
+}
+
 void UiSystem::noteFrameFloor(f64 now) {
     if (now - floorNoticeAt_ < AUTOTUNE_NOTICE_GAP_S) return;
     floorNoticeAt_ = now;
@@ -338,6 +344,12 @@ void UiSystem::showOutcome(player::Player& actor, const player::ScreenOutcome& o
         } else if (r == items::UseResult::Broken) {
             audio::events().uiError();
             notify(cfg::tr("Broken — repair it first"), theme::NotifyPriority::Normal);
+        } else if (r == items::UseResult::Read) {
+            // Книга уже на полке: открыть её, а из паузы — перечитать.
+            audio::events().uiClick();
+            selectedInvSlot = -1;
+            notify(cfg::tr("The book is now in the pause menu"), theme::NotifyPriority::Normal);
+            openBook(books::bookRegistry().byItem(o.itemId));
         } else if (o.kind == K::TapHotbar) {
             audio::events().uiClick();
         }
@@ -509,6 +521,10 @@ void UiSystem::buildFrame(player::Player& player,
             break;
         case Screen::InputBinds:
             drawInputBindsScreen();
+            break;
+        case Screen::Book:
+            drawHud(player, world, fps);
+            drawBookScreen();
             break;
         case Screen::Debug:
             // Под окном — игра как есть, без HUD: окно его всё равно

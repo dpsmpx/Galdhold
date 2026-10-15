@@ -31,7 +31,7 @@ constexpr GfxGroup GROUPS[] = {
     { StrKey::Gfx_GroupGeneral,  GfxRow::Preset,       GfxRow::DynamicRes },
     { StrKey::Gfx_GroupWorld,    GfxRow::Vegetation,   GfxRow::Particles },
     { StrKey::Gfx_GroupLighting, GfxRow::Ao,           GfxRow::Shadows },
-    { StrKey::Gfx_GroupImage,    GfxRow::AntiAliasing, GfxRow::ObjectDetail },
+    { StrKey::Gfx_GroupImage,    GfxRow::AntiAliasing, GfxRow::LodDistance },
     // Последней: крайние настройки — не то, что меняют часто.
     { StrKey::Gfx_GroupHeavy,    GfxRow::HeavyLoad,    GfxRow::HeavyVoice },
 };
@@ -299,8 +299,6 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
             toggleWidget(ui_, r, idx, &g.vegetationAnim, T(StrKey::Gfx_VegetationAnim));
         }
     }
-    cycle(GfxRow::Water, StrKey::Gfx_Water, lowMedHigh, 3, (u32)g.water,
-          [custom](u32 v) { cfg::settings().graphics.water = (cfg::WaterQuality)v; custom(); });
     cycle(GfxRow::Sky, StrKey::Gfx_Sky, lowMedHigh, 3, (u32)g.sky,
           [custom](u32 v) { cfg::settings().graphics.sky = (cfg::SkyQuality)v; custom(); });
     cycle(GfxRow::Particles, StrKey::Gfx_Particles, offLowMedHigh, 4, (u32)g.particles,
@@ -334,6 +332,26 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
         cycle(GfxRow::ObjectDetail, StrKey::Gfx_ObjectDetail, names, 2, (u32)g.objectDetail,
               [custom](u32 v) { cfg::settings().graphics.objectDetail = (cfg::ObjectDetail)v; custom(); });
     }
+    // Где кончается полная детальность растений и камней — в метрах
+    // (поручение автора 14 октября 2026). Личная, как угол обзора:
+    // пресет её не трогает и в «Своё» не переводит. При «Без упрощения
+    // вдали» полная детальность — везде, и ползунку решать нечего:
+    // строка приглушённая, с «везде» на месте числа, касаний не берёт
+    // (проверяющий, 14 октября 2026), а выбранное расстояние помнится.
+    if (g.heavyLoad && g.heavyFullDetail) {
+        const Rect r = G.rows[(u32)GfxRow::LodDistance];
+        if (shown(r)) laterWidget(ui_, r, T(StrKey::Gfx_LodDistance), T(StrKey::Gfx_LodEverywhere));
+    } else {
+        slider(GfxRow::LodDistance, StrKey::Gfx_LodDistance, (f32)g.lodDistance,
+               (f32)cfg::LOD_DISTANCE_MIN, (f32)cfg::LOD_DISTANCE_MAX, (f32)cfg::LOD_DISTANCE_STEP,
+               SliderUnit::Meters, 1.f, [personal](float v) {
+                   auto& gg = cfg::settings().graphics;
+                   const i32 nv = (i32)std::lround(v / (f32)cfg::LOD_DISTANCE_STEP) * cfg::LOD_DISTANCE_STEP;
+                   if (nv == gg.lodDistance) return;
+                   gg.lodDistance = nv;
+                   personal();
+               });
+    }
 
     // ---- Тяжёлая нагрузка (ROADMAP 3.5.3, исключение Р15) ----
     //
@@ -360,7 +378,7 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
     }
     // Под кнопкой — что она раскрывает: тумблер на каждую крайнюю
     // настройку. Личные, как сама кнопка; выключение кнопки их выбор не
-    // стирает (GraphicsSettings::heavyFarView, heavyFullDetail;
+    // стирает (GraphicsSettings::heavyFarView, heavyFullDetail, heavyLiveWater;
     // Settings::heavyWideWorld — симуляция, она в игровых настройках).
     {
         // Поле тумблера: картинка — в настройках графики, «Шире живой
@@ -371,6 +389,8 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
               [](cfg::Settings& s) -> bool& { return s.graphics.heavyFarView; } },
             { GfxRow::HeavyFullDetail, StrKey::Gfx_HeavyFullDetail,
               [](cfg::Settings& s) -> bool& { return s.graphics.heavyFullDetail; } },
+            { GfxRow::HeavyLiveWater,  StrKey::Gfx_HeavyLiveWater,
+              [](cfg::Settings& s) -> bool& { return s.graphics.heavyLiveWater; } },
             { GfxRow::HeavyWideWorld,  StrKey::Gfx_HeavyWideWorld,
               [](cfg::Settings& s) -> bool& { return s.heavyWideWorld; } },
         };

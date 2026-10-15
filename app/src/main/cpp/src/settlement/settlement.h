@@ -448,7 +448,14 @@ public:
 
     /// Идти ли жителю работать сейчас и куда: жив, работник, рабочие
     /// часы, за эти сутки ещё не работал и ничего не несёт.
-    bool workOrder(SettlementId home, u64 residentKey, glm::vec3& spot) const;
+    /// `atHome` — работает у себя (мастерская, трактир, кузня): место —
+    /// его дом, и идёт он туда, где живёт его сущность.
+    bool workOrder(SettlementId home, u64 residentKey, glm::vec3& spot,
+                   bool* atHome = nullptr) const;
+
+    /// Работает ли житель и вечером — у себя, а не на миру у колодца
+    /// (ProfessionDef::eveningShift: трактирщик).
+    bool eveningShift(SettlementId home, u64 residentKey) const;
 
     /// Житель отработал на месте: сутки его работы — ему в руки
     /// (Resident::carrying), входы взяты со склада, единицы — из места.

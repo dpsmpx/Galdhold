@@ -17,7 +17,8 @@
 namespace polygon {
 
 /// Версия тела файла. Совместимости со старыми нет (CLAUDE.md).
-constexpr u32 SAVE_VERSION = 1;
+/// 2 — у правок мира чанка правки растений (save::FloraMod).
+constexpr u32 SAVE_VERSION = 2;
 
 save::SaveStatus saveSim(const Sim& sim, const std::string& path);
 

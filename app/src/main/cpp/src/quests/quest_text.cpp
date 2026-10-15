@@ -49,6 +49,11 @@ const char* blockTargetName(u16 blockId) {
     return items::items().name(itemId);
 }
 
+const char* collectTargetName(const Quest& q) {
+    if (q.tmpl.targetItemId != items::ITEM_NONE) return items::items().name(q.tmpl.targetItemId);
+    return blockTargetName(q.tmpl.targetBlockId);
+}
+
 std::string questTitle(const Quest& q) {
     switch (q.textSource) {
         case QuestTextSource::Story:
@@ -69,8 +74,7 @@ std::string questTitle(const Quest& q) {
             return config::trf(def.titlePattern,
                                mobs::mobRegistry().name(q.tmpl.targetMobId));
         case QuestType::Collect:
-            return config::trf(def.titlePattern,
-                               blockTargetName(q.tmpl.targetBlockId));
+            return config::trf(def.titlePattern, collectTargetName(q));
         default:
             return config::tr(def.titlePattern);
     }
@@ -108,9 +112,7 @@ std::string questDescription(const Quest& q) {
                                mobs::mobRegistry().name(q.tmpl.targetMobId),
                                count);
         case QuestType::Collect:
-            return config::trf(def.descPattern,
-                               blockTargetName(q.tmpl.targetBlockId),
-                               count);
+            return config::trf(def.descPattern, collectTargetName(q), count);
         case QuestType::Defend:
             return config::trf(def.descPattern, count);
 

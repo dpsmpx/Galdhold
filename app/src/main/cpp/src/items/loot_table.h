@@ -5,10 +5,11 @@
 #pragma once
 #include "../core/types.h"
 #include "item_stack.h"
+#include <string>
 #include <vector>
 
 namespace platform { class Assets; }
-namespace data { class Errors; }
+namespace data { class Errors; class Table; }
 
 namespace items {
 
@@ -37,6 +38,12 @@ struct LootTable {
     /// добыча до штуки и до износа.
     void roll(std::vector<ItemStack>& out, f32 chanceModifier, u64 key) const;
 };
+
+/// Запись списка drops — как её пишут loot.toml и gathering.toml: min и
+/// max (по умолчанию 1 и min), chance (1), rarity_bonus (0), с
+/// проверками. Ключ предмета — в `item`: что он значит, решает
+/// зовущий, itemId записи не заполнен.
+LootEntry readLootEntry(data::Table& e, std::string& item, data::Errors& err);
 
 /// Реестр лут-таблиц. Привязан к mob id (u16). Таблицы — из файла
 /// content/loot.toml (DECISIONS Р8), по ключу вида.

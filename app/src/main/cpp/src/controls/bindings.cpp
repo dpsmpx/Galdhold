@@ -46,6 +46,8 @@ constexpr ActionDef DEFS[ACTION_COUNT] = {
     { "inventory",    "Bag",          K::I,     false, P::PadA },
     { "quests",       "Quest log",    K::J,     false, P::PadA },
     { "pause",        "Pause",        K::P,     false, P::PadA },
+    // Первое или третье лицо сразу (решение автора 13 октября 2026).
+    { "camera_view",  "Camera view",  K::F5,    false, P::PadA },
     { "belt_1",       "Belt slot 1",  K::Num1,  false, P::PadA },
     { "belt_2",       "Belt slot 2",  K::Num2,  false, P::PadA },
     { "belt_3",       "Belt slot 3",  K::Num3,  false, P::PadA },
@@ -64,8 +66,16 @@ constexpr PadDef PADS[] = {
     { P::PadThumbL, "PadThumbL" }, { P::PadThumbR, "PadThumbR" },
 };
 
+struct MouseDef { platform::MouseButton b; const char* name; };
+constexpr MouseDef MICE[] = {
+    { platform::MouseButton::Left, "MouseLeft" }, { platform::MouseButton::Right, "MouseRight" },
+    { platform::MouseButton::Middle, "MouseMiddle" }, { platform::MouseButton::X1, "Mouse4" },
+    { platform::MouseButton::X2, "Mouse5" },
+};
+
 constexpr const char* KEY_PREFIX = "bind_key_";
 constexpr const char* PAD_PREFIX = "bind_pad_";
+constexpr const char* MOUSE_PREFIX = "bind_mouse_";
 
 bool actionById(const char* id, Action& out) {
     for (u32 i = 0; i < ACTION_COUNT; ++i)
@@ -97,6 +107,22 @@ bool reservedKey(platform::KeyCode k) {
     return k == K::Unknown || k == K::Escape || k == K::F3 || k == K::F11 || k >= K::Count;
 }
 
+bool mouseBindable(Action a) {
+    return (u32)a < ACTION_COUNT && !(a >= Action::LookUp && a <= Action::LookRight);
+}
+
+const char* mouseName(platform::MouseButton b) {
+    for (const MouseDef& m : MICE) if (m.b == b) return m.name;
+    return nullptr;
+}
+
+bool mouseByName(const char* name, platform::MouseButton& out) {
+    if (!name) return false;
+    for (const MouseDef& m : MICE)
+        if (std::strcmp(m.name, name) == 0) { out = m.b; return true; }
+    return false;
+}
+
 Bindings Bindings::defaults() {
     Bindings b;
     for (u32 i = 0; i < ACTION_COUNT; ++i) {
@@ -104,6 +130,12 @@ Bindings Bindings::defaults() {
         b.hasPad[i] = DEFS[i].hasPad;
         b.pad[i] = DEFS[i].pad;
     }
+    // Мышь — как была зашита до раскладки (W3): левая — удар (по блоку
+    // под прицелом — добыча), правая — защита.
+    b.hasMouse[(u32)Action::Attack] = true;
+    b.mouse[(u32)Action::Attack] = platform::MouseButton::Left;
+    b.hasMouse[(u32)Action::Block] = true;
+    b.mouse[(u32)Action::Block] = platform::MouseButton::Right;
     return b;
 }
 
@@ -124,6 +156,12 @@ Bindings Bindings::from(const config::Settings& s) {
             P p;
             if (value == "None")                  b.hasPad[(u32)a] = false;
             else if (padByName(value.c_str(), p)) b.bindPad(a, p);
+        } else if (name.rfind(MOUSE_PREFIX, 0) == 0) {
+            if (!actionById(name.c_str() + std::strlen(MOUSE_PREFIX), a) || !mouseBindable(a))
+                continue;
+            platform::MouseButton m;
+            if (value == "None")                    b.hasMouse[(u32)a] = false;
+            else if (mouseByName(value.c_str(), m)) b.bindMouse(a, m);
         }
     }
     return b;
@@ -138,6 +176,9 @@ void Bindings::storeTo(config::Settings& s) const {
     for (u32 i = 0; i < ACTION_COUNT; ++i) {
         if (key[i] != def.key[i])
             v.emplace_back(std::string(KEY_PREFIX) + DEFS[i].id, platform::keyCodeName(key[i]));
+        if (hasMouse[i] != def.hasMouse[i] || (hasMouse[i] && mouse[i] != def.mouse[i]))
+            v.emplace_back(std::string(MOUSE_PREFIX) + DEFS[i].id,
+                           hasMouse[i] ? mouseName(mouse[i]) : "None");
         if (!DEFS[i].hasPad) continue;
         if (hasPad[i] != def.hasPad[i] || (hasPad[i] && pad[i] != def.pad[i]))
             v.emplace_back(std::string(PAD_PREFIX) + DEFS[i].id,
@@ -154,6 +195,24 @@ Action Bindings::actionForKey(platform::KeyCode k) const {
 Action Bindings::actionForPad(platform::Key k) const {
     for (u32 i = 0; i < ACTION_COUNT; ++i) if (hasPad[i] && pad[i] == k) return (Action)i;
     return Action::Count;
+}
+
+Action Bindings::actionForMouse(platform::MouseButton b) const {
+    for (u32 i = 0; i < ACTION_COUNT; ++i) if (hasMouse[i] && mouse[i] == b) return (Action)i;
+    return Action::Count;
+}
+
+bool Bindings::bindMouse(Action a, platform::MouseButton b) {
+    if (!mouseBindable(a) || !mouseName(b)) return false;
+    const u32 ai = (u32)a;
+    for (u32 i = 0; i < ACTION_COUNT; ++i) {
+        if (i == ai || !hasMouse[i] || mouse[i] != b) continue;
+        if (hasMouse[ai]) mouse[i] = mouse[ai];
+        else              hasMouse[i] = false;
+    }
+    hasMouse[ai] = true;
+    mouse[ai] = b;
+    return true;
 }
 
 bool Bindings::bindKey(Action a, platform::KeyCode k) {

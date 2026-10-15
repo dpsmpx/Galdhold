@@ -10,7 +10,9 @@ STRICT_FP_BEGIN
 #include "../core/memory.h"
 #include "../core/log.h"
 #include <cstring>
+#include <algorithm>
 #include <array>
+#include <atomic>
 #include <memory_resource>
 #include <vector>
 
@@ -343,6 +345,13 @@ u8 estimateWaterFlow(const Chunk& c, const ChunkNeighbors& nb,
 }
 
 } // namespace
+namespace {
+std::atomic<bool> gMeshWaterDepth{ false };
+} // namespace
+
+void setMeshWaterDepth(bool on) { gMeshWaterDepth.store(on, std::memory_order_release); }
+bool meshWaterDepth() { return gMeshWaterDepth.load(std::memory_order_acquire); }
+
 // ============================================================
 // Greedy Meshing по 3 осям x 6 граней x слоям.
 // ============================================================
@@ -371,6 +380,16 @@ u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
     static thread_local std::vector<u8>  aoMask;
     static thread_local std::vector<u16> skyMask;
     static thread_local std::vector<u8>  flowMask;
+    // Толща воды под углами верхней грани воды: по 4 бита на угол.
+    static thread_local std::vector<u16> depthMask;
+    // Толща воды по колонкам слоя верхних граней, с рамкой в клетку:
+    // угол грани делит её с соседними колонками. -1 — ещё не считали,
+    // DEPTH_UNREAD — колонку не прочесть (сосед не загружен или он по
+    // диагонали): в среднее угла она не идёт.
+    static thread_local std::vector<i8>  colDepth;
+    constexpr i32 DEPTH_DIM = CHUNK_SIZE + 2;
+    constexpr i32 DEPTH_UNREAD = 127;
+    static_assert(DEPTH_UNREAD > WATER_DEPTH_MAX, "метка — не толща");
 
     const i32 maxDim = vol.dimY > vol.dimX ? vol.dimY : vol.dimX;
     const usize need = (usize)maxDim * maxDim;
@@ -378,6 +397,10 @@ u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
     if (aoMask.size()   < need) aoMask.assign(need, 0);
     if (skyMask.size()  < need) skyMask.assign(need, 0);
     if (flowMask.size() < need) flowMask.assign(need, 0);
+    if (depthMask.size() < need) depthMask.assign(need, 0);
+    colDepth.resize((usize)DEPTH_DIM * DEPTH_DIM);
+    // Один раз на чанк: переключили посреди — этот меш закажут заново.
+    const bool wantDepth = meshWaterDepth();
 
     static thread_local SkyMap skyMap;
     auto& reg = blocks();
@@ -392,6 +415,42 @@ u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
 
         for (i32 slice = 0; slice < dimW; ++slice) {
             bool anyFace = false;
+            bool depthFresh = false;   // colDepth — от прежнего слоя
+
+            // Клеток воды подряд от (x, y, z) вниз, до WATER_DEPTH_MAX;
+            // колонка, которую не прочесть, — DEPTH_UNREAD.
+            auto depthAt = [&](i32 x, i32 y, i32 z) -> i32 {
+                if (!depthFresh) {
+                    std::fill(colDepth.begin(), colDepth.end(), (i8)-1);
+                    depthFresh = true;
+                }
+                i8& d = colDepth[(usize)(z + 1) * DEPTH_DIM + (usize)(x + 1)];
+                if (d < 0) {
+                    // Соседа по диагонали у чанка нет: читался бы
+                    // воздух, и угол чанка в глубокой воде мельчал —
+                    // бледные пятна сеткой через чанк.
+                    const bool diag = (x < 0 || x >= CHUNK_SIZE) && (z < 0 || z >= CHUNK_SIZE);
+                    const u16 top = diag ? UNKNOWN : vol.at(x, y, z);
+                    i32 n = 0;
+                    if (top == UNKNOWN) n = DEPTH_UNREAD;
+                    else while (n < WATER_DEPTH_MAX && y - n >= 0) {
+                        const u16 v = vol.at(x, y - n, z);
+                        if (v == UNKNOWN || reg.get(v).liquid != Liquid::Water) break;
+                        ++n;
+                    }
+                    d = (i8)n;
+                }
+                return d;
+            };
+            // Угол (gx, gz) — среднее прочитанных колонок из четырёх
+            // вокруг него (своя колонка грани прочитана всегда).
+            auto cornerDepth = [&](i32 gx, i32 gz, i32 y) -> u32 {
+                i32 s = 0, n = 0;
+                for (const i32 d : { depthAt(gx - 1, y, gz - 1), depthAt(gx, y, gz - 1),
+                                     depthAt(gx - 1, y, gz), depthAt(gx, y, gz) })
+                    if (d != DEPTH_UNREAD) { s += d; ++n; }
+                return n ? (u32)((s + n / 2) / n) : 0u;
+            };
 
             for (i32 iu = 0; iu < dimU; ++iu) {
                 // Чистим только ту строку, которую сейчас заполняем.
@@ -399,6 +458,7 @@ u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
                 std::memset(aoMask.data()   + (usize)iu * strideU, 0, sizeof(u8)  * (usize)dimV);
                 std::memset(skyMask.data()  + (usize)iu * strideU, 0, sizeof(u16) * (usize)dimV);
                 std::memset(flowMask.data() + (usize)iu * strideU, 0, sizeof(u8)  * (usize)dimV);
+                std::memset(depthMask.data() + (usize)iu * strideU, 0, sizeof(u16) * (usize)dimV);
 
                 for (i32 iv = 0; iv < dimV; ++iv) {
                     i32 c[3];
@@ -459,6 +519,13 @@ u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
                             flowMask[k] = chunk.waterFlowY[col] == c[1] + 1
                                 ? chunk.waterFlow[col]
                                 : estimateWaterFlow(chunk, nb, sx, sz, c[1] + 1);
+                            // Углы p0..p3 грани +Y: (x, z), (x+1, z),
+                            // (x+1, z+1), (x, z+1) — u по x, v по z.
+                            if (wantDepth)
+                                depthMask[k] = (u16)(cornerDepth(sx, sz, c[1]) |
+                                                     cornerDepth(sx + 1, sz, c[1]) << 4 |
+                                                     cornerDepth(sx + 1, sz + 1, c[1]) << 8 |
+                                                     cornerDepth(sx, sz + 1, c[1]) << 12);
                         }
                         anyFace = true;
                     }
@@ -476,13 +543,15 @@ u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
                     const u8  ao  = aoMask[k0];
                     const u16 sky = skyMask[k0];
                     const u8  flow = flowMask[k0];
+                    const u16 depth = depthMask[k0];
 
                     auto same = [&](i32 u2, i32 v2) {
                         const usize k = (usize)u2 * strideU + v2;
                         return mask[k] == b &&
                                aoMask[k] == ao &&
                                skyMask[k] == sky &&
-                               flowMask[k] == flow;
+                               flowMask[k] == flow &&
+                               depthMask[k] == depth;
                     };
 
                     i32 wU = 1;
@@ -521,6 +590,7 @@ u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
                     q.sky[3] = (u8)((sky >>  9) & 7);
 
                     q.waterFlow = (reg.get(b).liquid == Liquid::Water && face == 2) ? flow : 0;
+                    for (i32 i = 0; i < 4; ++i) q.waterDepth[i] = (u8)((depth >> (4 * i)) & 15u);
 
                     outQuads.push_back(q);
 
@@ -528,7 +598,7 @@ u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
                         for (i32 x = 0; x < wU; ++x) {
                             const usize k = (usize)(iu + x) * strideU + (iv + y);
                             mask[k] = 0; aoMask[k] = 0; skyMask[k] = 0;
-                            flowMask[k] = 0;
+                            flowMask[k] = 0; depthMask[k] = 0;
                         }
 
                     iu += wU;

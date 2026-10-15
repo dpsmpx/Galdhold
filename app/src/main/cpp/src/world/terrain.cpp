@@ -8,6 +8,7 @@
 STRICT_FP_BEGIN
 #include "terrain.h"
 #include "block_types.h"
+#include "earthworks.h"
 #include "chunk.h"
 #include <algorithm>
 #include <cmath>
@@ -29,6 +30,14 @@ TerrainGenerator::~TerrainGenerator() = default;
 
 
 TerrainGenerator::Column TerrainGenerator::column(i32 x, i32 z) const {
+    return columnOf(x, z, true);
+}
+
+TerrainGenerator::Column TerrainGenerator::naturalColumn(i32 x, i32 z) const {
+    return columnOf(x, z, false);
+}
+
+TerrainGenerator::Column TerrainGenerator::columnOf(i32 x, i32 z, bool shaped) const {
     Column col;
 
     // Шумовые поля не зависят от высоты — считаем их один раз.
@@ -84,6 +93,10 @@ TerrainGenerator::Column TerrainGenerator::column(i32 x, i32 z) const {
     // в шаге от устья.
     if ((i32)h > SEA_LEVEL)
         col.heightRoute = std::max(col.heightRoute, (f32)SEA_LEVEL + 0.5f);
+    // Рельеф под постройками (earthworks.h): площадка деревни и
+    // переход от неё. Только высота поверхности — сток гидросети
+    // (heightRoute) остаётся природным: реки не знают о деревнях.
+    if (shaped) h = shapeForStructures(*this, x, z, h);
     col.surface = (i32)h;
     col.heightF = h;
 
@@ -112,6 +125,10 @@ TerrainGenerator::Column TerrainGenerator::column(i32 x, i32 z) const {
 
 i32 TerrainGenerator::surfaceHeight(i32 x, i32 z) const {
     return column(x, z).surface;
+}
+
+i32 TerrainGenerator::naturalSurfaceHeight(i32 x, i32 z) const {
+    return naturalColumn(x, z).surface;
 }
 
 BiomeId TerrainGenerator::biomeAt(i32 x, i32 z) const {

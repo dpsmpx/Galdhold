@@ -193,6 +193,7 @@ crash::write ──► LogRing (2000 строк) ──► LogView (вкладк
 | Stream (frame) | заказ и выгрузка чанков вокруг участников в `prepareFrame` | каждый кадр | avg/max | — | — |
 | Sim tick и системы | отметки времени между системами такта (`simTick`) | каждый такт | avg/max | — | ~10 вызовов часов на такт |
 | Save | `dbg::Scope` вокруг `doSave` | по событию | last | не сохраняли | — |
+| Plant ray (per call) | `dbg::Scope` в `ChunkManager::plantOnRay` — луч взгляда к растению (цель взгляда, «Сорвать», срезать куст) | за вызов | avg/max | луча не было | 2 вызова часов на вызов |
 | Hydro tile | плитка гидросети, фоновая задача | по событию | last | — | — |
 | Loaded/generated/generating/meshing | `VoxelWorld::queueStats` — обход карты чанков под замком | раз в секунду, при открытом окне | последнее | вне мира | обход ~сотен чанков |
 | Chunk voxels | `VoxelWorld::residentBytes` и потолок `memoryBudget` | то же | последнее | вне мира | — |
@@ -225,10 +226,10 @@ crash::write ──► LogRing (2000 строк) ──► LogView (вкладк
 |---|---|
 | `core/debug_metrics.h/.cpp` | сборщик, окна, пороги, `Scope`; номера замеров движка |
 | `core/log_ring.h/.cpp` | кольцо последних строк журнала, фильтры, формат строки |
-| `core/clipboard` | `logClipboardText` — текст для «Copy logs» |
+| `core/clipboard` | `logClipboardText` — текст для «Copy logs»: первой строкой версия и сборка |
 | `platform/system_info.h/.cpp` | память и процессор ОС, сведения об устройстве, `SystemSampler` |
 | `platform/android/android_services` | `ActivityManager.MemoryInfo`, куча Java (JNI) |
-| `debug/game_metrics.h` | номера замеров игры: такт по системам, фазы генерации, сохранение |
+| `debug/game_metrics.h` | номера замеров игры: такт по системам, фазы генерации, сохранение, луч к растению |
 | `debug/debug_report.h/.cpp` | страницы, шапка, пороги, общая оценка, форматирование, модель журнала |
 | `ui/debug_window.cpp` | экран |
 | `main.cpp` | замеры кадра и такта, состояния раз в окно, `GameState`, «Copy logs», F3 |

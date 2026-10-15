@@ -154,6 +154,15 @@ public:
         return flip({ left(), top() + dp(theme::SPACE_XS_DP),
                       right() - left(), dp(XP_BAR_H_DP) });
     }
+    /// Полоса строки «уровень и опыт» под полосой опыта
+    /// (UiSystem::drawXpBar): по высоте — строка подписи, по ширине —
+    /// как полоса (сама строка — у столбца навигации). Значки состояний
+    /// встают под ней, а не на неё.
+    Rect xpLine() const {
+        const Rect xb = xpBar();
+        return { xb.x, xb.y + xb.h + dp(theme::SPACE_XS_DP), xb.w,
+                 textPx(theme::TEXT_LABEL) };
+    }
 
     // ---- плашка подгрузки: сверху по центру ----
     //
@@ -516,11 +525,13 @@ public:
         const f32 label = (f32)STATUS_LABEL_CHARS * 6.f * glyphPx(theme::TEXT_CAPTION)
                         + dp(2.f) * 2.f;
         const f32 s = std::max(dp(STATUS_ICON_DP), label), g = dp(theme::SPACE_XS_DP);
-        const Rect xb = xpBar();
+        // Под строкой уровня, а не на ней: прежде значки стояли сразу
+        // под полосой опыта и закрывали «УР 1 ОПЫТ 0 / 150».
+        const Rect xl = xpLine();
         const f32 navLeft = right() - dp(theme::SPACE_L_DP)
                           - dp(theme::TOUCH_REGULAR_DP);
         return flip({ navLeft - dp(theme::SPACE_S_DP) - s - (f32)i * (s + g),
-                      xb.y + xb.h + dp(theme::SPACE_M_DP), s, s });
+                      xl.y + xl.h + dp(theme::SPACE_XS_DP), s, s });
     }
 
     // ---- подсказка взаимодействия: над поясом, по центру ----

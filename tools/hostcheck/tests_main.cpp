@@ -73,6 +73,7 @@ void testPickupLandsOnTable();
 void testCreaturesShareTheItemVoxel();
 void testCreaturesReachTheFrame();
 void testCreatureFlashReachesTheShader();
+void testCreatureOutline();
 void testAttributesStartFromZero();
 void testAttributeDraftCannotBeUndone();
 void testOblivionElixirIsEarned();
@@ -154,7 +155,7 @@ void testNpcsVaryBetweenIndividuals();
 void testLocomotionStatesAndTransitions();
 void testWellIsRespawnPoint();
 void testFieldWellIsRespawnPoint();
-void testNewWorldOwnRespawn();
+void testNewWorldNewParticipant();
 void testForestGroves();
 void testRoadConnectsVillages();
 void testCourierWalksTheRoad();
@@ -175,6 +176,7 @@ void testMigration();
 void testSettlementWork();
 void testNpcGoesToWork();
 void testVillagerRoutine();
+void testHallKeepers();
 void testSettlementCargo();
 void testResidentsMaterializeOnce();
 void testBlightForestAndCastles();
@@ -212,6 +214,7 @@ void testNoFinisherInFirstFight();
 void testGuardTeaches();
 void testStartVillageRaid();
 void testThirdPersonCrosshairRaised();
+void testLodDistanceSetting();
 void testRunningAndFightingTire();
 void testSwimmingAndDiving();
 void testNoRunningOnWater();
@@ -227,17 +230,22 @@ void testResidentKeyIsNeverZero();
 void testIdentityKeys();
 void testMobArchetypes();
 void testMobGroups();
+void testMobRoles();
 void testSettlementSituation();
 void testResidentMemory();
 void testVisibleCircumstances();
 void testPropCatalog();
 void testHouseInteriors();
 void testVillageStreetsFollowTerrain();
+void testVillagePadFitsTheLand();
+void testSitePadsFitTheLand();
 void testStartMarker();
 void testBuildingPlan();
+void testStructurePlans();
 void testHouseShapesByRole();
 void testTwoStoreyHouses();
 void testVillageHousesAreBuildings();
+void testYardsByRole();
 void testVillagesDifferFromEachOther();
 void testBlockEconomy();
 void testStartFromNothing();
@@ -245,6 +253,7 @@ void testHarvestRules();
 void testResourcesReachable();
 void testLeavesAreMaterial();
 void testMiningTakesTime();
+void testBranchesByHand();
 void testDurabilityAndRepair();
 void testPickupReadability();
 void testBlockOutline();
@@ -288,11 +297,14 @@ void testQuestProgress();
 void testQuestRewardsReachThePlayer();
 void testInventoryInvariants();
 void testTrade();
+void testBooks();
+void testBookScreens();
 void testDialogueOpensScreens();
 void testAttacksAnnounceThemselves();
 void testWeaponsSwingDifferently();
 void testHitsHaveWeight();
 void testGuardBlocksParriesAndBreaks();
+void testFinisherFormsByWeapon();
 void testHitsLeaveAMark();
 void testYouCanSeeWhoYouFight();
 void testHudWasFinallyLookedAt();
@@ -301,6 +313,7 @@ void testHotbarCaptionNamesTheSelectedItem();
 void testCloudsAreNotOneColour();
 void testSkyObjectsAreCells();
 void testControlIconsReadAtAGlance();
+void testLogoIconFromVector();
 void testWorldKeepsItsSlot();
 void testFailedLoadKeepsOpenWorld();
 void testDesktopValidationOnRequest();
@@ -309,6 +322,8 @@ void testDeviceLossIsHandled();
 void testSecondCopySaysSo();
 void testLogClipboardOnlyOnPhone();
 void testPlayerBuiltStations();
+void testInteractByGaze();
+void testGathering();
 void testArmorAndAccessories();
 void testGenLayers();
 void testCreatureShadows();
@@ -338,7 +353,20 @@ static bool wanted(const char* name) {
         if (std::strstr(name, g_argv[i])) return true;
     return false;
 }
-#define RUN(f) do { if (wanted(#f)) f(); } while (0)
+// Долгая проверка называет себя: дольше LONG_TEST_SEC — строкой со
+// временем. Вывод сбрасывается после каждой группы: журнал прогона —
+// файл, и без сброса зависшую проверку не отличить от медленной, пока
+// не наберётся буфер (так прятался час в проверке погоды, 13 октября
+// 2026).
+static constexpr double LONG_TEST_SEC = 30.0;
+static void runTimed(const char* name, void (*test)()) {
+    const auto t0 = std::chrono::steady_clock::now();
+    test();
+    const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    if (s > LONG_TEST_SEC) std::printf("    (%s — %.0f с)\n", name, s);
+    std::fflush(stdout);
+}
+#define RUN(f) do { if (wanted(#f)) runTimed(#f, &f); } while (0)
 
 int main(int argc, char** argv) {
     g_argc = argc;
@@ -415,6 +443,7 @@ int main(int argc, char** argv) {
     RUN(testCreaturesShareTheItemVoxel);
     RUN(testCreaturesReachTheFrame);
     RUN(testCreatureFlashReachesTheShader);
+    RUN(testCreatureOutline);
     RUN(testAttributesStartFromZero);
     RUN(testAttributeDraftCannotBeUndone);
     RUN(testOblivionElixirIsEarned);
@@ -494,11 +523,12 @@ int main(int argc, char** argv) {
     RUN(testBeastsHaveCharacter);
     RUN(testMobArchetypes);
     RUN(testMobGroups);
+    RUN(testMobRoles);
     RUN(testNpcsVaryBetweenIndividuals);
     RUN(testLocomotionStatesAndTransitions);
     RUN(testWellIsRespawnPoint);
     RUN(testFieldWellIsRespawnPoint);
-    RUN(testNewWorldOwnRespawn);
+    RUN(testNewWorldNewParticipant);
     RUN(testForestGroves);
     RUN(testRoadConnectsVillages);
     RUN(testCourierWalksTheRoad);
@@ -514,6 +544,8 @@ int main(int argc, char** argv) {
     RUN(testPropCatalog);
     RUN(testHouseInteriors);
     RUN(testVillageStreetsFollowTerrain);
+    RUN(testVillagePadFitsTheLand);
+    RUN(testSitePadsFitTheLand);
     RUN(testStartMarker);
     RUN(testSettlementTime);
     RUN(testSettlementEvents);
@@ -527,6 +559,7 @@ int main(int argc, char** argv) {
     RUN(testSettlementWork);
     RUN(testNpcGoesToWork);
     RUN(testVillagerRoutine);
+    RUN(testHallKeepers);
     RUN(testSettlementCargo);
     RUN(testResidentsMaterializeOnce);
     RUN(testBlightForestAndCastles);
@@ -564,6 +597,7 @@ int main(int argc, char** argv) {
     RUN(testGuardTeaches);
     RUN(testStartVillageRaid);
     RUN(testThirdPersonCrosshairRaised);
+    RUN(testLodDistanceSetting);
     RUN(testRunningAndFightingTire);
     RUN(testSwimmingAndDiving);
     RUN(testNoRunningOnWater);
@@ -577,9 +611,11 @@ int main(int argc, char** argv) {
     RUN(testDeadNpcStaysDead);
     RUN(testResidentKeyIsNeverZero);
     RUN(testBuildingPlan);
+    RUN(testStructurePlans);
     RUN(testHouseShapesByRole);
     RUN(testTwoStoreyHouses);
     RUN(testVillageHousesAreBuildings);
+    RUN(testYardsByRole);
     RUN(testVillagesDifferFromEachOther);
     RUN(testBlockEconomy);
     RUN(testStartFromNothing);
@@ -587,6 +623,7 @@ int main(int argc, char** argv) {
     RUN(testResourcesReachable);
     RUN(testLeavesAreMaterial);
     RUN(testMiningTakesTime);
+    RUN(testBranchesByHand);
     RUN(testDurabilityAndRepair);
     RUN(testPickupReadability);
     RUN(testBlockOutline);
@@ -630,12 +667,15 @@ int main(int argc, char** argv) {
     RUN(testQuestRewardsReachThePlayer);
     RUN(testInventoryInvariants);
     RUN(testTrade);
+    RUN(testBooks);
+    RUN(testBookScreens);
     RUN(testDialogueOpensScreens);
 
     RUN(testAttacksAnnounceThemselves);
     RUN(testWeaponsSwingDifferently);
     RUN(testHitsHaveWeight);
     RUN(testGuardBlocksParriesAndBreaks);
+    RUN(testFinisherFormsByWeapon);
     RUN(testHitsLeaveAMark);
     RUN(testYouCanSeeWhoYouFight);
     RUN(testHudWasFinallyLookedAt);
@@ -644,6 +684,7 @@ int main(int argc, char** argv) {
     RUN(testCloudsAreNotOneColour);
     RUN(testSkyObjectsAreCells);
     RUN(testControlIconsReadAtAGlance);
+    RUN(testLogoIconFromVector);
     RUN(testWorldKeepsItsSlot);
     RUN(testFailedLoadKeepsOpenWorld);
     RUN(testDesktopValidationOnRequest);
@@ -652,6 +693,8 @@ int main(int argc, char** argv) {
     RUN(testSecondCopySaysSo);
     RUN(testLogClipboardOnlyOnPhone);
     RUN(testPlayerBuiltStations);
+    RUN(testInteractByGaze);
+    RUN(testGathering);
     RUN(testArmorAndAccessories);
     RUN(testGenLayers);
     RUN(testCreatureShadows);

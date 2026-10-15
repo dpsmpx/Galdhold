@@ -96,6 +96,7 @@ void meleeConeHits(world::ChunkManager& world,
             h.entity = e;
             h.center = center;
             h.distance = 0.f;
+            h.radius = radius;
             out.push_back(h);
             continue;
         }
@@ -110,6 +111,7 @@ void meleeConeHits(world::ChunkManager& world,
         h.entity = e;
         h.center = center;
         h.distance = dist;
+        h.radius = radius;
         out.push_back(h);
     }
 
@@ -162,6 +164,7 @@ void sphereHits(world::ChunkManager& world,
         h.entity = e;
         h.center = c;
         h.distance = dist;
+        h.radius = entityR;
         out.push_back(h);
     }
 

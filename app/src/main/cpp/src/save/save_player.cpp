@@ -11,6 +11,7 @@
 #include "../progression/progression.h"
 #include "../progression/skill_tree.h"
 #include "../progression/abilities.h"
+#include "../books/book.h"
 #include "../quests/quest.h"
 #include "../quests/story.h"
 #include "../factions/faction.h"
@@ -59,6 +60,7 @@ void writeQuest(ByteWriter& w, const quests::Quest& q) {
     w.writeU8((u8)q.tmpl.difficulty);
     w.writeU16(q.tmpl.targetMobId);
     w.writeU16(q.tmpl.targetBlockId);
+    w.writeU16(q.tmpl.targetItemId);
     w.writeI32(q.tmpl.targetLocation.x);
     w.writeI32(q.tmpl.targetLocation.y);
     w.writeI32(q.tmpl.targetLocation.z);
@@ -96,6 +98,7 @@ bool readQuest(ByteReader& r, quests::Quest& q) {
     q.tmpl.difficulty = (quests::QuestDifficulty)diffU;
     r.u16v(q.tmpl.targetMobId);
     r.u16v(q.tmpl.targetBlockId);
+    r.u16v(q.tmpl.targetItemId);
     r.i32v(q.tmpl.targetLocation.x);
     r.i32v(q.tmpl.targetLocation.y);
     r.i32v(q.tmpl.targetLocation.z);
@@ -298,6 +301,13 @@ void serializePlayer(ByteWriter& w, ecs::Registry& reg, ecs::Entity player) {
         const auto* ab = reg.get<progression::Abilities>(player);
         w.writeU8(ab ? ab->known : 0u);
         w.writeU8(ab && ab->resonanceAwoken ? 1u : 0u);
+    }
+
+    // Библиотека: прочитанные книги — значками в паузе. Без неё
+    // загрузка отнимала бы купленную книгу рецептов.
+    {
+        const auto* lib = reg.get<books::Library>(player);
+        w.varU32(lib ? lib->shelf : 0u);
     }
 
     serializeInventory(w, reg, player);
@@ -603,6 +613,14 @@ bool deserializePlayer(ByteReader& r, ecs::Registry& reg, ecs::Entity player) {
         }
         // Сказанное до загрузки не повторяется: свежих нет.
         if (ab) *ab = progression::Abilities{ known, awoken != 0 };
+    }
+
+    {
+        u32 shelf = 0;
+        if (!r.varU32v(shelf)) return false;
+        if (shelf & ~books::LIBRARY_ALL) return false;
+        if (!reg.get<books::Library>(player)) reg.add(player, books::Library{});
+        if (auto* lib = reg.get<books::Library>(player)) lib->shelf = shelf;
     }
 
     if (!deserializeInventory(r, reg, player)) return false;

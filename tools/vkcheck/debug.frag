@@ -28,7 +28,8 @@ const vec3 FACE_C[6] = vec3[6](
     vec3(0.2, 0.4, 1.0), vec3(0.1, 0.2, 0.6));
 
 void main() {
-#if MODE == 0          // цвет материала, как он пришёл в вершине
+#if MODE == 0          // цвет материала, как он пришёл в вершине (у верха воды
+                       // r — толща, a — течение: render::VoxelVertex)
     outColor = vec4(vColor.rgb, 1.0);
 #elif MODE == 1        // открытость неба: чёрное — «под сводом»
     outColor = vec4(vec3(vShade.y), 1.0);

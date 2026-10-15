@@ -16,6 +16,7 @@
 #include "loading_screen.h"
 #include "../player/player.h"
 #include "../player/screen_action.h"
+#include "../books/book.h"
 #include "../world/chunk_manager.h"
 #include "../save/save_slot.h"
 #include "../items/inventory.h"
@@ -80,6 +81,9 @@ enum class Screen {
     /// Клавиши и кнопки: переназначение (К5, W4). Открывается из
     /// настроек, вкладка «Управление».
     InputBinds,
+    /// Развёрнутая книга (books/book.h): из сумки — прочитать, из
+    /// паузы — перечитать.
+    Book,
 };
 
 /// Файл уведомлений сторонних лицензий в ассетах: сборка кладёт его из
@@ -187,6 +191,25 @@ struct PauseLayout {
     /// Разделы и статистика целиком; пусто — не влезли и листаются.
     /// По нему подложка обжимает паузу (drawMenuBackdrop).
     Rect block{0.f, 0.f, 0.f, 0.f};
+    /// Библиотека: прочитанные книги значками под разделами (решение
+    /// автора 13 октября 2026). Нет прочитанных — нет и группы.
+    Rect libraryTitle{0.f, 0.f, 0.f, 0.f};
+    std::vector<std::pair<books::BookId, Rect>> books;
+};
+
+/// Раскладка развёрнутой книги: переплёт, страницы и листание.
+///
+/// На широком экране — разворот из двух страниц, на узком — одна
+/// страница: строка книги уже двадцати знаков не читается.
+struct BookLayout {
+    Rect cover{0.f, 0.f, 0.f, 0.f};    ///< переплёт
+    Rect page[2]{};                    ///< левая и правая; правой нет — нулевая
+    bool twoPages = true;
+    /// Строка шапки (название книги, глава) и подвала (номер страницы).
+    f32  headH = 0.f, footH = 0.f;
+    f32  pad = 0.f;                    ///< поля страницы
+    Rect prev{0.f, 0.f, 0.f, 0.f};     ///< назад — в подвале левой страницы
+    Rect next{0.f, 0.f, 0.f, 0.f};     ///< вперёд — в подвале правой
 };
 
 /// Раскладка главного меню: левая панель с названием и кнопками,
@@ -266,8 +289,9 @@ struct PresentationView {
 /// касания. Копия правил проверяла бы копию, а расходятся они молча —
 /// палец попадает мимо тумблера, и настройка не переключается.
 /// Экран «Клавиши и кнопки» (К5, W4): строка на действие — имя,
-/// клавиша, кнопка геймпада. Геометрия — отдельно от рисования, как у
-/// настроек: проверке нужна та же, по которой ловится касание.
+/// клавиша, кнопка мыши, кнопка геймпада. Геометрия — отдельно от
+/// рисования, как у настроек: проверке нужна та же, по которой ловится
+/// касание.
 struct BindsLayout {
     Rect resetBtn{0.f, 0.f, 0.f, 0.f};   ///< «По умолчанию» в строке заголовка
     Rect panel{0.f, 0.f, 0.f, 0.f};
@@ -275,13 +299,16 @@ struct BindsLayout {
     Rect view{0.f, 0.f, 0.f, 0.f};       ///< окно прокрутки строк
     Rect status{0.f, 0.f, 0.f, 0.f};     ///< «Нажмите клавишу», «Esc — отмена»
     f32  rowH = 0.f, rowGap = 0.f, scroll = 0.f;
-    /// Колонки: имя, клавиша (на телефоне её нет), кнопка геймпада.
-    f32  nameX = 0.f, nameW = 0.f, keyX = 0.f, keyW = 0.f, padX = 0.f, padW = 0.f;
+    /// Колонки: имя, клавиша и кнопка мыши (на телефоне их нет), кнопка
+    /// геймпада.
+    f32  nameX = 0.f, nameW = 0.f, keyX = 0.f, keyW = 0.f, mouseX = 0.f, mouseW = 0.f,
+         padX = 0.f, padW = 0.f;
     bool keys = true;
     Rect row(u32 i) const {
         return { view.x, view.y + (f32)i * (rowH + rowGap) - scroll, view.w, rowH };
     }
     Rect keyCell(u32 i) const { const Rect r = row(i); return { keyX, r.y, keyW, r.h }; }
+    Rect mouseCell(u32 i) const { const Rect r = row(i); return { mouseX, r.y, mouseW, r.h }; }
     Rect padCell(u32 i) const { const Rect r = row(i); return { padX, r.y, padW, r.h }; }
     bool shown(const Rect& r) const {
         return r.y < view.y + view.h && r.y + r.h > view.y;
@@ -297,6 +324,10 @@ std::string keyLabel(platform::KeyCode k);
 /// Подпись кнопки геймпада: A, B, X, Y, L1, R1, L2, R2, L3. Своими
 /// словами, без знаков производителей.
 const char* padLabel(platform::Key k);
+/// Подпись кнопки мыши словарём: ЛКМ, ПКМ, СКМ, Мышь 4, Мышь 5.
+const char* mouseLabel(platform::MouseButton b);
+/// Что ждёт экран «Клавиши и кнопки»: клавишу, кнопку мыши или геймпада.
+enum class BindColumn : u8 { Key, Mouse, Pad };
 
 struct SettingsLayout {
     Rect panel{0.f, 0.f, 0.f, 0.f};
@@ -351,14 +382,14 @@ enum class GfxRow : u8 {
     // Основное
     Preset = 0, AutoTune, Fov, RenderScale, ViewDistance, Vsync, Brightness, DynamicRes,
     // Мир
-    Vegetation, VegetationAnim, Water, Sky, Particles,
+    Vegetation, VegetationAnim, Sky, Particles,
     // Свет и тени
     Ao, Lights, Shadows,
     // Изображение и объекты
-    AntiAliasing, EntityDistance, ObjectDetail,
+    AntiAliasing, EntityDistance, ObjectDetail, LodDistance,
     // Тяжёлая нагрузка (ROADMAP 3.5.3): кнопка и строки под ней — они
     // видны, только пока кнопка включена (gfxRowShown)
-    HeavyLoad, HeavyFarView, HeavyFullDetail, HeavyWideWorld, HeavyVoice,
+    HeavyLoad, HeavyFarView, HeavyFullDetail, HeavyLiveWater, HeavyWideWorld, HeavyVoice,
     Count
 };
 constexpr u32 GFX_GROUPS = 5;
@@ -663,19 +694,21 @@ public:
     bool hudButtonBox(u32 i, Rect& out) const;
 
     // ---- Клавиши и кнопки (К5, W4) ----
-    /// Ждёт ли экран клавишу (или кнопку геймпада) для действия.
+    /// Ждёт ли экран клавишу (кнопку мыши, геймпада) для действия.
     bool bindCaptureActive() const {
         return bindCapture_.active && screen == Screen::InputBinds;
     }
-    bool bindCaptureWantsPad() const { return bindCapture_.pad; }
+    BindColumn bindCaptureColumn() const { return bindCapture_.column; }
     controls::Action bindCaptureAction() const { return bindCapture_.action; }
     /// Начать ждать: следующая клавиша (кнопка) встанет на действие.
-    void startBindCapture(controls::Action a, bool pad);
+    void startBindCapture(controls::Action a, BindColumn column);
     /// Клавиша, пока экран ждёт: Esc — отмена, закреплённая — отказ с
     /// подписью. true — клавишу взял экран, игре она не идёт.
     bool captureKey(platform::KeyCode k);
     /// То же для кнопки геймпада: «Назад» — отмена, Start — отказ.
     bool capturePad(platform::Key k);
+    /// То же для кнопки мыши: встаёт любая, и левая тоже. Отмена — Esc.
+    bool captureMouse(platform::MouseButton b);
     /// Строки экрана — действия, которые на этом устройстве можно
     /// переназначить: на компьютере все, на телефоне — с кнопкой
     /// геймпада (клавиатуры там почти не бывает).
@@ -754,8 +787,20 @@ public:
     Rect worldCardRect(u32 profile, u32 slot) const;
 
     // ---- Crafting ----
+    /// Станок: на HUD — под прицелом и в досягаемости (кладётся снаружи
+    /// раз в кадр, Player::lookTarget); в окне ремесла — тот, у которого
+    /// оно открыто (openCrafting).
     crafting::StationType nearbyStation = crafting::StationType::None;
+    /// Выбранная клетка сетки ремесла: сперва починка, за ней рецепты.
+    /// Выбор держится за вещью (craftPick_), а не за номером: сделали
+    /// последнее — клетка ушла, и выбор не перескакивает на соседа.
     i32 selectedRecipeIdx = -1;
+    /// Сетка ремесла последнего кадра: клетка каждой вещи (на экране,
+    /// с прокруткой) и сколько их.
+    Rect craftCell(u32 i) const { return i < craftCells_.size() ? craftCells_[i] : Rect{}; }
+    u32  craftCellCount() const { return (u32)craftCells_.size(); }
+    /// Кнопка книги рецептов в последнем кадре ремесла; нулевая — книги нет.
+    Rect craftBookButton() const { return craftBook_; }
 
     /// ---- Trade ----
     TradeContext tradeCtx{};
@@ -783,9 +828,16 @@ public:
 
     /// ---- Enchant ----
     EnchantContext enchantCtx{};
-    /// Алтарь рядом (world::altarNearby) — кладётся снаружи раз в кадр,
-    /// как `nearbyStation`.
+    /// Алтарь под прицелом и в досягаемости (Player::lookTarget) —
+    /// кладётся снаружи раз в кадр, как `nearbyStation`.
     bool nearbyAltar = false;
+    /// Житель под прицелом и в досягаемости — его имя; пусто — никого.
+    /// Подсказка «Говорить» (решение автора 13 октября 2026).
+    std::string lookTalk;
+    /// Растение под прицелом, которое рвут рукой, — что с него будет
+    /// (ягоды, цветок, волокно); пусто — нечего. Подсказка «Сорвать»
+    /// (ROADMAP 3.4.14).
+    std::string lookGather;
 
     /// ---- Полоса цели ----
     ///
@@ -856,7 +908,10 @@ public:
     void setWorldPreviewImage(VkImageView view, VkSampler sampler);
 
     /// Раскладки — ровно те, по которым экраны рисуют и ловят касания.
-    PauseLayout pauseLayout() const;
+    /// `shelf` — библиотека участника (books::Library::shelf): по ней
+    /// значки прочитанных книг.
+    PauseLayout pauseLayout(u32 shelf = 0) const;
+    BookLayout bookLayout() const;
     MainMenuLayout mainMenuLayout() const;
     PresentationLayout presentationLayout() const;
     /// Сетки сумки — ровно те, по которым она рисуется и ловит
@@ -1115,6 +1170,10 @@ public:
     /// картинка стала проще, хотя автонастройка, может быть, и
     /// выключена. Не чаще раза в AUTOTUNE_NOTICE_GAP_S.
     void noteFrameFloor(f64 now);
+    /// Игрок включил синхронизацию на экране чаще 60 Гц при включённой
+    /// автонастройке (config::vsyncLowersGraphics): сказать, что графика
+    /// снизится ради частоты экрана (решение автора 12 октября 2026, Р15).
+    void noteVsyncHighRate();
     /// Сколько ступеней держит снятыми страж 30 кадров — для плашки
     /// вкладки «Графика»; задаёт main из RenderSystem каждый кадр.
     void setFrameFloorDepth(u32 depth) { frameFloorDepth_ = depth; }
@@ -1508,6 +1567,9 @@ public:
     std::function<void()> onContinue;
     /// Пауза: сохранить мир, снять превью и выйти в главное меню.
     std::function<void()> onExitToMenu;
+    /// Нажать «взаимодействие» — касанием подсказки «Говорить» под
+    /// прицелом. Назначает игра; без игры (проверки) — не назначено.
+    std::function<void()> onInteract;
 
     void setDialogueActive(bool active) {
         if (active) screen = Screen::Dialogue;
@@ -1518,6 +1580,7 @@ public:
     void openCrafting(crafting::StationType st) {
         nearbyStation = st;
         selectedRecipeIdx = -1;
+        craftPick_ = 0;
         openScreen(Screen::Crafting);
     }
     void openTrade(u32 traderEntity) {
@@ -1531,6 +1594,23 @@ public:
         enchantCtx.selectedIdx = -1;
         openScreen(Screen::Enchant);
     }
+    /// Открыть книгу на первом развороте. Собирается заново при каждом
+    /// открытии: язык и реестры могли смениться.
+    void openBook(books::BookId id) {
+        openBook_ = books::compose(id);
+        bookSpread_ = 0;
+        bookPagedW_ = -1.f;
+        openScreen(Screen::Book);
+    }
+    books::BookId openBookId() const { return openBook_.id; }
+    /// Разворот, на котором открыта книга, и сколько их — по раскладке
+    /// последнего кадра книги.
+    u32 bookSpread() const { return bookSpread_; }
+    u32 bookSpreadCount() const;
+    /// Страницы книги после раскладки последнего кадра: строки каждой.
+    u32 bookPageCount() const { return (u32)bookPages_.size(); }
+    /// Перелистнуть на `d` разворотов (назад — меньше нуля).
+    void turnBookPage(i32 d);
 
 private:
     const input::TouchInput* touch_ = nullptr;
@@ -1656,9 +1736,14 @@ private:
     void drawGenLayersScreen();
     void drawLegalScreen();
     void drawInputBindsScreen();
+    void drawBookScreen();
+    /// Разложить открытую книгу на страницы ширины `w` и высоты `h`
+    /// (поле текста страницы): каждая глава — с новой страницы, запись
+    /// не рвётся между страницами.
+    void paginateBook(f32 w, f32 h);
     struct BindCapture {
         bool active = false;
-        bool pad = false;
+        BindColumn column = BindColumn::Key;
         controls::Action action = controls::Action::Count;
         /// Сколько ещё показывать «эта занята игрой».
         f32 deniedT = 0.f;
@@ -1875,6 +1960,33 @@ private:
     std::array<Rect, dbg::TAB_COUNT> debugTabRects_{};
     Rect debugCloseRect_{}, debugContentRect_{};
     std::vector<std::pair<std::string, Rect>> debugButtonRects_;
+    /// Открытая книга и её раскладка: страницы — строки из слов и
+    /// значков, на своих местах. Раскладывается заново, когда меняется
+    /// размер страницы или букв.
+    struct BookTok { std::string text; u16 icon = 0; };
+    struct BookLine {
+        std::vector<BookTok> toks;
+        f32 x = 0.f, y = 0.f;      ///< от левого верхнего угла поля текста
+        f32 h = 0.f;               ///< шаг строки: со значком — выше
+        f32 scale = 0.f;
+        UiColor color = 0;
+        u16 bigIcon = 0;           ///< значок записи слева
+        f32 bigIconS = 0.f;
+    };
+    struct BookPage {
+        std::string chapter;       ///< заголовок главы — в шапку страницы
+        std::vector<BookLine> lines;
+    };
+    /// Что выбрано в сетке ремесла: 0 — ничего; рецепт — его номер;
+    /// починка — CRAFT_PICK_REPAIR | (ячейка + 2).
+    static constexpr u32 CRAFT_PICK_REPAIR = 0x80000000u;
+    u32 craftPick_ = 0;
+    std::vector<Rect> craftCells_;
+    Rect craftBook_{};
+    books::Book openBook_;
+    std::vector<BookPage> bookPages_;
+    u32 bookSpread_ = 0;
+    f32 bookPagedW_ = -1.f, bookPagedH_ = -1.f, bookPagedGlyph_ = -1.f;
     /// Текст уведомлений (loadLegalNotices) и его строки после
     /// переноса. Переносится не каждый кадр, а когда меняются ширина,
     /// размер букв или язык: файл — почти сорок килобайт.

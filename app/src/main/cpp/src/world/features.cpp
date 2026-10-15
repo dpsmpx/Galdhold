@@ -7,6 +7,7 @@
 #include "../core/det_math.h"
 STRICT_FP_BEGIN
 #include "features.h"
+#include "earthworks.h"
 #include "interiors.h"
 #include "building_plan.h"
 #include "../debug/game_metrics.h"
@@ -421,12 +422,18 @@ bool isHomeCell(i32 sx, i32 sz) {
 /// колодцем входа за его концом (dungeonEntrance) след тянется на
 /// семьдесят. При прежних 56 дальние комнаты обрезались границей
 /// чанка, до которого генератор их не доносил.
+///
+/// Дерево-подземелье — 30: развилка ветви кончается не дальше двадцати
+/// трёх блоков от оси, и куща листвы на ней — ещё до пяти
+/// (stampTreeDungeon).
+/// Башня — 8: при прежних 6 нижняя ступень крыльца (+7 по X) не
+/// ложилась в чанк, чей край проходил между ними.
 i32 halfOf(Kind k) {
     switch (k) {
         case Village:     return 48;
         case Dungeon:     return 72;
-        case TreeDungeon: return 20;
-        case Watchtower:  return 6;
+        case TreeDungeon: return 30;
+        case Watchtower:  return WATCHTOWER_HALF;
         default:          return 12;
     }
 }
@@ -845,6 +852,36 @@ void stampGarden(Chunk& c, const FeatureContext& ctx, i32 wx, i32 wz, u32 rng) {
         }
 }
 
+/// Сушильня охотника: две стойки и жердь над ними — три в ряд.
+void stampDryingRack(Chunk& c, const FeatureContext& ctx, i32 wx, i32 wz, bool alongX) {
+    for (i32 i = 0; i < 3; ++i) {
+        const i32 x = wx + (alongX ? i : 0), z = wz + (alongX ? 0 : i);
+        const i32 base = ctx.terrain->surfaceHeight(x, z);
+        if (i != 1) for (i32 y = 0; y < 2; ++y) putWorld(c, x, base + y, z, WOOD, true);
+        putWorld(c, x, base + 2, z, PLANK, true);
+    }
+}
+
+/// Коновязь: две стойки по краям и перекладина между ними — четыре в
+/// ряд, перекладина на высоте пояса.
+void stampHitchingRail(Chunk& c, const FeatureContext& ctx, i32 wx, i32 wz, bool alongX) {
+    for (i32 i = 0; i < 4; ++i) {
+        const i32 x = wx + (alongX ? i : 0), z = wz + (alongX ? 0 : i);
+        const i32 base = ctx.terrain->surfaceHeight(x, z);
+        if (i == 0 || i == 3) putWorld(c, x, base, z, WOOD, true);
+        putWorld(c, x, base + 1, z, i == 0 || i == 3 ? WOOD : PLANK, true);
+    }
+}
+
+/// Вывеска: столб и доска на кронштейне в сторону (ax, az) — видно с
+/// улицы, что в доме лавка или таверна.
+void stampSignPost(Chunk& c, const FeatureContext& ctx, i32 wx, i32 wz, i32 ax, i32 az) {
+    const i32 base = ctx.terrain->surfaceHeight(wx, wz);
+    for (i32 y = 0; y < 3; ++y) putWorld(c, wx, base + y, wz, WOOD, true);
+    putWorld(c, wx + ax, base + 2, wz + az, PLANK, true);
+    putWorld(c, wx + ax, base + 1, wz + az, PLANK, true);
+}
+
 /// Фонарный столб.
 void stampLampPost(Chunk& c, const FeatureContext& ctx, i32 wx, i32 wz) {
     const i32 base = ctx.terrain->surfaceHeight(wx, wz);
@@ -903,8 +940,8 @@ VillagePlan villagePlanFor(VillageStyle st) {
 }
 
 /// Станки деревни — блоками у колодца, как ставит свои игрок: у
-/// блока-станка есть модель (world::collectBlockModels), его находит
-/// тот же поиск станка рядом (crafting::detectNearbyStation), и стоит
+/// блока-станка есть модель (world::collectBlockModels), открывают его
+/// тем же взглядом, что станок игрока (Player::interactWith), и стоит
 /// он ровно там, где деревня. Прежде станки ставил отдельный спавнер
 /// сущностями без модели — невидимыми, да ещё по своему хэшу места
 /// деревни, разошедшемуся с генератором.
@@ -912,8 +949,7 @@ VillagePlan villagePlanFor(VillageStyle st) {
 /// Верстак, наковальня, алхимический стол и алтарь зачарования — по
 /// углам площади у колодца, за его кольцом; в половине деревень —
 /// второй верстак рядом с первым. Алтарь — тем же путём: блок с
-/// моделью, его находит поиск по блокам (world::altarNearby), и он не
-/// ломается. На воде и у самой воды станок не ставится.
+/// моделью, открывают его взглядом, и он не ломается. На воде и у самой воды станок не ставится.
 template <class OnRoad>
 void stampCraftYard(Chunk& c, const FeatureContext& ctx, i32 cx, i32 cz, u32 seed,
                     OnRoad&& onRoad) {
@@ -1095,7 +1131,6 @@ void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
     const i32 wy = ctx.terrain->surfaceHeight(cx, cz);
 
     const u32 h = L.seed;
-    const VillagePlan plan = villagePlanFor(villageStyleOf(h));
 
     // Раскладка домов и улиц считается ОДИН раз и переиспользуется:
     // дорожки, утварь и сами дома обязаны знать одни и те же места. Её
@@ -1175,29 +1210,45 @@ void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
                   [&](i32 x, i32 z, i32 y) { stampGradedCell(c, ctx, x, z, y); });
     }
 
+    // Кто в каком доме живёт, решает то же правило, по которому
+    // поселение заводит жителей (world/interiors.h): по нему и двор, и
+    // обстановка — у кузнеца инструмент, у знахаря травы, у старосты
+    // книги, лишний дом — амбар.
+    const i32 sx = (i32)std::floor((f32)cx / (f32)structs::SUPER_BLOCKS);
+    const i32 sz = (i32)std::floor((f32)cz / (f32)structs::SUPER_BLOCKS);
+    static thread_local std::vector<Household> roster;
+    villageRoster(site, sx, sz, ctx.seed, roster);
+    i32 owner[VILLAGE_PLOTS_MAX];
+    houseOwners(site, (u32)plotCount, roster, owner);
+
     // ---- Утварь ----
     //
-    // У каждого двора своя: иначе шесть домов обставлены одинаково, и
-    // вариация сводится к размеру коробки.
+    // Двор — по хозяину и укладу (yardOf, 3.2.5 шаг 7): дрова у того,
+    // кто топит и рубит, грядка и стог у того, кто растит, сушильня у
+    // охотника, коновязь у стражи и таверны. Прежде утварь шла жребием,
+    // и по двору не было видно, чей он.
     for (i32 i = 0; i < plotCount; ++i) {
         if (!plots[i].built) continue;
         const VillagePlot& p = plots[i];
         const u32 rng = hashXZ(p.x, p.z, L.seed ^ 0x9D7u);
 
-        // Сторона двора, противоположная двери, — задняя: там и
-        // держат дрова, стог и грядку.
+        // Сторона двора, противоположная двери, — задняя.
         const glm::ivec2 back = yardCorner(p);
-        const i32 backX = back.x, backZ = back.y;
-
-        switch (rng % 4u) {
-            case 0: stampWoodpile(c, ctx, backX, backZ, (rng >> 3) & 1u); break;
-            case 1: stampHaystack(c, ctx, backX, backZ); break;
-            case 2: stampGarden(c, ctx, backX, backZ, rng >> 5); break;
-            default:
-                // Двор за изгородью.
-                stampFence(c, ctx, backX, backZ, backX + 4, backZ);
-                stampFence(c, ctx, backX, backZ, backX, backZ + 4);
-                break;
+        const YardKit yard = yardOf(houseRole(roster, owner[i]), site.style, rng);
+        for (u32 k = 0; k < yard.count; ++k) {
+            const YardPiece& y = yard.pieces[k];
+            const i32 wx = back.x + y.u, wz = back.y + y.v;
+            switch (y.item) {
+                case YardItem::Garden:       stampGarden(c, ctx, wx, wz, rng >> 5); break;
+                case YardItem::Haystack:     stampHaystack(c, ctx, wx, wz); break;
+                case YardItem::Woodpile:     stampWoodpile(c, ctx, wx, wz, y.alongX); break;
+                case YardItem::DryingRack:   stampDryingRack(c, ctx, wx, wz, y.alongX); break;
+                case YardItem::HitchingRail: stampHitchingRail(c, ctx, wx, wz, y.alongX); break;
+                case YardItem::Fence:
+                    stampFence(c, ctx, wx, wz, wx + 4, wz);
+                    stampFence(c, ctx, wx, wz, wx, wz + 4);
+                    break;
+            }
         }
 
         // Фонарь — у дорожки от двери к улице, сбоку от неё, первым
@@ -1208,61 +1259,60 @@ void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
         //
         // Через один двор, чтобы деревня не превратилась в
         // иллюминацию.
+        glm::ivec2 mine[48];
+        u32 nMine = 0;
+        forEachDoorPathCell(p, [&](i32 x, i32 z) {
+            if (nMine < 48) mine[nMine++] = { x, z };
+        });
+        auto freeSpot = [&](glm::ivec2 q) {
+            for (const glm::ivec2& w : walk)
+                if (w == q) return false;
+            for (i32 j = 0; j < plotCount; ++j) {
+                const VillagePlot& b = plots[j];
+                if (b.built && q.x >= b.x - 3 && q.x <= b.x + b.w + 2 && q.y >= b.z - 3 && q.y <= b.z + b.d + 2)
+                    return false;
+            }
+            return !onRoad((f32)q.x, (f32)q.y, (f32)q.x + 1.f, (f32)q.y + 1.f, ROAD_CLEAR);
+        };
+        static constexpr glm::ivec2 SIDES[4] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+        glm::ivec2 lamp{ INT32_MIN, INT32_MIN };
         if ((rng >> 7) & 1u) {
-            glm::ivec2 mine[48];
-            u32 nMine = 0;
-            forEachDoorPathCell(p, [&](i32 x, i32 z) {
-                if (nMine < 48) mine[nMine++] = { x, z };
-            });
-            auto freeSpot = [&](glm::ivec2 q) {
-                for (const glm::ivec2& w : walk)
-                    if (w == q) return false;
-                for (i32 j = 0; j < plotCount; ++j) {
-                    const VillagePlot& b = plots[j];
-                    if (b.built && q.x >= b.x - 3 && q.x <= b.x + b.w + 2 && q.y >= b.z - 3 && q.y <= b.z + b.d + 2)
-                        return false;
-                }
-                return !onRoad((f32)q.x, (f32)q.y, (f32)q.x + 1.f, (f32)q.y + 1.f, ROAD_CLEAR);
-            };
             bool lit = false;
             for (u32 k = DOOR_FLAT_CELLS + 1; k < nMine && !lit; ++k)
-                for (const glm::ivec2 side : { glm::ivec2{ 1, 0 }, glm::ivec2{ -1, 0 }, glm::ivec2{ 0, 1 }, glm::ivec2{ 0, -1 } })
+                for (const glm::ivec2 side : SIDES)
                     if (!lit && freeSpot(mine[k] + side)) {
-                        stampLampPost(c, ctx, mine[k].x + side.x, mine[k].y + side.y);
+                        lamp = mine[k] + side;
+                        stampLampPost(c, ctx, lamp.x, lamp.y);
                         lit = true;
                     }
+        }
+        // Вывеска лавки и таверны — у дорожки ближе к улице, чтобы её
+        // видел идущий мимо: столб сбоку от дорожки, доска — дальше от
+        // неё, над землёй, а не над проходом. Место фонаря занято.
+        if (yard.sign) {
+            bool hung = false;
+            for (u32 k = nMine; k-- > DOOR_FLAT_CELLS + 1 && !hung;)
+                for (const glm::ivec2 side : SIDES) {
+                    const glm::ivec2 post = mine[k] + side, board = post + side;
+                    if (hung || post == lamp || board == lamp || !freeSpot(post) || !freeSpot(board)) continue;
+                    stampSignPost(c, ctx, post.x, post.y, side.x, side.y);
+                    hung = true;
+                }
         }
     }
 
     // ---- Колодец и дома ----
-    //
-    // Дом обставляется по хозяину (world/interiors.h): кто в каком доме
-    // живёт, решает то же правило, по которому поселение заводит
-    // жителей, — у кузнеца инструмент, у знахаря травы, у старосты
-    // книги, лишний дом — амбар.
-    const i32 sx = (i32)std::floor((f32)cx / (f32)structs::SUPER_BLOCKS);
-    const i32 sz = (i32)std::floor((f32)cz / (f32)structs::SUPER_BLOCKS);
-    static thread_local std::vector<Household> roster;
-    villageRoster(site, sx, sz, ctx.seed, roster);
-    i32 owner[VILLAGE_PLOTS_MAX];
-    houseOwners(site, (u32)plotCount, roster, owner);
-
     stampWell(c, cx, cz, wy);
     stampCraftYard(c, ctx, cx, cz, h, onRoad);
     for (i32 i = 0; i < plotCount; ++i) {
         if (!plots[i].built) continue;
-        const VillagePlot& p = plots[i];
-        // Облик — по хозяину и ключу дома (houseShape): кузня, лавка,
-        // караульня и амбар видны снаружи, а не только с порога.
-        const Household role = houseRole(roster, owner[i]);
-        const u64 key = houseKey(ctx.seed, sx, sz, (u32)i);
-        const BuildingPlan house = housePlan(ctx, p.x, p.z, p.w, p.d, h + (u32)i * 31u,
-                                             p.face, houseShape(role, key, plan.kit));
-        stampPlan(c, ctx, house);
+        const VillageHouse house = villageHouse(ctx, site, sx, sz, plots[i], (u32)i, roster, owner);
+        stampPlan(c, ctx, house.plan);
         // Каждая комната — своему назначению: у дома в два этажа внизу и
         // наверху разное (BuildingPlan::rooms).
-        for (u32 r = 0; r < (u32)house.rooms.size(); ++r)
-            furnishRoom(c, house.rooms[r].room, role, site.style, roomKey(key, r), house.rooms[r].use);
+        for (u32 r = 0; r < (u32)house.plan.rooms.size(); ++r)
+            furnishRoom(c, house.plan.rooms[r].room, house.role, site.style, roomKey(house.key, r),
+                        house.plan.rooms[r].use);
     }
 }
 
@@ -1736,9 +1786,8 @@ void dungeonCorridor(u32 seed, f32& dx, f32& dz, i32& length) {
 namespace dungeon {
 
 /// Лестница спуска — по квадратному кольцу радиусом 3 вокруг
-/// сплошного столба, как в дереве-подземелье (treedung::ringCell):
-/// соседние ступени — соседи по стороне, иначе тело шириной 0.8 между
-/// ними не проходит. Стена колодца — радиус 4.
+/// сплошного столба: соседние ступени — соседи по стороне, иначе тело
+/// шириной 0.8 между ними не проходит. Стена колодца — радиус 4.
 constexpr i32 STAIR_R  = 3;
 constexpr i32 RING_LEN = 8 * STAIR_R;
 constexpr i32 WALL_R   = 4;
@@ -1764,14 +1813,13 @@ inline void corridor(u32 seed, f32& dx, f32& dz, i32& length) {
 /// у двери бывает и на три блока ниже порога, а шагнуть вверх можно
 /// только на один — без крыльца в дверь с низкой стороны не войти.
 /// threshold — уровень, на котором стоят в двери (первый воздух).
-static void stampPorch(Chunk& c, i32 cx, i32 cz, i32 threshold) {
-    for (i32 ox = 5; ox <= 7; ++ox) {
-        const i32 floor = threshold - (ox <= 6 ? 1 : 2);   // верх ступени
-        for (i32 oz = -3; oz <= -2; ++oz) {
-            const i32 wx = cx + ox, wz = cz + oz;
-            for (i32 y = floor - 4; y <= floor; ++y) putWorld(c, wx, y, wz, STONE, true);
-            for (i32 y = floor + 1; y <= floor + 3; ++y) putWorld(c, wx, y, wz, AIR, true);
-        }
+static void porchPlan(BuildingPlan& p, i32 cx, i32 cz, i32 threshold) {
+    // Две ступени: у двери (ox 5–6) — на блок ниже порога, дальше — на два.
+    for (i32 step = 0; step < 2; ++step) {
+        const i32 xa = cx + (step == 0 ? 5 : 7), xb = cx + (step == 0 ? 6 : 7);
+        const i32 floor = threshold - 1 - step;   // верх ступени
+        p.fill({ xa, floor - 4, cz - 3 }, { xb, floor, cz - 2 }, STONE);
+        p.fill({ xa, floor + 1, cz - 3 }, { xb, floor + 3, cz - 2 }, AIR);
     }
 }
 
@@ -1789,37 +1837,41 @@ glm::ivec2 dungeonEntrance(const glm::ivec3& hall, u32 seed) {
 /// Подход к двери (стена +X, проход z = −3…−2): за крыльцом земля
 /// не выше порога на два блока и не ниже на три — крыльцо поднимает
 /// на две ступени, а шагнуть можно на одну.
+///
+/// Эти правила места — по природной земле (earthworks.h): их
+/// спрашивает и срез у начала пути, пока раскладывает деревни, а
+/// правленая земля спрашивала бы о деревнях его самого.
 static bool approachFits(const TerrainGenerator& terrain, i32 x, i32 z, i32 g) {
     for (i32 ox = 6; ox <= 9; ++ox) {
-        const i32 h = terrain.surfaceHeight(x + ox, z - 3);
+        const i32 h = terrain.naturalSurfaceHeight(x + ox, z - 3);
         if (h > g + 2 || h < g - 3) return false;
     }
     return true;
 }
 
 bool dungeonEntranceFits(const TerrainGenerator& terrain, i32 x, i32 z) {
-    const i32 g = terrain.surfaceHeight(x, z);
+    const i32 g = terrain.naturalSurfaceHeight(x, z);
     if (g < TerrainGenerator::SEA_LEVEL + 2) return false;
     using dungeon::WALL_R;
     static const i32 C[4][2] = { { WALL_R, WALL_R }, { WALL_R, -WALL_R },
                                  { -WALL_R, WALL_R }, { -WALL_R, -WALL_R } };
     for (const auto& q : C) {
-        const i32 h = terrain.surfaceHeight(x + q[0], z + q[1]);
+        const i32 h = terrain.naturalSurfaceHeight(x + q[0], z + q[1]);
         if (h < TerrainGenerator::SEA_LEVEL + 2 || std::abs(h - g) > 3) return false;
     }
-    return approachFits(terrain, x, z, g);
+    return approachFits(terrain, x, z, g) && sitePadGroundFits(terrain, x, z, g);
 }
 
 bool watchtowerGroundFits(const TerrainGenerator& terrain, i32 x, i32 z) {
-    const i32 g = terrain.surfaceHeight(x, z);
+    const i32 g = terrain.naturalSurfaceHeight(x, z);
     if (g < TerrainGenerator::SEA_LEVEL + 2) return false;
     if (g + WATCHTOWER_HEIGHT + 4 >= CHUNK_SIZE_Y) return false;
     using dungeon::WALL_R;
     static const i32 C[4][2] = { { WALL_R, WALL_R }, { WALL_R, -WALL_R },
                                  { -WALL_R, WALL_R }, { -WALL_R, -WALL_R } };
     for (const auto& q : C)
-        if (std::abs(terrain.surfaceHeight(x + q[0], z + q[1]) - g) > 2) return false;
-    return approachFits(terrain, x, z, g);
+        if (std::abs(terrain.naturalSurfaceHeight(x + q[0], z + q[1]) - g) > 2) return false;
+    return approachFits(terrain, x, z, g) && sitePadGroundFits(terrain, x, z, g);
 }
 
 WatchtowerSite watchtowerAt(i32 superX, i32 superZ, u64 worldSeed,
@@ -1837,16 +1889,778 @@ WatchtowerSite watchtowerAt(i32 superX, i32 superZ, u64 worldSeed,
 namespace {
 
 void stampDungeon(Chunk& c, const FeatureContext& ctx, const structs::Layout& L) {
-    i32 cx = (L.minBlock.x + L.maxBlock.x) / 2;
-    i32 cz = (L.minBlock.z + L.maxBlock.z) / 2;
-    // Подземелье: y от 10 до 30
-    i32 y0 = 10 + (L.seed % 8);
-    i32 y1 = y0 + 8;
+    const i32 cx = (L.minBlock.x + L.maxBlock.x) / 2;
+    const i32 cz = (L.minBlock.z + L.maxBlock.z) / 2;
+    stampPlan(c, ctx, dungeonPlan(*ctx.terrain, cx, cz, L.seed));
+}
 
-    // Коридор: длинный туннель в случайном направлении
+// ============================================================
+// Подземелье внутри исполинского дерева
+// ============================================================
+//
+// Исполинское дерево (3.2.5, шаг 8): ствол неровного сечения —
+// лопасти коры по кругу, которые медленно поворачиваются с высотой, —
+// с корнями, уходящими в землю, и наплывами; ветви от середины ствола
+// вверх и в стороны, с изгибом и развилкой; листва — неровные кущи из
+// сплюснутых лопастей на концах ветвей и кроной-кольцом над вершиной,
+// не шары. Внутри — круглая шахта, ярусы разной высоты и лестница
+// по стене шириной в две клетки, наверху — зал босса. С верхних ярусов
+// окна выводят на ветви: их верх — пандус наружу, в крону. У каждого
+// дерева всё своё — высота, толщина, кора, ярусы, крутизна лестницы,
+// корни, ветви и сторона входа — от зерна дерева (treedung::shapeOf).
+//
+// Лестница — винт по углу, а не дорожка клеток. Клетка у стены шахты
+// (кольцо шириной BAND) — ступень на высоте, которую даёт её угол:
+// оборот делится на `turn` долей, и доля — номер ступени в обороте.
+// Отдельного блока-лестницы в игре нет, подъём делает контроллер на
+// блок за шаг, а по диагонали тело между двумя углами не проходит.
+// Соседние по стороне клетки кольца отличаются по углу меньше доли,
+// пока turn не больше пятнадцати при шахте от 4.6 блока, — значит, и
+// по высоте не больше чем на блок, и подъём непрерывен; в каждой доле
+// — не меньше двух клеток, соседних по стороне: ширина в две. Одна
+// клетка занята ступенями через оборот, то есть через turn блоков
+// высоты: запас над головой есть по построению. Ярусы над лестницей
+// прорезаны по трём ступеням под их уровнем.
+namespace treedung {
+
+constexpr i32 TOP_ROOM    = 7;    ///< высота верхнего зала
+constexpr i32 HEIGHT_MIN  = 40;   ///< ствол над землёй — от
+constexpr i32 HEIGHT_SPAN = 12;   ///< …и ещё до стольких блоков
+constexpr i32 HEIGHT_MAX  = HEIGHT_MIN + HEIGHT_SPAN - 1;
+constexpr i32 WALL        = 2;    ///< тоньше всего стена ствола
+constexpr f32 BAND        = 2.2f; ///< кольцо лестницы у стены шахты
+constexpr i32 TRUNK_R     = 13;   ///< ствол с корой и раздачей у земли — не дальше
+constexpr i32 TIERS_MAX   = 6;
+constexpr u32 BALCONIES_MAX = 3;
+constexpr f32 TWO_PI      = 6.2831853f;
+
+/// Облик дерева — от его зерна: тот же для генератора и тех, кто
+/// спрашивает зал (treeDungeonAt).
+struct Shape {
+    i32 height = HEIGHT_MIN;
+    f32 sBase = 5.7f, sTop = 4.8f;        ///< радиус шахты у земли и у вершины
+    f32 barkA = 0.f, barkB = 0.f;         ///< лопасти коры: 3 и 5 по кругу
+    f32 ph1 = 0.f, ph2 = 0.f, twist = 0.f;
+    i32 turn = 14;                        ///< ступеней на оборот лестницы
+    f32 th0 = 0.f;                        ///< угол первой ступени
+    i32 tiers[TIERS_MAX] = {};            ///< ярусы — высота пола над землёй
+    u32 nTiers = 0;
+    i32 door = 0;                         ///< сторона входа: +X, +Z, −X, −Z
+    /// Пандус-ветвь снаружи ствола — с яруса rampFrom на ярус rampTo
+    /// (высоты над землёй; равны — пандуса нет): от окна на угле rampA
+    /// дугой на rampDelta радиан (знак — направление) к окну верхнего.
+    i32 rampFrom = 0, rampTo = 0;
+    f32 rampA = 0.f, rampDelta = 0.f;
+    u32 seed = 0;
+};
+
+/// k-й бросок зерна дерева, 0..1.
+inline f32 roll(u32 seed, i32 k) {
+    return (f32)(feat_util::hashXZ(k, 0x7AEE, seed) & 0xFFFFu) / 65535.f;
+}
+
+/// Сторона входа — единичный шаг по сетке.
+inline glm::ivec2 doorDir(i32 door) {
+    static const glm::ivec2 D[4] = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } };
+    return D[door & 3];
+}
+
+/// Угол окна с яруса на высоте T на ветвь: там, где ступени ближе всего
+/// к середине между оборотами, — у проёма ни ступени на уровне ног.
+inline f32 balconyAngle(const Shape& s, i32 T) {
+    const i32 slot = ((T + s.turn / 2) % s.turn + s.turn) % s.turn;
+    return s.th0 + ((f32)slot + 0.5f) * TWO_PI / (f32)s.turn;
+}
+
+inline Shape shapeOf(u32 seed) {
+    Shape s;
+    s.seed   = seed;
+    s.height = HEIGHT_MIN + std::min((i32)(roll(seed, 1) * (f32)HEIGHT_SPAN), HEIGHT_SPAN - 1);
+    s.sBase  = 5.4f + roll(seed, 2) * 0.6f;
+    s.sTop   = 4.6f + roll(seed, 3) * 0.4f;
+    s.barkA  = 0.4f + roll(seed, 4) * 0.4f;
+    s.barkB  = 0.2f + roll(seed, 5) * 0.2f;
+    s.ph1    = roll(seed, 6) * TWO_PI;
+    s.ph2    = roll(seed, 7) * TWO_PI;
+    s.twist  = (roll(seed, 8) - 0.5f) * 0.08f;
+    s.door   = std::min((i32)(roll(seed, 9) * 4.f), 3);
+    s.turn   = 13 + std::min((i32)(roll(seed, 12) * 3.f), 2);
+    // Первая ступень — на четверть оборота от входа: до проёма лестница
+    // доходит на трёх четвертях оборота, выше него.
+    const glm::ivec2 d = doorDir(s.door);
+    s.th0 = dmath::atan2((f32)d.y, (f32)d.x) + 0.25f * TWO_PI;
+    // Ярусы разной высоты: первый — над входом, дальше через 7–11
+    // блоков, последний — не ближе шести к залу.
+    const i32 topDy = s.height - TOP_ROOM;
+    i32 at = 8 + std::min((i32)(roll(seed, 10) * 3.f), 2);
+    for (i32 k = 0; s.nTiers < (u32)TIERS_MAX && at <= topDy - 6; ++k) {
+        s.tiers[s.nTiers++] = at;
+        at += 7 + std::min((i32)(roll(seed, 13 + k) * 5.f), 4);
+    }
+    // Пандус-ветвь — между двумя верхними ярусами, от окна к окну (у
+    // окна ступени внутри — на полоборота в стороне, balconyAngle). Дуга
+    // — та из двух, что короче, но не круче ступени на клетку у ствола:
+    // по 0,16 радиана на блок подъёма.
+    if (s.nTiers >= 2) {
+        s.rampFrom = s.tiers[s.nTiers - 2];
+        s.rampTo   = s.tiers[s.nTiers - 1];
+        s.rampA    = balconyAngle(s, s.rampFrom);
+        f32 ccw = balconyAngle(s, s.rampTo) - s.rampA;
+        while (ccw < 0.f) ccw += TWO_PI;
+        while (ccw >= TWO_PI) ccw -= TWO_PI;
+        const f32 cw = TWO_PI - ccw, least = 0.16f * (f32)(s.rampTo - s.rampFrom);
+        if (ccw >= least && (ccw <= cw || cw < least)) s.rampDelta = ccw;
+        else                                          s.rampDelta = -cw;
+    }
+    return s;
+}
+
+/// Высота пола верхнего зала над землёй — там же стоит босс.
+inline i32 topFloorDy(const Shape& s) { return s.height - TOP_ROOM; }
+
+/// Радиус шахты на высоте dy над землёй: сужается к вершине.
+inline f32 shaftR(const Shape& s, i32 dy) {
+    const f32 t = std::clamp((f32)dy / (f32)s.height, 0.f, 1.f);
+    return s.sBase + (s.sTop - s.sBase) * t;
+}
+
+inline bool inShaft(const Shape& s, i32 dy, i32 dx, i32 dz) {
+    const f32 r = shaftR(s, dy);
+    return (f32)(dx * dx + dz * dz) <= r * r;
+}
+
+/// Наружный радиус ствола на высоте dy в сторону ang: шахта, стена и
+/// кора лопастями, которые поворачиваются с высотой; у земли — раздача
+/// к корням.
+inline f32 outerR(const Shape& s, i32 dy, f32 ang) {
+    dy = std::max(dy, 0);
+    const f32 a = ang + s.twist * (f32)dy;
+    const f32 bark = s.barkA * (1.f + dmath::sin(3.f * a + s.ph1)) +
+                     s.barkB * (1.f + dmath::sin(5.f * a + s.ph2));
+    const f32 flare = dy < 4 ? (f32)(4 - dy) * 0.45f : 0.f;
+    return shaftR(s, dy) + (f32)WALL + 0.5f + bark + flare;
+}
+
+inline f32 angleOf(i32 dx, i32 dz) { return dmath::atan2((f32)dz, (f32)dx); }
+
+/// Номер ступени в обороте у клетки (dx, dz): её доля оборота от угла
+/// первой ступени.
+inline i32 stairSlot(const Shape& s, i32 dx, i32 dz) {
+    f32 f = angleOf(dx, dz) - s.th0;
+    while (f < 0.f) f += TWO_PI;
+    while (f >= TWO_PI) f -= TWO_PI;
+    return std::clamp((i32)(f * (f32)s.turn / TWO_PI), 0, s.turn - 1);
+}
+
+/// Ступень ли клетка (dx, dz) на высоте k над землёй (блок — на g + k).
+/// Ступени — от земли до пола зала.
+inline bool isStep(const Shape& s, i32 slot, i32 k, i32 dx, i32 dz) {
+    if (k < 0 || k >= topFloorDy(s)) return false;
+    if ((k - slot) % s.turn != 0) return false;
+    const f32 r = shaftR(s, k), d2 = (f32)(dx * dx + dz * dz);
+    return d2 <= r * r && d2 > (r - BAND) * (r - BAND);
+}
+
+/// Проём в перекрытии на высоте dy над землёй: над ступенями на один,
+/// два и три блока ниже — и по клетке вокруг, под тело шириной 0.6, —
+/// чтобы поднимающийся не упёрся головой. Правило одно на все ярусы и
+/// пол зала.
+inline bool floorHole(const Shape& s, i32 dy, i32 dx, i32 dz) {
+    for (i32 oz = -1; oz <= 1; ++oz)
+        for (i32 ox = -1; ox <= 1; ++ox) {
+            const i32 slot = stairSlot(s, dx + ox, dz + oz);
+            for (i32 k = dy - 3; k <= dy - 1; ++k)
+                if (isStep(s, slot, k, dx + ox, dz + oz)) return true;
+        }
+    return false;
+}
+
+/// Годится ли высота земли под дерево (часть siteFits).
+inline bool groundFits(i32 ground) {
+    return ground >= 6 && ground <= CHUNK_SIZE_Y - HEIGHT_MAX - 16;
+}
+
+/// Встанет ли дерево здесь (treeDungeonSiteFits): высота, суша, и
+/// природная земля вокруг — такая, какую площадка с поясом берёт без
+/// отвеса (earthworks: ±SITE_PAD_HALF ровно, дальше пояс). Иначе ствол
+/// стоял бы на вырезанной полке, а проём двери упирался в склон.
+inline bool siteFits(const TerrainGenerator& terrain, i32 x, i32 z) {
+    const i32 g = terrain.naturalSurfaceHeight(x, z);
+    if (!groundFits(g) || g < TerrainGenerator::SEA_LEVEL + 2) return false;
+    static const i32 D[8][2] = { { 1, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 },
+                                 { -1, 0 }, { -1, -1 }, { 0, -1 }, { 1, -1 } };
+    for (const auto& d : D) {
+        // Диагональ — те же блоки по прямой: шаг по ней длиннее в √2.
+        // Строже общего правила пояса (sitePadGroundFits, ±8): у дерева
+        // корни и раздача ствола ложатся на природную землю у площадки,
+        // и дорожка от двери сходит ступенями — им нужен склон положе.
+        const bool diag = d[0] != 0 && d[1] != 0;
+        const i32 near = diag ? 7 : SITE_PAD_HALF;
+        const i32 far = diag ? 17 : SITE_PAD_HALF + SITE_PAD_BELT + 2;
+        if (std::abs(terrain.naturalSurfaceHeight(x + d[0] * near, z + d[1] * near) - g) > 3) return false;
+        if (std::abs(terrain.naturalSurfaceHeight(x + d[0] * far, z + d[1] * far) - g) > 6) return false;
+    }
+    return sitePadGroundFits(terrain, x, z, g);
+}
+
+} // namespace treedung
+
+void stampTreeDungeon(Chunk& c, const FeatureContext& ctx, const structs::Layout& L) {
+    using namespace treedung;
+
+    const i32 cx = (L.minBlock.x + L.maxBlock.x) / 2;
+    const i32 cz = (L.minBlock.z + L.maxBlock.z) / 2;
+    if (!siteFits(*ctx.terrain, cx, cz)) return;
+    const i32 g = ctx.terrain->surfaceHeight(cx, cz);
+    const Shape sh = shapeOf(L.seed);
+    const i32 H = sh.height, topDy = topFloorDy(sh);
+
+    // Только свой чанк: дерево шире него, и каждый задетый чанк кладёт
+    // свою часть того же целого — тем же порядком действий.
+    const i32 bx0 = c.coord.x * CHUNK_SIZE, bx1 = bx0 + CHUNK_SIZE - 1;
+    const i32 bz0 = c.coord.z * CHUNK_SIZE, bz1 = bz0 + CHUNK_SIZE - 1;
+    const i32 reach = structs::halfOf(structs::TreeDungeon);
+    if (cx + reach < bx0 || cx - reach > bx1 || cz + reach < bz0 || cz - reach > bz1) return;
+    auto mine = [&](i32 x, i32 z) { return x >= bx0 && x <= bx1 && z >= bz0 && z <= bz1; };
+    auto put = [&](i32 x, i32 y, i32 z, u16 b, bool over) {
+        if (mine(x, z)) putWorld(c, x, y, z, b, over);
+    };
+    const i32 x0 = std::max(cx - TRUNK_R, bx0), x1 = std::min(cx + TRUNK_R, bx1);
+    const i32 z0 = std::max(cz - TRUNK_R, bz0), z1 = std::min(cz + TRUNK_R, bz1);
+
+    // Шар древесины вне шахты и зала: у корней, наплывов и ветвей —
+    // чтобы они не заросли их изнутри.
+    // Зал — внутри коры на ВСЕЙ своей высоте: кора выше поворачивается и
+    // сужается, и радиус по одному полу выводил воздух зала к небу.
+    auto inHall = [&](i32 dy, i32 dx, i32 dz) {
+        if (dy < topDy || dy >= H) return false;
+        const f32 ang = angleOf(dx, dz);
+        f32 rh = outerR(sh, topDy, ang);
+        for (i32 y = topDy + 1; y <= H; ++y) rh = std::min(rh, outerR(sh, y, ang));
+        rh -= 1.f;
+        return (f32)(dx * dx + dz * dz) <= rh * rh;
+    };
+    auto woodBall = [&](f32 px, f32 py, f32 pz, f32 r, bool over) {
+        const i32 ri = (i32)std::ceil(r);
+        const i32 fx = (i32)std::floor(px), fy = (i32)std::floor(py), fz = (i32)std::floor(pz);
+        for (i32 y = fy - ri; y <= fy + ri; ++y)
+            for (i32 z = fz - ri; z <= fz + ri; ++z)
+                for (i32 x = fx - ri; x <= fx + ri; ++x) {
+                    if (!mine(x, z)) continue;
+                    const f32 ddx = (f32)x + 0.5f - px, ddy = (f32)y + 0.5f - py, ddz = (f32)z + 0.5f - pz;
+                    if (ddx * ddx + ddy * ddy + ddz * ddz > r * r) continue;
+                    const i32 dy = y - g;
+                    if (dy >= -1 && dy < H && inShaft(sh, dy, x - cx, z - cz)) continue;
+                    if (inHall(dy, x - cx, z - cz)) continue;
+                    putWorld(c, x, y, z, WOOD, over);
+                }
+    };
+    const glm::ivec2 dd = doorDir(sh.door);
+    const f32 doorAng = dmath::atan2((f32)dd.y, (f32)dd.x);
+
+    // ---- Корни ----
+    //
+    // Четыре–шесть корней веером от раздачи ствола: у самой земли
+    // поверх неё, дальше уходят вглубь. Между корнями — вход: ни один
+    // не ложится поперёк дороги к двери.
+    const i32 nRoots = 4 + std::min((i32)(roll(sh.seed, 30) * 3.f), 2);
+    for (i32 i = 0; i < nRoots; ++i) {
+        const f32 a = doorAng + ((f32)i + 0.35f + roll(sh.seed, 31 + i) * 0.3f) * TWO_PI / (f32)nRoots;
+        const f32 len = 6.f + roll(sh.seed, 40 + i) * 4.f;
+        const f32 r0 = outerR(sh, 0, a) - 1.f;
+        for (f32 t = 0.f; t <= len; t += 0.7f) {
+            const f32 k = t / len, rr = r0 + t;
+            const f32 px = (f32)cx + 0.5f + rr * dmath::cos(a), pz = (f32)cz + 0.5f + rr * dmath::sin(a);
+            // По земле: на спуске пояса корень ложится на склон, а не
+            // висит над ним.
+            const i32 land = ctx.terrain->surfaceHeight((i32)std::floor(px), (i32)std::floor(pz));
+            const f32 py = std::min((f32)g + 1.5f - k * 3.5f, (f32)land + 0.5f);
+            woodBall(px, py, pz, 1.6f - 0.8f * k, true);
+        }
+    }
+
+    // ---- Ствол ----
+    for (i32 wz = z0; wz <= z1; ++wz)
+        for (i32 wx = x0; wx <= x1; ++wx) {
+            const i32 dx = wx - cx, dz = wz - cz;
+            const f32 d2 = (f32)(dx * dx + dz * dz);
+            const f32 ang = angleOf(dx, dz);
+            // Под стволом — до своей земли: на склоне он не висит.
+            const i32 local = ctx.terrain->surfaceHeight(wx, wz);
+            for (i32 y = std::min(local, g) - 1; y <= g + H; ++y) {
+                const i32 dy = y - g;
+                const f32 ro = outerR(sh, dy, ang);
+                if (d2 > ro * ro) continue;
+                u16 b = WOOD;
+                if (dy >= -1 && dy < H && inShaft(sh, dy, dx, dz))
+                    b = dy < 0 ? PLANK : AIR;   // пол шахты — доски
+                putWorld(c, wx, y, wz, b, true);
+            }
+        }
+
+    // ---- Наплывы коры ----
+    //
+    // Выше проёма входа: наплыв над дверью не опускается ниже её
+    // притолоки.
+    const i32 nBurls = 3 + std::min((i32)(roll(sh.seed, 50) * 3.f), 2);
+    for (i32 i = 0; i < nBurls; ++i) {
+        const f32 a = roll(sh.seed, 51 + i) * TWO_PI;
+        const i32 dy = 6 + (i32)(roll(sh.seed, 60 + i) * (f32)(H - 16));
+        const f32 rr = outerR(sh, dy, a) + 0.3f;
+        woodBall((f32)cx + 0.5f + rr * dmath::cos(a), (f32)(g + dy) + 0.5f, (f32)cz + 0.5f + rr * dmath::sin(a),
+                 1.6f + roll(sh.seed, 70 + i) * 1.0f, false);
+    }
+
+    // ---- Вход ----
+    //
+    // Проём в три блока высотой и три шириной — от середины шахты
+    // наружу, через всю стену, кору и раздачу, с полом из досок, где
+    // земля ниже. Режется до лестницы: ступени у проёма — выше него.
+    // За стволом — дорожка ступенями по склону пояса, пока не сойдётся с
+    // землёй: шаг на блок вверх или вниз, без стенки у конца проёма.
+    {
+        const glm::ivec2 n{ -dd.y, dd.x };
+        i32 floor = g;   // первый воздух дорожки
+        for (i32 t = 0; t <= TRUNK_R + 12; ++t) {
+            if (t > TRUNK_R + 1) {
+                const i32 land = ctx.terrain->surfaceHeight(cx + dd.x * t, cz + dd.y * t);
+                if (land == floor) break;
+                floor += land > floor ? 1 : -1;
+            }
+            for (i32 w = -1; w <= 1; ++w) {
+                const i32 x = cx + dd.x * t + n.x * w, z = cz + dd.y * t + n.y * w;
+                for (i32 y = floor; y <= floor + 2; ++y) put(x, y, z, AIR, true);
+                put(x, floor - 1, z, t > TRUNK_R + 1 ? DIRT : PLANK, t > TRUNK_R + 1);
+            }
+        }
+    }
+
+    // ---- Ярусы ----
+    for (u32 ti = 0; ti < sh.nTiers; ++ti) {
+        const i32 T = sh.tiers[ti];
+        for (i32 wz = z0; wz <= z1; ++wz)
+            for (i32 wx = x0; wx <= x1; ++wx) {
+                const i32 dx = wx - cx, dz = wz - cz;
+                if (!inShaft(sh, T, dx, dz) || floorHole(sh, T, dx, dz)) continue;
+                putWorld(c, wx, g + T, wz, PLANK, true);
+            }
+    }
+
+    // ---- Верхний зал ----
+    //
+    // Шире шахты — стена в блок: здесь стоит босс, и драться в колодце
+    // негде. Пол — с тем же проёмом над лестницей, что у ярусов.
+    const i32 fy = g + topDy;
+    for (i32 wz = z0; wz <= z1; ++wz)
+        for (i32 wx = x0; wx <= x1; ++wx) {
+            const i32 dx = wx - cx, dz = wz - cz;
+            if (!inHall(topDy, dx, dz)) continue;
+            for (i32 y = fy; y < fy + TOP_ROOM; ++y) putWorld(c, wx, y, wz, AIR, true);
+            if (!floorHole(sh, topDy - 1, dx, dz)) putWorld(c, wx, fy - 1, wz, PLANK, true);
+        }
+    // Фонарь — под потолком зала: на высоте головы посреди арены в
+    // него упирались и игрок, и босс.
+    put(cx, fy + TOP_ROOM - 1, cz, LANTERN, true);
+
+    // ---- Лестница ----
+    for (i32 wz = z0; wz <= z1; ++wz)
+        for (i32 wx = x0; wx <= x1; ++wx) {
+            const i32 dx = wx - cx, dz = wz - cz;
+            const f32 r = shaftR(sh, 0);
+            if ((f32)(dx * dx + dz * dz) > r * r) continue;
+            const i32 slot = stairSlot(sh, dx, dz);
+            for (i32 k = slot; k < topDy; k += sh.turn)
+                if (isStep(sh, slot, k, dx, dz)) putWorld(c, wx, g + k, wz, PLANK, true);
+        }
+    // Свет по оси шахты: без него не видно ни ярусов, ни проёмов.
+    for (i32 dy = 6; dy < topDy - 1; dy += 6) put(cx, g + dy, cz, LANTERN, true);
+
+    // ---- Ветви и крона ----
+    //
+    // Листва — не шары (автор, 13 октября 2026: «сделай ему листву не
+    // сферической»): куща — несколько сплюснутых лопастей своей величины
+    // и сдвига, крайние ниже — свисают; порог у каждой клетки свой, и
+    // край рваный. Листва не затирает древесину и не лезет в шахту и зал.
+    // ring — крона: средняя лопасть сверху и кольцо свисающих вокруг,
+    // чтобы вершина ствола была закрыта со всех сторон.
+    auto foliage = [&](f32 px, f32 py, f32 pz, f32 size, i32 salt, bool ring = false) {
+        struct Lobe { f32 x, y, z, r, ry; };
+        Lobe lobes[10];
+        const i32 n = ring ? 8 + std::min((i32)(roll(sh.seed, salt) * 3.f), 2)
+                           : 4 + std::min((i32)(roll(sh.seed, salt) * 6.f), 5);
+        for (i32 j = 0; j < n; ++j) {
+            f32 ang, d, r, y;
+            if (ring && j == 0) {
+                ang = 0.f; d = 0.f;
+                r = size * 0.45f;
+                y = py + size * 0.2f;
+            } else if (ring) {
+                // Кущи кольца — врозь и вразнобой по высоте: крона из
+                // отдельных купин, а не купол.
+                ang = ((f32)(j - 1) + (roll(sh.seed, salt + 1 + j) - 0.5f) * 0.6f) * TWO_PI / (f32)(n - 1);
+                d = size * (0.55f + 0.25f * roll(sh.seed, salt + 11 + j));
+                r = size * (0.3f + 0.15f * roll(sh.seed, salt + 21 + j));
+                y = py - size * (0.05f + 0.3f * roll(sh.seed, salt + 31 + j)) + ((j & 1) ? size * 0.15f : 0.f);
+            } else {
+                ang = roll(sh.seed, salt + 1 + j) * TWO_PI;
+                d = size * (0.2f + 0.5f * roll(sh.seed, salt + 11 + j));
+                r = size * (0.42f + 0.28f * roll(sh.seed, salt + 21 + j));
+                y = py + size * (roll(sh.seed, salt + 31 + j) - 0.35f) * 0.5f - d * 0.2f;
+            }
+            // Крона — полог: лопасти площе, чем у кущ на ветвях.
+            const f32 flat = ring ? 0.5f : 0.6f;
+            lobes[j] = { px + d * dmath::cos(ang), y, pz + d * dmath::sin(ang), r,
+                         r * (flat + 0.25f * roll(sh.seed, salt + 41 + j)) };
+        }
+        const i32 ext = (i32)std::ceil(size * 1.5f) + 1;
+        const i32 fx = (i32)std::floor(px), fy = (i32)std::floor(py), fz = (i32)std::floor(pz);
+        for (i32 y = fy - ext; y <= fy + ext; ++y)
+            for (i32 z = fz - ext; z <= fz + ext; ++z)
+                for (i32 x = fx - ext; x <= fx + ext; ++x) {
+                    if (!mine(x, z)) continue;
+                    const i32 dy = y - g;
+                    if (dy >= -1 && dy < H && inShaft(sh, dy, x - cx, z - cz)) continue;
+                    if (inHall(dy, x - cx, z - cz)) continue;
+                    f32 best = 1e9f;
+                    for (i32 j = 0; j < n; ++j) {
+                        const f32 qx = ((f32)x + 0.5f - lobes[j].x) / lobes[j].r;
+                        const f32 qy = ((f32)y + 0.5f - lobes[j].y) / lobes[j].ry;
+                        const f32 qz = ((f32)z + 0.5f - lobes[j].z) / lobes[j].r;
+                        best = std::min(best, qx * qx + qy * qy + qz * qz);
+                    }
+                    // Рваный край: середина кущи сплошная, у края клетка то
+                    // выступает, то пропадает.
+                    const f32 jit = (f32)(hashXYZ(x, y, z, sh.seed ^ (u32)salt) & 255u) / 255.f;
+                    if (best <= 0.78f + 0.45f * jit) putWorld(c, x, y, z, LEAVES, false);
+                }
+    };
+    // Палка древесины от точки к точке, тоньше к концу.
+    auto limb = [&](glm::vec3 from, glm::vec3 to, f32 r0, f32 r1) {
+        const f32 len = glm::length(to - from);
+        const i32 n = std::max(1, (i32)std::ceil(len / 0.5f));
+        for (i32 k = 0; k <= n; ++k) {
+            const f32 t = (f32)k / (f32)n;
+            const glm::vec3 q = from + (to - from) * t;
+            woodBall(q.x, q.y, q.z, r0 + (r1 - r0) * t, true);
+        }
+    };
+
+    // Окна — с ярусов верхней половины, сверху вниз; нет таких — с
+    // верхнего яруса: выход на ветвь есть у каждого дерева. Ветвь окна —
+    // прямой пологий пандус наружу (по нему ходят), прочие — с изгибом
+    // вверх и развилкой, на концах развилки — кущи, на середине — пучок.
+    i32 balconyT[BALCONIES_MAX] = {};
+    u32 nBalconies = 0;
+    for (u32 ti = sh.nTiers; ti-- > 0 && nBalconies < BALCONIES_MAX;)
+        if (sh.tiers[ti] * 2 >= H || nBalconies == 0) balconyT[nBalconies++] = sh.tiers[ti];
+    const i32 nBranches = std::max(7 + std::min((i32)(roll(sh.seed, 80) * 4.f), 3), (i32)nBalconies);
+    for (i32 i = 0; i < nBranches; ++i) {
+        const f32 leafSize = 2.6f + roll(sh.seed, 120 + i) * 1.0f;
+        if ((u32)i < nBalconies) {
+            // Верх ветви у ствола — вровень с ярусом: центр на полтора
+            // блока ниже его пола, толщина — полтора.
+            const f32 a = balconyAngle(sh, balconyT[i]);
+            const i32 dy0 = balconyT[i] - 1;
+            const f32 rise = 0.25f + roll(sh.seed, 110 + i) * 0.25f;
+            const f32 len = 9.f + roll(sh.seed, 100 + i) * 2.f;
+            const f32 r0 = outerR(sh, dy0, a) - 0.5f;
+            const glm::vec3 dir{ dmath::cos(a), 0.f, dmath::sin(a) };
+            const glm::vec3 base = glm::vec3((f32)cx + 0.5f, (f32)(g + dy0) + 0.5f, (f32)cz + 0.5f) +
+                                   dir * r0;
+            const glm::vec3 end = base + dir * len + glm::vec3(0.f, len * rise, 0.f);
+            limb(base, end, 1.5f, 0.8f);
+            // Куща — за концом пандуса и выше: выход на ветвь не закрывает.
+            const glm::vec3 crown = end + dir * 2.f;
+            foliage(crown.x, crown.y + 1.5f, crown.z, leafSize * 0.85f, 400 + i * 50);
+            continue;
+        }
+        f32 a = (f32)i * TWO_PI / (f32)nBranches + (roll(sh.seed, 81 + i) - 0.5f) * 0.8f;
+        // Не над пандусом окна: его куща закрыла бы выход на ветвь.
+        for (u32 b = 0; b < nBalconies; ++b) {
+            f32 da = a - balconyAngle(sh, balconyT[b]);
+            while (da > 3.1415927f) da -= TWO_PI;
+            while (da < -3.1415927f) da += TWO_PI;
+            if (std::fabs(da) < 0.6f) a += da >= 0.f ? 0.6f - da : -0.6f - da;
+        }
+        const i32 dy0 = (i32)((0.45f + roll(sh.seed, 90 + i) * 0.45f) * (f32)H);
+        const f32 rise = 0.25f + roll(sh.seed, 110 + i) * 0.45f;
+        const f32 bend = 0.02f + roll(sh.seed, 130 + i) * 0.04f;    // изгиб вверх к концу
+        const f32 len = 6.f + roll(sh.seed, 100 + i) * 2.5f;
+        const f32 r0 = outerR(sh, dy0, a) - 0.5f;
+        const glm::vec3 dir{ dmath::cos(a), 0.f, dmath::sin(a) };
+        const glm::vec3 base = glm::vec3((f32)cx + 0.5f, (f32)(g + dy0) + 0.5f, (f32)cz + 0.5f) +
+                               dir * r0;
+        auto along = [&](f32 t) { return base + dir * t + glm::vec3(0.f, t * rise + t * t * bend, 0.f); };
+        glm::vec3 prev = along(0.f);
+        for (i32 k = 1; k <= 4; ++k) {
+            const glm::vec3 q = along(len * (f32)k / 4.f);
+            limb(prev, q, 1.5f - 0.15f * (f32)(k - 1), 1.5f - 0.15f * (f32)k);
+            prev = q;
+        }
+        const glm::vec3 fork = prev;
+        // Пучок на середине — не у каждой ветви.
+        if (roll(sh.seed, 140 + i) < 0.6f) {
+            const glm::vec3 mid = along(len * 0.55f);
+            foliage(mid.x, mid.y + 1.2f, mid.z, 1.6f + roll(sh.seed, 150 + i) * 0.5f, 600 + i * 50);
+        }
+        // Развилка: два сука в стороны и выше, на каждом — куща.
+        for (i32 sgn = -1; sgn <= 1; sgn += 2) {
+            const f32 ta = a + (f32)sgn * (0.35f + 0.35f * roll(sh.seed, 160 + i * 2 + (sgn > 0)));
+            const f32 tl = 2.5f + roll(sh.seed, 170 + i * 2 + (sgn > 0)) * 1.5f;
+            const glm::vec3 tip = fork + glm::vec3(dmath::cos(ta), 0.f, dmath::sin(ta)) * tl +
+                                  glm::vec3(0.f, tl * (rise + 0.35f), 0.f);
+            limb(fork, tip, 0.9f, 0.55f);
+            foliage(tip.x, tip.y + 0.8f, tip.z, leafSize * (sgn > 0 ? 1.f : 0.85f),
+                    800 + i * 50 + (sgn > 0 ? 25 : 0));
+        }
+    }
+    // Крона над крышей зала — большая куща, свисающая через край ствола.
+    foliage((f32)cx + 0.5f, (f32)(g + H) + 2.5f, (f32)cz + 0.5f, 9.f + roll(sh.seed, 190) * 1.5f, 1000,
+            true);
+    // Под купинами — подстилка листвы по всей крыше ствола, верхний слой
+    // рваный: между купинами не светится голая крыша.
+    for (i32 wz = z0; wz <= z1; ++wz)
+        for (i32 wx = x0; wx <= x1; ++wx) {
+            const i32 dx = wx - cx, dz = wz - cz;
+            const f32 ro = outerR(sh, H, angleOf(dx, dz));
+            if ((f32)(dx * dx + dz * dz) > ro * ro) continue;
+            putWorld(c, wx, g + H + 1, wz, LEAVES, false);
+            if ((hashXYZ(wx, g + H + 2, wz, sh.seed ^ 0x1EAFu) & 3u) != 0u)
+                putWorld(c, wx, g + H + 2, wz, LEAVES, false);
+        }
+
+    // ---- Пандус-ветвь снаружи ----
+    //
+    // Второй путь наверх (шаг 8: «пандусы … по стенке и через ветви»):
+    // толстая ветвь обвивает ствол снаружи от окна яруса rampFrom к окну
+    // яруса rampTo, шириной в две клетки. Высота клетки — по её доле дуги,
+    // как ступени лестницы внутри: соседи по стороне — не больше чем на
+    // блок. Над пандусом — три блока воздуха: сквозь листву и ветви.
+    if (sh.rampTo > sh.rampFrom) {
+        const i32 RR = TRUNK_R + 2;
+        const i32 rx0 = std::max(cx - RR, bx0), rx1 = std::min(cx + RR, bx1);
+        const i32 rz0 = std::max(cz - RR, bz0), rz1 = std::min(cz + RR, bz1);
+        const i32 rise = sh.rampTo - sh.rampFrom;
+        const f32 span = std::fabs(sh.rampDelta);
+        for (i32 wz = rz0; wz <= rz1; ++wz)
+            for (i32 wx = rx0; wx <= rx1; ++wx) {
+                const i32 dx = wx - cx, dz = wz - cz;
+                const f32 ang = angleOf(dx, dz);
+                f32 f = sh.rampDelta > 0.f ? ang - sh.rampA : sh.rampA - ang;
+                while (f < 0.f) f += TWO_PI;
+                while (f >= TWO_PI) f -= TWO_PI;
+                if (f > span) continue;
+                const i32 k = sh.rampFrom + std::min(rise, (i32)(f / span * (f32)(rise + 1)));
+                const f32 ro = outerR(sh, k, ang);
+                const f32 r = std::sqrt((f32)(dx * dx + dz * dz));
+                if (r <= ro + 0.2f || r > ro + 2.3f) continue;
+                putWorld(c, wx, g + k - 1, wz, WOOD, true);
+                putWorld(c, wx, g + k, wz, WOOD, true);
+                for (i32 y = g + k + 1; y <= g + k + 3; ++y) {
+                    const f32 oy = outerR(sh, y - g, ang);
+                    if (r > oy) putWorld(c, wx, y, wz, AIR, true);
+                }
+            }
+    }
+
+    // ---- Окна на ветви ----
+    //
+    // Проём в два блока шириной и три высотой через стену и кору над
+    // полом яруса — после ветвей: древесину ветви в стене он вырезает,
+    // а пандус снаружи остаётся. Шахту окно не трогает: лестница цела.
+    // Окна — у ветвей-пандусов ярусов и у обоих концов пандуса-ветви.
+    struct Window { i32 T; f32 a; };
+    Window windows[BALCONIES_MAX + 2];
+    u32 nWindows = 0;
+    for (u32 i = 0; i < nBalconies; ++i) windows[nWindows++] = { balconyT[i], balconyAngle(sh, balconyT[i]) };
+    if (sh.rampTo > sh.rampFrom) {
+        windows[nWindows++] = { sh.rampFrom, sh.rampA };
+        windows[nWindows++] = { sh.rampTo, sh.rampA + sh.rampDelta };
+    }
+    for (u32 i = 0; i < nWindows; ++i) {
+        const f32 a = windows[i].a;
+        const f32 ca = dmath::cos(a), sa = dmath::sin(a);
+        for (i32 wz = z0; wz <= z1; ++wz)
+            for (i32 wx = x0; wx <= x1; ++wx) {
+                const i32 dx = wx - cx, dz = wz - cz;
+                const f32 along = (f32)dx * ca + (f32)dz * sa;
+                const f32 across = -(f32)dx * sa + (f32)dz * ca;
+                if (along <= 0.f || std::fabs(across) > 1.f) continue;
+                for (i32 y = g + windows[i].T + 1; y <= g + windows[i].T + 3; ++y) {
+                    const i32 dy = y - g;
+                    if (inShaft(sh, dy, dx, dz)) continue;
+                    if ((f32)(dx * dx + dz * dz) > (outerR(sh, dy, angleOf(dx, dz)) + 0.5f) *
+                                                    (outerR(sh, dy, angleOf(dx, dz)) + 0.5f))
+                        continue;
+                    putWorld(c, wx, y, wz, AIR, true);
+                }
+            }
+    }
+}
+
+// Сторожевая башня, руина и алтарь — планом (watchtowerPlan, ruinPlan,
+// altarPlan ниже): здесь только укладка.
+void stampWatchtower(Chunk& c, const FeatureContext& ctx, const structs::Layout& L) {
+    const i32 cx = (L.minBlock.x + L.maxBlock.x) / 2;
+    const i32 cz = (L.minBlock.z + L.maxBlock.z) / 2;
+    stampPlan(c, ctx, watchtowerPlan(*ctx.terrain, cx, cz));
+}
+
+void stampRuin(Chunk& c, const FeatureContext& ctx, const structs::Layout& L) {
+    const i32 cx = (L.minBlock.x + L.maxBlock.x) / 2;
+    const i32 cz = (L.minBlock.z + L.maxBlock.z) / 2;
+    stampPlan(c, ctx, ruinPlan(*ctx.terrain, cx, cz, L.seed));
+}
+
+void stampAltar(Chunk& c, const FeatureContext& ctx, const structs::Layout& L) {
+    const i32 cx = (L.minBlock.x + L.maxBlock.x) / 2;
+    const i32 cz = (L.minBlock.z + L.maxBlock.z) / 2;
+    stampPlan(c, ctx, altarPlan(*ctx.terrain, cx, cz));
+}
+
+} // namespace
+
+// ============================================================
+// Постройки вне деревни — планом (3.2.5, шаг 9)
+// ============================================================
+//
+// Те же блоки, что прежде клали их штампы колонка за колонкой, —
+// теперь коробками плана в том же порядке: где коробки перекрываются,
+// позднее перекрывает раннее, как и раньше перекрывала поздняя запись.
+
+// Квадратная башня 9x9 в тридцать блоков: стена в кладку, внутри —
+// лестница по кольцу вокруг сплошного столба (тот же обход, что у
+// спуска в подземелье), наверху площадка с зубцами и фонарь на
+// столбе — видно издалека и ночью. Дверь у первой ступени.
+BuildingPlan watchtowerPlan(const TerrainGenerator& terrain, i32 cx, i32 cz) {
+    using dungeon::WALL_R;
+    using dungeon::STAIR_R;
+    BuildingPlan p;
+    const i32 g = terrain.surfaceHeight(cx, cz);             // первый воздух
+    const i32 top = g + WATCHTOWER_HEIGHT - 1;               // пол площадки
+    p.floorY = g;
+    if (top + 4 >= CHUNK_SIZE_Y) return p;
+
+    // Фундамент: на склоне башня не висит в воздухе.
+    p.fill({ cx - WALL_R, g - 5, cz - WALL_R }, { cx + WALL_R, g - 1, cz + WALL_R }, STONE);
+    // Ствол: стена в кладку, кольцо лестницы пустое, середина — столб.
+    p.fill({ cx - WALL_R, g, cz - WALL_R }, { cx + WALL_R, top - 1, cz + WALL_R }, BRICK);
+    p.fill({ cx - STAIR_R, g, cz - STAIR_R }, { cx + STAIR_R, top - 1, cz + STAIR_R }, AIR);
+    p.fill({ cx - STAIR_R + 1, g, cz - STAIR_R + 1 }, { cx + STAIR_R - 1, top - 1, cz + STAIR_R - 1 },
+           STONE);
+    // Дверь в три блока: шаг с порога на первую ступень — вверх, и
+    // голове нужен третий.
+    p.fill({ cx + WALL_R, g, cz - 3 }, { cx + WALL_R, std::min(g + 2, top - 1), cz - 2 }, AIR);
+    // Бойницы: проём в стене через каждые шесть блоков, по середине
+    // каждой стороны — свет внутрь и вид с лестницы.
+    for (i32 y = g + 3; y < top; y += 6) {
+        p.put({ cx + WALL_R, y, cz }, AIR);
+        p.put({ cx - WALL_R, y, cz }, AIR);
+        p.put({ cx, y, cz + WALL_R }, AIR);
+        p.put({ cx, y, cz - WALL_R }, AIR);
+    }
+    // Площадка и зубцы.
+    p.fill({ cx - WALL_R, top, cz - WALL_R }, { cx + WALL_R, top, cz + WALL_R }, BRICK);
+    p.fill({ cx - WALL_R, top + 1, cz - WALL_R }, { cx + WALL_R, top + 4, cz + WALL_R }, AIR);
+    for (i32 ox = -WALL_R; ox <= WALL_R; ++ox)
+        for (i32 oz = -WALL_R; oz <= WALL_R; ++oz)
+            if (std::max(std::abs(ox), std::abs(oz)) == WALL_R && ((ox + oz) & 1) == 0)
+                p.put({ cx + ox, top + 1, cz + oz }, BRICK);
+    // Ступени: первая — над землёй у двери, последняя — вровень с
+    // площадкой. Над тремя ступенями перед ней площадка вырезана, иначе
+    // поднимающийся упирается в неё головой (то же правило, что у
+    // ярусов дерева, treedung::floorHole).
+    const i32 steps = top - g + 1;
+    for (i32 k = 0; k < steps; ++k) {
+        i32 sx, sz;
+        dungeon::ringCell(k, sx, sz);
+        p.put({ cx + sx, g + k, cz + sz }, PLANK);
+    }
+    for (i32 j = 1; j <= 3; ++j) {
+        i32 sx, sz;
+        dungeon::ringCell(steps - 1 - j, sx, sz);
+        p.put({ cx + sx, top, cz + sz }, AIR);
+    }
+    // Свет внутри — фонарь в столбе через каждые восемь блоков, и
+    // фонарь на столбе над площадкой: тот самый огонь, по которому
+    // башню находят ночью.
+    for (i32 y = g + 4; y < top; y += 8) p.put({ cx + 2, y, cz }, LANTERN);
+    porchPlan(p, cx, cz, g);
+    p.put({ cx, top + 1, cz }, BRICK);
+    p.put({ cx, top + 2, cz }, LANTERN);
+    return p;
+}
+
+// Руина — остатки дома, а не россыпь камней.
+//
+// Прежде на её месте лежали случайные камни в круге радиусом шесть: с
+// дороги это читалось как скалы, и рассказ «клад замурован под
+// руинами» вёл к месту, которое руиной никто бы не назвал. Теперь —
+// стены по периметру 11x9 из тёсаного камня вперемешку с простым,
+// высотой от основания до четырёх блоков: где-то обвалились совсем,
+// углы держатся выше всего. Проём на месте двери, внутри щебень, вокруг
+// — упавшие камни.
+BuildingPlan ruinPlan(const TerrainGenerator& terrain, i32 cx, i32 cz, u32 seed) {
+    BuildingPlan p;
+    const u32 h = seed;
+    // Вдоль какой оси дом длиннее — от хэша, чтобы руины не были
+    // одинаковы.
+    const bool wide = (h >> 3) & 1u;
+    const i32 hx = wide ? 5 : 4, hz = wide ? 4 : 5;
+    p.floorY = terrain.surfaceHeight(cx, cz);
+    for (i32 dx = -hx - 3; dx <= hx + 3; ++dx)
+        for (i32 dz = -hz - 3; dz <= hz + 3; ++dz) {
+            const i32 wx = cx + dx, wz = cz + dz;
+            const u32 r = hashXYZ(wx, 0, wz, h);
+            const i32 s = terrain.surfaceHeight(wx, wz);
+            const bool inside = std::abs(dx) < hx && std::abs(dz) < hz;
+            const bool wall = !inside && std::abs(dx) <= hx && std::abs(dz) <= hz;
+            if (wall) {
+                const bool corner = std::abs(dx) == hx && std::abs(dz) == hz;
+                i32 height = corner ? 3 + (i32)(r % 3u) : (i32)(r % 5u);
+                // Проём двери — посередине стороны −Z.
+                if (dz == -hz && std::abs(dx) <= 1) height = 0;
+                for (i32 y = 0; y < height; ++y) {
+                    const u32 k = hashXYZ(wx, y, wz, h ^ 0xB71Cu);
+                    p.put({ wx, s + y, wz }, (k & 3u) == 0u ? STONE : BRICK);
+                }
+            } else if (inside) {
+                // Пол дома зарос, местами щебень.
+                if ((r & 3u) == 0u) p.put({ wx, s - 1, wz }, GRAVEL);
+            } else if ((r & 15u) == 0u) {
+                // Упавшие камни снаружи.
+                p.put({ wx, s, wz }, (r & 16u) ? BRICK : STONE);
+            }
+        }
+    return p;
+}
+
+// Алтарь: каменная площадка 3x3, колонна и «кристалл» над ней.
+BuildingPlan altarPlan(const TerrainGenerator& terrain, i32 cx, i32 cz) {
+    BuildingPlan p;
+    const i32 wy = terrain.surfaceHeight(cx, cz);
+    p.floorY = wy;
+    p.fill({ cx - 1, wy, cz - 1 }, { cx + 1, wy, cz + 1 }, STONE);
+    p.fill({ cx - 1, wy + 1, cz - 1 }, { cx + 1, wy + 2, cz + 1 }, AIR);
+    p.fill({ cx, wy + 1, cz }, { cx, wy + 2, cz }, STONE);
+    p.put({ cx, wy + 3, cz }, LAVA);
+    return p;
+}
+
+// Подземелье: зал и комнаты на глубине 10–17 блоков, коридор в
+// случайном направлении, вход — колодец с винтовой лестницей у дальнего
+// конца коридора и сторожка над ним.
+BuildingPlan dungeonPlan(const TerrainGenerator& terrain, i32 cx, i32 cz, u32 seed) {
+    BuildingPlan p;
+    const i32 y0 = 10 + (i32)(seed % 8);
+    const i32 y1 = y0 + 8;
+    p.floorY = y0;
+
+    // Коридор: длинный туннель в случайном направлении.
     f32 dx, dz;
     i32 length;
-    dungeon::corridor(L.seed, dx, dz, length);
+    dungeon::corridor(seed, dx, dz, length);
+    auto at = [&](i32 step) { return glm::ivec2{ cx + (i32)(dx * step), cz + (i32)(dz * step) }; };
 
     // Сперва комнаты — каждые 10 шагов, со стенами; потом коридор
     // поверх них, и только потом свет. Прежде всё шло одним проходом:
@@ -1859,34 +2673,25 @@ void stampDungeon(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
     // вырезаются раньше построек, и прошедшая под коридором пещера
     // оставляла в нём яму вглубь. Внутри комнат этот пол снимут сами
     // комнаты — у них свой, на блок ниже.
-    for (i32 step = 0; step < length; ++step)
-        for (i32 ox = -1; ox <= 1; ++ox)
-            for (i32 oz = -1; oz <= 1; ++oz)
-                putWorld(c, cx + (i32)(dx * step) + ox, y0 - 1, cz + (i32)(dz * step) + oz,
-                         STONE, false);
-    for (i32 step = 0; step < length; step += 10) {
-        const i32 wx = cx + (i32)(dx * step);
-        const i32 wz = cz + (i32)(dz * step);
-        for (i32 ox = -4; ox <= 4; ++ox)
-            for (i32 oz = -4; oz <= 4; ++oz)
-                for (i32 y = y0 - 2; y <= y1 + 2; ++y) {
-                    bool edge = (std::abs(ox) == 4 || std::abs(oz) == 4 ||
-                                 y == y0 - 2 || y == y1 + 2);
-                    putWorld(c, wx + ox, y, wz + oz, edge ? STONE : AIR, true);
-                }
-    }
-    // Коридор: длинный туннель в случайном направлении, 3x3.
     for (i32 step = 0; step < length; ++step) {
-        const i32 wx = cx + (i32)(dx * step);
-        const i32 wz = cz + (i32)(dz * step);
-        for (i32 ox = -1; ox <= 1; ++ox)
-            for (i32 oz = -1; oz <= 1; ++oz)
-                for (i32 y = y0; y <= y1; ++y)
-                    putWorld(c, wx + ox, y, wz + oz, AIR, true);
+        const glm::ivec2 c = at(step);
+        p.fillAir({ c.x - 1, y0 - 1, c.y - 1 }, { c.x + 1, y0 - 1, c.y + 1 }, STONE);
+    }
+    for (i32 step = 0; step < length; step += 10) {
+        const glm::ivec2 c = at(step);
+        p.fill({ c.x - 4, y0 - 2, c.y - 4 }, { c.x + 4, y1 + 2, c.y + 4 }, STONE);
+        p.fill({ c.x - 3, y0 - 1, c.y - 3 }, { c.x + 3, y1 + 1, c.y + 3 }, AIR);
+    }
+    // Коридор, 3x3.
+    for (i32 step = 0; step < length; ++step) {
+        const glm::ivec2 c = at(step);
+        p.fill({ c.x - 1, y0, c.y - 1 }, { c.x + 1, y1, c.y + 1 }, AIR);
     }
     // Сундук-имитация: LAVA как "свет" (в Phase 10 будет реальный)
-    for (i32 step = 0; step < length; step += 10)
-        putWorld(c, cx + (i32)(dx * step), y0 - 1, cz + (i32)(dz * step), LAVA, true);
+    for (i32 step = 0; step < length; step += 10) {
+        const glm::ivec2 c = at(step);
+        p.put({ c.x, y0 - 1, c.y }, LAVA);
+    }
 
     // ---- Вход: колодец с винтовой лестницей и сторожка над ним ----
     //
@@ -1895,386 +2700,98 @@ void stampDungeon(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
     // вход пришёлся бы в воду или на обрыв, подземелье остаётся
     // прежним — запечатанным; у подземелья среза вход есть всегда (по
     // нему срез и выбирает место, slice.cpp).
-    const glm::ivec2 door = dungeonEntrance({ cx, y0, cz }, L.seed);
-    if (!dungeonEntranceFits(*ctx.terrain, door.x, door.y)) return;
+    const glm::ivec2 door = dungeonEntrance({ cx, y0, cz }, seed);
+    if (!dungeonEntranceFits(terrain, door.x, door.y)) return p;
     using dungeon::WALL_R;
-    const i32 g = ctx.terrain->surfaceHeight(door.x, door.y);   // первый воздух
-    for (i32 ox = -WALL_R; ox <= WALL_R; ++ox)
-        for (i32 oz = -WALL_R; oz <= WALL_R; ++oz) {
-            const i32 r = std::max(std::abs(ox), std::abs(oz));
-            const i32 wx = door.x + ox, wz = door.y + oz;
-            // Площадка внизу: открыта во всю ширину колодца, к ней
-            // выходит коридор.
-            putWorld(c, wx, y0 - 1, wz, STONE, true);
-            for (i32 y = y0; y <= y1 + 1; ++y) putWorld(c, wx, y, wz, AIR, true);
-            // Колодец: стена, кольцо лестницы, сплошной столб.
-            for (i32 y = y1 + 2; y < g; ++y)
-                putWorld(c, wx, y, wz, r == WALL_R ? BRICK : r == dungeon::STAIR_R ? AIR : STONE,
-                         true);
-            // Над землёй — сторожка: невысокая кладка с проходом и
-            // столбы по углам с факелами, видно издалека.
-            for (i32 y = g; y <= g + 3; ++y) putWorld(c, wx, y, wz, AIR, true);
-            if (r == WALL_R) {
-                const bool doorway = (ox == WALL_R && (oz == -3 || oz == -2));
-                const bool corner = std::abs(ox) == WALL_R && std::abs(oz) == WALL_R;
-                if (!doorway) {
-                    putWorld(c, wx, g, wz, BRICK, true);
-                    putWorld(c, wx, g + 1, wz, BRICK, true);
-                }
-                if (corner) {
-                    putWorld(c, wx, g + 2, wz, BRICK, true);
-                    putWorld(c, wx, g + 3, wz, TORCH, true);
-                }
-                // Под проходом — твёрдое: стена ниже земли продолжает
-                // кладку, и порог не проваливается.
-                putWorld(c, wx, g - 1, wz, BRICK, true);
-            }
+    using dungeon::STAIR_R;
+    const i32 g = terrain.surfaceHeight(door.x, door.y);   // первый воздух
+    const i32 ex = door.x, ez = door.y;
+    // Площадка внизу: открыта во всю ширину колодца, к ней выходит
+    // коридор.
+    p.fill({ ex - WALL_R, y0 - 1, ez - WALL_R }, { ex + WALL_R, y0 - 1, ez + WALL_R }, STONE);
+    p.fill({ ex - WALL_R, y0, ez - WALL_R }, { ex + WALL_R, y1 + 1, ez + WALL_R }, AIR);
+    // Колодец: стена, кольцо лестницы, сплошной столб.
+    if (y1 + 2 <= g - 1) {
+        p.fill({ ex - WALL_R, y1 + 2, ez - WALL_R }, { ex + WALL_R, g - 1, ez + WALL_R }, BRICK);
+        p.fill({ ex - STAIR_R, y1 + 2, ez - STAIR_R }, { ex + STAIR_R, g - 1, ez + STAIR_R }, AIR);
+        p.fill({ ex - STAIR_R + 1, y1 + 2, ez - STAIR_R + 1 },
+               { ex + STAIR_R - 1, g - 1, ez + STAIR_R - 1 }, STONE);
+    }
+    // Над землёй — сторожка: невысокая кладка с проходом и столбы по
+    // углам с факелами, видно издалека.
+    p.fill({ ex - WALL_R, g, ez - WALL_R }, { ex + WALL_R, g + 3, ez + WALL_R }, AIR);
+    p.ring(ex, ez, WALL_R, g, g + 1, BRICK);
+    p.fill({ ex + WALL_R, g, ez - 3 }, { ex + WALL_R, g + 1, ez - 2 }, AIR);   // проход
+    for (i32 sx : { -WALL_R, WALL_R })
+        for (i32 sz : { -WALL_R, WALL_R }) {
+            p.put({ ex + sx, g + 2, ez + sz }, BRICK);
+            p.put({ ex + sx, g + 3, ez + sz }, TORCH);
         }
+    // Под проходом — твёрдое: стена ниже земли продолжает кладку, и
+    // порог не проваливается.
+    p.ring(ex, ez, WALL_R, g - 1, g - 1, BRICK);
     // Ступени: первая — вровень с землёй у прохода (ringCell(0) — рядом
     // с ним), каждая следующая — на блок ниже, до пола площадки.
     for (i32 k = 0; g - 1 - k >= y0; ++k) {
         i32 sx, sz;
         dungeon::ringCell(k, sx, sz);
-        putWorld(c, door.x + sx, g - 1 - k, door.y + sz, PLANK, true);
+        p.put({ ex + sx, g - 1 - k, ez + sz }, PLANK);
     }
-    stampPorch(c, door.x, door.y, g);
+    porchPlan(p, ex, ez, g);
     // Свет: фонарь на столбе у входа и по столбу вниз — в колодце
     // темно, и в темноте заводятся твари.
-    putWorld(c, door.x, g, door.y, STONE, true);
-    putWorld(c, door.x, g + 1, door.y, LANTERN, true);
-    for (i32 y = g - 8; y > y1 + 2; y -= 8) putWorld(c, door.x + 2, y, door.y, LANTERN, true);
+    p.put({ ex, g, ez }, STONE);
+    p.put({ ex, g + 1, ez }, LANTERN);
+    for (i32 y = g - 8; y > y1 + 2; y -= 8) p.put({ ex + 2, y, ez }, LANTERN);
+    return p;
 }
-
-// ============================================================
-// Подземелье внутри исполинского дерева
-// ============================================================
-//
-// Ствол полый: стена в два блока, внутри шахта, по стене поднимается
-// лестница, этажи её пересекают.
-//
-// Лестница идёт по КВАДРАТНОМУ кольцу, а не по спирали из синуса с
-// косинусом, и это не украшение. Отдельного блока-лестницы в игре
-// нет: подъём делает контроллер, и делает его на один блок за шаг.
-// Значит ступени обязаны быть соседними по стороне — по диагонали
-// тело шириной 0.8 между двумя углами не проходит. Обход квадрата
-// даёт соседство по стороне по построению; круг, округлённый до
-// целых, — нет, там через раз выходит диагональ.
-//
-// Из того же обхода берётся и запас над головой. Кольцо в 24 клетки,
-// подъём на блок за клетку: одна и та же клетка занята ступенями,
-// отстоящими на 24 блока по высоте. Игроку нужно два — с запасом.
-// Считать высоту и проверять её отдельно не нужно вовсе.
-namespace treedung {
-
-constexpr i32 R_OUT      = 7;    ///< внешний радиус ствола
-constexpr i32 R_IN       = 5;    ///< внутренний
-constexpr i32 HEIGHT     = 46;   ///< высота ствола над землёй
-constexpr i32 FLOOR_STEP = 9;    ///< через сколько блоков этаж
-constexpr i32 TOP_ROOM   = 7;    ///< высота верхнего зала
-
-/// Радиус лестничного кольца.
-///
-/// Три, а не четыре: углы кольца отстоят от середины на sqrt(2)*R, и
-/// при четырёх это 5.66 — дальше внутренней стены. Ступени в углах
-/// оказались бы замурованы в дереве.
-constexpr i32 STAIR_R    = 3;
-constexpr i32 RING_LEN   = 8 * STAIR_R;   ///< клеток в кольце
-
-/// k-я клетка обхода кольца, смещением от середины.
-inline void ringCell(i32 k, i32& dx, i32& dz) {
-    const i32 R = STAIR_R, side = 2 * R;
-    k = ((k % RING_LEN) + RING_LEN) % RING_LEN;
-    if      (k < side)     { dx =  R;                dz = -R + k; }
-    else if (k < 2 * side) { dx =  R - (k - side);   dz =  R; }
-    else if (k < 3 * side) { dx = -R;                dz =  R - (k - 2 * side); }
-    else                   { dx = -R + (k - 3 * side); dz = -R; }
-}
-
-/// Высота верхнего зала над землёй — там же стоит босс.
-inline i32 topFloorDy() { return HEIGHT - TOP_ROOM; }
-
-/// Попадает ли клетка в проём перекрытия на высоте dy.
-///
-/// Вырез идёт по трём ступеням — той, что на уровне этажа, и двум под
-/// ней: через них игрок и проходит сквозь перекрытие. Правило одно на
-/// все перекрытия, включая пол верхнего зала: там оно однажды и
-/// разошлось, зал накрыл голову поднимающемуся, и подъём обрывался за
-/// три блока до конца.
-inline bool floorHole(i32 dy, i32 dx, i32 dz) {
-    for (i32 k = 0; k < 3; ++k) {
-        i32 hx, hz;
-        ringCell(dy - k, hx, hz);
-        if (std::abs(dx - hx) <= 2 && std::abs(dz - hz) <= 2) return true;
-    }
-    return false;
-}
-
-/// Годится ли рельеф под дерево. Условие одно на всех, кто спрашивает.
-inline bool groundFits(i32 ground) {
-    return ground >= 6 && ground <= CHUNK_SIZE_Y - HEIGHT - 16;
-}
-
-} // namespace treedung
-
-void stampTreeDungeon(Chunk& c, const FeatureContext& ctx,
-                      const structs::Layout& L)
-{
-    using namespace treedung;
-
-    const i32 cx = (L.minBlock.x + L.maxBlock.x) / 2;
-    const i32 cz = (L.minBlock.z + L.maxBlock.z) / 2;
-    const i32 ground = ctx.terrain->surfaceHeight(cx, cz);
-    if (!groundFits(ground)) return;
-
-    // Столбцы обходим ТОЛЬКО в пределах своего чанка. Дерево шире
-    // чанка, и без этого каждый из задетых чанков перебирал бы весь
-    // ствол целиком — кратная работа на ровном месте.
-    const i32 bx0 = c.coord.x * CHUNK_SIZE, bx1 = bx0 + CHUNK_SIZE - 1;
-    const i32 bz0 = c.coord.z * CHUNK_SIZE, bz1 = bz0 + CHUNK_SIZE - 1;
-    const i32 x0 = std::max(cx - 12, bx0), x1 = std::min(cx + 12, bx1);
-    const i32 z0 = std::max(cz - 12, bz0), z1 = std::min(cz + 12, bz1);
-    if (x0 > x1 || z0 > z1) return;
-
-    const i32 top = ground + HEIGHT;
-
-    // ---- Ствол и крона ----
-    for (i32 wz = z0; wz <= z1; ++wz) {
-        for (i32 wx = x0; wx <= x1; ++wx) {
-            const i32 dx = wx - cx, dz = wz - cz;
-            const i32 r2 = dx * dx + dz * dz;
-
-            if (r2 <= 12 * 12) {
-                const i32 cy = top + 4;
-                for (i32 y = cy - 5; y <= cy + 5; ++y) {
-                    const i32 dy = y - cy;
-                    if (r2 + dy * dy * 4 > 12 * 12) continue;
-                    putWorld(c, wx, y, wz, LEAVES, false);
-                }
-            }
-
-            if (r2 > R_OUT * R_OUT) continue;
-            const bool inside = (r2 <= R_IN * R_IN);
-            for (i32 y = ground; y <= top; ++y)
-                putWorld(c, wx, y, wz, inside ? AIR : WOOD, true);
-            // Пол шахты: у входа земля может уйти вниз, и без пола
-            // шахта проваливается.
-            if (inside) putWorld(c, wx, ground - 1, wz, PLANK, true);
-        }
-    }
-
-    // ---- Вход ----
-    //
-    // Со стороны +X, на всю толщину стены: без него дерево — глухой
-    // столб, и подземелья внутри никто не найдёт.
-    //
-    // Режется ДО лестницы, а не после. Наоборот — и проём сносит
-    // первые три ступени вместе с началом подъёма: они приходятся
-    // ровно на его высоту и ширину.
-    for (i32 wx = cx; wx <= cx + R_OUT; ++wx)
-        for (i32 wz = cz - 1; wz <= cz + 1; ++wz)
-            for (i32 y = ground; y <= ground + 3; ++y)
-                putWorld(c, wx, y, wz, AIR, true);
-
-    // ---- Этажи ----
-    //
-    // Режутся вокруг лестницы: сплошной этаж запер бы подъём. Вырез
-    // идёт по трём ступеням — той, что на уровне этажа, и двум под
-    // ней: через них игрок и проходит сквозь перекрытие.
-    for (i32 dy = FLOOR_STEP; dy < topFloorDy(); dy += FLOOR_STEP) {
-        for (i32 wz = std::max(cz - R_IN, z0); wz <= std::min(cz + R_IN, z1); ++wz)
-            for (i32 wx = std::max(cx - R_IN, x0); wx <= std::min(cx + R_IN, x1); ++wx) {
-                const i32 dx = wx - cx, dz = wz - cz;
-                if (dx * dx + dz * dz > R_IN * R_IN) continue;
-                if (floorHole(dy, dx, dz)) continue;
-                putWorld(c, wx, ground + dy, wz, PLANK, true);
-            }
-    }
-
-    // ---- Лестница ----
-    for (i32 dy = 1; dy < topFloorDy(); ++dy) {
-        i32 dx, dz;
-        ringCell(dy, dx, dz);
-        putWorld(c, cx + dx, ground + dy, cz + dz, PLANK, true);
-        // Фонарь по столбу в середине: без света внутри ствола не
-        // видно ни этажей, ни проёмов.
-        if (dy % 6 == 0) putWorld(c, cx, ground + dy, cz, LANTERN, true);
-    }
-
-    // ---- Верхний зал ----
-    //
-    // Шире шахты: здесь стоит босс, и драться в колодце диаметром в
-    // десять блоков негде.
-    {
-        const i32 fy = ground + topFloorDy();
-        for (i32 wz = std::max(cz - R_OUT + 1, z0); wz <= std::min(cz + R_OUT - 1, z1); ++wz)
-            for (i32 wx = std::max(cx - R_OUT + 1, x0); wx <= std::min(cx + R_OUT - 1, x1); ++wx) {
-                const i32 dx = wx - cx, dz = wz - cz;
-                if (dx * dx + dz * dz > (R_OUT - 1) * (R_OUT - 1)) continue;
-                for (i32 y = fy; y < fy + TOP_ROOM; ++y)
-                    putWorld(c, wx, y, wz, AIR, true);
-                if (floorHole(topFloorDy() - 1, dx, dz)) continue;
-                putWorld(c, wx, fy - 1, wz, PLANK, true);
-            }
-        putWorld(c, cx, fy + 1, cz, LANTERN, true);
-    }
-
-}
-
-// ============================================================
-// Сторожевая башня — ориентир среза
-// ============================================================
-//
-// Квадратная башня 9x9 в тридцать блоков: стена в кладку, внутри —
-// лестница по кольцу вокруг сплошного столба (тот же обход, что у
-// спуска в подземелье), наверху площадка с зубцами и фонарь на
-// столбе — видно издалека и ночью. Дверь у первой ступени.
-void stampWatchtower(Chunk& c, const FeatureContext& ctx, const structs::Layout& L) {
-    using dungeon::WALL_R;
-    using dungeon::STAIR_R;
-    const i32 cx = (L.minBlock.x + L.maxBlock.x) / 2;
-    const i32 cz = (L.minBlock.z + L.maxBlock.z) / 2;
-    const i32 g = ctx.terrain->surfaceHeight(cx, cz);       // первый воздух
-    const i32 top = g + WATCHTOWER_HEIGHT - 1;               // пол площадки
-    if (top + 4 >= CHUNK_SIZE_Y) return;
-
-    for (i32 ox = -WALL_R; ox <= WALL_R; ++ox)
-        for (i32 oz = -WALL_R; oz <= WALL_R; ++oz) {
-            const i32 r = std::max(std::abs(ox), std::abs(oz));
-            const i32 wx = cx + ox, wz = cz + oz;
-            // Фундамент: на склоне башня не висит в воздухе.
-            for (i32 y = g - 5; y < g; ++y) putWorld(c, wx, y, wz, STONE, true);
-            for (i32 y = g; y < top; ++y) {
-                // Дверь в три блока: шаг с порога на первую ступень —
-                // вверх, и голове нужен третий.
-                const bool door = (ox == WALL_R && (oz == -3 || oz == -2) && y <= g + 2);
-                // Бойницы: проём в стене через каждые шесть блоков,
-                // по середине каждой стороны — свет внутрь и вид с
-                // лестницы.
-                const bool slit = r == WALL_R && (y - g) % 6 == 3 &&
-                                  (ox == 0 || oz == 0);
-                const u16 b = r == WALL_R ? (door || slit ? AIR : BRICK)
-                            : r == STAIR_R ? AIR : STONE;
-                putWorld(c, wx, y, wz, b, true);
-            }
-            // Площадка и зубцы.
-            putWorld(c, wx, top, wz, BRICK, true);
-            const bool merlon = r == WALL_R && ((ox + oz) & 1) == 0;
-            putWorld(c, wx, top + 1, wz, merlon ? BRICK : AIR, true);
-            for (i32 y = top + 2; y <= top + 4; ++y) putWorld(c, wx, y, wz, AIR, true);
-        }
-    // Ступени: первая — над землёй у двери, последняя — вровень с
-    // площадкой. Над тремя ступенями перед ней площадка вырезана, иначе
-    // поднимающийся упирается в неё головой (тот же расчёт, что у
-    // этажей дерева, treedung::floorHole).
-    const i32 steps = top - g + 1;
-    for (i32 k = 0; k < steps; ++k) {
-        i32 sx, sz;
-        dungeon::ringCell(k, sx, sz);
-        putWorld(c, cx + sx, g + k, cz + sz, PLANK, true);
-    }
-    for (i32 j = 1; j <= 3; ++j) {
-        i32 sx, sz;
-        dungeon::ringCell(steps - 1 - j, sx, sz);
-        putWorld(c, cx + sx, top, cz + sz, AIR, true);
-    }
-    // Свет внутри — фонарь в столбе через каждые восемь блоков, и
-    // фонарь на столбе над площадкой: тот самый огонь, по которому
-    // башню находят ночью.
-    for (i32 y = g + 4; y < top; y += 8) putWorld(c, cx + 2, y, cz, LANTERN, true);
-    stampPorch(c, cx, cz, g);
-    putWorld(c, cx, top + 1, cz, BRICK, true);
-    putWorld(c, cx, top + 2, cz, LANTERN, true);
-}
-
-// Руина — остатки дома, а не россыпь камней.
-//
-// Прежде на её месте лежали случайные камни в круге радиусом шесть: с
-// дороги это читалось как скалы, и рассказ «клад замурован под
-// руинами» вёл к месту, которое руиной никто бы не назвал. Теперь —
-// стены по периметру 11x9 из тёсаного камня вперемешку с простым,
-// высотой от основания до четырёх блоков: где-то обвалились совсем,
-// углы держатся выше всего. Проём на месте двери, внутри щебень, вокруг
-// — упавшие камни.
-void stampRuin(Chunk& c, const FeatureContext& ctx, const structs::Layout& L) {
-    const i32 cx = (L.minBlock.x + L.maxBlock.x) / 2;
-    const i32 cz = (L.minBlock.z + L.maxBlock.z) / 2;
-    const u32 h = L.seed;
-    // Вдоль какой оси дом длиннее — от хэша, чтобы руины не были
-    // одинаковы.
-    const bool wide = (h >> 3) & 1u;
-    const i32 hx = wide ? 5 : 4, hz = wide ? 4 : 5;
-    for (i32 dx = -hx - 3; dx <= hx + 3; ++dx)
-        for (i32 dz = -hz - 3; dz <= hz + 3; ++dz) {
-            const i32 wx = cx + dx, wz = cz + dz;
-            const u32 r = hashXYZ(wx, 0, wz, h);
-            const i32 s = ctx.terrain->surfaceHeight(wx, wz);
-            const bool inside = std::abs(dx) < hx && std::abs(dz) < hz;
-            const bool wall = !inside && std::abs(dx) <= hx && std::abs(dz) <= hz;
-            if (wall) {
-                const bool corner = std::abs(dx) == hx && std::abs(dz) == hz;
-                i32 height = corner ? 3 + (i32)(r % 3u) : (i32)(r % 5u);
-                // Проём двери — посередине стороны −Z.
-                if (dz == -hz && std::abs(dx) <= 1) height = 0;
-                for (i32 y = 0; y < height; ++y) {
-                    const u32 k = hashXYZ(wx, y, wz, h ^ 0xB71Cu);
-                    putWorld(c, wx, s + y, wz, (k & 3u) == 0u ? STONE : BRICK, true);
-                }
-            } else if (inside) {
-                // Пол дома зарос, местами щебень.
-                if ((r & 3u) == 0u) putWorld(c, wx, s - 1, wz, GRAVEL, true);
-            } else if ((r & 15u) == 0u) {
-                // Упавшие камни снаружи.
-                putWorld(c, wx, s, wz, (r & 16u) ? BRICK : STONE, true);
-            }
-        }
-}
-
-void stampAltar(Chunk& c, const FeatureContext& ctx, const structs::Layout& L) {
-    i32 cx = (L.minBlock.x + L.maxBlock.x) / 2;
-    i32 cz = (L.minBlock.z + L.maxBlock.z) / 2;
-    i32 wy = ctx.terrain->surfaceHeight(cx, cz);
-
-    // 3x3 каменная платформа
-    for (i32 dx = -1; dx <= 1; ++dx)
-        for (i32 dz = -1; dz <= 1; ++dz) {
-            putWorld(c, cx + dx, wy, cz + dz, STONE, true);
-            putWorld(c, cx + dx, wy + 1, cz + dz, AIR, true);
-            putWorld(c, cx + dx, wy + 2, cz + dz, AIR, true);
-        }
-    // Центральная колонна
-    putWorld(c, cx, wy + 1, cz, STONE, true);
-    putWorld(c, cx, wy + 2, cz, STONE, true);
-    // "Кристалл" — LAVA
-    putWorld(c, cx, wy + 3, cz, LAVA, true);
-}
-
-} // namespace
 
 // ============================================================
 // Публичный запрос подземелий: та же детерминированная раскладка,
 // что использует applyStructures, но без генерации вокселей.
 // ============================================================
+bool treeDungeonSiteFits(const TerrainGenerator& terrain, i32 x, i32 z) {
+    return treedung::siteFits(terrain, x, z);
+}
+
+TreeDungeonLayout treeDungeonLayout(u32 seed) {
+    const treedung::Shape sh = treedung::shapeOf(seed);
+    TreeDungeonLayout l;
+    l.hallDy        = treedung::topFloorDy(sh);
+    l.rampFrom      = sh.rampFrom;
+    l.rampTo        = sh.rampTo;
+    l.rampAngleFrom = sh.rampA;
+    l.rampAngleTo   = sh.rampA + sh.rampDelta;
+    return l;
+}
+
 DungeonSite treeDungeonAt(i32 superX, i32 superZ, u64 worldSeed,
                           const TerrainGenerator* terrain)
 {
     DungeonSite site;
-    if (!terrain) return site;
     const structs::Layout L = structs::layoutFor(superX, superZ, worldSeed);
     if (L.kind != structs::TreeDungeon) return site;
 
     const i32 cx = (L.minBlock.x + L.maxBlock.x) / 2;
     const i32 cz = (L.minBlock.z + L.maxBlock.z) / 2;
-    const i32 ground = terrain->surfaceHeight(cx, cz);
-
+    site.seed = L.seed;
+    if (!terrain) {
+        // Только место по сетке: площадке под деревом (earthworks)
+        // рельеф ещё не известен, она судит природную землю сама.
+        site.exists = true;
+        site.center = { cx, 0, cz };
+        return site;
+    }
     // Тот же отказ, что и в stampTreeDungeon: дерева здесь не выросло,
     // значит и зала нет. Две копии условия разошлись бы молча, поэтому
-    // числа берутся из одного места.
-    if (!treedung::groundFits(ground)) return site;
+    // условие — одно (treeDungeonSiteFits).
+    if (!treeDungeonSiteFits(*terrain, cx, cz)) return site;
+    const i32 ground = terrain->surfaceHeight(cx, cz);
 
     site.exists = true;
-    site.seed   = L.seed;
     // Пол зала лежит блоком НИЖЕ отметки: стоят на нём, а не в нём.
-    site.center = { cx, ground + treedung::topFloorDy(), cz };
+    // Высота зала — от облика дерева: у каждого своя.
+    site.center = { cx, ground + treedung::topFloorDy(treedung::shapeOf(L.seed)), cz };
     return site;
 }
 
@@ -2383,21 +2900,28 @@ VillageSite villageAtUncached(i32 superX, i32 superZ, u64 worldSeed,
     const i32 cx = (L.minBlock.x + L.maxBlock.x) / 2;
     const i32 cz = (L.minBlock.z + L.maxBlock.z) / 2;
 
-    // Деревня строится на суше (villageGroundFits).
-    if (terrain && !villageGroundFits(*terrain, cx, cz)) return site;
+    // Деревня строится на суше и не на круче (villagePadFit,
+    // earthworks.h): по природной земле — площадку под неё ровняет
+    // сама колонка рельефа, и та спрашивает деревню.
+    VillagePadFit pad;
+    if (terrain) {
+        pad = villagePadFit(*terrain, cx, cz, L.seed);
+        if (!pad.ok) return site;
+        std::copy(std::begin(pad.belt), std::end(pad.belt), std::begin(site.belt));
+    }
 
     site.exists = true;
     site.seed   = L.seed;
     site.style  = villageStyleOf(L.seed);
     // Колодец ставится ровно в середину раскладки — там же, где его
-    // рисует stampVillage, и на ту же высоту.
+    // рисует stampVillage, на высоту площадки: внутри следа деревни
+    // земля ровно на ней.
     //
     // Высота раньше отдавалась нулём, и спрашивающий не мог узнать,
     // где колодец стоит: точка возрождения по такому ответу ушла бы
     // под мир. Без генератора её не узнать, поэтому нуль остаётся
     // только когда его не передали.
-    const i32 wy = terrain ? terrain->surfaceHeight(cx, cz) : 0;
-    site.center = { cx, wy, cz };
+    site.center = { cx, terrain ? pad.level : 0, cz };
     return site;
 }
 
@@ -2406,20 +2930,10 @@ VillageSite villageAtUncached(i32 superX, i32 superZ, u64 worldSeed,
 // Раскладка структур смотрит только на хэш, поэтому деревни исправно
 // вырастали в океане: дома по колено в воде, дорожки на дне, жители
 // посреди моря. Проверяется не только центр — кольцо домов радиусом
-// до 36 не должно уходить под воду.
+// до 36 не должно уходить под воду, — а с 12 октября 2026 ещё и
+// крутизна: площадка не на круче и не на уступе (earthworks.h).
 bool villageGroundFits(const TerrainGenerator& terrain, i32 cx, i32 cz) {
-    const i32 minLand = TerrainGenerator::SEA_LEVEL + 2;
-    if (terrain.surfaceHeight(cx, cz) < minLand) return false;
-    static const i32 probe[8][2] = {
-        { 36, 0 }, { -36, 0 }, { 0, 36 }, { 0, -36 },
-        { 26, 26 }, { 26, -26 }, { -26, 26 }, { -26, -26 },
-    };
-    int wet = 0;
-    for (const auto& q : probe)
-        if (terrain.surfaceHeight(cx + q[0], cz + q[1]) < minLand) ++wet;
-    // Один мокрый край — берег, и это даже хорошо. Половина — деревня
-    // в море.
-    return wet <= 2;
+    return villagePadFit(terrain, cx, cz, 0).ok;
 }
 
 // ============================================================

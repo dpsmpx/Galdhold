@@ -20,6 +20,7 @@ namespace {
 constexpr const char* KEYS[(u32)Profession::Count] = {
     "elder", "trader", "smith", "healer", "guard",
     "farmer", "woodcutter", "miner", "hunter",
+    "innkeeper", "master",
 };
 static_assert(sizeof(KEYS) / sizeof(KEYS[0]) == (u32)Profession::Count,
               "у каждой профессии — свой ключ");
@@ -117,6 +118,7 @@ bool ProfessionRegistry::load(const platform::Assets& assets, data::Errors& err)
             t.fail(err, "outputs", "есть место или входы — должно быть и что приносит");
         d.deals = itemList(t, "deals", err);
         d.buys  = itemList(t, "buys", err);
+        d.eveningShift = t.boolean("evening_shift", false, err);
         for (data::Table& e : t.tables("wares", err)) {
             ProfessionDef::Ware w;
             const std::string item = e.string("item", err);

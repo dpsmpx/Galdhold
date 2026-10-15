@@ -4,6 +4,7 @@
  */
 #include "trade.h"
 #include "../items/item_def.h"
+#include "../books/book.h"
 #include "../config/localization.h"
 #include "../core/log.h"
 #include <algorithm>
@@ -51,6 +52,17 @@ void setupCounter(TradeInventory& out, settlement::Profession job,
     for (const auto& w : d.wares) add(w.itemId, true, false);
 }
 
+void offerBook(TradeInventory& out, u16 bookItem) {
+    if (bookItem == ITEM_NONE || out.find(bookItem)) return;
+    TradeEntry e;
+    e.itemId     = bookItem;
+    e.basePrice  = std::max<u32>(1, items::items().value(bookItem));
+    e.isBuyable  = true;
+    e.isSellable = false;
+    e.fromStock  = false;
+    out.entries.push_back(e);
+}
+
 settlement::Settlement* marketOf(ecs::Registry& reg, ecs::Entity traderEntity) {
     auto* tinv = reg.get<TradeInventory>(traderEntity);
     auto* all  = reg.service<settlement::Settlements>();
@@ -62,6 +74,10 @@ u32 kept(const settlement::Settlement& s, u16 itemId) {
 }
 
 u32 available(ecs::Registry& reg, ecs::Entity traderEntity, u16 itemId) {
+    // Вещь самого торговца — одна, сколько бы её ни брали: у кого она
+    // есть, тому её не продадут (quoteBuy).
+    if (const auto* tinv = reg.get<TradeInventory>(traderEntity))
+        if (const TradeEntry* e = tinv->find(itemId); e && !e->fromStock) return 1;
     const settlement::Settlement* s = marketOf(reg, traderEntity);
     if (!s) return 0;
     const u32 have = s->stockOf(itemId);
@@ -125,6 +141,7 @@ const char* statusString(TradeResult r) {
         case TradeResult::InventoryFull:   return config::tr("Inventory full");
         case TradeResult::NotAllowed:      return config::tr("Not taken here");
         case TradeResult::NoRoom:          return config::tr("Storehouse full");
+        case TradeResult::AlreadyOwned:    return config::tr("You already have it");
     }
     return "?";
 }
@@ -155,7 +172,8 @@ Quote dealPrice(const settlement::Settlement* market, const TradeEntry& e,
     const u32 have = market ? market->stockOf(e.itemId) : 0;
     for (u32 k = 0; k < n; ++k) {
         u32 base = e.basePrice;
-        if (market) {
+        // Не со склада — по своей стоимости: деревне её не делать.
+        if (market && e.fromStock) {
             const u32 level = buying ? (have > k ? have - k - 1 : 0) : have + k;
             base = settlement::priceAt(*market, e.itemId, level);
         }
@@ -196,6 +214,14 @@ Quote quoteBuy(ecs::Registry& reg,
     if (!market) {
         q.result = TradeResult::NotAllowed;
         return q;
+    }
+    // Книга — одна на участника: есть — второй не продают.
+    if (!entry->fromStock) {
+        const books::BookId b = books::bookRegistry().byItem(itemId);
+        if (b != books::BOOK_NONE && books::owns(reg, playerEntity, b)) {
+            q.result = TradeResult::AlreadyOwned;
+            return q;
+        }
     }
     if (available(reg, traderEntity, itemId) < count) {
         q.result = TradeResult::NotEnoughStock;
@@ -288,7 +314,9 @@ TradeResult buy(ecs::Registry& reg,
         : dealPrice(market, *reg.get<TradeInventory>(traderEntity)->find(itemId),
                     tierOf(reg, playerEntity), true, bought).total;
     wal->spend(totalCost);
-    market->take(itemId, bought);
+    // Вещь торговца — не со склада: склад деревни её не теряет.
+    if (reg.get<TradeInventory>(traderEntity)->find(itemId)->fromStock)
+        market->take(itemId, bought);
     market->put(ITEM_GOLD_COIN, (u32)totalCost);
     market->touched = true;
 

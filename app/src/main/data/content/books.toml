@@ -1,0 +1,34 @@
+# Книги Galdhold: что в них написано (books/book.h, DECISIONS Р11).
+#
+# Раздел — книга; ключ раздела — книга кода (books::BookId), и у каждой
+# такой книги здесь свой раздел. Текст пишется по-английски, он же ключ
+# словаря перевода (content/lang/*.toml).
+#
+# Поля книги:
+#   title*      название — на шапке страниц и над переплётом
+#   item*       предмет-книга (items.toml, kind = "book"): из сумки её
+#               читают, и прочитанная уходит на полку паузы
+#   generator   кто дописывает книгу кодом: none | recipes (главы по
+#               станкам из реестра рецептов — после глав из файла)
+#
+# Глава — [[ключ.chapter]], с новой страницы:
+#   title*      заголовок главы
+#   text        абзацы, по строке на абзац
+#   entry       записи со значком слева: { icon = "ключ предмета",
+#               title = "...", detail = "..." }
+#
+# Значок предмета прямо в тексте — «[item:ключ]» по ключу из items.toml;
+# незнакомый ключ — ошибка файла.
+
+[recipes]
+title = "Book of Recipes"
+item = "recipe_book"
+generator = "recipes"
+
+[[recipes.chapter]]
+title = "How to read this book"
+text = [
+    "Each page names a thing you can make, what it is made of and where. It starts with what the hands find: a [item:stick] stick from a tree and a [item:flint] flint from gravel.",
+    "By hand you make what needs no table. A [item:workbench] workbench, an [item:anvil] anvil and an [item:alchemy_table] alchemy table open their own recipes when you look at one up close and press interact.",
+    "Some things also need a level, a tool or a skill: the page says which. The crafting window shows only what you can make right now — the rest is here.",
+]

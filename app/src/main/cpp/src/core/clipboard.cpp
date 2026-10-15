@@ -3,6 +3,7 @@
  * @brief Текст для буфера обмена: журнал целиком или начало с хвостом.
  */
 #include "clipboard.h"
+#include "crashlog.h"
 #include "file_io.h"
 
 #include <cstdio>
@@ -53,8 +54,14 @@ std::string clipboardTextFromFile(const char* path) {
 
 std::string logClipboardText(const char* logPath, const std::vector<crash::LogEntry>& ring) {
     std::string text = clipboardTextFromFile(logPath);
-    if (!text.empty()) return text;
-    return crash::ringText(ring, CLIPBOARD_MAX_BYTES, CLIPBOARD_HEAD_BYTES);
+    if (text.empty()) text = crash::ringText(ring, CLIPBOARD_MAX_BYTES, CLIPBOARD_HEAD_BYTES);
+    if (text.empty()) return text;
+    // Первая строка — чья это сборка: журнал в буфере обмена читают
+    // уже без игры, а заголовок запуска в нём бывает не всегда (журнал
+    // включили посреди игры, начало срезано).
+    char who[160];
+    crash::identity(who, sizeof(who));
+    return std::string(LOG_IDENTITY_PREFIX) + who + "\n" + text;
 }
 
 } // namespace sys

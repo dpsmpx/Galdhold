@@ -5,6 +5,7 @@
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.
 // ============================================================
 #include "tests_common.h"
+#include "world/earthworks.h"
 #include <functional>
 #include <unordered_map>
 #include <unordered_set>
@@ -40,7 +41,8 @@ void testTerrain() {
             const world::FeatureContext fc{ &g, seed };
             for (i32 x = -3000; x <= 3000; x += 53)
                 for (i32 z = -3000; z <= 3000; z += 59) {
-                    const i32 h = std::min(g.surfaceHeight(x, z), fc.groundAt(-1, -1, x, z));
+                    // Дно моря — природа: площадки построек его не правят.
+                    const i32 h = std::min(g.naturalSurfaceHeight(x, z), fc.groundAt(-1, -1, x, z));
                     lowest = std::min(lowest, h);
                     oceanCols += h < world::TerrainGenerator::SEA_LEVEL - 8;
                 }
@@ -124,7 +126,11 @@ void testLandformHierarchy() {
         for (i32 k = 0; k < 3000; ++k) {
             const i32 x = (i32)(rnd() % 400001ull) - 200000;
             const i32 z = (i32)(rnd() % 400001ull) - 200000;
-            const auto ca = a.column(x, z), cb = b.column(x, z);
+            // Природная колонка: на всём мире — природа; правленая под
+            // постройки в случайной дальней точке строила бы гидросеть
+            // округи ради площадки деревни (earthworks.h). Её детерминизм
+            // — ниже, у начала мира.
+            const auto ca = a.naturalColumn(x, z), cb = b.naturalColumn(x, z);
             if (ca.surface != cb.surface || ca.heightF != cb.heightF ||
                 ca.heightRoute != cb.heightRoute || ca.landform != cb.landform ||
                 ca.climate.biome != cb.climate.biome) same = false;
@@ -135,6 +141,24 @@ void testLandformHierarchy() {
                 ca.heightRoute <= (f32)world::TerrainGenerator::SEA_LEVEL) routeOk = false;
         }
         check(same, "два генератора одного зерна совпадают до бита на всём мире");
+        // Колонка с правкой под постройки — те же два генератора у
+        // начала мира, где деревни и строения и стоят.
+        // Проверка не пустая, только если правка и правда попалась:
+        // считаются точки, где правленая земля отошла от природной.
+        bool shapedSame = true;
+        u32 shaped = 0;
+        for (i32 k = 0; k < 400; ++k) {
+            const i32 x = (i32)(rnd() % 2001ull) - 1000;
+            const i32 z = (i32)(rnd() % 2001ull) - 1000;
+            const auto ca = a.column(x, z), cb = b.column(x, z);
+            shapedSame = shapedSame && ca.surface == cb.surface && ca.heightF == cb.heightF &&
+                         ca.climate.biome == cb.climate.biome;
+            if (ca.surface != a.naturalColumn(x, z).surface) ++shaped;
+        }
+        char sm[128];
+        std::snprintf(sm, sizeof(sm), "и с правкой под постройки — у начала мира "
+                      "(правленых точек %u из 400)", shaped);
+        check(shapedSame && shaped > 0, sm);
         check(finite, "ни NaN, ни бесконечностей в высотах");
         check(inRange, "высота в пределах мира");
         check(routeOk, "суша для стока всегда выше моря");
@@ -206,13 +230,17 @@ void testLandformHierarchy() {
     }
 
     // ---- 4. Разнообразие форм и областей ----
+    //
+    // По природной колонке: форма рельефа — природа, а правленая под
+    // постройки колонка в каждой из двухсот тысяч точек искала бы
+    // площадки построек округи с их гидросетью (earthworks.h).
     {
         world::TerrainGenerator gen(0xF0A3ull);
         u32 forms[(u32)world::Landform::Count] = {};
         u32 n = 0;
         for (i32 x = -24000; x <= 24000; x += 97)
             for (i32 z = -24000; z <= 24000; z += 101) {
-                ++forms[(u32)gen.column(x, z).landform];
+                ++forms[(u32)gen.naturalColumn(x, z).landform];
                 ++n;
             }
         std::string list;
@@ -238,7 +266,7 @@ void testLandformHierarchy() {
                 i32 lo = 999, hi = -999;
                 for (i32 x = 0; x < 256; x += 8)
                     for (i32 z = 0; z < 256; z += 8) {
-                        const i32 h = gen.surfaceHeight(wx + x, wz + z);
+                        const i32 h = gen.naturalSurfaceHeight(wx + x, wz + z);
                         if (h <= world::TerrainGenerator::SEA_LEVEL) continue;
                         lo = std::min(lo, h); hi = std::max(hi, h);
                     }
@@ -264,11 +292,12 @@ void testLandformHierarchy() {
             std::vector<f32> g;
             for (i32 x = cx - 12000; x <= cx + 12000; x += 53)
                 for (i32 z = cz - 12000; z <= cz + 12000; z += 59) {
-                    const auto c = gen.column(x, z);
+                    // Крутизна гор — природа: природная колонка (earthworks.h).
+                    const auto c = gen.naturalColumn(x, z);
                     if (c.landform != world::Landform::Mountains &&
                         c.landform != world::Landform::Peaks) continue;
-                    const f32 dx = gen.column(x + 2, z).heightF - gen.column(x - 2, z).heightF;
-                    const f32 dz = gen.column(x, z + 2).heightF - gen.column(x, z - 2).heightF;
+                    const f32 dx = gen.naturalColumn(x + 2, z).heightF - gen.naturalColumn(x - 2, z).heightF;
+                    const f32 dz = gen.naturalColumn(x, z + 2).heightF - gen.naturalColumn(x, z - 2).heightF;
                     g.push_back(std::sqrt(dx * dx + dz * dz) * 0.25f);
                 }
             std::sort(g.begin(), g.end());
@@ -3064,10 +3093,15 @@ void testWeatherCyclonesAndSeasons() {
         // виновата при этом выборка, а не мир. На шаге 5000 эта
         // проверка показывала мир без единой пустыни; на 2111 —
         // пустыни 1.2%, тундры 4.9%.
+        //
+        // Колонка — природная: климат мира на сотни тысяч блоков не
+        // зависит от построек, а правленая колонка в каждой точке
+        // строила бы гидросеть округи ради площадки деревни (earthworks)
+        // — семьдесят тысяч плиток, часы прогона.
         for (i32 px = -400000; px <= 400000; px += 2111)
         for (i32 pz = -200000; pz <= 200000; pz += 2111) {
-            const bool sn = world::WeatherField::snowsAt(gen, px, pz);
-            const auto col = gen.column(px, pz);
+            const auto col = gen.naturalColumn(px, pz);
+            const bool sn = world::WeatherField::snowsAt(col);
             const world::BiomeId b = col.climate.biome;
             ++total;
             if (sn) { ++snowy; tempSnowy += col.climate.temperature; }
@@ -3606,6 +3640,10 @@ void testRainAndSnowParticles() {
 // ------------------------------------------------------------
 void testMountainsAndVolcanoes() {
     group("горы и вулканы: хребты, снеговая линия, жерло");
+    // Обзоры по сотням тысяч колонок — по природной колонке
+    // (naturalColumn): горы, вулканы и биомы — природа, а правленая
+    // под постройки колонка в каждой точке искала бы площадки построек
+    // округи с их гидросетью — часы прогона (earthworks.h).
 
     world::blocks();
     constexpr u64 SEED = 0xC0FFEEull;
@@ -3624,7 +3662,7 @@ void testMountainsAndVolcanoes() {
         // климат выходит нулевым (см. проверку погоды).
         for (i32 x = -400000; x <= 400000; x += 2111)
             for (i32 z = -200000; z <= 200000; z += 2111) {
-                hist[(u32)gen.biomeAt(x, z)]++;
+                hist[(u32)gen.naturalColumn(x, z).climate.biome]++;
                 ++n;
             }
         char m[220];
@@ -3659,7 +3697,7 @@ void testMountainsAndVolcanoes() {
         i32 highest = 0, aboveSnow = 0, mountains = 0;
         for (i32 x = -60000; x <= 60000; x += 97)
             for (i32 z = -30000; z <= 30000; z += 97) {
-                const auto c = gen.column(x, z);
+                const auto c = gen.naturalColumn(x, z);
                 if (c.climate.biome != world::Mountains) continue;
                 ++mountains;
                 highest = std::max(highest, c.surface);
@@ -3684,7 +3722,7 @@ void testMountainsAndVolcanoes() {
         std::map<i32, i32> tops;
         for (i32 x = -60000; x <= 60000; x += 89)
             for (i32 z = -30000; z <= 30000; z += 89) {
-                const i32 h = gen.surfaceHeight(x, z);
+                const i32 h = gen.naturalSurfaceHeight(x, z);
                 if (h < 95) continue;
                 ++peaks;
                 tops[h]++;
@@ -3709,7 +3747,7 @@ void testMountainsAndVolcanoes() {
         i32 found = 0, ridgeLike = 0;
         for (i32 x = -60000; x <= 60000 && found < 40; x += 311)
             for (i32 z = -30000; z <= 30000 && found < 40; z += 311) {
-                const auto c = gen.column(x, z);
+                const auto c = gen.naturalColumn(x, z);
                 if (c.climate.biome != world::Mountains) continue;
                 if (c.surface < 80) continue;
                 ++found;
@@ -3722,7 +3760,7 @@ void testMountainsAndVolcanoes() {
                     static const i32 dz[4] = { 0, 1, 1,  1 };
                     i32 run = 0;
                     for (i32 k = 1; k <= 12; ++k) {
-                        const i32 h = gen.surfaceHeight(x + dx[a] * k * 20,
+                        const i32 h = gen.naturalSurfaceHeight(x + dx[a] * k * 20,
                                                         z + dz[a] * k * 20);
                         if (h < c.surface - 25) break;
                         ++run;
@@ -3755,7 +3793,7 @@ void testMountainsAndVolcanoes() {
         i32 vx = 0, vz = 0; bool haveV = false; i32 bestTop = -1;
         for (i32 x = -200000; x <= 200000; x += 211)
             for (i32 z = -100000; z <= 100000; z += 211) {
-                const auto c = gen.column(x, z);
+                const auto c = gen.naturalColumn(x, z);
                 if (c.climate.biome != world::Volcanic || c.lavaTop <= 0) continue;
                 if (c.lavaTop <= bestTop) continue;
                 bestTop = c.lavaTop; vx = x; vz = z; haveV = true;
@@ -3788,7 +3826,7 @@ void testMountainsAndVolcanoes() {
         i32 sx = 0, sz = 0; bool haveS = false;
         for (i32 x = -200000; x <= 200000 && !haveS; x += 211)
             for (i32 z = -100000; z <= 100000 && !haveS; z += 211) {
-                const auto c = gen.column(x, z);
+                const auto c = gen.naturalColumn(x, z);
                 if (c.climate.biome == world::Mountains &&
                     c.surface > world::TerrainGenerator::SNOW_LINE + 2) {
                     sx = x; sz = z; haveS = true;
@@ -4249,7 +4287,8 @@ void testBlightForestAndCastles() {
     for (i32 z = -2000; z <= 2000; z += 64)
         for (i32 x = -2000; x <= 2000; x += 64) {
             ++probes;
-            if (gen.biomeAt(x, z) != world::Blight) continue;
+            // Биом — по природной колонке: площадки построек его не решают.
+            if (gen.naturalColumn(x, z).climate.biome != world::Blight) continue;
             ++blight;
             if (bx == 0 && bz == 0) { bx = x; bz = z; }
         }
@@ -4480,102 +4519,264 @@ void testTreeDungeonIsClimbable() {
     world::ChunkManager mgr(SEED, 1);
     const auto& gen = mgr.generator();
 
-    // Ищем дерево-подземелье там же, где его ищет спавнер боссов.
-    world::DungeonSite site;
-    for (i32 r = 0; r < 24 && !site.exists; ++r)
-        for (i32 a = -r; a <= r && !site.exists; ++a)
-            for (i32 b = -r; b <= r && !site.exists; ++b) {
+    // Ищем деревья-подземелья там же, где их ищет спавнер боссов.
+    std::vector<world::DungeonSite> trees;
+    for (i32 r = 0; r < 24 && trees.size() < 6; ++r)
+        for (i32 a = -r; a <= r && trees.size() < 6; ++a)
+            for (i32 b = -r; b <= r && trees.size() < 6; ++b) {
                 if (std::max(std::abs(a), std::abs(b)) != r) continue;
-                site = world::treeDungeonAt(a, b, SEED, &gen);
+                const world::DungeonSite t = world::treeDungeonAt(a, b, SEED, &gen);
+                if (t.exists) trees.push_back(t);
             }
-    check(site.exists, "дерево-подземелье нашлось");
-    if (!site.exists) return;
+    check(!trees.empty(), "дерево-подземелье нашлось");
+    if (trees.empty()) return;
 
-    const i32 cx = site.center.x, cz = site.center.z;
-    const i32 ground = gen.surfaceHeight(cx, cz);
-
-    // ---- Строим все задетые чанки ----
-    std::map<std::pair<i32, i32>, std::unique_ptr<world::Chunk>> chunks;
-    std::vector<world::TerrainGenerator::Column> cols;
-    const i32 c0x = (cx - 14) >> 5, c1x = (cx + 14) >> 5;
-    const i32 c0z = (cz - 14) >> 5, c1z = (cz + 14) >> 5;
-    for (i32 ccz = c0z; ccz <= c1z; ++ccz)
-        for (i32 ccx = c0x; ccx <= c1x; ++ccx) {
-            auto ch = std::make_unique<world::Chunk>();
-            ch->coord = { ccx, 0, ccz };
-            world::computeChunkColumns(gen, ccx, ccz, cols);
-            world::generateChunkVoxels(*ch, gen, cols.data(), SEED);
-            chunks.emplace(std::make_pair(ccx, ccz), std::move(ch));
+    // У каждого дерева своё: высота зала — от облика дерева.
+    {
+        std::vector<i32> heights;
+        for (const auto& t : trees) {
+            const i32 h = t.center.y - gen.surfaceHeight(t.center.x, t.center.z);
+            if (std::find(heights.begin(), heights.end(), h) == heights.end()) heights.push_back(h);
         }
-
-    auto at = [&](i32 wx, i32 wy, i32 wz) -> u16 {
-        if (wy < 0 || wy >= world::CHUNK_SIZE_Y) return world::AIR;
-        const i32 ccx = wx >> 5, ccz = wz >> 5;
-        auto it = chunks.find({ ccx, ccz });
-        if (it == chunks.end()) return world::UNKNOWN;
-        return it->second->voxels[world::chunkIndex(wx - ccx * 32, wy,
-                                                   wz - ccz * 32)];
-    };
-
-    // ---- Ствол есть, и он полый ----
-    check(at(cx + 6, ground + 10, cz) == world::WOOD, "стена ствола на месте");
-    check(at(cx, ground + 6, cz) == world::AIR ||
-          at(cx, ground + 6, cz) == world::LANTERN, "внутри пусто");
-
-    // ---- Вход ----
-    bool entrance = true;
-    for (i32 wx = cx + 1; wx <= cx + 7; ++wx)
-        for (i32 y = ground + 1; y <= ground + 2; ++y)
-            if (at(wx, y, cz) != world::AIR) entrance = false;
-    check(entrance, "вход прорезан насквозь через стену");
-
-    // ---- Подъём ----
-    //
-    // Клетка «на ней стоят»: блок твёрдый, два над ним пустые.
-    auto standable = [&](i32 dy) {
-        std::vector<std::pair<i32, i32>> out;
-        for (i32 dz = -6; dz <= 6; ++dz)
-            for (i32 dx = -6; dx <= 6; ++dx) {
-                const u16 b  = at(cx + dx, ground + dy,     cz + dz);
-                const u16 a1 = at(cx + dx, ground + dy + 1, cz + dz);
-                const u16 a2 = at(cx + dx, ground + dy + 2, cz + dz);
-                if (!world::blocks().isSolid(b)) continue;
-                if (a1 != world::AIR || a2 != world::AIR) continue;
-                out.push_back({ dx, dz });
-            }
-        return out;
-    };
-
-    const i32 topDy = site.center.y - 1 - ground;   // пол верхнего зала
-    check(topDy > 30, "зал наверху, а не у земли");
-
-    i32 broken = -1;
-    for (i32 dy = 1; dy + 1 < topDy && broken < 0; ++dy) {
-        const auto here = standable(dy);
-        const auto next = standable(dy + 1);
-        bool linked = false;
-        for (const auto& a : here) {
-            for (const auto& b : next) {
-                const i32 m = std::abs(a.first - b.first) +
-                              std::abs(a.second - b.second);
-                if (m <= 1) { linked = true; break; }
-            }
-            if (linked) break;
-        }
-        if (!linked) broken = dy;
+        char m[120];
+        std::snprintf(m, sizeof(m), "деревьев %zu, разных высот зала %zu", trees.size(), heights.size());
+        check(true, m);
+        check(trees.size() < 3 || heights.size() >= 3, "деревья не одинаковые: у каждого своя высота");
     }
-    if (broken >= 0)
-        std::printf("       подъём рвётся на высоте %d над землёй\n", broken);
-    check(broken < 0, "подъём непрерывен от земли до верхнего зала");
 
-    // ---- Верхний зал ----
-    check(at(cx, site.center.y, cz) == world::AIR ||
-          at(cx, site.center.y, cz) == world::LANTERN,
-          "в зале есть куда встать");
-    check(world::blocks().isSolid(at(cx, site.center.y - 1, cz)),
-          "и под ногами пол, а не пустота");
-    check(at(cx, site.center.y + 3, cz) == world::AIR,
-          "и потолок не на голове");
+    // Подъём, вход, выход на ветвь, пандус снаружи и ширина — у первых
+    // трёх деревьев, а не у одного: облик у каждого свой.
+    auto climbTree = [&](const world::DungeonSite& site) {
+        const i32 cx = site.center.x, cz = site.center.z;
+        const i32 ground = gen.surfaceHeight(cx, cz);
+
+        // ---- Строим все задетые чанки ----
+        //
+        // Дерево с ветвями и кроной — до 30 блоков от оси (halfOf).
+        constexpr i32 REACH = 32;
+        std::map<std::pair<i32, i32>, std::unique_ptr<world::Chunk>> chunks;
+        std::vector<world::TerrainGenerator::Column> cols;
+        const i32 c0x = (cx - REACH) >> 5, c1x = (cx + REACH) >> 5;
+        const i32 c0z = (cz - REACH) >> 5, c1z = (cz + REACH) >> 5;
+        for (i32 ccz = c0z; ccz <= c1z; ++ccz)
+            for (i32 ccx = c0x; ccx <= c1x; ++ccx) {
+                auto ch = std::make_unique<world::Chunk>();
+                ch->coord = { ccx, 0, ccz };
+                world::computeChunkColumns(gen, ccx, ccz, cols);
+                world::generateChunkVoxels(*ch, gen, cols.data(), SEED);
+                chunks.emplace(std::make_pair(ccx, ccz), std::move(ch));
+            }
+
+        auto at = [&](i32 wx, i32 wy, i32 wz) -> u16 {
+            if (wy < 0 || wy >= world::CHUNK_SIZE_Y) return world::AIR;
+            const i32 ccx = wx >> 5, ccz = wz >> 5;
+            auto it = chunks.find({ ccx, ccz });
+            if (it == chunks.end()) return world::UNKNOWN;
+            return it->second->voxels[world::chunkIndex(wx - ccx * 32, wy,
+                                                       wz - ccz * 32)];
+        };
+        auto solid = [&](i32 wx, i32 wy, i32 wz) { return world::blocks().isSolid(at(wx, wy, wz)); };
+
+        // ---- Тот же мир — то же дерево ----
+        //
+        // Чанк с осью дерева, построенный заново, — блок в блок прежний:
+        // облик — от зерна дерева, а не от того, кто и когда спрашивает.
+        {
+            auto again = std::make_unique<world::Chunk>();
+            again->coord = { cx >> 5, 0, cz >> 5 };
+            world::computeChunkColumns(gen, cx >> 5, cz >> 5, cols);
+            world::generateChunkVoxels(*again, gen, cols.data(), SEED);
+            const auto& first = chunks.at({ cx >> 5, cz >> 5 });
+            check(again->voxels == first->voxels, "чанк дерева, построенный заново, — тот же");
+        }
+
+        // ---- Ствол есть, и он полый ----
+        {
+            int wall = 0;
+            const i32 dir[4][2] = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } };
+            for (const auto& d : dir)
+                if (at(cx + d[0] * 7, ground + 12, cz + d[1] * 7) == world::WOOD) ++wall;
+            check(wall == 4, "стена ствола на месте со всех сторон");
+        }
+        check(at(cx, ground + 4, cz) == world::AIR, "внутри пусто");
+
+        // ---- Вход ----
+        //
+        // Сторона входа у каждого дерева своя: проём ищем по четырём.
+        {
+            bool entrance = false;
+            const i32 dir[4][2] = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } };
+            for (const auto& d : dir) {
+                bool open = true;
+                for (i32 t = 1; t <= 13 && open; ++t)
+                    for (i32 y = ground; y <= ground + 2; ++y)
+                        if (solid(cx + d[0] * t, y, cz + d[1] * t)) open = false;
+                if (open) entrance = true;
+            }
+            check(entrance, "вход прорезан насквозь через стену");
+        }
+
+        // ---- Подъём ----
+        //
+        // Обход клеток, где можно стоять (твёрдое под ногами, два свободных
+        // над ним), шагом на соседа по стороне вверх, вниз или вровень — с
+        // запасом над головой: тело — два блока, на подъём — три.
+        const i32 Y0 = ground - 2, Y1 = site.center.y + 10;
+        const i32 SX = 2 * REACH + 1, SY = Y1 - Y0 + 1;
+        auto stand = [&](i32 x, i32 y, i32 z) {
+            return solid(x, y - 1, z) && !solid(x, y, z) && !solid(x, y + 1, z);
+        };
+        auto walk = [&](bool lowOutside) {
+            std::vector<u8> seen((usize)SX * SX * SY, 0);
+            std::vector<glm::ivec3> q;
+            auto idx = [&](i32 x, i32 y, i32 z) {
+                return ((usize)(y - Y0) * SX + (usize)(z - cz + REACH)) * SX + (usize)(x - cx + REACH);
+            };
+            const glm::ivec3 start{ cx, ground, cz };
+            if (!stand(start.x, start.y, start.z)) return seen;
+            seen[idx(start.x, start.y, start.z)] = 1;
+            q.push_back(start);
+            for (usize head = 0; head < q.size(); ++head) {
+                const glm::ivec3 p = q[head];
+                const i32 dir[4][2] = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } };
+                for (const auto& d : dir)
+                    for (i32 dy = -1; dy <= 1; ++dy) {
+                        const glm::ivec3 n{ p.x + d[0], p.y + dy, p.z + d[1] };
+                        if (std::abs(n.x - cx) > REACH || std::abs(n.z - cz) > REACH) continue;
+                        if (n.y <= Y0 || n.y + 2 > Y1) continue;
+                        // Снаружи у земли не ходим: выход на ветвь должен
+                        // начаться изнутри, а не с корней.
+                        if (!lowOutside) {
+                            const i32 ox = n.x - cx, oz = n.z - cz;
+                            if (ox * ox + oz * oz > 13 * 13 && n.y < ground + 12) continue;
+                        }
+                        if (seen[idx(n.x, n.y, n.z)] || !stand(n.x, n.y, n.z)) continue;
+                        if (dy > 0 && solid(p.x, p.y + 2, p.z)) continue;          // голова при подъёме
+                        if (dy < 0 && solid(n.x, n.y + 2, n.z)) continue;          // и при спуске
+                        seen[idx(n.x, n.y, n.z)] = 1;
+                        q.push_back(n);
+                    }
+            }
+            return seen;
+        };
+        auto reached = [&](const std::vector<u8>& seen, i32 x, i32 y, i32 z) {
+            if (seen.empty() || y <= Y0 || y > Y1) return false;
+            return seen[((usize)(y - Y0) * SX + (usize)(z - cz + REACH)) * SX + (usize)(x - cx + REACH)] != 0;
+        };
+
+        const i32 topDy = site.center.y - 1 - ground;   // пол верхнего зала
+        check(topDy > 30, "зал наверху, а не у земли");
+        check(stand(cx, ground, cz), "у подножия шахты есть пол");
+
+        const std::vector<u8> all = walk(true);
+        check(reached(all, cx, site.center.y, cz), "подъём непрерывен от земли до верхнего зала");
+        {
+            bool outside = false;
+            for (i32 z = cz - REACH; z <= cz + REACH && !outside; ++z)
+                for (i32 x = cx - REACH; x <= cx + REACH && !outside; ++x) {
+                    const i32 ox = x - cx, oz = z - cz;
+                    if (ox * ox + oz * oz < 16 * 16) continue;
+                    for (i32 y = ground - 2; y <= ground + 2 && !outside; ++y)
+                        if (reached(all, x, y, z)) outside = true;
+                }
+            check(outside, "и из шахты выходят наружу через вход");
+        }
+        {
+            const std::vector<u8> inner = walk(false);
+            i32 best = -1;
+            for (i32 y = ground + 12; y <= Y1; ++y)
+                for (i32 z = cz - REACH; z <= cz + REACH; ++z)
+                    for (i32 x = cx - REACH; x <= cx + REACH; ++x) {
+                        const i32 ox = x - cx, oz = z - cz;
+                        // Снаружи ствола: он не шире 11 блоков от оси.
+                        if (ox * ox + oz * oz >= 12 * 12 && reached(inner, x, y, z)) best = std::max(best, y - ground);
+                    }
+            char m[120];
+            std::snprintf(m, sizeof(m), "с яруса на ветвь: выше всего снаружи ствола — %d над землёй", best);
+            check(true, m);
+            check(best >= 12, "с яруса окно выводит на ветвь");
+        }
+
+        // ---- Ширина ----
+        //
+        // На каждой высоте подъёма — две клетки шахты рядом, где можно
+        // стоять: подъём не уже двух блоков.
+        {
+            i32 narrow = -1;
+            for (i32 dy = 0; dy < topDy && narrow < 0; ++dy) {
+                bool pair = false;
+                for (i32 dz = -7; dz <= 7 && !pair; ++dz)
+                    for (i32 dx = -7; dx <= 7 && !pair; ++dx) {
+                        if (dx * dx + dz * dz > 49) continue;
+                        if (!stand(cx + dx, ground + dy + 1, cz + dz)) continue;
+                        if (stand(cx + dx + 1, ground + dy + 1, cz + dz) ||
+                            stand(cx + dx, ground + dy + 1, cz + dz + 1)) pair = true;
+                    }
+                if (!pair) narrow = dy;
+            }
+            if (narrow >= 0) std::printf("       подъём уже двух клеток на высоте %d над землёй\n", narrow);
+            check(narrow < 0, "подъём шириной не меньше двух клеток");
+        }
+
+        // ---- Верхний зал ----
+        check(at(cx, site.center.y, cz) == world::AIR ||
+              at(cx, site.center.y, cz) == world::LANTERN,
+              "в зале есть куда встать");
+        check(solid(cx, site.center.y - 1, cz), "и под ногами пол, а не пустота");
+        check(at(cx, site.center.y + 3, cz) == world::AIR, "и потолок не на голове");
+
+        // ---- Пандус-ветвь снаружи ----
+        //
+        // От окна нижнего яруса к окну верхнего — обходом клеток вне
+        // шахты (дальше 6,2 от оси; шахта не шире 6): только снаружи.
+        const world::TreeDungeonLayout lay = world::treeDungeonLayout(site.seed);
+        if (lay.rampTo > lay.rampFrom) {
+            auto nearAngle = [&](i32 x, i32 z, f32 a) {
+                const i32 ox = x - cx, oz = z - cz;
+                const f32 r2 = (f32)(ox * ox + oz * oz);
+                if (r2 < 6.5f * 6.5f || r2 > 11.5f * 11.5f) return false;
+                f32 d = std::atan2((f32)oz, (f32)ox) - a;
+                while (d > 3.1415927f) d -= 6.2831853f;
+                while (d < -3.1415927f) d += 6.2831853f;
+                return std::fabs(d) < 0.3f;
+            };
+            std::vector<u8> seen((usize)SX * SX * SY, 0);
+            std::vector<glm::ivec3> q;
+            auto idx = [&](i32 x, i32 y, i32 z) {
+                return ((usize)(y - Y0) * SX + (usize)(z - cz + REACH)) * SX + (usize)(x - cx + REACH);
+            };
+            const i32 yFrom = ground + lay.rampFrom + 1, yTo = ground + lay.rampTo + 1;
+            for (i32 z = cz - 12; z <= cz + 12; ++z)
+                for (i32 x = cx - 12; x <= cx + 12; ++x)
+                    if (nearAngle(x, z, lay.rampAngleFrom) && stand(x, yFrom, z)) {
+                        seen[idx(x, yFrom, z)] = 1;
+                        q.push_back({ x, yFrom, z });
+                    }
+            bool top = false;
+            for (usize head = 0; head < q.size() && !top; ++head) {
+                const glm::ivec3 p = q[head];
+                if (p.y == yTo && nearAngle(p.x, p.z, lay.rampAngleTo)) top = true;
+                const i32 dir[4][2] = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } };
+                for (const auto& d : dir)
+                    for (i32 dy = -1; dy <= 1; ++dy) {
+                        const glm::ivec3 n{ p.x + d[0], p.y + dy, p.z + d[1] };
+                        const i32 ox = n.x - cx, oz = n.z - cz;
+                        if (ox * ox + oz * oz <= 38 || std::abs(ox) > REACH || std::abs(oz) > REACH) continue;
+                        if (n.y <= Y0 || n.y + 2 > Y1 || seen[idx(n.x, n.y, n.z)]) continue;
+                        if (!stand(n.x, n.y, n.z)) continue;
+                        if (dy > 0 && solid(p.x, p.y + 2, p.z)) continue;
+                        if (dy < 0 && solid(n.x, n.y + 2, n.z)) continue;
+                        seen[idx(n.x, n.y, n.z)] = 1;
+                        q.push_back(n);
+                    }
+            }
+            char m[160];
+            std::snprintf(m, sizeof(m), "пандус-ветвь снаружи: с яруса %d на ярус %d, %s", lay.rampFrom,
+                          lay.rampTo, top ? "пройден" : "не пройден");
+            check(!q.empty() && top, m);
+        }
+    };
+    for (usize i = 0; i < trees.size() && i < 3; ++i) climbTree(trees[i]);
 }
 
 // ------------------------------------------------------------
@@ -4997,6 +5198,36 @@ u16 blockOf(const std::map<std::tuple<i32, i32, i32>, u16>& m, i32 x, i32 y, i32
     const auto it = m.find({ x, y, z });
     return it == m.end() ? (u16)world::AIR : it->second;
 }
+// Каждый задетый чанк кладёт свою часть того же целого (stampPlan в
+// пустой чанк): сколько блоков сверено, сколько разошлось и сколько
+// чанков задето по X и Z.
+struct SeamCount { usize matched = 0, wrong = 0; i32 chunksX = 0, chunksZ = 0; };
+SeamCount planSeams(const world::BuildingPlan& plan, const world::TerrainGenerator& gen,
+                    const world::FeatureContext& fc) {
+    SeamCount n;
+    const auto all = planBlocks(plan, gen);
+    glm::ivec3 lo{ INT32_MAX }, hi{ INT32_MIN };
+    for (const world::PlanOp& op : plan.ops) { lo = glm::min(lo, op.lo); hi = glm::max(hi, op.hi); }
+    const i32 cx0 = (i32)std::floor((f32)lo.x / world::CHUNK_SIZE), cx1 = (i32)std::floor((f32)hi.x / world::CHUNK_SIZE);
+    const i32 cz0 = (i32)std::floor((f32)lo.z / world::CHUNK_SIZE), cz1 = (i32)std::floor((f32)hi.z / world::CHUNK_SIZE);
+    n.chunksX = cx1 - cx0 + 1;
+    n.chunksZ = cz1 - cz0 + 1;
+    for (i32 cz = cz0; cz <= cz1; ++cz)
+        for (i32 cx = cx0; cx <= cx1; ++cx) {
+            auto c = std::make_unique<world::Chunk>();
+            c->coord = { cx, 0, cz };
+            world::stampPlan(*c, fc, plan);
+            for (const auto& [at, block] : all) {
+                const auto [x, y, z] = at;
+                if ((i32)std::floor((f32)x / world::CHUNK_SIZE) != cx ||
+                    (i32)std::floor((f32)z / world::CHUNK_SIZE) != cz) continue;
+                if (y < 0 || y >= world::CHUNK_SIZE_Y) continue;
+                ++n.matched;
+                if (world::feat_util::getWorld(*c, x, y, z) != block) ++n.wrong;
+            }
+        }
+    return n;
+}
 bool samePlan(const world::BuildingPlan& a, const world::BuildingPlan& b) {
     if (a.ops.size() != b.ops.size() || a.floorY != b.floorY) return false;
     for (usize i = 0; i < a.ops.size(); ++i)
@@ -5019,31 +5250,22 @@ void testBuildingPlan() {
     const world::BuildingPlan b = world::housePlan(fc, wx, wz, w, d, 12345u, world::Facing::PosZ, shape);
     check(samePlan(a, b) && !a.ops.empty(), "тот же участок и ключ — тот же план");
 
-    const auto whole = planBlocks(a, gen);
-    glm::ivec3 lo{ INT32_MAX }, hi{ INT32_MIN };
-    for (const world::PlanOp& op : a.ops) { lo = glm::min(lo, op.lo); hi = glm::max(hi, op.hi); }
-    const i32 cx0 = (i32)std::floor((f32)lo.x / world::CHUNK_SIZE), cx1 = (i32)std::floor((f32)hi.x / world::CHUNK_SIZE);
-    const i32 cz0 = (i32)std::floor((f32)lo.z / world::CHUNK_SIZE), cz1 = (i32)std::floor((f32)hi.z / world::CHUNK_SIZE);
-    check(cx1 > cx0 && cz1 > cz0, "дом задевает четыре чанка");
-    usize matched = 0, wrong = 0;
-    for (i32 cz = cz0; cz <= cz1; ++cz)
-        for (i32 cx = cx0; cx <= cx1; ++cx) {
-            auto c = std::make_unique<world::Chunk>();
-            c->coord = { cx, 0, cz };
-            world::stampPlan(*c, fc, a);
-            for (const auto& [at, block] : whole) {
-                const auto [x, y, z] = at;
-                if ((i32)std::floor((f32)x / world::CHUNK_SIZE) != cx ||
-                    (i32)std::floor((f32)z / world::CHUNK_SIZE) != cz) continue;
-                if (y < 0 || y >= world::CHUNK_SIZE_Y) continue;
-                ++matched;
-                if (world::feat_util::getWorld(*c, x, y, z) != block) ++wrong;
-            }
-        }
+    // Швы чанков — у дома в один этаж и в два (настил, лестница, проём
+    // над ней, верхние окна; проверяющий шага 5): каждый чанк кладёт
+    // свою часть того же целого.
     char m[160];
-    std::snprintf(m, sizeof(m), "каждый чанк кладёт свою часть того же целого: блоков %zu, расхождений %zu",
-                  matched, wrong);
-    check(matched > 500 && wrong == 0, m);
+    auto seams = [&](const world::BuildingPlan& plan, const char* what) {
+        const SeamCount n = planSeams(plan, gen, fc);
+        std::snprintf(m, sizeof(m), "%s: дом задевает четыре чанка, каждый кладёт свою часть "
+                      "целого — блоков %zu, расхождений %zu", what, n.matched, n.wrong);
+        check(n.chunksX > 1 && n.chunksZ > 1 && n.matched > 500 && n.wrong == 0, m);
+    };
+    seams(a, "дом в один этаж");
+    const world::BuildingPlan two = world::housePlan(fc, wx, wz, w, d, 12345u, world::Facing::PosZ,
+                                                     world::houseShape(world::Household::Elder, 0x51u, kit));
+    check(two.rooms.size() == 2, "дом старосты на участке 9 × 7 — в два этажа");
+    seams(two, "дом в два этажа");
+    const auto whole = planBlocks(a, gen);
 
     // Кровля закрывает дом: над каждой клеткой внутри стен верхний блок
     // плана — кровля, а не воздух под открытым небом.
@@ -5058,6 +5280,61 @@ void testBuildingPlan() {
             if (block != kit.roof) covered = false;
         }
     check(covered, "над каждой клеткой дома — кровля: скаты сошлись");
+}
+
+// ------------------------------------------------------------
+// Постройки вне деревни — планом (3.2.5, шаг 9): башня, руина, алтарь,
+// подземелье с колодцем и сторожкой. План — функция места и зерна; на
+// стыке чанков каждый кладёт свою часть того же целого.
+// ------------------------------------------------------------
+void testStructurePlans() {
+    group("структуры: башня, руина, алтарь и подземелье — планом");
+    world::blocks();
+    const world::TerrainGenerator gen(4242);
+    const world::FeatureContext fc{ &gen, 4242 };
+    char m[200];
+    // Середина — у стыка четырёх чанков (x = 32, z = 64).
+    const i32 cx = 32, cz = 64;
+    struct Case { const char* what; world::BuildingPlan a, b; };
+    Case cases[] = {
+        { "сторожевая башня", world::watchtowerPlan(gen, cx, cz), world::watchtowerPlan(gen, cx, cz) },
+        { "руина", world::ruinPlan(gen, cx, cz, 0x5EEDu), world::ruinPlan(gen, cx, cz, 0x5EEDu) },
+        { "алтарь", world::altarPlan(gen, cx, cz), world::altarPlan(gen, cx, cz) },
+        { "подземелье", world::dungeonPlan(gen, cx, cz, 0xD0u), world::dungeonPlan(gen, cx, cz, 0xD0u) },
+    };
+    for (const Case& c : cases) {
+        std::snprintf(m, sizeof(m), "%s: то же место и зерно — тот же план (%zu действий)", c.what,
+                      c.a.ops.size());
+        check(!c.a.ops.empty() && samePlan(c.a, c.b), m);
+        const SeamCount n = planSeams(c.a, gen, fc);
+        std::snprintf(m, sizeof(m), "%s: задето чанков %d × %d, каждый кладёт свою часть — "
+                      "блоков %zu, расхождений %zu", c.what, n.chunksX, n.chunksZ, n.matched, n.wrong);
+        check(n.chunksX > 1 && n.chunksZ > 1 && n.matched > 0 && n.wrong == 0, m);
+    }
+
+    // Башня: фонарь над площадкой, дверь у первой ступени, крыльцо —
+    // в следе постройки (halfOf: до него доходит чанк, где оно лежит).
+    {
+        const auto whole = planBlocks(cases[0].a, gen);
+        const i32 g = gen.surfaceHeight(cx, cz);
+        const i32 top = g + world::WATCHTOWER_HEIGHT - 1;
+        check(blockOf(whole, cx, top + 2, cz) == world::LANTERN, "у башни фонарь над площадкой");
+        bool door = true;
+        for (i32 y = g; y <= g + 2; ++y)
+            door &= blockOf(whole, cx + 4, y, cz - 3) == world::AIR &&
+                    blockOf(whole, cx + 4, y, cz - 2) == world::AIR;
+        check(door, "и дверь в три блока у первой ступени");
+        i32 reach = 0;
+        for (const world::PlanOp& op : cases[0].a.ops)
+            reach = std::max({ reach, std::abs(op.lo.x - cx), std::abs(op.hi.x - cx),
+                               std::abs(op.lo.z - cz), std::abs(op.hi.z - cz) });
+        std::snprintf(m, sizeof(m), "башня с крыльцом — до %d блоков от середины, след — %d", reach,
+                      world::WATCHTOWER_HALF);
+        check(reach <= world::WATCHTOWER_HALF, m);
+    }
+    // Руины разных зёрен — разные.
+    check(!samePlan(world::ruinPlan(gen, cx, cz, 1u), world::ruinPlan(gen, cx, cz, 2u)),
+          "руины разных зёрен различаются");
 }
 
 // ------------------------------------------------------------
@@ -5458,6 +5735,143 @@ bool pavedWalkToWell(const std::function<u16(i32, i32, i32)>& blockAt, glm::ivec
     return false;
 }
 } // namespace
+
+// Двор по хозяину и укладу (3.2.5, шаг 7): дрова у того, кто топит и
+// рубит, грядка и стог у того, кто растит, сушильня у охотника, коновязь
+// у стражи и таверны, вывеска у лавки и таверны. Прежде утварь шла
+// жребием, и по двору не было видно, чей он.
+void testYardsByRole() {
+    group("деревня: двор и наружные детали — по хозяину и укладу");
+    using namespace world;
+    char m[200];
+
+    // ---- Правило: что у кого, в своём дворе и без наложений ----
+    struct Want { Household role; YardItem item; };
+    const Want want[] = {
+        { Household::Farmer, YardItem::Garden },       { Household::Farmer, YardItem::Haystack },
+        { Household::Woodcutter, YardItem::Woodpile }, { Household::Hunter, YardItem::DryingRack },
+        { Household::Healer, YardItem::Garden },       { Household::Smith, YardItem::Woodpile },
+        { Household::Guard, YardItem::HitchingRail },  { Household::Elder, YardItem::Garden },
+        { Household::Store, YardItem::Haystack },      { Household::Tavern, YardItem::HitchingRail },
+        { Household::Workshop, YardItem::Woodpile },
+    };
+    auto footprint = [](const YardPiece& y, std::vector<glm::ivec2>& out) {
+        auto row = [&](i32 n) { for (i32 i = 0; i < n; ++i) out.push_back(y.alongX ? glm::ivec2{ y.u + i, y.v } : glm::ivec2{ y.u, y.v + i }); };
+        switch (y.item) {
+            case YardItem::Garden:   for (i32 a = 0; a < 3; ++a) for (i32 b = 0; b < 3; ++b) out.push_back({ y.u + a, y.v + b }); break;
+            case YardItem::Haystack: for (i32 a = 0; a < 2; ++a) for (i32 b = 0; b < 2; ++b) out.push_back({ y.u + a, y.v + b }); break;
+            case YardItem::Woodpile: case YardItem::DryingRack: row(3); break;
+            case YardItem::HitchingRail: row(4); break;
+            case YardItem::Fence:
+                for (i32 i = 0; i <= 4; ++i) { out.push_back({ y.u + i, y.v }); if (i) out.push_back({ y.u, y.v + i }); }
+                break;
+        }
+    };
+    bool fits = true, apart = true, found = true;
+    for (u32 r = 0; r < (u32)Household::Count; ++r)
+        for (u32 st = 0; st < 4; ++st)
+            for (u32 rng : { 0u, 8u, 0x1234u, 0xFFFFFFFFu }) {
+                const YardKit k = yardOf((Household)r, (VillageStyle)st, rng);
+                std::vector<glm::ivec2> cells;
+                for (u32 i = 0; i < k.count; ++i) footprint(k.pieces[i], cells);
+                for (const glm::ivec2& c : cells) if (c.x < 0 || c.y < 0 || c.x > 4 || c.y > 4) fits = false;
+                for (usize a = 0; a < cells.size(); ++a)
+                    for (usize b = a + 1; b < cells.size(); ++b) if (cells[a] == cells[b]) apart = false;
+            }
+    for (const Want& w : want)
+        for (u32 st = 0; st < 4; ++st) {
+            const YardKit k = yardOf(w.role, (VillageStyle)st, 0x55u);
+            bool has = false;
+            for (u32 i = 0; i < k.count; ++i) has = has || k.pieces[i].item == w.item;
+            if (!has) found = false;
+        }
+    check(fits, "утварь двора — в его пяти на пять клетках");
+    check(apart, "вещи двора не налезают друг на друга");
+    check(found, "у каждого хозяина — своё: грядка и стог, дрова, сушильня, коновязь");
+    check(yardOf(Household::Trader, VillageStyle::Farmstead, 1).sign &&
+              yardOf(Household::Tavern, VillageStyle::Garrison, 2).sign &&
+              !yardOf(Household::Farmer, VillageStyle::Farmstead, 3).sign,
+          "вывеска — у лавки и таверны, у прочих нет");
+
+    // ---- В мире: двор стоит там, где его ставит правило ----
+    blocks();
+    constexpr u64 SEED = 4242;
+    TerrainGenerator gen(SEED);
+    const FeatureContext fc{ &gen, SEED };
+    i32 yards = 0, matched = 0, racks = 0, rails = 0;
+    std::unordered_map<u64, std::unique_ptr<Chunk>> chunks;
+    std::vector<TerrainGenerator::Column> cols;
+    auto blockAt = [&](i32 x, i32 y, i32 z) -> u16 {
+        const i32 chx = (i32)std::floor((f32)x / (f32)CHUNK_SIZE);
+        const i32 chz = (i32)std::floor((f32)z / (f32)CHUNK_SIZE);
+        const u64 key = ((u64)(u32)chx << 32) | (u32)chz;
+        auto it = chunks.find(key);
+        if (it == chunks.end()) {
+            auto ch = std::make_unique<Chunk>();
+            ch->coord = { chx, 0, chz };
+            computeChunkColumns(gen, chx, chz, cols);
+            generateChunkVoxels(*ch, gen, cols.data(), SEED);
+            it = chunks.emplace(key, std::move(ch)).first;
+        }
+        const i32 lx = x - chx * CHUNK_SIZE, lz = z - chz * CHUNK_SIZE;
+        if (!it->second->inBounds(lx, y, lz)) return AIR;
+        return it->second->at(lx, y, lz);
+    };
+    for (i32 r = 0, villages = 0; r < 8 && villages < 3; ++r)
+        for (i32 sz = -r; sz <= r && villages < 3; ++sz)
+            for (i32 sx = -r; sx <= r && villages < 3; ++sx) {
+                if (std::max(std::abs(sx), std::abs(sz)) != r) continue;
+                const VillageSite v = villageAt(sx, sz, SEED, &gen);
+                if (!v.exists) continue;
+                ++villages;
+                VillagePlot plots[VILLAGE_PLOTS_MAX];
+                const u32 n = villagePlots(v, gen, SEED, plots);
+                std::vector<Household> roster;
+                villageRoster(v, sx, sz, SEED, roster);
+                i32 owner[VILLAGE_PLOTS_MAX];
+                houseOwners(v, n, roster, owner);
+                for (u32 i = 0; i < n; ++i) {
+                    const VillagePlot& p = plots[i];
+                    if (!p.built) continue;
+                    // Двор — за домом, угол — как у генератора (lotOf).
+                    const i32 bx = p.face == Facing::NegX ? p.x + p.w + 1 : p.face == Facing::PosX ? p.x - 3 : p.x;
+                    const i32 bz = p.face == Facing::NegZ ? p.z + p.d + 1 : p.face == Facing::PosZ ? p.z - 3 : p.z;
+                    const u32 rng = feat_util::hashXZ(p.x, p.z, v.seed ^ 0x9D7u);
+                    const YardKit k = yardOf(houseRole(roster, owner[i]), v.style, rng);
+                    if (k.count == 0) continue;
+                    ++yards;
+                    // Первая вещь двора — по своему признаку в вокселях.
+                    const YardPiece& y = k.pieces[0];
+                    const i32 wx = bx + y.u, wz = bz + y.v;
+                    const i32 g = gen.surfaceHeight(wx, wz);
+                    bool ok = false;
+                    switch (y.item) {
+                        case YardItem::Garden:
+                            for (i32 a = 0; a < 3 && !ok; ++a)
+                                for (i32 b = 0; b < 3 && !ok; ++b) {
+                                    const i32 gg = gen.surfaceHeight(wx + a, wz + b);
+                                    ok = blockAt(wx + a, gg - 1, wz + b) == DIRT && blockAt(wx + a, gg, wz + b) == LEAVES;
+                                }
+                            break;
+                        case YardItem::Haystack: ok = blockAt(wx, g, wz) == THATCH; break;
+                        case YardItem::Woodpile: ok = blockAt(wx, g, wz) == WOOD && blockAt(wx, g + 1, wz) == WOOD; break;
+                        case YardItem::DryingRack:
+                            ok = blockAt(wx, g + 1, wz) == WOOD && blockAt(wx, g + 2, wz) == PLANK;
+                            racks += ok;
+                            break;
+                        case YardItem::HitchingRail:
+                            ok = blockAt(wx, g, wz) == WOOD && blockAt(wx, g + 1, wz) == WOOD;
+                            rails += ok;
+                            break;
+                        case YardItem::Fence: ok = true; break;   // изгородь ставится не на всякой земле
+                    }
+                    matched += ok;
+                }
+            }
+    std::snprintf(m, sizeof(m), "дворов %d: первая вещь двора стоит в мире у %d (сушилен %d, коновязей %d)",
+                  yards, matched, racks, rails);
+    check(yards > 10 && matched * 10 >= yards * 9, m);
+}
 
 void testVillageHousesAreBuildings() {
     group("деревня: дом построен, а не насыпан");
@@ -6660,6 +7074,26 @@ void testPropCatalog() {
 // дверь, к каждой мебели есть проход; место вещи — по каталогу;
 // число вещей ограничено; дома одного хозяина различаются составом.
 // ------------------------------------------------------------
+
+/// Комната во весь участок дома деревни — для проверок обстановки одной
+/// комнатой: пол внутри стен, клетка за дверью. У генератора комнаты —
+/// из плана дома (world::villageHouse); прежде это была world::roomOf,
+/// которую звали только проверки (проверяющий шага 5).
+static world::Room roomOfPlot(const world::VillagePlot& p, i32 floorY) {
+    world::Room r;
+    r.x = p.x + 1;
+    r.z = p.z + 1;
+    r.w = p.w - 2;
+    r.d = p.d - 2;
+    r.floorY = floorY;
+    switch (p.face) {
+        case world::Facing::NegZ: r.doorX = p.doorX;       r.doorZ = r.z;           break;
+        case world::Facing::PosZ: r.doorX = p.doorX;       r.doorZ = r.z + r.d - 1; break;
+        case world::Facing::NegX: r.doorX = r.x;           r.doorZ = p.doorZ;       break;
+        default:                  r.doorX = r.x + r.w - 1; r.doorZ = p.doorZ;       break;
+    }
+    return r;
+}
 void testHouseInteriors() {
     group("интерьеры: обстановка по хозяину, проход, места по каталогу, хозяин дома");
     using namespace world;
@@ -6712,10 +7146,13 @@ void testHouseInteriors() {
                b == PROP_LOG_STACK || b == PROP_ORE_BASKET || b == PROP_PELTS;
     };
     {
+        // Хозяева общих построек своего дома не получают (houseOwners):
+        // знак — у их постройки, а не у них.
         bool distinct = true;
         for (u32 a = 0; a < (u32)Household::Store; ++a)
             for (u32 b = a + 1; b < (u32)Household::Store; ++b)
-                distinct &= signOf((Household)a) != signOf((Household)b);
+                if (!isKeeper((Household)a) && !isKeeper((Household)b))
+                    distinct &= signOf((Household)a) != signOf((Household)b);
         check(distinct, "знаки хозяев попарно разные: кузнец, знахарь, староста и селяне каждого ремесла");
     }
 
@@ -6742,15 +7179,15 @@ void testHouseInteriors() {
             const VillagePlot& p = plots[i];
             if (!p.built) continue;   // участок без дома: хозяин живёт, как без дома
             ++houses;
-            const Household role = houseRole(roster, owner[i]);
+            // Комнаты — из плана дома тем же правилом, что у генератора
+            // (villageHouse): у дома в два этажа их две, у задней стороны —
+            // лестница (Room::open), у нижней — клетка перед ней (Room::exit).
+            const VillageHouse vh = villageHouse(FeatureContext{ &gen, SEED }, cell.v, cell.sx, cell.sz,
+                                                 p, i, roster, owner);
+            const Household role = vh.role;
             ++perRole[(u32)role];
-            const u64 key = houseKey(SEED, cell.sx, cell.sz, i);
-            // Комнаты — из плана дома, как у генератора (stampVillage): у
-            // дома в два этажа их две, у задней стороны — лестница
-            // (Room::open), у нижней — клетка перед ней (Room::exit).
-            const BuildingPlan house = housePlan(FeatureContext{ &gen, SEED }, p.x, p.z, p.w, p.d,
-                                                 cell.v.seed + i * 31u, p.face,
-                                                 houseShape(role, key, villageMaterialsOf(cell.v.style)));
+            const u64 key = vh.key;
+            const BuildingPlan& house = vh.plan;
             bool bed = false, hallBed = false, sign = false;
             u32 houseProps = 0, mix = 0;
             u32 count[PROP_COUNT] = {};
@@ -6862,7 +7299,12 @@ void testHouseInteriors() {
             totalProps += houseProps;
             // Состав — сколько вещей каждого вида в доме, без порядка и мест.
             for (u32 k = 0; k < PROP_COUNT; ++k) mix = mix * 7u + count[k];
-            if (role == Household::Store || isHall(role)) storeBed += hallBed ? 1 : 0;
+            // Где спят (решение автора 13 октября 2026): в жилом доме —
+            // хозяин, в мастерской — мастер, у верстака; трактирщик —
+            // наверху таверны, с постояльцами, а в общем зале не спит
+            // никто; в амбаре и складе не живут.
+            if (role == Household::Store || role == Household::Warehouse) storeBed += bed ? 1 : 0;
+            else if (role == Household::Tavern) { storeBed += hallBed ? 1 : 0; if (!bed) ++noBed; }
             else if (!bed) ++noBed;
             if (!sign && noSign++ < 6)
                 std::printf("       без знака: %s, комнат %zu, вещей %u\n", householdName(role), house.rooms.size(),
@@ -6886,7 +7328,9 @@ void testHouseInteriors() {
                   firstBad.empty() ? "нет" : firstBad.c_str());
     check(badPlace == 0, m);
     check(tooMany == 0, "вещей не больше предела, пол занят не больше чем наполовину (кроме амбара и склада)");
-    check(noBed == 0 && storeBed == 0, "в каждом жилом доме есть где спать, в амбаре и общих постройках — нет");
+    std::snprintf(m, sizeof(m), "где спать — в каждом жилом доме, мастерской и наверху таверны (нет — %d); "
+                  "в зале таверны, амбаре и складе — нет (есть — %d)", noBed, storeBed);
+    check(noBed == 0 && storeBed == 0, m);
     std::snprintf(m, sizeof(m), "по обстановке видно хозяина: знак ремесла есть (без знака — %d)", noSign);
     check(noSign == 0, m);
     std::string roles;
@@ -6911,8 +7355,13 @@ void testHouseInteriors() {
     // Склад и таверна — в каждой деревне, мастерская — в каменной и
     // лесной всегда; у каждой общей постройки свой участок, жителей
     // туда не селят, и жилых участков не меньше, чем было до них.
+    // Хозяева (3.2.6, решение автора 13 октября 2026): у таверны —
+    // трактирщик, у мастерской — мастер, сверх прежних жителей и в
+    // конце списка; живут они в своей постройке, жилого участка не
+    // получают; у склада хозяина нет.
     {
         int noBasics = 0, noCraftShop = 0, hallClash = 0, settled = 0, fewerHomes = 0, hallsSeen = 0;
+        int keeperClash = 0, keeperHomed = 0, keeperOrder = 0, keepersSeen = 0;
         for (const Cell& cell : cells) {
             Household halls[VILLAGE_HALLS_MAX];
             const u32 nh = villageHalls(cell.v, halls);
@@ -6943,7 +7392,26 @@ void testHouseInteriors() {
             }
             hallsSeen += (int)hallPlots;
             if (hallPlots != nh) ++hallClash;
-            if (homes < std::min<u32>(n - nh, (u32)roster.size())) ++fewerHomes;
+            u32 residents = 0;
+            for (Household h : roster) residents += isKeeper(h) ? 0u : 1u;
+            if (homes < std::min<u32>(n - nh, residents)) ++fewerHomes;
+
+            // Хозяева: по одному на таверну и мастерскую, в конце списка,
+            // живут на участке своей постройки и только там.
+            u32 wantKeepers = 0;
+            for (u32 k = 0; k < nh; ++k) wantKeepers += keeperOf(halls[k]) != Household::Count ? 1u : 0u;
+            u32 keepers = 0;
+            bool tail = true;
+            for (usize k = 0; k < roster.size(); ++k) {
+                if (!isKeeper(roster[k])) { if (keepers > 0) tail = false; continue; }
+                ++keepers;
+                const i32 plot = hallKeeperPlot(cell.v, n, roster, (u32)k);
+                if (plot < 0 || keeperOf(hallAtPlot(cell.v, n, (u32)plot)) != roster[k]) ++keeperClash;
+                for (u32 i = 0; i < n; ++i) if (owner[i] == (i32)k) ++keeperHomed;
+            }
+            if (!tail) ++keeperOrder;
+            if (keepers != wantKeepers) ++keeperClash;
+            keepersSeen += (int)keepers;
         }
         check(noBasics == 0, "склад и таверна — в каждой деревне");
         check(noCraftShop == 0, "мастерская — в каждой каменной и лесной деревне");
@@ -6951,6 +7419,33 @@ void testHouseInteriors() {
         check(hallClash == 0 && hallsSeen > 0, m);
         check(settled == 0, "в общие постройки жителей не селят");
         check(fewerHomes == 0, "жилых участков — по-прежнему на всех, кому хватало");
+        std::snprintf(m, sizeof(m), "у таверны — трактирщик, у мастерской — мастер, у склада никого "
+                      "(хозяев %d)", keepersSeen);
+        check(keeperClash == 0 && keepersSeen > 0, m);
+        check(keeperHomed == 0, "хозяину жилого участка не дают: он живёт в своей постройке");
+        check(keeperOrder == 0, "хозяева — в конце списка: номера прежних жителей не сдвигаются");
+    }
+
+    // Мастер спит в мастерской, у верстака (3.2.6); трактирщик — наверху
+    // таверны, в комнате постояльцев (проверка комнат выше).
+    {
+        VillagePlot p;
+        p.x = 0; p.z = 0; p.w = 8; p.d = 8; p.face = Facing::NegZ; p.doorX = 3; p.doorZ = -1;
+        p.built = true;
+        int shopBeds = 0, shops = 0;
+        for (u64 key = 1; key <= 40; ++key) {
+            PlacedProp a[HOUSE_PROPS_MAX];
+            const u32 na = furnishPlan(roomOfPlot(p, 64), Household::Workshop, VillageStyle::Stonemason, key, a);
+            bool bed = false, bench = false;
+            for (u32 k = 0; k < na; ++k) {
+                bed |= a[k].block == PROP_BED;
+                bench |= a[k].block == PROP_TOOL_RACK;
+            }
+            shops += bench ? 1 : 0;
+            shopBeds += bed && bench ? 1 : 0;
+        }
+        std::snprintf(m, sizeof(m), "в мастерской — верстак и кровать мастера (%d из %d)", shopBeds, shops);
+        check(shops > 0 && shopBeds == shops, m);
     }
 
     // ---- Амбар и уклад: дом без хозяина, любимое уклада ----
@@ -6959,7 +7454,7 @@ void testHouseInteriors() {
         p.x = 0; p.z = 0; p.w = 8; p.d = 8; p.face = Facing::NegZ; p.doorX = 3; p.doorZ = -1;
         p.built = true;
         PlacedProp a[HOUSE_PROPS_MAX];
-        const u32 na = furnishPlan(roomOf(p, 64), Household::Store, VillageStyle::Farmstead, 77, a);
+        const u32 na = furnishPlan(roomOfPlot(p, 64), Household::Store, VillageStyle::Farmstead, 77, a);
         bool bed = false, goods = false;
         for (u32 k = 0; k < na; ++k) {
             bed |= a[k].block == PROP_BED;
@@ -6972,9 +7467,9 @@ void testHouseInteriors() {
         int hearthWood = 0, hearthFarm = 0;
         for (u64 key = 1; key <= 200; ++key) {
             PlacedProp b[HOUSE_PROPS_MAX];
-            const u32 nw = furnishPlan(roomOf(p, 64), Household::Hunter, VillageStyle::Woodland, key, b);
+            const u32 nw = furnishPlan(roomOfPlot(p, 64), Household::Hunter, VillageStyle::Woodland, key, b);
             for (u32 k = 0; k < nw; ++k) hearthWood += b[k].block == PROP_HEARTH;
-            const u32 nf = furnishPlan(roomOf(p, 64), Household::Hunter, VillageStyle::Farmstead, key, b);
+            const u32 nf = furnishPlan(roomOfPlot(p, 64), Household::Hunter, VillageStyle::Farmstead, key, b);
             for (u32 k = 0; k < nf; ++k) hearthFarm += b[k].block == PROP_HEARTH;
         }
         std::snprintf(m, sizeof(m), "уклад тянет к своему: очаг у охотника в лесной %d из 200, в хлебной %d",
@@ -6988,7 +7483,7 @@ void testHouseInteriors() {
             std::vector<u32> sets;
             for (u64 key = 1; key <= 64; ++key) {
                 PlacedProp b[HOUSE_PROPS_MAX];
-                const u32 nb = furnishPlan(roomOf(p, 64), (Household)r, VillageStyle::Stonemason, key, b);
+                const u32 nb = furnishPlan(roomOfPlot(p, 64), (Household)r, VillageStyle::Stonemason, key, b);
                 u32 count[PROP_COUNT] = {};
                 for (u32 k = 0; k < nb; ++k) ++count[b[k].block - PROP_TABLE];
                 u32 mix = 0;
@@ -7130,7 +7625,13 @@ void testHouseInteriors() {
                 const bool villager = r.npcType == npc::NPC_VILLAGER;
                 if (villager != isSettler(roster[k])) ++typeOff;
                 if (r.house != settlement::NO_HOUSE) {
-                    if (r.house >= n || owner[r.house] != (i32)k) ++mismatch;
+                    // Хозяин общей постройки живёт в ней (решение автора
+                    // 13 октября 2026): его участок — таверны или мастерской.
+                    if (isKeeper(roster[k])) {
+                        if ((i32)r.house != hallKeeperPlot(cell.v, n, roster, (u32)k)) ++mismatch;
+                    } else if (r.house >= n || owner[r.house] != (i32)k) {
+                        ++mismatch;
+                    }
                     // Хозяин дома своего ремесла не меняет: дом обставлен по нему.
                     const Household role = roster[k];
                     const bool jobOk =
@@ -7180,16 +7681,17 @@ void testHouseInteriors() {
         i32 owner[VILLAGE_PLOTS_MAX];
         houseOwners(cell.v, n, roster, owner);
         std::vector<world::TerrainGenerator::Column> cols;
-        const VillageMaterials kit = villageMaterialsOf(cell.v.style);
         for (u32 i = 0; i < n; ++i) {
             const VillagePlot& p = plots[i];
             if (!p.built) continue;
-            // Комнаты — из плана дома, как у генератора (stampVillage):
-            // у дома в два этажа их две, и обставлены они по-своему.
-            const Household role = houseRole(roster, owner[i]);
-            const u64 key = houseKey(SEED, cell.sx, cell.sz, i);
-            const BuildingPlan house = housePlan(FeatureContext{ &gen, SEED }, p.x, p.z, p.w, p.d,
-                                                 cell.v.seed + i * 31u, p.face, houseShape(role, key, kit));
+            // Комнаты — из плана дома тем же правилом, что у генератора
+            // (villageHouse): у дома в два этажа их две, и обставлены они
+            // по-своему.
+            const VillageHouse vh = villageHouse(FeatureContext{ &gen, SEED }, cell.v, cell.sx, cell.sz,
+                                                 p, i, roster, owner);
+            const Household role = vh.role;
+            const u64 key = vh.key;
+            const BuildingPlan& house = vh.plan;
             for (u32 r = 0; r < (u32)house.rooms.size(); ++r) {
                 PlacedProp pl[HOUSE_PROPS_MAX];
                 const u32 np = furnishPlan(house.rooms[r].room, role, cell.v.style, roomKey(key, r), pl,
@@ -7392,7 +7894,8 @@ void testVillageStreetsFollowTerrain() {
     check(hallsWithoutRoom == 0, m);
     std::snprintf(m, sizeof(m), "деревень, где рельеф не дал места больше чем одному дому: %d из %d",
                   emptyVillages, villages);
-    check(emptyVillages * 20 <= villages, m);
+    // Площадка ровная (earthworks.h): рельеф места дому не отнимает.
+    check(emptyVillages == 0, m);
     std::snprintf(m, sizeof(m), "по вокселям %d деревень, %d домов: висят над пустотой %d, земля на боку цоколя %d",
                   sampled, sampledHouses, hanging, dirtFace);
     check(sampled >= 8 && hanging == 0 && dirtFace == 0, m);
@@ -7403,6 +7906,181 @@ void testVillageStreetsFollowTerrain() {
     check(fewStreets == 0 && roadNotStreet == 0, "улиц не меньше трёх, каждая дорога к соседу — улица");
     std::snprintf(m, sizeof(m), "дома по обе стороны улиц — в %d деревнях из %d", bothSides, villages);
     check(bothSides * 10 >= villages * 9, m);
+}
+
+// Рельеф под деревней (правило автора 12 октября 2026, earthworks.h):
+// след ровный, без холмов; переход пологий — без отвеса и ступени, —
+// и сходит на прежнюю землю; деревня — не на круче и не на уступе.
+// ------------------------------------------------------------
+// Площадки строений вне деревни (проверяющий перед вливанием #183):
+// у сторожевой башни, сторожки подземелья и дерева-подземелья середина
+// ровная, а переход к округе без отвесов — правленая земля круче
+// природной не больше чем на блок за шаг (правило автора 12 октября
+// 2026: «нормальный переход высоты»).
+// ------------------------------------------------------------
+void testSitePadsFitTheLand() {
+    group("строения вне деревни: ровная площадка и пологий переход");
+    using namespace world;
+    char m[256];
+    int pads = 0, bumpy = 0, steep = 0, worstExcess = 0;
+    for (u64 seed : { 0x71A6EULL, 0x5150BULL, 0xB055ULL }) {
+        TerrainGenerator gen(seed);
+        for (i32 sz = -8; sz <= 8; ++sz)
+            for (i32 sx = -8; sx <= 8; ++sx) {
+                const SitePad p = sitePadAt(sx, sz, seed, gen);
+                if (!p.exists) continue;
+                ++pads;
+                const i32 cx = p.center.x, cz = p.center.z, level = p.center.y;
+                bool bump = false;
+                const i32 flat = SITE_PAD_HALF - SITE_PAD_CORNER;
+                for (i32 dz = -flat; dz <= flat; ++dz)
+                    for (i32 dx = -flat; dx <= flat; ++dx)
+                        if (gen.surfaceHeight(cx + dx, cz + dz) != level) bump = true;
+                bumpy += bump;
+                bool tooSteep = false;
+                for (i32 k = 0; k < 16; ++k) {
+                    const f32 a = (f32)k * 0.39269908f;
+                    const f32 ux = std::cos(a), uz = std::sin(a);
+                    i32 prevS = 0, prevN = 0;
+                    for (i32 r = SITE_PAD_HALF - 1; r <= SITE_PAD_HALF + SITE_PAD_BELT + 4; ++r) {
+                        const i32 x = cx + (i32)std::lround(ux * (f32)r);
+                        const i32 z = cz + (i32)std::lround(uz * (f32)r);
+                        const i32 sh = gen.surfaceHeight(x, z), n = gen.naturalSurfaceHeight(x, z);
+                        if (r > SITE_PAD_HALF - 1) {
+                            const i32 step = std::abs(sh - prevS), nat = std::abs(n - prevN);
+                            worstExcess = std::max(worstExcess, step - nat);
+                            if (step > std::max(nat, 1) + 1) tooSteep = true;
+                        }
+                        prevS = sh;
+                        prevN = n;
+                    }
+                }
+                steep += tooSteep;
+            }
+    }
+    std::snprintf(m, sizeof(m), "площадок %d: с бугром внутри %d, с отвесом в переходе %d "
+                  "(круче природы худшее — на %d)", pads, bumpy, steep, worstExcess);
+    check(pads > 5 && bumpy == 0 && steep == 0, m);
+}
+
+void testVillagePadFitsTheLand() {
+    group("деревня: ровная площадка и пологий переход к округе");
+    using namespace world;
+    char m[256];
+
+    int villages = 0, bumpy = 0, steep = 0, seamless = 0, offBelt = 0, onCliff = 0;
+    int worstStep = 0, worstExcess = 0, worstDrop = 0;
+    for (u64 seed : { 0x71A6EULL, 0x5150BULL }) {
+        TerrainGenerator gen(seed);
+        for (i32 sz = -10; sz <= 10; ++sz)
+            for (i32 sx = -10; sx <= 10; ++sx) {
+                const VillageSite v = villageAt(sx, sz, seed, &gen);
+                if (!v.exists) continue;
+                ++villages;
+                const i32 cx = v.center.x, cz = v.center.z, level = v.center.y;
+                // Площадка: каждая колонка следа — на её высоте.
+                bool bump = false;
+                i32 drop = 0;
+                // Шагом 2: холм шире двух блоков.
+                for (i32 dz = -(PAD_HALF - 2); dz <= PAD_HALF - 2; dz += 2)
+                    for (i32 dx = -(PAD_HALF - 2); dx <= PAD_HALF - 2; dx += 2) {
+                        const i32 inner = PAD_HALF - PAD_CORNER;
+                        const i32 ox = std::max(std::abs(dx) - inner, 0), oz = std::max(std::abs(dz) - inner, 0);
+                        if (ox * ox + oz * oz >= (PAD_CORNER - 1) * (PAD_CORNER - 1)) continue;
+                        if (gen.surfaceHeight(cx + dx, cz + dz) != level) bump = true;
+                        if (((dx | dz) & 3) == 0)
+                            drop = std::max(drop, std::abs(gen.naturalSurfaceHeight(cx + dx, cz + dz) - level));
+                    }
+                bumpy += bump;
+                worstDrop = std::max(worstDrop, drop);
+                // Природная земля следа — у площадки: не круча и не уступ.
+                // Место решают пробы шагом 8, здесь — шагом 4: между
+                // пробами земля может отойти чуть дальше, но не горой.
+                if (drop > PAD_DROP_MAX + 4) ++onCliff;
+                // Переход — лучами от колодца на восемь сторон и вдоль
+                // каждого шаг за шагом: правленая земля круче природной
+                // не больше чем на блок за шаг, а за поясом — прежняя.
+                bool tooSteep = false, belt = true;
+                for (i32 k = 0; k < 16; ++k) {
+                    const f32 a = (f32)k * 0.39269908f;
+                    const f32 ux = std::cos(a), uz = std::sin(a);
+                    i32 prevS = 0, prevN = 0;
+                    for (i32 r = 30; r <= PAD_REACH + 8; ++r) {
+                        const i32 x = cx + (i32)std::lround(ux * (f32)r);
+                        const i32 z = cz + (i32)std::lround(uz * (f32)r);
+                        const i32 s = gen.surfaceHeight(x, z), n = gen.naturalSurfaceHeight(x, z);
+                        if (r > 30) {
+                            const i32 step = std::abs(s - prevS), nat = std::abs(n - prevN);
+                            worstStep = std::max(worstStep, step);
+                            worstExcess = std::max(worstExcess, step - nat);
+                            if (step > std::max(nat, 1) + 1) tooSteep = true;
+                        }
+                        // За поясом — природная земля, если до колонки
+                        // не дотягивается соседняя деревня.
+                        if (r >= PAD_REACH + 2 && std::max(std::abs(x - cx), std::abs(z - cz)) >= PAD_REACH) {
+                            bool other = false;
+                            const i32 c0x = (i32)std::floor((f32)(x - PAD_REACH) / (f32)SUPER_CHUNK_BLOCKS);
+                            const i32 c0z = (i32)std::floor((f32)(z - PAD_REACH) / (f32)SUPER_CHUNK_BLOCKS);
+                            for (i32 qz = c0z; qz <= c0z + 1; ++qz)
+                                for (i32 qx = c0x; qx <= c0x + 1; ++qx) {
+                                    if (qx == sx && qz == sz) continue;
+                                    const VillageSite o = villageAt(qx, qz, seed, &gen);
+                                    if (o.exists && std::abs(x - o.center.x) < PAD_REACH &&
+                                        std::abs(z - o.center.z) < PAD_REACH) other = true;
+                                }
+                            if (!other && s != n) belt = false;
+                        }
+                        prevS = s;
+                        prevN = n;
+                    }
+                }
+                steep += tooSteep;
+                offBelt += !belt;
+            }
+        // Швы чанков: колонка — чистая функция места. Чанк, собранный
+        // целиком, и вопрос точкой из нового генератора в обратном
+        // порядке видят одну землю — у площадки и в поясе тоже.
+        {
+            const VillageSite v = [&] {
+                for (i32 s = 0; s < 16; ++s)
+                    for (i32 sx = -s; sx <= s; ++sx)
+                        for (i32 sz : { -s, s }) {
+                            const VillageSite w = villageAt(sx, sz, seed, &gen);
+                            if (w.exists) return w;
+                        }
+                return VillageSite{};
+            }();
+            if (v.exists) {
+                TerrainGenerator fresh(seed);
+                std::vector<TerrainGenerator::Column> cols;
+                bool same = true;
+                const i32 ch0x = (i32)std::floor((f32)(v.center.x - PAD_REACH) / (f32)CHUNK_SIZE);
+                const i32 chz = (i32)std::floor((f32)(v.center.z + PAD_HALF) / (f32)CHUNK_SIZE);
+                for (i32 chx = ch0x + 12; chx >= ch0x; --chx) {
+                    computeChunkColumns(gen, chx, chz, cols);
+                    for (i32 lz = CHUNK_SIZE - 1; lz >= 0; --lz)
+                        for (i32 lx = CHUNK_SIZE - 1; lx >= 0; --lx) {
+                            const i32 x = chx * CHUNK_SIZE + lx, z = chz * CHUNK_SIZE + lz;
+                            if (cols[(usize)lx * CHUNK_SIZE + lz].surface != fresh.surfaceHeight(x, z)) same = false;
+                        }
+                }
+                seamless += same;
+            }
+        }
+    }
+    std::snprintf(m, sizeof(m), "деревень %d; наибольший отход природной земли следа от площадки %d",
+                  villages, worstDrop);
+    check(villages > 40, m);
+    std::snprintf(m, sizeof(m), "холм или яма внутри следа деревни: %d из %d", bumpy, villages);
+    check(bumpy == 0, m);
+    std::snprintf(m, sizeof(m), "деревня на круче или уступе: %d из %d", onCliff, villages);
+    check(onCliff == 0, m);
+    std::snprintf(m, sizeof(m), "переход круче природы больше чем на блок за шаг: %d из %d "
+                  "(наибольший шаг %d, сверх природного %d)", steep, villages, worstStep, worstExcess);
+    check(steep == 0, m);
+    std::snprintf(m, sizeof(m), "за поясом — прежняя земля: отошла у %d из %d", offBelt, villages);
+    check(offBelt == 0, m);
+    check(seamless == 2, "чанк и вопрос точкой из нового генератора видят одну землю у деревни");
 }
 
 void testStartMarker() {

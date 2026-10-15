@@ -32,8 +32,13 @@ void advanceBodies(ecs::Registry& registry, f32 dt) {
         // двигал ИИ строчками `walkPhase += dt * 9.f`, своими
         // на каждое состояние: скорость и длина шага не были
         // связаны ничем, и ноги скользили.
-        if (auto* g = registry.get<ecs::Gait>(fe))
-            anim::advanceGait(*g, fv->linear, dt);
+        // Пятится — модель смотрит не туда, куда идёт тело (лучник лицом
+        // к цели, разворот на месте): шаг — назад.
+        if (auto* g = registry.get<ecs::Gait>(fe)) {
+            const f32 sp = std::sqrt(fv->linear.x * fv->linear.x + fv->linear.z * fv->linear.z);
+            const f32 along = fv->linear.x * std::sin(fc->yaw) + fv->linear.z * std::cos(fc->yaw);
+            anim::advanceGait(*g, fv->linear, dt, along < -0.2f * sp);
+        }
 
         // Состояние передвижения — оттуда же. Выбирается по
         // фактической скорости и признаку опоры, а не по

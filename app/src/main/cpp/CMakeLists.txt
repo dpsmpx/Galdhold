@@ -185,6 +185,7 @@ add_library(native-lib SHARED
     src/world/chunk_manager.cpp
     src/world/enchant_altar.cpp
     src/world/features.cpp
+    src/world/earthworks.cpp
     src/world/building_plan.cpp
     src/world/interiors.cpp
     src/world/slice.cpp
@@ -219,10 +220,12 @@ add_library(native-lib SHARED
 
     # Интерфейс
     src/ui/control_icons.cpp
+    src/ui/logo_icon.cpp
     src/ui/drag_drop.cpp
     src/ui/slider.cpp
     src/ui/game_atlas.cpp
     src/ui/ui_system.cpp
+    src/ui/ui_system_book.cpp
     src/ui/ui_system_button_layout.cpp
     src/ui/ui_system_craft.cpp
     src/ui/ui_system_hud.cpp
@@ -307,6 +310,7 @@ add_library(native-lib SHARED
 
     # Предметы и инвентарь
     src/items/currency.cpp
+    src/items/gathering.cpp
     src/items/inventory.cpp
     src/items/item_def.cpp
     src/items/tools.cpp
@@ -323,6 +327,9 @@ add_library(native-lib SHARED
 
     # Торговля
     src/trade/trade.cpp
+
+    # Книги: общий класс книг (книга рецептов — первая)
+    src/books/book.cpp
 
     # Звук игры: события, музыка, реестр звуков
     src/audio/audio_events.cpp

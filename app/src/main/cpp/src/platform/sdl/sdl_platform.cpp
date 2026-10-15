@@ -114,6 +114,31 @@ f32 SdlWindow::refreshRate() const {
     return mode && mode->refresh_rate > 0.f ? mode->refresh_rate : 0.f;
 }
 
+bool SdlWindow::setIcon(const IconImage* images, u32 count) {
+    if (!window_ || !images || count == 0) return false;
+    // Картинки не копируются: SDL берёт пиксели на время вызова и
+    // делает из них значок системы сам.
+    auto surfaceOf = [](const IconImage& im) -> SDL_Surface* {
+        if (!im.rgba || im.w <= 0 || im.h <= 0) return nullptr;
+        return SDL_CreateSurfaceFrom(im.w, im.h, SDL_PIXELFORMAT_RGBA32,
+                                     const_cast<u8*>(im.rgba), im.w * 4);
+    };
+    SDL_Surface* base = surfaceOf(images[0]);
+    if (!base) return false;
+    for (u32 i = 1; i < count; ++i) {
+        if (SDL_Surface* alt = surfaceOf(images[i])) {
+            if (!SDL_AddSurfaceAlternateImage(base, alt))
+                LOGW("SDL: значок %dx%d не добавлен: %s", images[i].w, images[i].h, SDL_GetError());
+            SDL_DestroySurface(alt);   // у основной — своя ссылка
+        }
+    }
+    const bool ok = SDL_SetWindowIcon(window_, base);
+    if (ok) LOGI("окно: значок %dx%d (картинок %u) — из вектора логотипа", images[0].w, images[0].h, count);
+    else    LOGW("SDL_SetWindowIcon: %s", SDL_GetError());
+    SDL_DestroySurface(base);
+    return ok;
+}
+
 bool SdlWindow::createSurface(VkInstance instance, VkSurfaceKHR* out) const {
     if (!window_) return false;
     if (!SDL_Vulkan_CreateSurface(window_, instance, nullptr, out)) {

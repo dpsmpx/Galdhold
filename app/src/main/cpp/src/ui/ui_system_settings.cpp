@@ -189,11 +189,10 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
             StrKey::Gfx_RenderScale,       StrKey::Gfx_Vsync,
             StrKey::Gfx_Brightness,        StrKey::Gfx_DynamicRes,
             StrKey::Gfx_Vegetation,        StrKey::Gfx_VegetationAnim,
-            StrKey::Gfx_Water,             StrKey::Gfx_Sky,
-            StrKey::Gfx_Particles,         StrKey::Gfx_Ao,
-            StrKey::Gfx_Lights,            StrKey::Gfx_Shadows,
-            StrKey::Gfx_AntiAliasing,      StrKey::Gfx_EntityDistance,
-            StrKey::Gfx_ObjectDetail,
+            StrKey::Gfx_Sky,               StrKey::Gfx_Particles,
+            StrKey::Gfx_Ao,                StrKey::Gfx_Lights,
+            StrKey::Gfx_Shadows,           StrKey::Gfx_AntiAliasing,
+            StrKey::Gfx_EntityDistance,    StrKey::Gfx_ObjectDetail,
         };
         const f32 labelW = L.colW - layout_.dp(theme::SPACE_M_DP) * 2.f;
         f32 ls = theme::TEXT_BODY;
@@ -549,6 +548,18 @@ const char* padLabel(platform::Key k) {
     }
 }
 
+const char* mouseLabel(platform::MouseButton b) {
+    using M = platform::MouseButton;
+    switch (b) {
+        case M::Left:   return T(StrKey::Mouse_Left);
+        case M::Right:  return T(StrKey::Mouse_Right);
+        case M::Middle: return T(StrKey::Mouse_Middle);
+        case M::X1:     return T(StrKey::Mouse_X1);
+        case M::X2:     return T(StrKey::Mouse_X2);
+    }
+    return "—";
+}
+
 std::vector<controls::Action> UiSystem::bindRows() const {
     std::vector<controls::Action> rows;
     for (u32 i = 0; i < controls::ACTION_COUNT; ++i) {
@@ -576,6 +587,8 @@ BindsLayout UiSystem::bindsLayout() const {
     // слева и его клавиша справа стояли через полэкрана, а в ячейке
     // шириной 210 dp была одна буква. Колонка имён — по самому
     // длинному имени, ячейки — BINDS_CELL_MAX_DP; панель по центру.
+    // На компьютере ячеек три — клавиша, мышь, геймпад, на телефоне одна.
+    const f32 cells = L.keys ? 3.f : 1.f;
     bool narrowed = false;
     {
         f32 nameNeed = 0.f;
@@ -584,7 +597,7 @@ BindsLayout UiSystem::bindsLayout() const {
                                                         theme::TEXT_BODY));
         nameNeed += layout_.dp(theme::SPACE_L_DP);
         const f32 cell = layout_.dp(BINDS_CELL_MAX_DP);
-        const f32 tableW = nameNeed + (cell + gap) * (L.keys ? 2.f : 1.f);
+        const f32 tableW = nameNeed + (cell + gap) * cells;
         const f32 panelW = tableW + pad * 2.f;
         if (panelW < L.panel.w) {
             L.panel.x += (L.panel.w - panelW) * 0.5f;
@@ -611,36 +624,45 @@ BindsLayout UiSystem::bindsLayout() const {
             L.panel.h  = L.status.y + L.status.h + pad - L.panel.y;
         }
     }
-    // Колонки: имя — что осталось; клавиша и кнопка — по доле, но не
+    // Колонки: имя — что осталось; клавиша и кнопки — по доле, но не
     // уже цели касания с подписью «Левый Shift» и не шире потолка.
     const f32 cellW = narrowed ? layout_.dp(BINDS_CELL_MAX_DP)
-                               : std::clamp(w * (L.keys ? 0.26f : 0.34f), layout_.dp(BINDS_CELL_MIN_DP),
+                               : std::clamp(w * (L.keys ? 0.2f : 0.34f), layout_.dp(BINDS_CELL_MIN_DP),
                                             layout_.dp(BINDS_CELL_MAX_DP));
     L.padW = cellW;
     L.padX = x + w - cellW;
     if (L.keys) {
+        L.mouseW = cellW;
+        L.mouseX = L.padX - gap - cellW;
         L.keyW = cellW;
-        L.keyX = L.padX - gap - cellW;
+        L.keyX = L.mouseX - gap - cellW;
     }
     L.nameX = x;
     L.nameW = std::max(0.f, (L.keys ? L.keyX : L.padX) - gap - x);
     return L;
 }
 
-void UiSystem::startBindCapture(controls::Action a, bool pad) {
+void UiSystem::startBindCapture(controls::Action a, BindColumn column) {
     // То же касание по той же ячейке — передумал.
-    if (bindCapture_.active && bindCapture_.action == a && bindCapture_.pad == pad) {
+    if (bindCapture_.active && bindCapture_.action == a && bindCapture_.column == column) {
         bindCapture_ = BindCapture{};
         return;
     }
     bindCapture_ = BindCapture{};
     bindCapture_.active = true;
-    bindCapture_.pad = pad;
+    bindCapture_.column = column;
     bindCapture_.action = a;
 }
 
 bool UiSystem::captureKey(platform::KeyCode k) {
-    if (!bindCaptureActive() || bindCapture_.pad) return false;
+    if (!bindCaptureActive()) return false;
+    // Ждут кнопку мыши — Esc отменяет и её: мышь сама отменить не
+    // может, у неё любая кнопка встаёт.
+    if (bindCapture_.column == BindColumn::Mouse && k == platform::KeyCode::Escape) {
+        bindCapture_ = BindCapture{};
+        return true;
+    }
+    if (bindCapture_.column != BindColumn::Key) return false;
     if (k == platform::KeyCode::Escape) { bindCapture_ = BindCapture{}; return true; }
     controls::Bindings b = controls::Bindings::from(cfg::settingsConst());
     if (!b.bindKey(bindCapture_.action, k)) {
@@ -656,13 +678,26 @@ bool UiSystem::captureKey(platform::KeyCode k) {
 bool UiSystem::capturePad(platform::Key k) {
     if (!bindCaptureActive()) return false;
     if (k == platform::Key::Back) { bindCapture_ = BindCapture{}; return true; }
-    if (!bindCapture_.pad) return true;   // ждут клавишу — кнопки мимо
+    if (bindCapture_.column != BindColumn::Pad) return true;   // ждут не её — мимо
     controls::Bindings b = controls::Bindings::from(cfg::settingsConst());
     if (!controls::padButton(k) || !b.bindPad(bindCapture_.action, k)) {
         bindCapture_.deniedT = BINDS_DENIED_S;
         return true;
     }
     b.storeTo(cfg::settings());
+    bindCapture_ = BindCapture{};
+    notifySettingsChanged();
+    return true;
+}
+
+bool UiSystem::captureMouse(platform::MouseButton b) {
+    if (!bindCaptureActive() || bindCapture_.column != BindColumn::Mouse) return false;
+    controls::Bindings bs = controls::Bindings::from(cfg::settingsConst());
+    if (!bs.bindMouse(bindCapture_.action, b)) {
+        bindCapture_.deniedT = BINDS_DENIED_S;
+        return true;
+    }
+    bs.storeTo(cfg::settings());
     bindCapture_ = BindCapture{};
     notifySettingsChanged();
     return true;
@@ -693,7 +728,10 @@ void UiSystem::drawInputBindsScreen() {
         ui_.text(s, x, L.head.y, sc, theme::TextSecondary);
     };
     head(T(StrKey::Binds_Action), L.nameX, L.nameW);
-    if (L.keys) head(T(StrKey::Binds_Key), L.keyX, L.keyW);
+    if (L.keys) {
+        head(T(StrKey::Binds_Key), L.keyX, L.keyW);
+        head(T(StrKey::Binds_Mouse), L.mouseX, L.mouseW);
+    }
     head(T(StrKey::Binds_Pad), L.padX, L.padW);
 
     const controls::Bindings b = controls::Bindings::from(cfg::settingsConst());
@@ -714,25 +752,39 @@ void UiSystem::drawInputBindsScreen() {
         const char* name = cfg::tr(controls::actionTitle(a));
         ui_.text(name, L.nameX, r.y + (r.h - ui_.textHeight(ns)) * 0.5f, ns, theme::TextPrimary);
 
-        auto cell = [&](const Rect& c, bool pad, const std::string& label) {
+        auto cell = [&](const Rect& c, BindColumn col, const std::string& label) {
             const bool waiting = bindCapture_.active && bindCapture_.action == a
-                              && bindCapture_.pad == pad;
-            drawButton(c, waiting ? T(pad ? StrKey::Binds_PressPad : StrKey::Binds_PressKey)
-                                  : label.c_str(),
+                              && bindCapture_.column == col;
+            const StrKey press = col == BindColumn::Pad   ? StrKey::Binds_PressPad
+                               : col == BindColumn::Mouse ? StrKey::Binds_PressMouse
+                                                          : StrKey::Binds_PressKey;
+            drawButton(c, waiting ? T(press) : label.c_str(),
                        waiting ? ButtonTone::Primary : ButtonTone::Normal, true,
-                       [this, a, pad]() { startBindCapture(a, pad); });
+                       [this, a, col]() { startBindCapture(a, col); });
         };
-        if (L.keys) cell(L.keyCell(i), false, keyLabel(b.key[(u32)a]));
-        if (controls::padBindable(a)) {
-            cell(L.padCell(i), true,
-                 b.hasPad[(u32)a] ? std::string(padLabel(b.pad[(u32)a])) : std::string("—"));
-        } else {
-            // Движение и взгляд — на стиках, экраны и пояс — в меню:
-            // кнопки у них нет, и ячейка не делает вид, что есть.
-            const Rect c = L.padCell(i);
+        // Кнопки у действия нет — ячейка не делает вид, что есть.
+        auto none = [&](const Rect& c) {
             const char* dash = "—";
             ui_.text(dash, c.x + (c.w - ui_.textWidth(dash, ns)) * 0.5f,
                      c.y + (c.h - ui_.textHeight(ns)) * 0.5f, ns, theme::TextDisabled);
+        };
+        if (L.keys) {
+            cell(L.keyCell(i), BindColumn::Key, keyLabel(b.key[(u32)a]));
+            // Взгляд — у самой мыши.
+            if (controls::mouseBindable(a)) {
+                cell(L.mouseCell(i), BindColumn::Mouse,
+                     b.hasMouse[(u32)a] ? std::string(mouseLabel(b.mouse[(u32)a]))
+                                        : std::string("—"));
+            } else {
+                none(L.mouseCell(i));
+            }
+        }
+        // Движение и взгляд — на стиках, экраны и пояс — в меню.
+        if (controls::padBindable(a)) {
+            cell(L.padCell(i), BindColumn::Pad,
+                 b.hasPad[(u32)a] ? std::string(padLabel(b.pad[(u32)a])) : std::string("—"));
+        } else {
+            none(L.padCell(i));
         }
     }
     ui_.clearClip();
@@ -745,7 +797,9 @@ void UiSystem::drawInputBindsScreen() {
         status = T(StrKey::Binds_Reserved);
         color = theme::Danger;
     } else if (bindCaptureActive()) {
-        status = T(bindCapture_.pad ? StrKey::Binds_CancelPad : StrKey::Binds_CancelKey);
+        // Кнопку мыши, как и клавишу, отменяет Esc.
+        status = T(bindCapture_.column == BindColumn::Pad ? StrKey::Binds_CancelPad
+                                                          : StrKey::Binds_CancelKey);
         color = theme::Accent;
     }
     if (status) {

@@ -44,7 +44,7 @@ void trapPointsNear(const glm::vec3& around, u64 worldSeed,
             // ---- Подземелье: ловушки в коридоре ----
             //
             // Коридор идёт из середины в ту же сторону, что и у
-            // stampDungeon: тот же вызов от того же зерна
+            // dungeonPlan: тот же вызов от того же зерна
             // (world::dungeonCorridor). Своя копия расчёта здесь
             // расходилась с генератором: он считается строго
             // (STRICT_FP_BEGIN), а этот файл — с -ffast-math.
@@ -53,7 +53,7 @@ void trapPointsNear(const glm::vec3& around, u64 worldSeed,
                 f32 ax = 0.f, az = 0.f;
                 i32 corridorLen = 0;
                 world::dungeonCorridor(d.seed, ax, az, corridorLen);
-                // Через каждые десять шагов stampDungeon вырезает
+                // Через каждые десять шагов dungeonPlan вырезает
                 // комнату — ловушку ставим на подходе к ней, в
                 // коридоре, а не в самой комнате: в комнате её
                 // видно, в коридоре — нет.
