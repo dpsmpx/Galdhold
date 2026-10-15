@@ -101,15 +101,6 @@
       "date": "2026-10-06"
     },
     {
-      "fingerprint": "sha256:7cc882237c2e72fe572495b7a0836e477112f83d2d0e2293dd6076f3922bb71a",
-      "check": "format.text",
-      "rule": "no-final-newline",
-      "path": "ROADMAP/Переработка сеттинга игры.md",
-      "message": "нет перевода строки в конце",
-      "reason": "нет перевода строки в конце — было до подключения DP Verify (Р21); пункт TODO.md «Нет перевода строки в конце 48 файлов»",
-      "date": "2026-10-06"
-    },
-    {
       "fingerprint": "sha256:98eadce3bede70d6c56548a3e3e9bb317e127aeabc9c99361b67843a93cde07c",
       "check": "format.text",
       "rule": "no-final-newline",
