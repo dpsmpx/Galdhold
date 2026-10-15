@@ -748,6 +748,9 @@ void Player::updateImpl(world::ChunkManager& world,
             // числом урона, но и тем, как отзывается экран.
             const auto& wd = combat::weapons().get(equipped.weaponId);
             cameraShake_ += 0.10f + std::min(0.20f, wd.knockback * 0.045f);
+            // Из засады (нож охотника, ROADMAP 3.2.11) — толчок как от
+            // тяжёлого: лёгкий клинок вошёл в того, кто не ждал.
+            if (lastAction.didAmbush) cameraShake_ += 0.15f;
         }
 
         if (lastAction.didShoot) {

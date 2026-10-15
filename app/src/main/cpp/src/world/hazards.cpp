@@ -6,6 +6,7 @@
 #include "block_types.h"
 #include "dungeon.h"
 #include "features.h"
+#include "slice.h"
 #include "terrain.h"
 #include "../core/log.h"
 #include "../data/toml.h"
@@ -272,6 +273,21 @@ void TreasureKeeper::setOpenedKeys(std::vector<u64> keys) {
     std::sort(opened_.begin(), opened_.end());
 }
 
+glm::ivec3 TreasureKeeper::remainsSpot(world::ChunkManager& world, i32 x, i32 z) {
+    // Первое сквозное место на твёрдом в столбце середины логова: кости
+    // лежат на земле — вместо травинки или цветка, но не в воде и не на
+    // кроне дерева над ней.
+    auto& blocks = world::blocks();
+    const i32 sh = world.generator().surfaceHeight(x, z);
+    for (i32 y = std::max(1, sh - 2); y < sh + 6 && y < world::CHUNK_SIZE_Y - 1; ++y) {
+        const world::BlockDef& here = blocks.get(world.getVoxel(x, y, z));
+        if (here.isSolid || here.isLiquid()) continue;
+        if (!blocks.get(world.getVoxel(x, y - 1, z)).isSolid) continue;
+        return { x, y, z };
+    }
+    return { x, 0, z };
+}
+
 u32 TreasureKeeper::update(world::ChunkManager& world, ecs::Registry& reg,
                            const glm::vec3& playerPos, u64 worldSeed)
 {
@@ -327,6 +343,35 @@ u32 TreasureKeeper::update(world::ChunkManager& world, ecs::Registry& reg,
                 }
             }
 
+            // ---- Останки охотника у логова среза ----
+            //
+            // Нож пропавшего охотника (ROADMAP 3.2.11) лежит на его костях
+            // посреди логова среза (глава 4). Показываются, когда участник
+            // подходит на глаз, а не вплотную, — их видно издали, за ними
+            // идут; один раз на мир.
+            if (world::sliceRoleAt(sc0x + dx, sc0z + dz, worldSeed) == world::SliceRole::Lair) {
+                const world::LairSite lair = world::lairAt(sc0x + dx, sc0z + dz, worldSeed,
+                                                           &world.generator());
+                const u64 key = (((u64)(u32)lair.center.x << 32) ^ (u32)lair.center.z) ^ REMAINS_SALT;
+                if (lair.exists && !std::binary_search(opened_.begin(), opened_.end(), key)) {
+                    const glm::ivec3 at = remainsSpot(world, lair.center.x, lair.center.z);
+                    const glm::vec3 mid{ (f32)at.x + 0.5f, (f32)at.y, (f32)at.z + 0.5f };
+                    if (at.y > 0 && glm::distance(mid, playerPos) <= REMAINS_SIGHT &&
+                        world.findChunk(at.x >> 5, at.z >> 5)) {
+                        world.setVoxel(at.x, at.y, at.z, world::PROP_BONES);
+                        items::ItemStack knife;
+                        knife.itemId = items::ITEM_HUNTER_KNIFE;
+                        knife.count  = 1;
+                        const ecs::Entity e = items::spawnPickup(reg, mid + glm::vec3(0.f, 0.4f, 0.f), knife,
+                                                                 glm::vec3(0.f));
+                        if (auto* pk = reg.get<items::ItemPickup>(e)) pk->waits = true;
+                        opened_.push_back(key);
+                        std::sort(opened_.begin(), opened_.end());
+                        ++spilled;
+                    }
+                }
+            }
+
             const world::TreasureSite t = world::treasureAt(
                 sc0x + dx, sc0z + dz, worldSeed, &world.generator());
             if (!t.exists) continue;
@@ -354,6 +399,10 @@ u32 TreasureKeeper::update(world::ChunkManager& world, ecs::Registry& reg,
             add(items::ITEM_GOLD_INGOT, (u16)(2 + (t.seed % 4)));
             add(items::ITEM_POTION_HEALTH_LARGE, 2);
             if ((t.seed & 3) == 0) add(items::ITEM_ELIXIR_STRENGTH, 1);
+            // Клад руины среза (глава 3) — с фонарём смотрителя: предмет
+            // с историей (ROADMAP 3.2.11). Прочие руины его не держат.
+            if (world::sliceRoleAt(sc0x + dx, sc0z + dz, worldSeed) == world::SliceRole::Ruin)
+                add(items::ITEM_KEEPER_LANTERN, 1);
 
             for (const auto& st : haul) {
                 if (items::spawnPickup(reg, mid + glm::vec3(0.f, 0.6f, 0.f), st,

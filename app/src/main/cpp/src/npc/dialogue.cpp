@@ -11,6 +11,7 @@
 #include "../quests/quest_generator.h"
 #include "../quests/story.h"
 #include "../world/village_deeds.h"
+#include "../world/slice.h"
 #include "../settlement/memory.h"
 #include "../settlement/situation.h"
 #include "../progression/progression.h"
@@ -27,6 +28,7 @@
 #include <cstdio>
 #include <cstring>
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -244,6 +246,16 @@ u32 memoryNode(const settlement::Memory& m) {
     }
 }
 
+u32 keepsakeNode(ecs::Registry& reg, u32 player, bool homeIsSliceStart) {
+    if (!homeIsSliceStart) return 0;
+    const ecs::Entity e = reg.fromId(player);
+    const auto* inv = reg.get<items::Inventory>(e);
+    const auto* eq  = reg.get<combat::EquippedWeapon>(e);
+    const bool knife = (inv && inv->countOf(items::ITEM_HUNTER_KNIFE) > 0) ||
+                       (eq && eq->weaponId == combat::WEAPON_HUNTER_KNIFE);
+    return knife ? 1u : 0u;
+}
+
 u32 situationNode(const settlement::Situation& s, bool trader) {
     using settlement::Need;
     using settlement::Threat;
@@ -370,7 +382,18 @@ bool startDialogue(ecs::Registry& reg,
                 if (n.id == line)
                     if (auto* root = active->findNode(tmpl.rootNodeId)) root->text = n.text;
         };
-        switch (greetingOf(memoryLine, deeds, situationLine)) {
+        // Вещь с историей у собеседника житель узнаёт раньше всего
+        // (ROADMAP 3.2.11): нож охотника — в его деревне, стартовой.
+        bool sliceStart = false;
+        if (v.exists) {
+            const i32 sx = (i32)std::floor((f32)v.center.x / (f32)world::SUPER_CHUNK_BLOCKS);
+            const i32 sz = (i32)std::floor((f32)v.center.z / (f32)world::SUPER_CHUNK_BLOCKS);
+            sliceStart = world::sliceRoleAt(sx, sz, world.generator().seed()) ==
+                         world::SliceRole::StartVillage;
+        }
+        if (const u32 keepsake = keepsakeNode(reg, playerEntity, sliceStart)) {
+            say(KEEPSAKE_DIALOGUE, keepsake);
+        } else switch (greetingOf(memoryLine, deeds, situationLine)) {
             case Greeting::Memory:    say(MEMORY_DIALOGUE, memoryLine); break;
             case Greeting::Situation: say(SITUATION_DIALOGUE, situationLine); break;
             case Greeting::Deeds:
