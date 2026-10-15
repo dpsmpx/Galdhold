@@ -7170,6 +7170,114 @@ void testDungeonLayout() {
 }
 
 // ------------------------------------------------------------
+// Где лежат предметы с историей среза (ROADMAP 3.2.11): фонарь
+// смотрителя — в кладе под руиной среза, и только там; нож пропавшего
+// охотника — на его костях посреди логова среза, один раз на мир.
+void testStoryItemPlaces() {
+    group("предметы с историей: фонарь в кладе руины среза, нож на костях у логова");
+    char m[200];
+    world::blocks();
+    items::items();
+
+    auto countOf = [](ecs::Registry& reg, u16 id, bool* waits = nullptr) {
+        u32 n = 0;
+        auto& pool = reg.pool<items::ItemPickup>();
+        for (usize i = 0; i < pool.size(); ++i)
+            if (const auto* p = pool.get(pool.entityAt((u32)i)); p && p->stack.itemId == id) {
+                ++n;
+                if (waits) *waits = p->waits;
+            }
+        return n;
+    };
+
+    u64 seed = 0;
+    for (i32 k = 0; k < 16 && !seed; ++k) {
+        const u64 s = (u64)(k + 3) * 0xD1342543DE82EF95ull + 0x2545F4914F6CDD1Dull;
+        const world::SlicePlan& p = world::slicePlan(s);
+        if (p.at(world::SliceRole::Ruin).exists && p.at(world::SliceRole::Lair).exists) seed = s;
+    }
+    check(seed != 0, "мир с руиной и логовом среза нашёлся");
+    if (!seed) return;
+    const world::SlicePlan& plan = world::slicePlan(seed);
+    world::ChunkManager mgr(seed, 2);
+    const auto& gen = mgr.generator();
+
+    // ---- Фонарь — в кладе руины среза ----
+    {
+        const glm::ivec2 c = plan.at(world::SliceRole::Ruin).cell;
+        const world::TreasureSite t = world::treasureAt(c.x, c.y, seed, &gen);
+        check(t.exists, "под руиной среза есть клад");
+        if (t.exists) {
+            ecs::Registry reg;
+            hazards::TreasureKeeper keeper;
+            const glm::vec3 inside{ (f32)t.center.x + 0.5f, (f32)t.center.y, (f32)t.center.z + 0.5f };
+            const u32 spilled = keeper.update(mgr, reg, inside, seed);
+            std::snprintf(m, sizeof(m), "в кладе руины среза стопок %u, фонарей %u",
+                          spilled, countOf(reg, items::ITEM_KEEPER_LANTERN));
+            check(spilled >= 4 && countOf(reg, items::ITEM_KEEPER_LANTERN) == 1, m);
+        }
+    }
+    {
+        world::TreasureSite other;
+        for (i32 sx = 3; sx < 40 && !other.exists; ++sx)
+            other = world::treasureAt(sx, 5, seed, &gen);
+        check(other.exists, "клад вне среза нашёлся");
+        if (other.exists) {
+            ecs::Registry reg;
+            hazards::TreasureKeeper keeper;
+            const glm::vec3 inside{ (f32)other.center.x + 0.5f, (f32)other.center.y,
+                                    (f32)other.center.z + 0.5f };
+            const u32 spilled = keeper.update(mgr, reg, inside, seed);
+            check(spilled >= 3 && countOf(reg, items::ITEM_KEEPER_LANTERN) == 0,
+                  "в прочих кладах фонаря нет: он один на мир");
+        }
+    }
+
+    // ---- Нож — на костях охотника посреди логова среза ----
+    const glm::ivec2 lc = plan.at(world::SliceRole::Lair).cell;
+    const world::LairSite lair = world::lairAt(lc.x, lc.y, seed, &gen);
+    check(lair.exists, "логово среза стоит");
+    if (!lair.exists) return;
+    if (!jobs::gJobs.running()) jobs::gJobs.start(2);
+    const glm::vec3 mid{ (f32)lair.center.x + 0.5f, (f32)gen.surfaceHeight(lair.center.x, lair.center.z),
+                         (f32)lair.center.z + 0.5f };
+    bool ready = false;
+    for (i32 i = 0; i < 900 && !ready; ++i) {
+        mgr.update(mid);
+        ready = mgr.isReadyAt(lair.center.x, lair.center.z) && mgr.pendingJobs() == 0;
+        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    check(ready, "логово построено");
+    if (!ready) { jobs::gJobs.stop(); return; }
+
+    ecs::Registry reg;
+    hazards::TreasureKeeper keeper;
+    const glm::ivec3 spot = hazards::TreasureKeeper::remainsSpot(mgr, lair.center.x, lair.center.z);
+    check(spot.y > 0, "кости есть куда положить");
+    const glm::vec3 far  = mid + glm::vec3(40.f, 0.f, 0.f);
+    const glm::vec3 near = mid + glm::vec3(12.f, 0.f, 0.f);
+    keeper.update(mgr, reg, far, seed);
+    const u32 knivesFar = countOf(reg, items::ITEM_HUNTER_KNIFE);
+    keeper.update(mgr, reg, near, seed);
+    bool waits = false;
+    const u32 knivesNear = countOf(reg, items::ITEM_HUNTER_KNIFE, &waits);
+    const u16 bones = mgr.getVoxel(spot.x, spot.y, spot.z);
+    keeper.update(mgr, reg, near, seed);
+    const u32 knivesAgain = countOf(reg, items::ITEM_HUNTER_KNIFE);
+    std::snprintf(m, sizeof(m), "ножей: в 40 блоках — %u, в 12 — %u, второй раз — %u; на месте — «%s»",
+                  knivesFar, knivesNear, knivesAgain, world::blockKey(bones));
+    check(knivesFar == 0 && knivesNear == 1 && knivesAgain == 1 && waits && bones == world::PROP_BONES, m);
+
+    // После загрузки останки не появляются снова.
+    hazards::TreasureKeeper k2;
+    k2.setOpenedKeys(keeper.openedKeys());
+    ecs::Registry reg2;
+    k2.update(mgr, reg2, near, seed);
+    check(countOf(reg2, items::ITEM_HUNTER_KNIFE) == 0, "вскрытые останки после загрузки пусты");
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
 // Блоки подземелья (ROADMAP 3.2.10, шаг 2): своя кладка, решётка,
 // цепи, паутина, кости, гроб и застывшая лава — каждый с именем,
 // цветом по правилу светлоты, добычей и моделью.

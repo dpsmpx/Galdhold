@@ -369,6 +369,143 @@ void testHollowBell() {
 }
 
 // ------------------------------------------------------------
+// Предметы с историей среза (ROADMAP 3.2.11): фонарь смотрителя висит
+// на поясе и светит, пока надет; нож пропавшего охотника бьёт не
+// заметившую тварь втрое сильнее, и жители стартовой деревни его узнают.
+void testStoryItems() {
+    group("предметы с историей: фонарь на поясе светит, нож бьёт из засады, нож узнают");
+    char m[200];
+    world::blocks();
+    items::items();
+    combat::weapons();
+
+    // ---- Фонарь смотрителя ----
+    const items::ItemDef& lantern = items::items().get(items::ITEM_KEEPER_LANTERN);
+    check(lantern.name && lantern.category == items::ItemCategory::Armor &&
+          lantern.equipSlot == items::EquipSlot::Belt && lantern.lightBlock == world::LANTERN,
+          "фонарь надевается на пояс и светит, как фонарь-блок");
+    check(lantern.description && std::string(lantern.description).find('\n') != std::string::npos,
+          "у фонаря есть история — строками для карточки");
+    const u32 belt = items::equipSlotIndex(items::EquipSlot::Belt);
+    check(belt == items::INV_ACC_OFFSET + items::ACC_BELT && items::isEquipSlot(belt) &&
+          belt + 1 == items::INV_TOTAL_SLOTS, "пояс — третья ячейка украшений, последняя в сумке");
+    check(items::slotAccepts(belt, items::ITEM_KEEPER_LANTERN) &&
+          !items::slotAccepts(belt, items::ITEM_HOLLOW_BELL) &&
+          !items::slotAccepts(items::equipSlotIndex(items::EquipSlot::Amulet), items::ITEM_KEEPER_LANTERN),
+          "на пояс — фонарь, но не амулет; фонарь — не на шею");
+    {
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+        world::ChunkManager wd(0x51A87ULL, 1);
+        items::Inventory* inv = pl.inventory();
+        check(inv && inv->wornLightBlock() == 0, "без фонаря от героя не светит");
+        if (inv) {
+            inv->addItem(items::ITEM_KEEPER_LANTERN, 1);
+            const i32 slot = inv->findItem(items::ITEM_KEEPER_LANTERN);
+            check(slot >= 0 && inv->wornLightBlock() == 0, "фонарь в сумке не светит");
+            check(slot >= 0 && pl.useItem(wd, (u32)slot) == items::UseResult::Equipped &&
+                  inv->at(belt).itemId == items::ITEM_KEEPER_LANTERN,
+                  "надетый фонарь встаёт на пояс");
+            check(inv->wornLightBlock() == world::LANTERN, "и светит, пока надет");
+        }
+    }
+    {
+        const glm::vec3 feet{ 4.f, 64.f, 4.f };
+        const render::PointLight worn = render::LightField::wornLight(world::LANTERN, feet);
+        const render::PointLight held = render::LightField::heldLight(world::LANTERN, feet);
+        const render::PointLight torch = render::LightField::heldLight(world::TORCH, feet);
+        std::snprintf(m, sizeof(m), "сила света: на поясе %.2f, в руке %.2f, факел в руке %.2f",
+                      (double)worn.power, (double)held.power, (double)torch.power);
+        check(worn.power > 0.f && worn.power < held.power && worn.power <= torch.power &&
+              worn.pos.y > feet.y && worn.pos.y < feet.y + 1.5f, m);
+        check(render::LightField::wornLight(world::STONE, feet).power == 0.f,
+              "что не светит как блок, то не светит и на поясе");
+    }
+
+    // ---- Нож пропавшего охотника ----
+    const items::ItemDef& knifeItem = items::items().get(items::ITEM_HUNTER_KNIFE);
+    const combat::WeaponDef& knife = combat::weapons().get(combat::WEAPON_HUNTER_KNIFE);
+    check(knifeItem.name && knifeItem.category == items::ItemCategory::Weapon &&
+          knifeItem.payload.weaponId == combat::WEAPON_HUNTER_KNIFE &&
+          knifeItem.description && std::string(knifeItem.description).find('\n') != std::string::npos,
+          "нож — оружие с историей");
+    check(knife.style == combat::AttackStyle::Melee && knife.ambushMult == 3.f &&
+          combat::weapons().get(combat::WEAPON_IRON_DAGGER).ambushMult == 1.f,
+          "нож бьёт из засады втрое; обычный кинжал — нет");
+
+    // Один удар по одной твари в свежем мире: тот же ключ крита, без
+    // Резонанса прошлых ударов, — разница только в том, заметила ли.
+    struct Strike { f32 dealt = 0.f; bool ambush = false; };
+    auto strike = [&](u16 weapon, ecs::AIAgent::State state) {
+        Strike s;
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(0.5f, 64.f, 0.5f));
+        world::ChunkManager wd(0x51A87ULL, 1);
+        const ecs::Entity me = pl.entity();
+        auto* eq = reg.get<combat::EquippedWeapon>(me);
+        if (!eq) return s;
+        eq->weaponId = weapon;
+        const ecs::Entity t = reg.create();
+        ecs::Transform tf;
+        tf.position = glm::vec3(0.5f, 64.f, -0.8f);
+        reg.add(t, tf);
+        reg.add(t, ecs::Health{ 400.f, 400.f, 0.f, 0.f });
+        reg.add(t, ecs::Collider{ glm::vec3(0.4f, 0.9f, 0.4f) });
+        reg.add(t, ecs::EnemyTag{});
+        reg.add(t, combat::Combatant{});
+        ecs::AIAgent ai;
+        ai.state = state;
+        reg.add(t, ai);
+        const glm::vec3 origin = pl.controller.state().position + glm::vec3(0.f, 1.3f, 0.f);
+        const glm::vec3 aim = glm::normalize(glm::vec3(0.f, -0.35f, -1.f));
+        for (int i = 0; i < 40; ++i) {
+            combat::CombatInput in;
+            in.attackPressed = i == 0;
+            combat::CombatAction act;
+            combat::updateCombat(wd, nextTick(reg), nullptr, me, origin, aim, in, 1.f / 60.f, act);
+            s.ambush |= act.didAmbush;
+        }
+        if (const auto* h = reg.get<ecs::Health>(t)) s.dealt = h->max - h->current;
+        return s;
+    };
+    const Strike calm   = strike(combat::WEAPON_HUNTER_KNIFE, ecs::AIAgent::Idle);
+    const Strike patrol = strike(combat::WEAPON_HUNTER_KNIFE, ecs::AIAgent::Patrol);
+    const Strike chase  = strike(combat::WEAPON_HUNTER_KNIFE, ecs::AIAgent::Chase);
+    const Strike dagger = strike(combat::WEAPON_IRON_DAGGER, ecs::AIAgent::Idle);
+    std::snprintf(m, sizeof(m), "ножом: в покое −%.1f, на обходе −%.1f, в погоне −%.1f; кинжалом в покое −%.1f",
+                  (double)calm.dealt, (double)patrol.dealt, (double)chase.dealt, (double)dagger.dealt);
+    // Без засады удар — простой или крит (×2 этого ножа); из засады —
+    // всегда ×3 простого.
+    const bool tripled = chase.dealt > 0.f &&
+                         (std::fabs(calm.dealt - 3.f * chase.dealt) < 0.01f ||
+                          std::fabs(calm.dealt - 1.5f * chase.dealt) < 0.01f);
+    check(tripled && calm.ambush && patrol.ambush && patrol.dealt == calm.dealt && !chase.ambush, m);
+    check(dagger.dealt > 0.f && !dagger.ambush, "кинжал из засады не бьёт: это свойство ножа");
+
+    // ---- Жители узнают нож ----
+    {
+        ecs::Registry reg;
+        const ecs::Entity hero = reg.create();
+        items::Inventory inv;
+        reg.add(hero, inv);
+        reg.add(hero, combat::EquippedWeapon{});
+        check(npc::keepsakeNode(reg, (u32)hero, true) == 0, "без ножа узнавать нечего");
+        reg.get<items::Inventory>(hero)->addItem(items::ITEM_HUNTER_KNIFE, 1);
+        check(npc::keepsakeNode(reg, (u32)hero, true) == 1, "нож в сумке — житель стартовой деревни узнаёт");
+        check(npc::keepsakeNode(reg, (u32)hero, false) == 0, "в чужой деревне охотника не знали");
+        reg.get<items::Inventory>(hero)->clearAll();
+        reg.get<combat::EquippedWeapon>(hero)->weaponId = combat::WEAPON_HUNTER_KNIFE;
+        check(npc::keepsakeNode(reg, (u32)hero, true) == 1, "нож в руке — тоже");
+        bool line = false;
+        for (const npc::DialogueNode& n : npc::dialogues().get(npc::KEEPSAKE_DIALOGUE).nodes)
+            line |= n.id == 1 && !n.text.empty();
+        check(line, "реплика про охотника есть в dialogues.toml");
+    }
+}
+
+// ------------------------------------------------------------
 // Профиль встречи с боссом (ROADMAP 3.2.10, шаг 6 «Уникальности мест и
 // встреч»): из двух боссов — много разных боёв, по ключу места и беде
 // ближней деревни; тот же мир — тот же бой.
