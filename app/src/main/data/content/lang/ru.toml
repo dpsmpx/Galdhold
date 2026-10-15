@@ -240,6 +240,8 @@
 "The village is growing. More voices at the well every week." = "Деревня растёт. У колодца что ни неделя — новые голоса."
 "There are fewer of us every month. Empty places at the well." = "Нас всё меньше. У колодца пустые места."
 "I have little to sell. We barely have enough ourselves." = "Продать почти нечего: самим едва хватает."
+"Our stores are full this year. Nobody here goes to bed hungry." = """\
+    В этом году закрома полны. Голодным у нас никто не ложится."""
 
 # ---- Навыки ----
 "Heavy Hitter" = "Тяжёлая рука"
@@ -446,6 +448,7 @@
 "Good to see you again. The village remembers what you did." = """\
     Рад тебя видеть. Деревня помнит, что ты для неё сделал."""
 "What is this place?" = "Что это за место?"
+"Anything to sell?" = "Продашь что-нибудь?"
 "We are a small settlement. The Elder might have work for you." = """\
     Мы небольшое поселение. У старосты, может, найдётся для тебя \
     работа."""

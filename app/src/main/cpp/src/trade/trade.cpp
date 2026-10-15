@@ -69,6 +69,46 @@ settlement::Settlement* marketOf(ecs::Registry& reg, ecs::Entity traderEntity) {
     return tinv && all ? all->find(tinv->home) : nullptr;
 }
 
+settlement::Resident* ownerOf(ecs::Registry& reg, ecs::Entity traderEntity) {
+    auto* tinv = reg.get<TradeInventory>(traderEntity);
+    if (!tinv || tinv->owner == 0) return nullptr;
+    settlement::Settlement* s = marketOf(reg, traderEntity);
+    settlement::Resident* r = s ? s->resident(tinv->owner) : nullptr;
+    return r && r->alive ? r : nullptr;
+}
+
+bool prepareCounter(ecs::Registry& reg, ecs::Entity npcEntity,
+                    settlement::SettlementId home, u64 residentKey) {
+    auto* all = reg.service<settlement::Settlements>();
+    settlement::Settlement* s = all ? all->find(home) : nullptr;
+    const settlement::Resident* r = s ? s->resident(residentKey) : nullptr;
+    if (!r || !r->alive) return false;
+    if (!reg.get<TradeInventory>(npcEntity)) {
+        TradeInventory empty;
+        empty.home = home;
+        reg.add(npcEntity, std::move(empty));
+    }
+    TradeInventory& t = *reg.get<TradeInventory>(npcEntity);
+    // Прежние личные вещи — прочь: запас мог измениться с прошлого раза.
+    t.entries.erase(std::remove_if(t.entries.begin(), t.entries.end(),
+                                   [](const TradeEntry& e) { return e.fromOwn; }),
+                    t.entries.end());
+    t.owner = residentKey;
+    for (const settlement::Stock& st : r->own) {
+        // Монеты — не товар; что на прилавке над складом — продаётся оттуда.
+        if (st.itemId == ITEM_GOLD_COIN || t.find(st.itemId)) continue;
+        TradeEntry e;
+        e.itemId     = st.itemId;
+        e.basePrice  = std::max<u32>(1, items::items().value(st.itemId));
+        e.isBuyable  = true;
+        e.isSellable = false;
+        e.fromStock  = false;
+        e.fromOwn    = true;
+        t.entries.push_back(e);
+    }
+    return true;
+}
+
 u32 kept(const settlement::Settlement& s, u16 itemId) {
     return (s.reserveOf(itemId) + 1) / 2;
 }
@@ -76,8 +116,18 @@ u32 kept(const settlement::Settlement& s, u16 itemId) {
 u32 available(ecs::Registry& reg, ecs::Entity traderEntity, u16 itemId) {
     // Вещь самого торговца — одна, сколько бы её ни брали: у кого она
     // есть, тому её не продадут (quoteBuy).
-    if (const auto* tinv = reg.get<TradeInventory>(traderEntity))
-        if (const TradeEntry* e = tinv->find(itemId); e && !e->fromStock) return 1;
+    if (const auto* tinv = reg.get<TradeInventory>(traderEntity)) {
+        const TradeEntry* e = tinv->find(itemId);
+        // Личная вещь жителя — сколько её в его запасе.
+        if (e && e->fromOwn) {
+            const settlement::Resident* r = ownerOf(reg, traderEntity);
+            if (!r) return 0;
+            for (const settlement::Stock& st : r->own)
+                if (st.itemId == itemId) return st.count;
+            return 0;
+        }
+        if (e && !e->fromStock) return 1;
+    }
     const settlement::Settlement* s = marketOf(reg, traderEntity);
     if (!s) return 0;
     const u32 have = s->stockOf(itemId);
@@ -173,7 +223,8 @@ Quote dealPrice(const settlement::Settlement* market, const TradeEntry& e,
     for (u32 k = 0; k < n; ++k) {
         u32 base = e.basePrice;
         // Не со склада — по своей стоимости: деревне её не делать.
-        if (market && e.fromStock) {
+        // Личный запас жителя — по складу его деревни (3.2.9).
+        if (market && (e.fromStock || e.fromOwn)) {
             const u32 level = buying ? (have > k ? have - k - 1 : 0) : have + k;
             base = settlement::priceAt(*market, e.itemId, level);
         }
@@ -216,7 +267,7 @@ Quote quoteBuy(ecs::Registry& reg,
         return q;
     }
     // Книга — одна на участника: есть — второй не продают.
-    if (!entry->fromStock) {
+    if (!entry->fromStock && !entry->fromOwn) {
         const books::BookId b = books::bookRegistry().byItem(itemId);
         if (b != books::BOOK_NONE && books::owns(reg, playerEntity, b)) {
             q.result = TradeResult::AlreadyOwned;
@@ -314,10 +365,18 @@ TradeResult buy(ecs::Registry& reg,
         : dealPrice(market, *reg.get<TradeInventory>(traderEntity)->find(itemId),
                     tierOf(reg, playerEntity), true, bought).total;
     wal->spend(totalCost);
-    // Вещь торговца — не со склада: склад деревни её не теряет.
-    if (reg.get<TradeInventory>(traderEntity)->find(itemId)->fromStock)
-        market->take(itemId, bought);
-    market->put(ITEM_GOLD_COIN, (u32)totalCost);
+    const TradeEntry& sold = *reg.get<TradeInventory>(traderEntity)->find(itemId);
+    if (sold.fromOwn) {
+        // Личная вещь (3.2.9): из запаса жителя, монеты — ему же.
+        if (settlement::Resident* owner = ownerOf(reg, traderEntity)) {
+            settlement::takeStock(owner->own, itemId, bought);
+            settlement::addStock(owner->own, ITEM_GOLD_COIN, (u32)totalCost);
+        }
+    } else {
+        // Вещь торговца — не со склада: склад деревни её не теряет.
+        if (sold.fromStock) market->take(itemId, bought);
+        market->put(ITEM_GOLD_COIN, (u32)totalCost);
+    }
     market->touched = true;
 
     LOGI("Trade: куплено %u x itemId=%u за %llu g",

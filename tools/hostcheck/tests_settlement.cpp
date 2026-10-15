@@ -8,6 +8,7 @@
 #include "content/identity.h"
 #include "content/random_streams.h"
 #include "settlement/situation.h"
+#include "settlement/stocks.h"
 #include <unordered_set>
 
 // ------------------------------------------------------------
@@ -780,12 +781,19 @@ void testSettlementState() {
         const auto& [sx, sz] = cells[0];
         settlement::Settlement st;
         settlement::baseline(gen, sx, sz, SEED, st);
+        // Нормы всех жителей и перекос уклада — множителем достатка
+        // деревни (3.2.9, testStartingStocks).
         u32 wantBread = 0;
         for (const auto& r : st.residents)
             for (const auto& s : settlement::professions().get(r.job).reserve)
                 if (s.itemId == items::ITEM_BREAD) wantBread += s.count;
-        check(wantBread > 0 && st.stockOf(items::ITEM_BREAD) == wantBread,
-              "хлеба на складе — сумма норм всех жителей");
+        std::vector<settlement::Stock> extras;
+        settlement::startingExtras(st.site.style, SEED, st.id, extras);
+        for (const auto& s : extras)
+            if (s.itemId == items::ITEM_BREAD) wantBread += s.count;
+        check(wantBread > 0 && st.stockOf(items::ITEM_BREAD) ==
+                                   settlement::scaledCount(wantBread, settlement::wealthOf(SEED, st.id)),
+              "хлеба на складе — сумма норм всех жителей и уклада, множителем достатка");
         bool real = true;
         for (const auto& s : st.stock) real = real && s.itemId > 0 && s.itemId < items::ITEM_COUNT;
         check(real, "на складе только настоящие предметы");
@@ -872,8 +880,15 @@ namespace {
 bool sameSettlement(const settlement::Settlement& a, const settlement::Settlement& b) {
     if (a.hungerDays != b.hungerDays || a.residents.size() != b.residents.size() ||
         a.stock.size() != b.stock.size() || a.sites.size() != b.sites.size()) return false;
-    for (usize i = 0; i < a.residents.size(); ++i)
+    for (usize i = 0; i < a.residents.size(); ++i) {
         if (a.residents[i].alive != b.residents[i].alive) return false;
+        // Личный запас (3.2.9) — тоже: сохранение и догон его не теряют.
+        const auto& x = a.residents[i].own;
+        const auto& y = b.residents[i].own;
+        if (x.size() != y.size()) return false;
+        for (usize k = 0; k < x.size(); ++k)
+            if (x[k].itemId != y[k].itemId || x[k].count != y[k].count) return false;
+    }
     for (usize i = 0; i < a.stock.size(); ++i)
         if (a.stock[i].itemId != b.stock[i].itemId || a.stock[i].count != b.stock[i].count)
             return false;
@@ -1117,7 +1132,9 @@ void testSettlementTime() {
         settlement::Settlement s = base(cells[0].first, cells[0].second);
         killAll(s, Profession::Farmer);
         killAll(s, Profession::Hunter);
+        // Еды нет совсем: ни на складе, ни в личных запасах (3.2.9).
         s.stock.clear();
+        for (auto& res : s.residents) res.own.clear();
         const u32 people = s.alive();
         settlement::Settlement twin = s;
 
@@ -1357,7 +1374,9 @@ void testSettlementEvents() {
                 lastFeeder = settlement::eventId(SEED, s->id, EventType::ResidentKilled,
                                                  settlement::dayOf(store.time()), r.key);
             }
+        // Еды нет совсем: ни на складе, ни в личных запасах (3.2.9).
         s->stock.clear();
+        for (auto& res : s->residents) res.own.clear();
         store.setTime(12.0 * DAY + 1.0);
         store.at(gen, lonely.first, lonely.second, SEED);
         check(s->links.empty(), "деревня без дорог к соседям нашлась");
@@ -3502,12 +3521,19 @@ void testSettlementCargo() {
 
     // ---- Убили по дороге — груз отдаётся на землю, склад его не видит ----
     check(store.pickUp(s->id, farmers[1]->key), "второй отработал");
+    // На землю — груз и личный запас вместе (3.2.9).
+    const std::vector<settlement::Stock> ownBefore = farmers[1]->own;
+    u32 ownCount = 0;
+    for (const auto& g : ownBefore) ownCount += g.count;
     const std::vector<settlement::Stock> dropped = store.dropCarried(s->id, farmers[1]->key);
     u32 got = 0;
     for (const auto& g : dropped) got += g.count;
-    check(got == 8 && farmers[1]->carrying.empty() && !store.deliver(s->id, farmers[1]->key),
-          "груз убитого — на землю, у жителя его больше нет, сдавать нечего");
+    check(got == 8 + ownCount && farmers[1]->carrying.empty() && farmers[1]->own.empty() &&
+              !store.deliver(s->id, farmers[1]->key),
+          "груз и личный запас убитого — на землю, у жителя их больше нет, сдавать нечего");
+    // Сравнить только груз: личный запас — как был, ест он его так же.
     settlement::Settlement c = *s;
+    c.resident(farmers[1]->key)->own = ownBefore;
     settlement::advance(c, 4.0 * DAY + 1.0);
     check(c.stockOf(BREAD) + 6 == a.stockOf(BREAD),
           "и полночь его не возвращает: хлеб второго — на земле, а не на складе");
@@ -3593,8 +3619,10 @@ void testResidentsMaterializeOnce() {
     const u64 wkey = worker->key;
     check(spawner.settlements().pickUp(homeId, wkey) && !worker->carrying.empty(),
           "работник отработал, груз в руках");
+    // На землю — груз и личный запас (3.2.9).
     std::map<u16, u32> cargo;
     for (const auto& g : worker->carrying) cargo[g.itemId] += g.count;
+    for (const auto& g : worker->own) cargo[g.itemId] += g.count;
     const usize pickups0 = reg.pool<items::ItemPickup>().size();
     if (const ecs::Entity e = entityOf(wkey); e.valid()) {
         if (auto* hp = reg.get<ecs::Health>(e)) hp->current = 0.f;
@@ -3606,8 +3634,9 @@ void testResidentsMaterializeOnce() {
     for (usize i = 0; i < picks.size(); ++i)
         if (const auto* p = picks.get(picks.entityAt((u32)i))) onGround[p->stack.itemId] += p->stack.count;
     check(picks.size() > pickups0 && onGround == cargo,
-          "груз убитого лежит на земле — ровно то, что он нёс");
-    check(worker->carrying.empty() && !worker->alive, "у мёртвого в записи груза нет");
+          "груз и личный запас убитого лежат на земле — ровно то, что было при нём");
+    check(worker->carrying.empty() && worker->own.empty() && !worker->alive,
+          "у мёртвого в записи ни груза, ни запаса");
     pump(5);
     std::map<u16, u32> again;
     for (usize i = 0; i < picks.size(); ++i)
@@ -3726,6 +3755,7 @@ void testSettlementSituation() {
 
     // ---- 1. База: тот же мир — та же ситуация; деревни различаются ----
     bool same = true, fedAtStart = true, steady = true, calm = true;
+    u32 poor = 0, poorShort = 0;
     std::set<u8> livelihoods;
     usize beasts = 0;
     for (const auto& [sx, sz] : cells) {
@@ -3737,7 +3767,12 @@ void testSettlementSituation() {
         if (sa.livelihood != sb.livelihood || sa.need != sb.need || sa.needItem != sb.needItem ||
             sa.threat != sb.threat || sa.trend != sb.trend) same = false;
         livelihoods.insert((u8)sa.livelihood);
-        if (sa.need == settlement::Need::Food) fedAtStart = false;
+        // Начальный склад — множителем достатка (3.2.9): у деревни не
+        // беднее нормы нужды в еде нет; бедная начинает ниже нормы.
+        const bool isPoor = settlement::wealthOf(SEED, a.id) < 100;
+        if (sa.need == settlement::Need::Food && !isPoor) fedAtStart = false;
+        poor += isPoor ? 1u : 0u;
+        poorShort += (isPoor && sa.need == settlement::Need::Food) ? 1u : 0u;
         if (sa.trend != settlement::Trend::Steady) steady = false;
         if (sa.threat == settlement::Threat::Beasts) ++beasts;
         else if (sa.threat != settlement::Threat::None) calm = false;
@@ -3746,7 +3781,11 @@ void testSettlementSituation() {
                 livelihoods.size(), beasts, cells.size());
     check(same, "тот же мир в другом сеансе — та же ситуация у каждой деревни");
     check(livelihoods.size() >= 3, "деревни округи живут разным: не меньше трёх опор хозяйства");
-    check(fedAtStart, "в начале мира деревня сыта: склад по нормам — нужды в еде нет");
+    check(fedAtStart, "в начале мира деревня не беднее нормы сыта: нужды в еде нет");
+    char m[160];
+    std::snprintf(m, sizeof(m), "бедная деревня начинает ниже нормы: нужда в еде у %u из %u бедных", poorShort,
+                  poor);
+    check(poor == 0 || poorShort > 0, m);
     check(steady && calm, "в начале мира никто не уходит и никого не убивали");
     check(beasts > 0 && beasts < cells.size(), "логово рядом — у части деревень, а не у всех");
 
@@ -4355,4 +4394,334 @@ void testHallKeepers() {
     check(ai.find("settlements->eveningShift(tag->home, tag->persistKey)") != std::string::npos &&
           ai.find("ai->workSpot = atHome ? ai->homePos : spot;") != std::string::npos,
           "работа «у себя» — там, где стоит сущность; вечером трактирщик не уходит к колодцу");
+}
+
+// ------------------------------------------------------------
+// Начальные запасы (ROADMAP 3.2.9)
+// ------------------------------------------------------------
+//
+// Склад деревни в начале мира — нормы профессий, перекос уклада и
+// особые товары, всё множителем достатка по зерну; личный запас жителя
+// — еда, ремесло, монеты, иногда личная вещь. Житель ест своё раньше
+// склада, уносит, продаёт игроку, убитый роняет (решение автора 14–15
+// октября 2026).
+void testStartingStocks() {
+    group("начальные запасы: склад по достатку, укладу и зерну; личный запас жителя");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    using settlement::Stock;
+    constexpr u64 SEED = 0x71A6E;
+    const f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    const world::TerrainGenerator gen(SEED);
+    const settlement::StockRules& rules = settlement::stockRules();
+    char m[240];
+    auto countIn = [](const std::vector<Stock>& v, u16 item) -> u32 {
+        for (const Stock& s : v) if (s.itemId == item) return s.count;
+        return 0;
+    };
+
+    // ---- 1. Достаток: в пределах файла, бедных и богатых поровну ----
+    {
+        u32 lo = 0, hi = 0, minSeen = 100000, maxSeen = 0;
+        bool stable = true;
+        for (u64 i = 1; i <= 2000; ++i) {
+            const u64 id = i * 0x9E3779B1ull;
+            const u32 w = settlement::wealthOf(SEED, id);
+            minSeen = std::min(minSeen, w);
+            maxSeen = std::max(maxSeen, w);
+            lo += w < 100 ? 1u : 0u;
+            hi += w > 100 ? 1u : 0u;
+            stable = stable && settlement::wealthOf(SEED, id) == w;
+        }
+        check(rules.wealthMin == 50 && rules.wealthMax == 200,
+              "достаток — от 50 до 200 % норм (content/stocks.toml)");
+        std::snprintf(m, sizeof(m), "2000 деревень: достаток от %u до %u %%, беднее нормы %u, богаче %u",
+                      minSeen, maxSeen, lo, hi);
+        check(minSeen >= 50 && minSeen <= 55 && maxSeen <= 200 && maxSeen >= 195 &&
+                  lo >= 800 && hi >= 800, m);
+        check(stable, "тот же мир — тот же достаток");
+        check(settlement::scaledCount(3, 50) == 2 && settlement::scaledCount(1, 50) == 1 &&
+                  settlement::scaledCount(10, 200) == 20 && settlement::scaledCount(0, 200) == 0,
+              "штук при достатке — к ближнему целому, не меньше одной");
+    }
+
+    // Деревни округи — базы.
+    std::vector<settlement::Settlement> towns;
+    for (i32 sz = -6; sz <= 6 && towns.size() < 20; ++sz)
+        for (i32 sx = -6; sx <= 6 && towns.size() < 20; ++sx) {
+            settlement::Settlement s;
+            if (settlement::baseline(gen, sx, sz, SEED, s)) towns.push_back(std::move(s));
+        }
+    std::snprintf(m, sizeof(m), "деревень для проверки: %zu", towns.size());
+    check(towns.size() >= 10, m);
+
+    // ---- 2. Склад деревни ----
+    {
+        u32 coinsOff = 0, overCap = 0, brickOff = 0, spearOff = 0, extrasOff = 0, again = 0;
+        u32 styles[4] = {};
+        std::set<std::vector<u16>> specialSets;
+        for (const auto& s : towns) {
+            const u32 w = settlement::wealthOf(SEED, s.id);
+            // Монеты — только из норм профессий: на складе — их сумма
+            // множителем достатка.
+            u32 coins = 0;
+            for (const auto& r : s.residents)
+                coins += countIn(settlement::professions().get(r.job).reserve, items::ITEM_GOLD_COIN);
+            if (s.stockOf(items::ITEM_GOLD_COIN) != settlement::scaledCount(coins, w)) ++coinsOff;
+            for (const Stock& st : s.stock)
+                if (st.count > s.capacityOf(st.itemId)) ++overCap;
+            // Перекос уклада: кирпич — только у каменной, копьё — только у
+            // сторожевой (их нет ни в нормах, ни в особых товарах).
+            const auto style = s.site.style;
+            ++styles[(u32)style % 4];
+            if ((s.stockOf(items::itemByKey("brick")) > 0) != (style == world::VillageStyle::Stonemason))
+                ++brickOff;
+            if ((s.stockOf(items::itemByKey("iron_spear")) > 0) != (style == world::VillageStyle::Garrison))
+                ++spearOff;
+            // Особые товары: сколько — от min до max, все разные, тот же
+            // мир — те же.
+            std::vector<Stock> ex, ex2;
+            settlement::startingExtras(style, SEED, s.id, ex);
+            settlement::startingExtras(style, SEED, s.id, ex2);
+            const usize nStyle = rules.style[(u32)style].size();
+            const usize nSpecial = ex.size() - nStyle;
+            std::vector<u16> special;
+            for (usize k = nStyle; k < ex.size(); ++k) special.push_back(ex[k].itemId);
+            std::vector<u16> sorted = special;
+            std::sort(sorted.begin(), sorted.end());
+            const bool distinct = std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end();
+            if (nSpecial < rules.specialMin || nSpecial > rules.specialMax || !distinct ||
+                ex.size() != ex2.size()) ++extrasOff;
+            specialSets.insert(sorted);
+            // Та же база ещё раз — тот же склад и те же запасы жителей.
+            settlement::Settlement b;
+            settlement::baseline(gen, s.sx, s.sz, SEED, b);
+            if (!sameSettlement(s, b)) ++again;
+        }
+        std::snprintf(m, sizeof(m), "монеты склада — нормы × достаток (мимо — %u)", coinsOff);
+        check(coinsOff == 0, m);
+        check(overCap == 0, "ничего не лежит сверх ёмкости склада");
+        std::snprintf(m, sizeof(m), "перекос уклада: кирпич только у каменной (мимо — %u), копьё только "
+                      "у сторожевой (мимо — %u); укладов %u/%u/%u/%u", brickOff, spearOff,
+                      styles[0], styles[1], styles[2], styles[3]);
+        check(brickOff == 0 && spearOff == 0 && styles[1] > 0 && styles[2] > 0, m);
+        std::snprintf(m, sizeof(m), "особые товары: в пределах и разные (мимо — %u), наборов на %zu "
+                      "деревень — %zu", extrasOff, towns.size(), specialSets.size());
+        check(extrasOff == 0 && specialSets.size() * 3 >= towns.size(), m);
+        check(again == 0, "тот же мир — тот же склад и те же личные запасы");
+    }
+
+    // ---- 3. Личный запас жителя ----
+    u32 residents = 0;
+    {
+        u32 mismatch = 0, noFood = 0, coinsOut = 0, withTrinket = 0;
+        std::set<u16> trinketIds;
+        for (const auto& t : rules.trinkets) trinketIds.insert(t.itemId);
+        for (const auto& s : towns) {
+            const u32 w = settlement::wealthOf(SEED, s.id);
+            for (const auto& r : s.residents) {
+                ++residents;
+                std::vector<Stock> want;
+                settlement::startingOwn(r.job, SEED, r.key, w, want);
+                if (want.size() != r.own.size()) ++mismatch;
+                else
+                    for (usize k = 0; k < want.size(); ++k)
+                        if (want[k].itemId != r.own[k].itemId || want[k].count != r.own[k].count) ++mismatch;
+                bool food = false;
+                for (const Stock& st : r.own) food = food || items::items().isFood(st.itemId);
+                if (!food) ++noFood;
+                const u32 c = countIn(r.own, items::ITEM_GOLD_COIN);
+                if (c < settlement::scaledCount(rules.coinsMin, w) || c > settlement::scaledCount(rules.coinsMax, w))
+                    ++coinsOut;
+                bool trinket = false;
+                for (const Stock& st : r.own) trinket = trinket || trinketIds.count(st.itemId) > 0;
+                withTrinket += trinket ? 1u : 0u;
+            }
+        }
+        check(mismatch == 0, "личный запас базы — по правилу startingOwn: ключ жителя и достаток деревни");
+        std::snprintf(m, sizeof(m), "у каждого — своя еда (без — %u) и монеты в пределах (мимо — %u)",
+                      noFood, coinsOut);
+        check(noFood == 0 && coinsOut == 0, m);
+        std::snprintf(m, sizeof(m), "личная вещь — у %u из %u жителей (по файлу — %u из ста)", withTrinket,
+                      residents, rules.trinketPercent);
+        check(residents >= 100 && withTrinket * 100 >= residents * 5 && withTrinket * 100 <= residents * 30, m);
+    }
+
+    // ---- 4. Житель ест своё раньше склада; голод — только тем, у кого своего нет ----
+    if (!towns.empty()) {
+        // Склад без еды, работа стоит: места пусты и не отрастают.
+        auto starveStore = [&](settlement::Settlement& s) {
+            std::vector<u16> food;
+            for (const Stock& st : s.stock) if (items::items().isFood(st.itemId)) food.push_back(st.itemId);
+            for (u16 f : food) settlement::takeStock(s.stock, f, 0xFFFFFFFFu);
+            for (auto& site : s.sites) { site.amount = 0; site.max = 0; site.regrow = 0; }
+        };
+        auto ownFood = [&](const settlement::Resident& r) {
+            u32 n = 0;
+            for (const Stock& st : r.own) if (items::items().isFood(st.itemId)) n += st.count;
+            return n;
+        };
+        settlement::Settlement s = towns.front();
+        starveStore(s);
+        std::vector<u32> before;
+        for (const auto& r : s.residents) before.push_back(ownFood(r));
+        settlement::advance(s, 1.0 * DAY + 1.0);
+        bool hunger = false, ateOne = true;
+        for (const auto& e : s.journal) hunger = hunger || e.type == settlement::EventType::HungerBegan;
+        for (usize k = 0; k < s.residents.size(); ++k)
+            if (s.residents[k].alive && before[k] > 0) ateOne = ateOne && ownFood(s.residents[k]) + 1 == before[k];
+        check(!hunger && ateOne, "склад без еды, а своя есть — каждый съел штуку своего, голода нет");
+
+        // Своей еды нет у одного: голод — и умирает он, а не тот, у кого
+        // своё ещё есть.
+        settlement::Settlement g = towns.front();
+        starveStore(g);
+        usize lone = g.residents.size();
+        for (usize k = 0; k < g.residents.size(); ++k) {
+            auto& r = g.residents[k];
+            if (!r.alive) continue;
+            std::vector<u16> food;
+            for (const Stock& st : r.own) if (items::items().isFood(st.itemId)) food.push_back(st.itemId);
+            if (lone == g.residents.size() && r.job != settlement::Profession::Elder) {
+                lone = k;
+                for (u16 f : food) settlement::takeStock(r.own, f, 0xFFFFFFFFu);
+            } else {
+                settlement::addStock(r.own, items::ITEM_BREAD, 100);
+            }
+        }
+        settlement::advance(g, (f64)(settlement::STARVE_DAYS + 1) * DAY + 1.0);
+        u32 starved = 0;
+        bool whoRight = lone < g.residents.size();
+        for (const auto& e : g.journal)
+            if (e.type == settlement::EventType::Starved) {
+                ++starved;
+                whoRight = whoRight && e.target == g.residents[lone].key;
+            }
+        std::snprintf(m, sizeof(m), "голодает тот, у кого своего нет: умерших %u, тот самый — %s", starved,
+                      whoRight ? "да" : "нет");
+        check(starved == 1 && whoRight, m);
+    }
+
+    // ---- 5. Убитый роняет своё; продаёт игроку; сохранение ----
+    {
+        settlement::Settlements all;
+        all.setTime(0.5 * DAY);
+        settlement::Settlement* s = nullptr;
+        for (i32 sz = -6; sz <= 6 && !s; ++sz)
+            for (i32 sx = -6; sx <= 6 && !s; ++sx) s = all.at(gen, sx, sz, SEED);
+        check(s != nullptr, "деревня в мире нашлась");
+        if (!s) return;
+        // Житель без прилавка и с хлебом в запасе — продавец; другой —
+        // убитый.
+        const settlement::Resident* seller = nullptr;
+        const settlement::Resident* victim = nullptr;
+        for (const auto& r : s->residents) {
+            const bool counter = !settlement::professions().get(r.job).deals.empty();
+            if (!seller && !counter && countIn(r.own, items::ITEM_BREAD) > 0) seller = &r;
+            else if (!victim && r.alive && !r.own.empty()) victim = &r;
+        }
+        check(seller && victim, "продавец и убитый нашлись");
+        if (!seller || !victim) return;
+        const u64 sellerKey = seller->key, victimKey = victim->key;
+
+        const std::vector<Stock> had = victim->own;
+        const std::vector<Stock> dropped = all.dropCarried(s->id, victimKey);
+        bool same = dropped.size() == had.size();
+        for (usize k = 0; same && k < had.size(); ++k)
+            same = dropped[k].itemId == had[k].itemId && dropped[k].count == had[k].count;
+        check(same && s->resident(victimKey)->own.empty(),
+              "убитый роняет личный запас; у записи его больше нет");
+
+        ecs::Registry reg;
+        reg.setService(&all);
+        const ecs::Entity buyer = reg.create();
+        reg.add(buyer, items::Inventory{});
+        reg.add(buyer, items::Wallet{ 1000 });
+        const ecs::Entity npc = reg.create();
+        check(trade::prepareCounter(reg, npc, s->id, sellerKey), "прилавок жителя собран из его запаса");
+        const trade::TradeInventory* shop = reg.get<trade::TradeInventory>(npc);
+        const trade::TradeEntry* bread = shop ? shop->find(items::ITEM_BREAD) : nullptr;
+        check(bread && bread->fromOwn && !bread->isSellable && !shop->find(items::ITEM_GOLD_COIN),
+              "на прилавке — его вещи на продажу, монет и скупки нет");
+        const u32 breadBefore = countIn(s->resident(sellerKey)->own, items::ITEM_BREAD);
+        const u32 coinsBefore = countIn(s->resident(sellerKey)->own, items::ITEM_GOLD_COIN);
+        const u32 storeBread = s->stockOf(items::ITEM_BREAD);
+        const trade::Quote q = trade::quoteBuy(reg, buyer, npc, items::ITEM_BREAD, 1);
+        check(q.result == trade::TradeResult::Ok &&
+                  trade::buy(reg, buyer, npc, items::ITEM_BREAD, 1) == trade::TradeResult::Ok,
+              "игрок покупает у жителя");
+        const settlement::Resident* after = s->resident(sellerKey);
+        std::snprintf(m, sizeof(m), "хлеб — из его запаса (%u → %u), монеты — ему (%u → %u, цена %u), "
+                      "склад деревни не тронут", breadBefore, countIn(after->own, items::ITEM_BREAD),
+                      coinsBefore, countIn(after->own, items::ITEM_GOLD_COIN), q.unitPrice);
+        check(countIn(after->own, items::ITEM_BREAD) + 1 == breadBefore &&
+                  countIn(after->own, items::ITEM_GOLD_COIN) == coinsBefore + q.unitPrice &&
+                  s->stockOf(items::ITEM_BREAD) == storeBread &&
+                  reg.get<items::Inventory>(buyer)->countOf(items::ITEM_BREAD) == 1, m);
+        check(trade::quoteSell(reg, buyer, npc, items::ITEM_BREAD, 1).result == trade::TradeResult::NotAllowed,
+              "жителю без прилавка не продают — он только продаёт");
+
+        // Сохранение: запас после сделки и убитого — тот же после загрузки.
+        save::ByteWriter w;
+        all.write(w);
+        settlement::Settlements loaded;
+        save::ByteReader rd(w.data());
+        check(loaded.read(rd), "поселения с личными запасами записаны и прочитаны");
+        loaded.setTime(0.5 * DAY);
+        settlement::Settlement* s2 = loaded.at(gen, s->sx, s->sz, SEED);
+        check(s2 && sameSettlement(*s, *s2), "после загрузки — те же личные запасы");
+    }
+
+    // ---- 6. Полные закрома — словами ----
+    if (!towns.empty()) {
+        settlement::Settlement s = towns.front();
+        for (const Stock& c : s.capacity) {
+            const u32 want = std::max(2u * s.reserveOf(c.itemId), s.stockOf(c.itemId));
+            if (want > s.stockOf(c.itemId)) s.put(c.itemId, want - s.stockOf(c.itemId));
+        }
+        const settlement::Situation sit = settlement::situationOf(s, nullptr);
+        check(sit.plenty && npc::situationNode(sit, false) == 10,
+              "склад вдвое против норм — «закрома полны», житель так и говорит");
+        settlement::Settlement poor = towns.front();
+        for (const Stock& c : poor.capacity)
+            if (items::items().isFood(c.itemId)) settlement::takeStock(poor.stock, c.itemId, 0xFFFFFFFFu);
+        check(!settlement::situationOf(poor, nullptr).plenty, "без еды — не «полны»");
+    }
+
+    // ---- 7. Файл: ошибка — на своём поле, прежние числа остаются ----
+    {
+        struct Mem : platform::Assets {
+            std::string text;
+            bool read(const char*, std::vector<u8>& out) const override {
+                out.assign(text.begin(), text.end());
+                return true;
+            }
+        } mem;
+        mem.text = "[wealth]\nmin_percent = 150\nmax_percent = 200\n"
+                   "[style.farmstead]\nextra = [ { item = \"bread\", count = 1 } ]\n"
+                   "[style.stonemason]\nextra = [ { item = \"mithril\", count = 1 } ]\n"
+                   "[style.garrison]\nextra = []\n"
+                   "[special]\nmin = 1\nmax = 1\ngoods = [ { item = \"bone\", count = 1, weight = 1 } ]\n"
+                   "[personal]\nfood = []\ncoins_min = 1\ncoins_max = 2\ntrinket_percent = 120\n"
+                   "trinkets = []\n";
+        data::Errors err;
+        check(!settlement::loadStockRules(mem, err), "файл запасов с ошибками не проходит");
+        bool minPct = false, item = false, woodland = false, trinket = false;
+        for (const std::string& e : err.list()) {
+            minPct  = minPct || e.find("min_percent") != std::string::npos;
+            item    = item || e.find("mithril") != std::string::npos;
+            woodland = woodland || e.find("woodland") != std::string::npos;
+            trinket = trinket || e.find("trinket_percent") != std::string::npos;
+        }
+        check(minPct && item && woodland && trinket,
+              "названы: достаток не по пределам, чужой предмет, забытый уклад, доля вещей больше ста");
+        check(settlement::stockRules().wealthMin == 50 && settlement::stockRules().special.size() == rules.special.size(),
+              "при ошибке остаются прежние числа");
+        const platform::DirAssets gameData({ "app/src/main/data" });
+        data::Errors again;
+        check(settlement::loadStockRules(gameData, again), "настоящий файл запасов читается снова");
+    }
 }

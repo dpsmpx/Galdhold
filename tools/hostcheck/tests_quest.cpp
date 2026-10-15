@@ -1095,14 +1095,30 @@ void testTrade() {
               town->stockOf(BREAD) == keep && trade::available(reg, trader, BREAD) == 0,
           "выкупить можно всё свободное, и склад остаётся при своём запасе");
 
-    // Пополняется только работой: ткань здесь не делает никто.
+    // Пополняется только работой: ткань не делает никто. Караваном она
+    // может прийти от соседа — у богатой деревни её сверх норм (3.2.9), —
+    // но в регионе её не прибавляется.
     const u16 CLOTH = items::ITEM_CLOTH;
+    auto clothInRegion = [&]() {
+        u64 n = 0;
+        for (settlement::SettlementId id : towns.members(settlement::regionOf(town->id)))
+            if (const settlement::Settlement* t = towns.find(id)) {
+                n += t->stockOf(CLOTH);
+                for (const auto& c : t->outgoing)
+                    for (const auto& g : c.cargo) n += g.itemId == CLOTH ? g.count : 0u;
+            }
+        return n;
+    };
+    // У бедной деревни ткани на продажу может не быть: положить её сверх
+    // того, что деревня держит для себя, — это подготовка, а не мера.
+    if (trade::available(reg, trader, CLOTH) == 0) town->put(CLOTH, trade::kept(*town, CLOTH) + 4);
     const u32 cloth = trade::available(reg, trader, CLOTH);
     if (cloth > 0) trade::buy(reg, player, trader, CLOTH, (u16)cloth);
+    const u64 region0 = clothInRegion();
     towns.setTime(5.0 * (f64)world::DayCycle::DAY_LENGTH_SEC + 1.0);
     towns.at(gen, town->sx, town->sz, SEED);
-    check(cloth > 0 && trade::available(reg, trader, CLOTH) == 0,
-          "раскупленное за пять суток само не вернулось: пополнения из воздуха нет");
+    check(cloth > 0 && clothInRegion() == region0,
+          "раскупленное за пять суток само не вернулось: ткани в регионе не прибавилось из воздуха");
 
     // Продать то, чего нет, нельзя.
     check(trade::sell(reg, player, trader, BREAD, 9999) != trade::TradeResult::Ok,

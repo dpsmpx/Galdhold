@@ -60,6 +60,12 @@ constexpr RegionId regionOf(SettlementId id) {
 /// Житель без участка: стража и селяне, кому участка не хватило, пришлые.
 constexpr u8 NO_HOUSE = 0xFF;
 
+/// Список предметов по возрастанию (склад, груз, личный запас):
+/// прибавить, сложив одинаковые; взять, сколько есть, — строк с нулём не
+/// остаётся.
+void addStock(std::vector<Stock>& stock, u16 itemId, u32 count);
+void takeStock(std::vector<Stock>& stock, u16 itemId, u32 count);
+
 /// Житель — запись, а не сущность.
 struct Resident {
     /// Постоянный ключ особи, npc::npcPersistentKey(sx, sz, номер). Тот
@@ -88,6 +94,11 @@ struct Resident {
     /// Убили по дороге — груз падает на землю; ушёл из виду или
     /// наступила полночь — груз на складе.
     std::vector<Stock> carrying;
+    /// Личный запас (3.2.9): еда, вещи ремесла, монеты, личная вещь — из
+    /// базы по ключу жителя и достатку деревни (settlement::startingOwn).
+    /// Житель ест своё раньше склада, уносит при переселении, продаёт
+    /// игроку, убитый роняет. По возрастанию предмета.
+    std::vector<Stock> own;
 };
 
 /// Место добычи у деревни: поле, лес, рудник, угодья. Добыча берёт из
@@ -234,6 +245,7 @@ struct Settlement {
     void put(u16 itemId, u32 count);
     u32  take(u16 itemId, u32 count);
     const Resident* resident(u64 key) const;
+    Resident*       resident(u64 key);
     Site*       siteOf(SiteKind k);
     const Site* siteOf(SiteKind k) const;
 };
@@ -395,6 +407,9 @@ struct Deviation {
     std::vector<std::pair<u64, u64>> worked;
     /// Кто что несёт домой: ключ и груз.
     std::vector<std::pair<u64, std::vector<Stock>>> carried;
+    /// Личный запас жителей базы (3.2.9): ключ и запас — у всех, кто
+    /// в поселении и не пришлый (пришлые — целиком, в arrived).
+    std::vector<std::pair<u64, std::vector<Stock>>> owned;
     /// Караваны в пути.
     std::vector<Caravan> outgoing;
     /// Переселение (шаг 4.7): кто из базы ушёл, кто пришёл (целиком), кто
@@ -467,8 +482,9 @@ public:
     /// Житель дома: груз из рук — на склад. false — нести было нечего.
     bool deliver(SettlementId home, u64 residentKey);
 
-    /// Житель умер в дороге: его груз — вызывающему, чтобы лечь на
-    /// землю настоящими предметами. В записи груза больше нет.
+    /// Житель умер в мире: его груз и личный запас (3.2.9) —
+    /// вызывающему, чтобы лечь на землю настоящими предметами. В записи
+    /// их больше нет.
     std::vector<Stock> dropCarried(SettlementId home, u64 residentKey);
 
     /// Жителя убили: событие ResidentKilled на текущие сутки. home — его

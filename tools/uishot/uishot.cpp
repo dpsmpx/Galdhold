@@ -244,6 +244,7 @@ struct Opts {
     bool pickups = false;
     /// Книга рецептов на полке: значок в паузе и в заголовке ремесла.
     bool shelf = false;
+    bool villagerShop = false;    ///< --villager: прилавок селянина из его личного запаса (3.2.9)
     /// Разворот открытой книги (--screen book), с нуля.
     i32  spread = 0;
     /// Станок рядом — для экрана ремесла (0 — на ходу).
@@ -487,6 +488,7 @@ int main(int argc, char** argv) {
         else if (k == "--mining") o.mining = (f32)std::atof(next());
         else if (k == "--pickups") o.pickups = true;
         else if (k == "--shelf")  o.shelf = true;
+        else if (k == "--villager") o.villagerShop = true;
         else if (k == "--spread") o.spread = std::atoi(next());
         else if (k == "--station") o.station = std::atoi(next());
         else if (k == "--talk")   o.talk = next();
@@ -813,17 +815,21 @@ int main(int argc, char** argv) {
                     if (std::max(std::abs(a), std::abs(b)) == r)
                         town = towns.at(wd.generator(), a, b, WORLD_SEED);
         // Собеседник: староста с заданиями для разговора, торговец —
-        // для прилавка.
+        // для прилавка; с --villager — селянин без прилавка, торгующий
+        // своим запасом (3.2.9).
         const bool talk = o.screen == ui::Screen::Dialogue;
         const settlement::Resident* who = nullptr;
         if (town)
             for (const settlement::Resident& r : town->residents) {
                 if (!r.alive) continue;
-                if (talk ? r.npcType == npc::NPC_QUEST_GIVER
-                         : r.job == settlement::Profession::Trader) { who = &r; break; }
+                const bool pick = talk ? r.npcType == npc::NPC_QUEST_GIVER
+                                : o.villagerShop ? r.npcType == npc::NPC_VILLAGER
+                                                 : r.job == settlement::Profession::Trader;
+                if (pick) { who = &r; break; }
             }
         if (!who) {
-            std::fprintf(stderr, "uishot: в деревне нет %s\n", talk ? "старосты" : "торговца");
+            std::fprintf(stderr, "uishot: в деревне нет %s\n",
+                         talk ? "старосты" : o.villagerShop ? "селянина" : "торговца");
             return 1;
         }
         const ecs::Entity e = reg.create();
@@ -842,9 +848,14 @@ int main(int argc, char** argv) {
                 return 1;
             }
         } else {
-            trade::TradeInventory shop;
-            trade::setupCounter(shop, who->job, town->id);
-            reg.add(e, std::move(shop));
+            // Как в игре: прилавок торговца — у спавнера, личный запас
+            // поверх — при открытии торговли (main: OpenTrade).
+            if (!o.villagerShop) {
+                trade::TradeInventory shop;
+                trade::setupCounter(shop, who->job, town->id);
+                reg.add(e, std::move(shop));
+            }
+            trade::prepareCounter(reg, e, town->id, who->key);
             // Сотня монет, как у нового игрока: часть товара по карману,
             // часть нет — на снимке видны и цены, и отказ.
             if (auto* w = pl.wallet()) w->gold = 100;

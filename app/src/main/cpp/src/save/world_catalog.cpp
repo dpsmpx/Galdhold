@@ -185,12 +185,17 @@ SaveStatus writeCatalog(const std::string& dir, const SlotMeta& meta,
         e.name = p.name;
         e.hash = hash64(p.body);
         e.size = (u32)p.body.size();
-        // Не изменилась — файл прежний.
+        // Не изменилась — файл прежний. Только той же версии тел: в
+        // заголовке части — версия, и каталог новой версии поверх слота
+        // старой указал бы на её части — и не прочитался бы. Версия — из
+        // самой части: так чинится и уже испорченный этим слот.
         const Entry* was = nullptr;
         if (hasOld)
             for (const Entry& o : old.entries) if (o.name == p.name) { was = &o; break; }
+        u32 wasVersion = 0;
         if (was && was->hash == e.hash && was->size == e.size &&
-            fileExists(dir + "/" + partFile(was->name, was->gen)))
+            saveFileVersion(dir + "/" + partFile(was->name, was->gen), wasVersion) &&
+            wasVersion == meta.version)
         {
             e.gen = was->gen;
             ++st.kept;

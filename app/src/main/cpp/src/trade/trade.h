@@ -26,12 +26,15 @@ namespace trade {
 ///   fromStock       — со склада деревни; false — вещь самого торговца
 ///                     (книга): не со склада и по своей стоимости, одна
 ///                     штука тому, у кого её нет (offerBook)
+///   fromOwn         — из личного запаса жителя (3.2.9): товар и выручка —
+///                     его, цена — по складу деревни (settlement::priceAt)
 struct TradeEntry {
     u16 itemId         = 0;
     u32 basePrice      = 1;
     bool isBuyable     = true;   // NPC → игрок
     bool isSellable    = true;   // игрок → NPC
     bool fromStock     = true;
+    bool fromOwn       = false;
 };
 
 /// Прилавок. Живёт на NPC-торговце.
@@ -45,6 +48,8 @@ struct TradeEntry {
 /// жителей (settlement::advance) и торговля.
 struct TradeInventory {
     settlement::SettlementId home = 0;   ///< чей склад
+    /// Чей личный запас на прилавке (fromOwn) — ключ жителя; 0 — ничей.
+    u64 owner = 0;
     std::vector<TradeEntry> entries;
 
     TradeEntry* find(u16 itemId);
@@ -61,6 +66,17 @@ void setupCounter(TradeInventory& out, settlement::Profession job,
 /// кого её нет ни в сумке, ни на полке (решение автора 13 октября
 /// 2026). Предлагает торговец стартовой деревни (npc_spawner).
 void offerBook(TradeInventory& out, u16 bookItem);
+
+/// Прилавок жителя к разговору (3.2.9): у торговца — его прилавок над
+/// складом, у остальных — пустой над складом своей деревни; поверх —
+/// личный запас жителя `residentKey` на продажу игроку, кроме монет и
+/// того, что уже на прилавке. Запас меняется (житель ест, переселяется),
+/// поэтому собирается при каждом открытии. false — жителя нет в записи.
+bool prepareCounter(ecs::Registry& reg, ecs::Entity npcEntity,
+                    settlement::SettlementId home, u64 residentKey);
+
+/// Житель, чей личный запас на прилавке; nullptr — запаса на прилавке нет.
+settlement::Resident* ownerOf(ecs::Registry& reg, ecs::Entity traderEntity);
 
 /// Склад прилавка: поселение торговца, если оно построено. Поселения —
 /// служба реестра (ecs::Registry::service<settlement::Settlements>).

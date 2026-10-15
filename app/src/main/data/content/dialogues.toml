@@ -25,6 +25,7 @@ id = 1
 text = "Good day, traveller. The village is quiet today."
 choices = [
     { text = "What is this place?", next = 2 },
+    { text = "Anything to sell?", action = "open_trade" },
     { text = "Goodbye.", action = "end" },
 ]
 
@@ -44,6 +45,7 @@ id = 1
 text = "Welcome, adventurer. There is much to do."
 choices = [
     { text = "What do you need?", next = 2 },
+    { text = "Anything to sell?", action = "open_trade" },
     { text = "Farewell.", action = "end" },
 ]
 
@@ -118,6 +120,7 @@ choices = [
 id = 2
 text = "Move along, then. Keep the peace."
 choices = [
+    { text = "Anything to sell?", action = "open_trade" },
     { text = "Understood.", action = "end" },
 ]
 
@@ -201,7 +204,8 @@ text = "The old diggings are empty now. Some of us have nothing to do."
 # если вспомнить о себе ему нечего (раздел memories). Номер узла —
 # npc::situationNode: 1 — звери у околицы, 2 — пролилась кровь, 3 —
 # опасные дороги, 4 — мало еды, 5 — не хватает товара, 6 — нет работы,
-# 7 — деревня растёт, 8 — пустеет, 9 — торговцу нечего продать.
+# 7 — деревня растёт, 8 — пустеет, 9 — торговцу нечего продать, 10 —
+# запасы полны (ROADMAP 3.2.9: богатая деревня — словами).
 [situation]
 [[situation.node]]
 id = 1
@@ -238,6 +242,10 @@ text = "There are fewer of us every month. Empty places at the well."
 [[situation.node]]
 id = 9
 text = "I have little to sell. We barely have enough ourselves."
+
+[[situation.node]]
+id = 10
+text = "Our stores are full this year. Nobody here goes to bed hungry."
 
 # Страж учит («Первые пять минут», решение автора 8 октября 2026): тому,
 # у кого нет защиты, он вместо обычного разговора отдаёт первое оружие —

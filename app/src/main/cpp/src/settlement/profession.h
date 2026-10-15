@@ -8,7 +8,7 @@
 #include <vector>
 
 namespace platform { class Assets; }
-namespace data { class Errors; }
+namespace data { class Errors; class Table; }
 
 namespace settlement {
 
@@ -40,6 +40,11 @@ struct Stock {
     u32 count  = 0;
 };
 
+/// Список `[{ item = ключ, count = штук }]` из таблицы файла контента:
+/// предметы — только существующие, штук — хотя бы одна, один предмет —
+/// один раз; ошибка — на своём поле.
+std::vector<Stock> stockList(data::Table& t, const char* key, data::Errors& err);
+
 /// Где профессия добывает: место у деревни, которое истощается.
 /// None — работа в мастерской, из склада.
 enum class SiteKind : u8 {
@@ -57,6 +62,9 @@ struct ProfessionDef {
     /// Запас на складе деревни на одного жителя этой профессии в начале
     /// мира — настоящие предметы.
     std::vector<Stock> reserve;
+    /// Личный запас жителя этой профессии по ремеслу (Resident::own);
+    /// еда, монеты и личные вещи — content/stocks.toml (3.2.9).
+    std::vector<Stock> personal;
     /// Рабочий день (settlement::advance): где добывает, что берёт со
     /// склада и что на него приносит. Без выходов профессия склад не
     /// пополняет.

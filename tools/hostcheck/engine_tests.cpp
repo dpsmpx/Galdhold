@@ -4415,6 +4415,22 @@ void testWorldCatalog() {
     check(save::writeCatalog(dir, meta, parts, &st) == save::SaveStatus::Ok && st.removed == 2,
           "следующая запись убирает брошенные файлы");
 
+    // Новая версия игры пишет поверх слота старой: части с теми же телами
+    // — тоже заново, со своей версией в заголовке. Иначе манифест новой
+    // версии указал бы на части старой, и мир не прочитался бы.
+    {
+        save::SlotMeta newer = meta;
+        newer.version = 6;
+        check(save::writeCatalog(dir, newer, parts, &st) == save::SaveStatus::Ok &&
+                  st.written == parts.size() && st.kept == 0,
+              "другая версия поверх — все части заново, прежние не берутся");
+        check(save::readCatalog(dir, 6, back, got) == save::SaveStatus::Ok && got.size() == parts.size(),
+              "и мир новой версии читается целиком");
+        check(save::writeCatalog(dir, meta, parts, &st) == save::SaveStatus::Ok &&
+                  st.written == parts.size(),
+              "обратно — тоже заново");
+    }
+
     // Часть исчезла — мир не целый; убранная часть — не пишется снова.
     parts.pop_back();
     check(save::writeCatalog(dir, meta, parts, &st) == save::SaveStatus::Ok &&
