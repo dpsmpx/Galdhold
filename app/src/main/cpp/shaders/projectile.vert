@@ -5,6 +5,7 @@ layout(location = 1) in vec3 iPos;
 layout(location = 2) in vec3 iSize;
 layout(location = 3) in vec4 iColor;
 layout(location = 4) in vec4 iRot;      // кватернион (x, y, z, w)
+layout(location = 5) in float iSky;     // открытость неба над коробкой (BoxInstance::sky)
 
 layout(set = 0, binding = 0) uniform CameraUbo {
     mat4 viewProj;
@@ -46,6 +47,18 @@ layout(set = 0, binding = 0) uniform CameraUbo {
 } cam;
 
 layout(location = 0) out vec4 vColor;
+// Для вещества (render::GLOW_MATERIAL): где фрагмент, нормаль грани и
+// небо над осколком — чтобы осветить его, как мир.
+layout(location = 1) out vec3 vWorldPos;
+layout(location = 2) out vec3 vNormal;
+layout(location = 3) out float vSky;
+
+// Нормали граней единичного куба в порядке его вершин
+// (render::UNIT_CUBE_V: по четыре на грань, -Z, +Z, -X, +X, -Y, +Y).
+const vec3 FACE_NORMAL[6] = vec3[6](
+    vec3(0.0, 0.0, -1.0), vec3(0.0, 0.0, 1.0),
+    vec3(-1.0, 0.0, 0.0), vec3(1.0, 0.0, 0.0),
+    vec3(0.0, -1.0, 0.0), vec3(0.0, 1.0, 0.0));
 
 // Поворот вектора кватернионом — дословно как в mob.vert.
 vec3 qrot(vec4 q, vec3 v) {
@@ -61,4 +74,7 @@ void main() {
     vec3 world = iPos + qrot(iRot, local);
     gl_Position = cam.viewProj * vec4(world, 1.0);
     vColor = iColor;
+    vWorldPos = world;
+    vNormal = qrot(iRot, FACE_NORMAL[gl_VertexIndex / 4]);
+    vSky = iSky;
 }

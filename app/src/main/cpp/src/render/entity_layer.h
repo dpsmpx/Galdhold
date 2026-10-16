@@ -58,8 +58,11 @@ public:
     }
 
     /// Осадки и частицы на этот кадр. Зовутся ДО prepareFrame.
+    /// У частиц первые `material` — вещество (ProjectileRenderer::setParticles).
     void setPrecip(const BoxInstance* data, u32 count) { proj_.setPrecip(data, count); }
-    void setParticles(const BoxInstance* data, u32 count) { proj_.setParticles(data, count); }
+    void setParticles(const BoxInstance* data, u32 count, u32 material) {
+        proj_.setParticles(data, count, material);
+    }
 
     // ---- Для сводки кадров ----
     u32 mobInstances()      const { return mob_.instanceCount(); }

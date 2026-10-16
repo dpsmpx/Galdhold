@@ -2908,6 +2908,73 @@ void testHitsLeaveAMark() {
                     mgr.setVoxel(8 + dx, surf, 8 + dz, world::AIR);
         }
 
+        // Под сводом осколок темнее, чем под небом: открытость неба
+        // над ним — правилом граней мира (skyAt, world/chunk.cpp), и
+        // по ней его освещает рендер. Светясь сам, он был ярче
+        // пещеры, в которой откололся.
+        {
+            const i32 y0 = ground + 3;
+            for (i32 y = ground + 1; y <= y0 + Particles::SKY_PROBE + 1; ++y)
+                mgr.setVoxel(8, y, 8, world::AIR);
+            Burst sb = b;
+            sb.origin = { 8.5f, (f32)y0 + 0.5f, 8.5f };
+            sb.count = 6; sb.speed = 0.f; sb.spread = 0.f; sb.gravity = 0.f;
+            auto skyOf = [&](f32& lo, f32& hi) {
+                Particles q;
+                q.emit(sb);
+                q.update(mgr, eye, 1.f / 60.f);
+                lo = 1.f; hi = 0.f;
+                for (const Particle& o : q.items()) {
+                    if (!o.alive || !o.probed) continue;
+                    lo = std::min(lo, o.sky);
+                    hi = std::max(hi, o.sky);
+                }
+            };
+            f32 openLo = 0.f, openHi = 0.f;
+            skyOf(openLo, openHi);
+            check(openLo == 1.f && openHi == 1.f,
+                  "под открытым небом открытость неба над осколком — полная");
+
+            // Тонкая кровля над головой: чуть светлее пещеры, как и
+            // грань мира под ней (глубина 3 — 3/7).
+            mgr.setVoxel(8, y0 + 2, 8, world::STONE);
+            f32 roofLo = 0.f, roofHi = 0.f;
+            skyOf(roofLo, roofHi);
+            std::snprintf(m, sizeof(m),
+                          "под кровлей в два блока над собой — %.2f (у грани мира 3/7)",
+                          (double)roofLo);
+            check(std::fabs(roofLo - 3.f / 7.f) < 1e-4f && roofHi == roofLo, m);
+
+            // Толща над сводом — пещера: неба нет.
+            for (i32 y = y0 + 2; y <= y0 + 9; ++y) mgr.setVoxel(8, y, 8, world::STONE);
+            Particles cave;
+            cave.emit(sb);
+            cave.update(mgr, eye, 1.f / 60.f);
+            f32 caveHi = 0.f;
+            for (const Particle& o : cave.items())
+                if (o.alive) caveHi = std::max(caveHi, o.sky);
+            check(caveHi == 0.f, "в пещере под толщей камня неба над осколком нет");
+
+            // Новая горсть до своего поиска — как последняя найденная:
+            // в пещере она не вспыхивает дневным светом на первый кадр.
+            sb.origin.x += 0.2f;
+            cave.emit(sb);
+            f32 freshHi = 0.f;
+            i32 fresh = 0;
+            for (const Particle& o : cave.items())
+                if (o.alive && !o.probed) { freshHi = std::max(freshHi, o.sky); ++fresh; }
+            check(fresh > 0 && freshHi == 0.f, "новая горсть до поиска — с небом прошлой");
+
+            // И открытость доезжает до инстанса.
+            std::vector<render::BoxInstance> inst;
+            render::particleInstances(cave, glm::vec3(8.5f, (f32)y0 + 6.f, 8.5f), inst);
+            bool carried = !inst.empty();
+            for (const render::BoxInstance& q : inst) carried = carried && q.sky == 0.f;
+            check(carried, "открытость неба доезжает до инстанса осколка");
+
+            for (i32 y = y0 + 2; y <= y0 + 9; ++y) mgr.setVoxel(8, y, 8, world::AIR);
+        }
+
         // ---- Цена кадра ----
         //
         // Полный пул, каждый кадр: если бы осколки стоили дорого,
@@ -3054,6 +3121,63 @@ void testHitsLeaveAMark() {
         check(!psrc.empty() &&
               psrc.find("blocks().get") != std::string::npos,
               "цвет щепок берётся из реестра блоков, а не из своей таблицы");
+    }
+
+    // ---- 11. Осколки освещает мир, искры светятся сами ----
+    //
+    // Один поток частиц, два вида: осколки, пыль и брызги — вещество,
+    // им свет мира (GLOW_MATERIAL); искры над лежащим — свечение. В
+    // буфере кадра они лежат кусками подряд, и каждый кусок — своим
+    // вызовом: перемешай их — и ночью искра погаснет, а щепка
+    // засветится.
+    {
+        auto box = [](u32 rgba) {
+            render::BoxInstance q{};
+            q.size = glm::vec3(0.1f);
+            q.colorGpu = render::packInstanceColor(rgba);
+            return q;
+        };
+        const render::BoxInstance precip[2] = { box(0x0000FFFFu), box(0x0000FFFFu) };
+        const render::BoxInstance parts[5] = {
+            box(0xFF0000FFu), box(0xFF0000FFu), box(0xFF0000FFu),   // осколки
+            box(0x00FF00FFu), box(0x00FF00FFu),                     // искры
+        };
+        render::ProjectileRenderer pr;
+        ecs::Registry reg;
+        pr.setPrecip(precip, 2);
+        pr.setParticles(parts, 5, 3);
+        pr.rebuild(reg);
+
+        const auto& f = pr.glowFrame();
+        const u32 sparkGpu = render::packInstanceColor(0x00FF00FFu);
+        const u32 shardGpu = render::packInstanceColor(0xFF0000FFu);
+        const u32 rainGpu  = render::packInstanceColor(0x0000FFFFu);
+        const bool order = f.size() == 7 &&
+            f[0].colorGpu == sparkGpu && f[1].colorGpu == sparkGpu &&
+            f[2].colorGpu == shardGpu && f[3].colorGpu == shardGpu &&
+            f[4].colorGpu == shardGpu &&
+            f[5].colorGpu == rainGpu && f[6].colorGpu == rainGpu;
+        check(order, "в кадре подряд: искры (светятся), осколки (свет мира), осадки (свет неба)");
+        check(pr.materialCount() == 3, "веществом отмечены ровно осколки");
+        check(pr.glowDrawCount() == 3, "три вида — три вызова");
+
+        // Без искр и без осадков — один вызов на одни осколки.
+        render::ProjectileRenderer only;
+        only.setPrecip(nullptr, 0);
+        only.setParticles(parts, 3, 3);
+        only.rebuild(reg);
+        check(only.glowDrawCount() == 1 && only.materialCount() == 3,
+              "одни осколки — один вызов");
+
+        // И шейдер различает все три вида.
+        const std::string frag =
+            stripComments(readSource("app/src/main/cpp/shaders/projectile.frag"));
+        check(!frag.empty() && frag.find("glowPush.kind.x > 1.5") != std::string::npos &&
+              frag.find("glowPush.kind.x > 0.5") != std::string::npos,
+              "шейдер свечения различает вещество, осадки и свечение");
+        check(frag.find("pointLights(vWorldPos") != std::string::npos &&
+              frag.find("vSky") != std::string::npos,
+              "вещество освещают факелы и небо над ним");
     }
 }
 

@@ -142,6 +142,13 @@ struct BlockDef {
 
     bool isLiquid() const { return liquid != Liquid::None; }
 
+    /// Гасит ли блок свет неба и затенение углов. Стекло, листва и
+    /// вода — нет: сквозь них угол не темнеет и небо видно. Одно
+    /// правило на грани мира (world/chunk.cpp) и на осколки
+    /// (world/particles.cpp): разойдись они — и щепка под листвой
+    /// темнела бы рядом со светлой травой.
+    bool blocksLight() const { return isSolid && !isTransparent; }
+
     /// Цвет грани по её индексу: 0..5 это +X, -X, +Y, -Y, +Z, -Z.
     BlockColor faceColor(u8 face) const {
         return face == 2 ? colorTop : (face == 3 ? colorBottom : colorSide);

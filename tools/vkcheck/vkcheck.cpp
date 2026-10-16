@@ -1615,7 +1615,7 @@ int main(int argc, char** argv) {
             vkCmdBindIndexBuffer(cmd, cubeIb.handle(), 0, VK_INDEX_TYPE_UINT32);
             // Здесь только осадки — светом неба, как в игре.
             render::GlowPush pc;
-            pc.skyLit = 1.f;
+            pc.kind = render::GLOW_PRECIP;
             vkCmdPushConstants(cmd, glowPipe.layout(), VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                                sizeof(pc), &pc);
             vkCmdDrawIndexed(cmd, 36, glowCount, 0, 0, 0);

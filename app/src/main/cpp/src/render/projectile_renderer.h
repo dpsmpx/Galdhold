@@ -25,10 +25,10 @@ namespace render {
 /// Во сколько раз `shaders/projectile.frag` осветляет цвет инстанса.
 ///
 /// Конвейер снарядов писался под светящееся: заклинание, искру. Капли
-/// и снежинки освещает небо (GlowPush, projectile.frag), а осколку
-/// свечение ни к чему — он обязан быть
-/// цвета того блока, от которого откололся. Поэтому цвет частицы
-/// делится здесь ровно на то, на что шейдер потом умножит.
+/// и снежинки освещает небо, осколки — свет мира (GlowPush,
+/// projectile.frag), и осколок обязан быть цвета того блока, от
+/// которого откололся. Поэтому цвет частицы делится здесь ровно на
+/// то, на что шейдер потом умножит: тот же блок под тем же светом.
 ///
 /// Число обязано совпадать с шейдером дословно, и за этим следит
 /// проверка: она читает `projectile.frag` и ищет в нём этот
@@ -110,11 +110,17 @@ public:
     /// и выбиралось: частицам не понадобилось ни конвейера, ни
     /// прохода, ни правки меширования.
     ///
+    /// Первые `material` — вещество (осколки, пыль, брызги,
+    /// particleInstances): их освещает мир. Остальное — искры над
+    /// лежащим (pickupGlints): они светятся сами.
+    ///
     /// Зовётся ДО rebuild().
-    void setParticles(const BoxInstance* data, u32 count);
+    void setParticles(const BoxInstance* data, u32 count, u32 material);
 
     u32 precipCount() const { return precipCount_; }
     u32 particleCount() const { return particleCount_; }
+    /// Из них — вещество, освещённое миром (setParticles).
+    u32 materialCount() const { return materialCount_; }
     void upload(vk::Context& ctx);
     /// set передаётся явно и привязывается своим layout'ом. Раньше
     /// дескрипторы брались те, что оставил после себя рендер чанков:
@@ -137,19 +143,28 @@ public:
     u32 instanceCount() const { return instanceCount_ + models_.instanceCount(); }
     u32 drawCount() const { return glowDrawCount() + modelDrawCount(); }
     u32 modelDrawCount() const { return models_.drawCount(); }
-    /// Вызовов конвейера свечения: то, что светится само, и осадки —
-    /// порознь (GlowPush, renderTransparent).
+    /// Вызовов конвейера свечения: то, что светится само, вещество и
+    /// осадки — порознь (GlowPush, renderTransparent).
     u32 glowDrawCount() const {
-        const u32 sky = precipCount_ < instanceCount_ ? precipCount_ : instanceCount_;
-        return (instanceCount_ > sky ? 1u : 0u) + (sky > 0 ? 1u : 0u);
+        const GlowRanges r = glowRanges();
+        return (r.self > 0 ? 1u : 0u) + (r.material > 0 ? 1u : 0u) +
+               (r.precip > 0 ? 1u : 0u);
     }
     /// Летящие модели этого кадра — до upload.
     const ModelInstances& modelFrame() const { return models_.pending(); }
+    /// Инстансы свечения этого кадра — до upload, подряд: светящееся,
+    /// вещество, осадки (rebuild).
+    const std::vector<BoxInstance>& glowFrame() const { return cpu_; }
 
     /// Конвейеры — для пересборки под проход сцены (MSAA).
     vk::GraphicsPipeline& glowPipeline() { return pipeline_; }
     VoxelModelRenderer& modelRenderer() { return models_; }
 private:
+    /// Сколько инстансов кадра рисует каждый вид вызова: в буфере они
+    /// лежат подряд — светящееся, вещество, осадки (rebuild).
+    struct GlowRanges { u32 self = 0, material = 0, precip = 0; };
+    GlowRanges glowRanges() const;
+
     /// Стрелы, болты и летящие предметы.
     VoxelModelRenderer   models_;
     std::vector<f32>     meshHeight_;
@@ -167,6 +182,7 @@ private:
     u32 instanceCount_ = 0;
     u32 precipCount_ = 0;
     u32 particleCount_ = 0;
+    u32 materialCount_ = 0;
 };
 
 } // namespace render

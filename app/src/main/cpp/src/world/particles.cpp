@@ -26,6 +26,24 @@ u32 shade(u32 rgba, f32 k) {
     return (q(r) << 24) | (q(g) << 16) | (q(b) << 8) | a;
 }
 
+/// Открытость неба в клетке над осколком, 0..1, — правилом граней
+/// мира (skyAt, world/chunk.cpp): над верхней непрозрачной клеткой
+/// колонки — 1, ниже гаснет за пять клеток. Верх ищется на
+/// Particles::SKY_PROBE клеток, а не до неба; свод глубже пяти клеток
+/// обрывает поиск — дальше открытость уже ноль.
+f32 skyAbove(VoxelReader& vr, i32 x, i32 y, i32 z) {
+    i32 top = y;
+    for (i32 d = 1; d <= Particles::SKY_PROBE && y + d < CHUNK_SIZE_Y; ++d) {
+        if (!blocks().get(vr.at(x, y + d, z)).blocksLight()) continue;
+        top = y + d;
+        if (d >= 4) break;
+    }
+    if (top == y) return 1.f;
+    const i32 depth = top - y + 1;
+    const i32 v = 7 - (depth * 7 + 2) / 5;
+    return (f32)std::max(v, 0) / 7.f;
+}
+
 } // namespace
 
 Particles& particles() {
@@ -37,6 +55,7 @@ void Particles::reset() {
     pool_.clear();
     cursor_ = 0;
     live_ = 0;
+    lastSky_ = 1.f;
 }
 
 f32 Particles::frand() {
@@ -106,6 +125,7 @@ void Particles::emit(const Burst& b) {
         // читается пятном, а не обломками.
         const u32 src = (b.color2 != 0 && frand() < 0.5f) ? b.color2 : b.color;
         p.color = shade(src, 0.86f + frand() * 0.28f);
+        p.sky = lastSky_;
         p.probed = false;
         p.resting = false;
         p.alive = true;
@@ -141,6 +161,8 @@ void Particles::update(VoxelWorld& world, const glm::vec3& eye, f32 dt) {
                 const BlockDef& b = blocks().get(vr.at(bx, by, bz));
                 if (b.isSolid || b.isLiquid()) { p.restY = (f32)(by + 1); break; }
             }
+            p.sky = skyAbove(vr, bx, top, bz);
+            lastSky_ = p.sky;
         }
 
         if (!p.resting) {

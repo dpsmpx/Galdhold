@@ -3985,12 +3985,14 @@ struct Engine final : platform::App {
             entityLayer_.setPrecip(precipInstances.data(), (u32)precipInstances.size());
             render::particleInstances(world::particles(), render->camera().position(),
                                       particleInstances, budget);
+            const u32 material = (u32)particleInstances.size();
             // Время мира ролика, а не приложения: вода, трава и искры
             // качаются по нему, и оно идёт только вперёд.
             const f32 t = P.worldTime();
             render::pickupGlints(P.registry(), t, render->camera().position(),
                                  particleInstances);
-            entityLayer_.setParticles(particleInstances.data(), (u32)particleInstances.size());
+            entityLayer_.setParticles(particleInstances.data(), (u32)particleInstances.size(),
+                                      material);
             render->setOutline(render::aimOutline(P.world(), P.target(), &P.hero()));
             render::gameLights(&P.hero(), gameLights_);
             render->setTransientLights(gameLights_.data(), (u32)gameLights_.size());
@@ -4021,11 +4023,14 @@ struct Engine final : platform::App {
             render::particleInstances(world::particles(),
                                       render->camera().position(),
                                       particleInstances, budget);
+            // Осколки освещает мир, искры светятся сами: первые
+            // `material` — вещество.
+            const u32 material = (u32)particleInstances.size();
             // Искры над тем, что лежит и ждёт, — тем же потоком.
             render::pickupGlints(registry, timeSec, render->camera().position(),
                                  particleInstances, drawAlpha_);
             entityLayer_.setParticles(particleInstances.data(),
-                                      (u32)particleInstances.size());
+                                      (u32)particleInstances.size(), material);
 
             // Существо под прицелом — обводкой по силуэту (решение
             // автора 13 октября 2026): житель — цветом акцента, враг —
