@@ -14,7 +14,7 @@
 
 namespace render {
 
-/// Формат инстанса: pos (12) + size (12) + color (4) + _pad (4)
+/// Формат инстанса: pos (12) + size (12) + color (4) + sky (4)
 /// + кватернион (16) = 48. Одна коробка сущности.
 ///
 /// Раньше здесь был один угол `yaw` на всю коробку — и этого хватало
@@ -35,7 +35,10 @@ struct BoxInstance {
     /// Присваивать только через packInstanceColor(). Имя нарочно не
     /// color: забытое место не соберётся, а не покрасится молча.
     u32       colorGpu;
-    f32       _pad;     ///< выравнивание кватерниона на 16 байт
+    /// Открытость неба над коробкой, 0..1 (world::Particle::sky).
+    /// Читает её только вызов вещества (GLOW_MATERIAL); остальным —
+    /// ноль. Заодно выравнивает кватернион на 16 байт.
+    f32       sky;
     glm::vec4 rot;      ///< кватернион (x, y, z, w)
 };
 static_assert(sizeof(BoxInstance) == 48);
@@ -53,12 +56,13 @@ static const vk::VertexBinding BOX_BINDINGS[2] = {
     { 12,                  false },   // единичный куб: glm::vec3
     { sizeof(BoxInstance), true  },
 };
-static const vk::VertexAttr BOX_ATTRS[5] = {
+static const vk::VertexAttr BOX_ATTRS[6] = {
     { 0, 0, VK_FORMAT_R32G32B32_SFLOAT,    0  },   // inPos (единичный куб)
     { 1, 1, VK_FORMAT_R32G32B32_SFLOAT,    0  },   // iPos
     { 2, 1, VK_FORMAT_R32G32B32_SFLOAT,    12 },   // iSize
     { 3, 1, VK_FORMAT_R8G8B8A8_UNORM,      24 },   // iColor
     { 4, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 32 },   // iRot (кватернион)
+    { 5, 1, VK_FORMAT_R32_SFLOAT,          28 },   // iSky
 };
 // Числа выше обязаны совпадать с полями BoxInstance. Проверяет это
 // компилятор, а не внимательность: разъехавшиеся руками смещения и
@@ -66,9 +70,10 @@ static const vk::VertexAttr BOX_ATTRS[5] = {
 static_assert(offsetof(BoxInstance, pos)   ==  0);
 static_assert(offsetof(BoxInstance, size)  == 12);
 static_assert(offsetof(BoxInstance, colorGpu) == 24);
+static_assert(offsetof(BoxInstance, sky)   == 28);
 static_assert(offsetof(BoxInstance, rot)   == 32);
 constexpr u32 BOX_BINDING_COUNT = 2;
-constexpr u32 BOX_ATTR_COUNT    = 5;
+constexpr u32 BOX_ATTR_COUNT    = 6;
 
 /// Единичный куб: 24 вершины, по четыре на грань, в порядке
 /// -Z, +Z, -X, +X, -Y, +Y. На нём рисуются капли, осколки и свечение
@@ -87,12 +92,21 @@ vk::PipelineDesc glowPipelineDesc(VkRenderPass rp, VkDescriptorSetLayout layout,
                                   VkFormat depth);
 
 /// Что рисует вызов конвейера свечения (push constant фрагментного
-/// шейдера, projectile.frag). Снаряды, вспышки и осколки светятся сами;
-/// капли и снежинки — нет: их освещают небо и рассеянный свет, как мир,
-/// иначе ночью дождь шёл белыми штрихами (опорные кадры, 7 октября
-/// 2026: «лес/дождь/ночь» ярче ясной ночи в два с половиной раза).
+/// шейдера, projectile.frag), — GlowPush::kind.
+///
+/// Светятся сами только снаряды-заклинания, вспышки ударов и искры над
+/// лежащим. Капли и снежинки освещают небо и рассеянный свет, иначе
+/// ночью дождь шёл белыми штрихами (опорные кадры, 7 октября 2026:
+/// «лес/дождь/ночь» ярче ясной ночи в два с половиной раза). Осколки
+/// блоков, пыль и брызги — вещество мира и освещены, как он: гранью,
+/// небом над собой, солнцем и факелами; светясь сами, ночью они были
+/// ярче блока, от которого откололись.
+constexpr f32 GLOW_SELF     = 0.f;   ///< светится само
+constexpr f32 GLOW_PRECIP   = 1.f;   ///< осадки
+constexpr f32 GLOW_MATERIAL = 2.f;   ///< вещество: осколки, пыль, брызги
+
 struct GlowPush {
-    f32 skyLit = 0.f;   ///< 1 — осадки, 0 — свечение
+    f32 kind = GLOW_SELF;
     f32 pad[3]{};
 };
 static_assert(sizeof(GlowPush) == 16, "projectile.frag ждёт один vec4");

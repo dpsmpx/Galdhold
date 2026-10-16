@@ -44,9 +44,9 @@ EnchantResult applyEnchantment(const DamageInstance& base,
             break;
         }
 
-        case EnchantmentId::Shock: {
+        case EnchantmentId::Lightning: {
             r.secondary.amount      = base.amount * 0.20f * L;
-            r.secondary.type        = DamageType::Shock;
+            r.secondary.type        = DamageType::Lightning;
             r.secondary.stunDuration = 0.20f * L;
             break;
         }
@@ -76,7 +76,7 @@ const char* enchantmentName(EnchantmentId id) {
         case EnchantmentId::None:     return "-";
         case EnchantmentId::Fire:     return config::tr("Fire");
         case EnchantmentId::Frost:    return config::tr("Frost");
-        case EnchantmentId::Shock:    return config::tr("Shock");
+        case EnchantmentId::Lightning:    return config::tr("Lightning");
         case EnchantmentId::Poison:   return config::tr("Poison");
         case EnchantmentId::Vampiric: return config::tr("Vampiric");
         case EnchantmentId::Sharpness:return config::tr("Sharpness");

@@ -26,7 +26,7 @@ enum class ItemCategory : u8 {
     Food,            // восстанавливает HP/SP
     Key,             // открывает что-то
     Currency,        // золото и подобное
-    Throwable,       // бросается перед собой: батут, сюрикен
+    Throwable,       // бросается перед собой: печать вихря, дротик
     Armor,           // надевается в ячейку экипировки: броня, кольцо, амулет
     Book,            // читается: прочитанная уходит в библиотеку (books/book.h)
     Count
@@ -42,6 +42,8 @@ enum class EquipSlot : u8 {
     Feet,
     Ring,
     Amulet,
+    /// Пояс: то, что висит на нём, — фонарь смотрителя (ROADMAP 3.2.11).
+    Belt,
 };
 
 /// Что даёт надетое. Складывается по всем ячейкам экипировки и
@@ -84,8 +86,8 @@ enum class ItemRarity : u8 {
 /// Что происходит, когда предмет бросают.
 enum class ThrowKind : u8 {
     None = 0,
-    Trampoline,   ///< ложится площадкой и подбрасывает наступившего
-    Shuriken,     ///< летит настильно и бьёт того, в кого попал
+    GustSeal,   ///< ложится печатью и подбрасывает наступившего порывом
+    Dart,       ///< летит остриём вперёд и бьёт того, в кого попал
 };
 
 /// Какой атрибут поднимает эликсир на время своего действия.
@@ -161,6 +163,10 @@ struct ItemDef {
     /// Экипировка (категория Armor): куда надевается и что даёт.
     EquipSlot  equipSlot = EquipSlot::None;
     EquipBonus equip{};
+    /// Надетое светит, как этот блок (world::blocks — цвет и сила его
+    /// огня, render::wornLight); 0 — не светит. Фонарь
+    /// смотрителя (ROADMAP 3.2.11).
+    u16        lightBlock = 0;
 
     /// Требования для крафта
     u16 requiredCraftLevel = 0;
@@ -246,8 +252,8 @@ enum ItemId : u16 {
     ITEM_IRON_SHOVEL    = 77,
 
     // --- Метательное ---
-    ITEM_TRAMPOLINE   = 150,
-    ITEM_SHURIKEN     = 151,
+    ITEM_GUST_SEAL      = 150,
+    ITEM_IRON_DART      = 151,
 
     // --- Экипировка ---
     //
@@ -267,6 +273,12 @@ enum ItemId : u16 {
     /// Колокольчик Полого Владыки — предмет с историей, только с него
     /// (ROADMAP 3.2.10, Q8: «один — от босса»).
     ITEM_HOLLOW_BELL      = 180,
+    /// Фонарь смотрителя — из клада под руиной среза; висит на поясе и
+    /// светит (ROADMAP 3.2.11).
+    ITEM_KEEPER_LANTERN   = 181,
+    /// Нож пропавшего охотника — у логова среза; бьёт из засады втрое
+    /// (ROADMAP 3.2.11).
+    ITEM_HUNTER_KNIFE     = 182,
 
     // --- Руны заклинаний Древа ---
     ITEM_RUNE_ICE_NEEDLES = 160,
@@ -282,7 +294,7 @@ enum ItemId : u16 {
     ITEM_THROWING_KNIFE = 56,
     ITEM_FIRE_STAFF     = 57,
     ITEM_FROST_WAND     = 58,
-    ITEM_ARCANE_BRACELET= 59,
+    ITEM_ARCANE_BRACER  = 59,
 
     // --- Зелья ---
     ITEM_POTION_HEALTH_SMALL = 100,

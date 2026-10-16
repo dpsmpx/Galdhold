@@ -126,12 +126,13 @@ inputs = { leather = 1 }
 output = "cloth"
 count = 2
 
-# Батут: кожа на полотно, палки на раму. Кидается под ноги и
-# подбрасывает — им перепрыгивают монстра и разгоняются.
+# Печать вихря: плоский камень, руну режут кремнём, кость — для чар
+# (как у зачарования разрядом). Кидается под ноги и подбрасывает — ею
+# перепрыгивают тварь и разгоняются.
 [[recipe]]
-name = "Trampoline"
-inputs = { leather = 2, stick = 4 }
-output = "trampoline"
+name = "Gust Seal"
+inputs = { stone = 2, flint = 1, bone = 1 }
+output = "gust_seal"
 
 # Хлеба из дерева и листвы больше нет: зерна в мире нет, и
 # «лепёшка из полена» была единственным рецептом без смысла.
@@ -276,13 +277,13 @@ inputs = { iron_ingot = 1, stick = 1 }
 output = "throwing_knife"
 count = 4
 
-# Сюрикены — тоже четвёркой. Железо куют у наковальни, а не на
+# Дротики — тоже четвёркой. Железо куют у наковальни, а не на
 # коленке: слиток в поле не согнёшь.
 [[recipe]]
-name = "Shuriken"
+name = "Iron Dart"
 station = "anvil"
 inputs = { iron_ingot = 1 }
-output = "shuriken"
+output = "iron_dart"
 count = 4
 
 # Железная броня: пластины на кожаной основе — кожа держит их на
@@ -324,7 +325,7 @@ level = 4
 inputs = { gold_ingot = 2 }
 output = "gold_ring"
 
-# Посохи и браслет — золото и мастерство (Wis_CraftMaster).
+# Посохи и наруч — золото и мастерство (Wis_CraftMaster).
 [[recipe]]
 name = "Fire Staff"
 station = "anvil"
@@ -342,12 +343,12 @@ inputs = { gold_ingot = 3, ice = 5, iron_ingot = 1 }
 output = "frost_wand"
 
 [[recipe]]
-name = "Arcane Bracelet"
+name = "Arcane Bracer"
 station = "anvil"
 level = 8
 craft_master = true
 inputs = { gold_ingot = 5, ice = 4, leather = 3 }
-output = "arcane_bracelet"
+output = "arcane_bracer"
 
 # ============ Alchemy ============
 #

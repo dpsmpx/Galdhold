@@ -150,4 +150,13 @@ bool ProfessionRegistry::load(const platform::Assets& assets, data::Errors& err)
     return ok;
 }
 
+u32 feeds(Profession p) {
+    i32 n = 0;
+    for (const Stock& o : professions().get(p).outputs)
+        if (items::items().isFood(o.itemId)) n += (i32)o.count;
+    for (const Stock& in : professions().get(p).inputs)
+        if (items::items().isFood(in.itemId)) n -= (i32)in.count;
+    return n > 0 ? (u32)n : 0u;
+}
+
 } // namespace settlement

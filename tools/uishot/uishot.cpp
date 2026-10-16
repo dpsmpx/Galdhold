@@ -228,6 +228,7 @@ struct Opts {
     /// яд — `--status fire,glue,stun,poison` (любые из них).
     std::string status;
     bool items = false;           ///< сумка с одним предметом каждого вида
+    std::string give;             ///< --give ключ,ключ: эти предметы — в сумку с первой ячейки
     /// Поношенные вещи: у инструментов и оружия износ от нуля до
     /// поломки — видно полосу прочности во всех её цветах.
     bool worn = false;
@@ -482,6 +483,7 @@ int main(int argc, char** argv) {
         else if (k == "--boot-save") o.bootSave = true;
         else if (k == "--target") o.target = true;
         else if (k == "--items")  o.items = true;
+        else if (k == "--give")   o.give = next();
         else if (k == "--worn")   o.worn = true;
         else if (k == "--armor")  o.armor = true;
         else if (k == "--select") o.select = std::atoi(next());
@@ -725,6 +727,26 @@ int main(int argc, char** argv) {
         }
     }
 
+    // Названные предметы — с первой ячейки: снимок нового предмета, до
+    // которого --items по номерам не доходит.
+    if (!o.give.empty()) {
+        if (auto* inv = pl.inventory()) {
+            u32 slot = 0;
+            usize from = 0;
+            while (from <= o.give.size() && slot < items::INV_MAIN_SLOTS) {
+                const usize comma = o.give.find(',', from);
+                const std::string key = o.give.substr(from, comma == std::string::npos ? std::string::npos : comma - from);
+                if (const u16 id = items::itemByKey(key)) {
+                    inv->at(slot).itemId = id;
+                    inv->at(slot).count  = 1;
+                    ++slot;
+                }
+                if (comma == std::string::npos) break;
+                from = comma + 1;
+            }
+        }
+    }
+
     // Поношенное: износ разной глубины, от почти нового до сломанного,
     // и поношенный меч в руке — он появится в списке починки.
     if (o.worn) {
@@ -748,7 +770,8 @@ int main(int argc, char** argv) {
         if (auto* inv = pl.inventory()) {
             const u16 worn[] = { items::ITEM_IRON_HELMET, items::ITEM_LEATHER_TUNIC,
                                  items::ITEM_IRON_GREAVES, items::ITEM_LEATHER_BOOTS,
-                                 items::ITEM_GOLD_RING, items::ITEM_BONE_AMULET };
+                                 items::ITEM_GOLD_RING, items::ITEM_BONE_AMULET,
+                                 items::ITEM_KEEPER_LANTERN };
             for (u16 id : worn) {
                 items::ItemStack& st = inv->at(items::equipSlotIndex(items::items().get(id).equipSlot));
                 st.itemId = id;

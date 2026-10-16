@@ -302,6 +302,7 @@ struct Engine final : platform::App {
     /// Вскрытые тайники живут рядом с сохранением, а не в спавнере:
     /// это то, что в мире УЖЕ случилось.
     hazards::TreasureKeeper                treasures;
+    std::vector<hazards::TreasureFind>     treasureFinds_;   ///< кто что нашёл за такт
     std::unique_ptr<npc::NpcSpawner>       npcSpawner;
 
     save::SaveManager                      saveMgr;
@@ -3217,13 +3218,18 @@ struct Engine final : platform::App {
                 if (hurt > 0.f && ui && p.entity == self)
                     ui->notify(cfg::T(cfg::StrKey::Notif_Trap),
                                ui::theme::NotifyPriority::High);
-
-                // Тайник: докопавшемуся высыпается всё разом.
-                if (treasures.update(*world, registry, p.position, worldSeed) > 0 &&
-                    ui && p.entity == self)
-                    ui->notify(cfg::T(cfg::StrKey::Notif_Treasure),
-                               ui::theme::NotifyPriority::High);
             }
+
+            // Тайник: докопавшемуся высыпается всё разом. Весть — тому,
+            // кто дошёл.
+            treasureFinds_.clear();
+            if (treasures.update(*world, registry, participants_, worldSeed, &treasureFinds_) > 0 && ui)
+                for (const hazards::TreasureFind& f : treasureFinds_)
+                    if (f.by == self) {
+                        ui->notify(cfg::T(cfg::StrKey::Notif_Treasure),
+                                   ui::theme::NotifyPriority::High);
+                        break;
+                    }
         }
 
         lap(dbg::SimHazardsMs);
@@ -3236,7 +3242,7 @@ struct Engine final : platform::App {
         if (ui)
             for (const auto& pk : pickedUp_)
                 if (pk.by == self) ui->notePickup(pk.itemId, pk.count);
-        items::updateTrampolines(registry, dt);
+        items::updateGustSeals(registry, dt);
         lap(dbg::SimItemsMs);
 
         combat::updateProjectiles(*world, registry, dt);
@@ -3317,16 +3323,23 @@ struct Engine final : platform::App {
     /// злее. Поселения ведёт игра — спавнер спрашивает её. Смотрим
     /// ячейку зала и восемь соседних: деревня, из которой ходят в это
     /// подземелье, рядом, но не в той же ячейке.
+    ///
+    /// Поселения — `at`, а не `find`: после загрузки босс встаёт раньше,
+    /// чем построятся деревни вокруг, и по одним построенным злость
+    /// выходила бы 0 — «те же события — тот же бой» не держалось бы
+    /// (проверяющий #186). `at` строит регион с сохранённым поверх и
+    /// догоняет время — то же состояние, что увидел бы пришедший в
+    /// деревню.
     void wireBossWrath() {
         spawner->setBossWrath([this](glm::ivec2 hall) -> u8 {
-            const auto* all = registry.service<settlement::Settlements>();
+            auto* all = registry.service<settlement::Settlements>();
             if (!all || !world) return 0;
             const i32 sx = (i32)std::floor((f32)hall.x / (f32)world::SUPER_CHUNK_BLOCKS);
             const i32 sz = (i32)std::floor((f32)hall.y / (f32)world::SUPER_CHUNK_BLOCKS);
             u8 worst = 0;
             for (i32 dz = -1; dz <= 1; ++dz)
                 for (i32 dx = -1; dx <= 1; ++dx) {
-                    const settlement::Settlement* st = all->find(settlement::settlementId(sx + dx, sz + dz));
+                    const settlement::Settlement* st = all->at(world->generator(), sx + dx, sz + dz, worldSeed);
                     if (!st) continue;
                     const settlement::Situation sit = settlement::situationOf(*st, &world->generator());
                     if (sit.threat == settlement::Threat::Violence || sit.threat == settlement::Threat::Roads)
@@ -3972,12 +3985,14 @@ struct Engine final : platform::App {
             entityLayer_.setPrecip(precipInstances.data(), (u32)precipInstances.size());
             render::particleInstances(world::particles(), render->camera().position(),
                                       particleInstances, budget);
+            const u32 material = (u32)particleInstances.size();
             // Время мира ролика, а не приложения: вода, трава и искры
             // качаются по нему, и оно идёт только вперёд.
             const f32 t = P.worldTime();
             render::pickupGlints(P.registry(), t, render->camera().position(),
                                  particleInstances);
-            entityLayer_.setParticles(particleInstances.data(), (u32)particleInstances.size());
+            entityLayer_.setParticles(particleInstances.data(), (u32)particleInstances.size(),
+                                      material);
             render->setOutline(render::aimOutline(P.world(), P.target(), &P.hero()));
             render::gameLights(&P.hero(), gameLights_);
             render->setTransientLights(gameLights_.data(), (u32)gameLights_.size());
@@ -4008,11 +4023,14 @@ struct Engine final : platform::App {
             render::particleInstances(world::particles(),
                                       render->camera().position(),
                                       particleInstances, budget);
+            // Осколки освещает мир, искры светятся сами: первые
+            // `material` — вещество.
+            const u32 material = (u32)particleInstances.size();
             // Искры над тем, что лежит и ждёт, — тем же потоком.
             render::pickupGlints(registry, timeSec, render->camera().position(),
                                  particleInstances, drawAlpha_);
             entityLayer_.setParticles(particleInstances.data(),
-                                      (u32)particleInstances.size());
+                                      (u32)particleInstances.size(), material);
 
             // Существо под прицелом — обводкой по силуэту (решение
             // автора 13 октября 2026): житель — цветом акцента, враг —
@@ -4024,13 +4042,16 @@ struct Engine final : platform::App {
             const bool beingFirst = aiming && look.entity.valid() &&
                                     (!hit.hit || look.entityDist < hit.distance);
             render::OutlineKind kind = render::OutlineKind::None;
-            if (beingFirst)
+            // Рамка цели — опцией (3.3.5): выключена — существо не
+            // обводится, у блока остаётся только набитое при добыче.
+            const bool aimFrame = cfg::settingsConst().showTargetOutline;
+            if (beingFirst && aimFrame)
                 kind = registry.get<npc::NpcTag>(look.entity) ? render::OutlineKind::Friend
                      : registry.get<ecs::EnemyTag>(look.entity) ? render::OutlineKind::Enemy
                      : render::OutlineKind::Neutral;
             entityLayer_.setOutline(look.entity, kind);
             render->setOutline(render::aimOutline(*world, beingFirst ? physics::RayHit{} : hit,
-                                                  player.get()));
+                                                  player.get(), aimFrame));
             render::gameLights(player.get(), gameLights_);
             render->setTransientLights(gameLights_.data(), (u32)gameLights_.size());
             overlayPlayer_ = player.get();

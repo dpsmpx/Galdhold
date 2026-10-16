@@ -20,9 +20,10 @@ u32 settingsRowCount(SettingsTab tab, bool desktop) {
         // прозрачность стика, размер и прозрачность кнопок, вход в
         // редактор раскладки и в «Клавиши и кнопки» (К5, W4).
         case SettingsTab::Input:  return 11u;
-        // Масштаб, прозрачность, кадры в секунду, координаты, вход в
-        // окно отладки; на компьютере — ещё полный экран (К5, W5).
-        case SettingsTab::Ui:     return 5u + (desktop ? 1u : 0u);
+        // Масштаб, прозрачность, кадры в секунду, координаты, рамка
+        // цели (3.3.5), вход в окно отладки; на компьютере — ещё полный
+        // экран (К5, W5).
+        case SettingsTab::Ui:     return 6u + (desktop ? 1u : 0u);
         case SettingsTab::Audio:  return 3u;
         // Язык, автосейв, его интервал, журнал; снимок мира и слои
         // генерации — кнопками. Правовая информация — в главном меню.
@@ -334,6 +335,15 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
                     notifySettingsChanged();
                 });
                 toggleWidget(ui_, r, idx, &s.showCoordinates, T(StrKey::Settings_ShowCoordinates));
+            }
+            // Рамка цели под прицелом — опцией (3.3.5), по умолчанию
+            // включена.
+            if (Rect r; nextRow(r)) {
+                int idx = ui_.pushInteractiveRect(r, [this]() {
+                    cfg::settings().showTargetOutline = !cfg::settings().showTargetOutline;
+                    notifySettingsChanged();
+                });
+                toggleWidget(ui_, r, idx, &s.showTargetOutline, T(StrKey::Settings_ShowTargetOutline));
             }
             // Окно или полный экран — только там, где есть окна.
             if (desktop_) {

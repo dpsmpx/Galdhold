@@ -50,6 +50,8 @@ bool registerAll(const platform::Assets& assets) {
     // Профили встречи с боссом называют помощника видом — после тварей.
     mobs::loadBossProfiles(assets, err);
     items::LootRegistry::load(assets, err);
+    // Клады называют предметы ключами — после них.
+    items::loadTreasures(assets, err);
     // Числа собирательства называют предметы ключами — после них.
     items::loadGathering(assets, err);
     npc::NpcRegistry::load(assets, err);

@@ -78,6 +78,12 @@ private:
     /// Выбрать ячейку пояса, как касанием кнопки пояса.
     static void select(const player::Player& hero, u32 slot, PilotOutput& out);
 
+    /// Реквизит ролика (хвосты #181) — одно место, где сумка героя
+    /// пополняется не его действием: что он выложит на стол (по копии в
+    /// сумке, не на поясе) и материалы для кирки. Подготовка сцены, а не
+    /// поступок героя, — поэтому прямо в сумку, а не командой.
+    static void restock(items::Inventory& inv);
+
     void mine(world::ChunkManager& world, player::Player& hero, PilotOutput& out);
     void craft(player::Player& hero, f32 dt, PilotOutput& out);
     void lay(player::Player& hero, f32 dt, PilotOutput& out);

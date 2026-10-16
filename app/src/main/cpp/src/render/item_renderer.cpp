@@ -90,7 +90,7 @@ std::vector<VoxelMesh> ItemRenderer::buildModels() {
     // рисовать их нечем.
     std::vector<VoxelMesh> meshes(PAD_MODEL + 1);
     modelHeight_.assign(PAD_MODEL + 1, 0.f);
-    meshes[PAD_MODEL] = meshVoxelModel(items::trampolinePadModel());
+    meshes[PAD_MODEL] = meshVoxelModel(items::gustSealPadModel());
     for (u16 id = 1; id < items::ITEM_COUNT; ++id) {
         if (!items::items().get(id).name) continue;
         meshes[id] = meshVoxelModel(items::itemModel(id));
@@ -142,22 +142,22 @@ void ItemRenderer::rebuild(ecs::Registry& reg, f32 timeSec, f32 alpha) {
         }
     }
 
-    // ---- Брошенные батуты ----
+    // ---- Брошенные печати вихря ----
     //
-    // Рисуются здесь же: это такая же лежащая в мире коробка, и
-    // заводить ради неё отдельный конвейер не за чем. Площадка
-    // низкая и широкая — по ней и видно, что это не предмет, который
-    // можно подобрать.
+    // Рисуются здесь же: это такая же лежащая в мире модель, и
+    // заводить ради неё отдельный конвейер не за чем. Диск низкий и
+    // широкий — по нему и видно, что это не предмет, который можно
+    // подобрать.
     {
-        auto& tramps = reg.pool<items::Trampoline>();
-        for (usize i = 0; i < tramps.size(); ++i) {
-            const ecs::Entity e = tramps.entityAt((u32)i);
-            auto* t  = tramps.get(e);
+        auto& seals = reg.pool<items::GustSeal>();
+        for (usize i = 0; i < seals.size(); ++i) {
+            const ecs::Entity e = seals.entityAt((u32)i);
+            auto* t  = seals.get(e);
             auto* tf = reg.get<ecs::Transform>(e);
             if (!t || !tf) continue;
 
-            // Мигает перед тем, как исчезнуть, — как и подбираемое:
-            // кадрами, в которые его нет.
+            // Руна гаснет миганием — как и подбираемое: кадрами, в
+            // которые печати нет.
             if (t->lifeRemaining < 5.f && std::sin(t->lifeRemaining * 8.f) < 0.f) continue;
 
             models_.add(PAD_MODEL, tf->position, orient::yawQuat(0.f), 1.f, 0xFFFFFFFFu);

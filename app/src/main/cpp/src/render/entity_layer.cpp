@@ -4,6 +4,8 @@
  */
 #include "entity_layer.h"
 #include "../core/log.h"
+#include "../items/item_def.h"
+#include "../items/inventory.h"
 #include "../items/item_models.h"
 #include "../player/player.h"
 #include "../world/fire.h"
@@ -115,7 +117,7 @@ void EntityLayer::scenePipelines(std::vector<vk::GraphicsPipeline*>& out) {
 }
 
 OutlineTarget aimOutline(const world::VoxelWorld& world, const physics::RayHit& hit,
-                         const player::Player* player) {
+                         const player::Player* player, bool aimFrame) {
     OutlineTarget o{};
     if (!hit.hit) return o;
     const glm::ivec3 b = hit.block;
@@ -159,16 +161,34 @@ OutlineTarget aimOutline(const world::VoxelWorld& world, const physics::RayHit& 
         }
         refused = player->mineRefused;
     }
+    // Рамка цели выключена: без удара по блоку рамки нет, набитое —
+    // есть.
+    if (!aimFrame && progress <= 0.f && !active && refused <= 0.f) return OutlineTarget{};
     outlineStyle(o, progress, active, refused, pulse);
     return o;
 }
 
+PointLight wornLight(u16 block, const glm::vec3& feet) {
+    return LightField::carriedLight(block, feet, BELT_LIGHT_HEIGHT, BELT_LIGHT_DIM);
+}
+
 void gameLights(const player::Player* player, std::vector<PointLight>& out) {
     out.clear();
-    // Факел в руке: активная ячейка пояса, если в ней светильник.
-    if (player)
-        out.push_back(LightField::heldLight(player->selectedBlock(),
-                                            player->controller.state().position));
+    if (player) {
+        const glm::vec3 feet = player->controller.state().position;
+        const items::Inventory* inv = const_cast<player::Player*>(player)->inventory();
+        // В руке: светильник-блок в активной ячейке ряда быстрых
+        // предметов — или вещь, что светит (фонарь смотрителя, 3.2.11):
+        // положенный в ряд, он светит из руки, как факел.
+        u16 held = player->selectedBlock();
+        if (LightField::lightOfBlock(held, glm::ivec3(0)).power <= 0.f && inv)
+            held = items::items().get(inv->activeSlot().itemId).lightBlock;
+        out.push_back(LightField::heldLight(held, feet));
+        // Фонарь на поясе (ROADMAP 3.2.11): надетое, что светит, — у
+        // бедра; сломанное не светит, как и не защищает.
+        if (inv)
+            if (const u16 lb = inv->wornLightBlock()) out.push_back(wornLight(lb, feet));
+    }
     for (const world::FireGlow& fg : world::fires().glows()) {
         if (fg.power <= 0.f) continue;
         PointLight l;

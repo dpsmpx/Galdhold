@@ -424,20 +424,29 @@ VoxelModel staff(u32 shaft, u32 band, u32 gemCore, u32 gemEdge, i32 len, bool cr
     return m;
 }
 
-VoxelModel bracelet() {
-    VoxelModel m = make(12, 2, 12, true);
+/// Чародейский наруч: кожаная трубка на предплечье с золотой
+/// оторочкой по краям, рядом золотых заклёпок и самоцветом, в котором
+/// копятся чары. Снаряжение бойца, который бьёт магией, а не
+/// украшение (ROADMAP «Переработка сеттинга игры», §3.3).
+VoxelModel bracer() {
+    VoxelModel m = make(12, 7, 7, false);
     B b{ m, 0xB2ACu };
-    const u32 band = rgb(122, 79, 200);
-    for (i32 z = 0; z < 12; ++z)
-        for (i32 x = 0; x < 12; ++x) {
-            const f32 dx = (f32)x + 0.5f - 6.f, dz = (f32)z + 0.5f - 6.f;
-            const f32 r = std::sqrt(dx * dx + dz * dz);
-            if (r < 4.f || r >= 5.9f) continue;
-            b.put(x, 0, z, band, 0.07f);
-            b.put(x, 1, z, r > 5.f ? GOLDEN : band, 0.07f);
-        }
-    b.box(5, 0, 0, 6, 1, 1, rgb(232, 64, 190));                   // самоцвет
-    b.put(5, 1, 0, rgb(255, 170, 235));
+    const u32 hide = rgb(84, 58, 112), dark = rgb(58, 40, 80);
+    const f32 c = 3.5f;
+    for (i32 x = 1; x <= 10; ++x)
+        for (i32 z = 0; z < 7; ++z)
+            for (i32 y = 0; y < 7; ++y) {
+                const f32 r = std::hypot((f32)y + 0.5f - c, (f32)z + 0.5f - c);
+                // К запястью (малые x) уже: наруч повторяет руку.
+                const f32 outer = x <= 3 ? 3.1f : 3.5f;
+                if (r >= outer || r < outer - 1.15f) continue;
+                const bool edge = x == 1 || x == 10;
+                b.put(x, y, z, edge ? GOLDEN : ((x + y) % 5 == 0 ? dark : hide), edge ? 0.03f : 0.07f);
+            }
+    // Заклёпки вдоль шва и самоцвет посередине сверху.
+    for (i32 x = 3; x <= 8; x += 5) b.put(x, 6, 3, GOLDEN);
+    b.box(5, 6, 2, 6, 6, 4, GOLDEN);
+    b.box(5, 6, 3, 6, 6, 3, rgb(232, 64, 190));
     return m;
 }
 
@@ -601,6 +610,47 @@ VoxelModel hollowBell() {
     b.put(7, 2, 11, rgb(30, 28, 30));
     b.put(8, 2, 12, rgb(30, 28, 30));
     b.box(5, 3, 13, 6, 3, 14, rgb(150, 120, 60));
+    return m;
+}
+
+/// Фонарь смотрителя (ROADMAP 3.2.11): кованая клетка на четырёх
+/// стойках, внутри — тёплое стекло, сверху — колпак и кольцо, за
+/// которое его вешают на пояс. Старое железо — пятнами ржавчины.
+VoxelModel keeperLantern() {
+    VoxelModel m = make(8, 13, 8, false);
+    B b{ m, 0x1A47u };
+    const u32 iron = rgb(64, 62, 66), rust = rgb(112, 76, 54);
+    const u32 glass = rgb(255, 196, 104), core = rgb(255, 232, 170);
+    b.box(1, 0, 1, 6, 1, 6, iron, 0.04f);                        // поддон
+    b.box(2, 2, 2, 5, 8, 5, glass, 0.03f);                       // стекло
+    b.box(3, 4, 3, 4, 6, 4, core);                                // огонь
+    for (i32 x : { 1, 6 })
+        for (i32 z : { 1, 6 }) b.box(x, 2, z, x, 9, z, iron, 0.04f);  // стойки
+    b.box(1, 9, 1, 6, 9, 6, iron, 0.04f);                        // колпак
+    b.box(2, 10, 2, 5, 10, 5, iron, 0.04f);
+    b.put(1, 5, 6, rust); b.put(6, 7, 1, rust); b.put(3, 9, 6, rust);
+    b.box(3, 11, 3, 4, 12, 4, iron);                              // кольцо
+    b.erase(3, 11, 3); b.erase(4, 11, 4);
+    return m;
+}
+
+/// Нож пропавшего охотника (ROADMAP 3.2.11): рукоять из рога в
+/// кожаной обмотке, клинок с выщербиной у острия — им много резали.
+VoxelModel hunterKnife() {
+    VoxelModel m = make(12, 2, 5, true);
+    B b{ m, 0x4E1Fu };
+    const u32 horn = rgb(196, 178, 140), wrap = rgb(92, 60, 36);
+    b.box(0, 0, 1, 0, 1, 3, shade(horn, 0.8f), 0.05f);           // торец рога
+    for (i32 x = 1; x <= 3; ++x)
+        b.box(x, 0, 2, x, 1, 2, x == 2 ? wrap : horn, 0.05f);    // рукоять
+    b.box(4, 0, 1, 4, 1, 3, IRON_DARK, 0.04f);                   // упор
+    for (i32 x = 5; x <= 9; ++x) {
+        b.put(x, 0, 2, shade(STEEL, 0.88f), 0.04f);
+        b.put(x, 0, 3, STEEL_EDGE, 0.03f);                        // лезвие
+        if (x < 8) b.put(x, 0, 1, shade(STEEL, 0.78f), 0.03f);    // обух
+    }
+    b.erase(8, 0, 3);                                              // выщербина
+    b.put(10, 0, 2, STEEL_EDGE);                                  // остриё
     return m;
 }
 
@@ -782,35 +832,60 @@ VoxelModel recipeBook() {
 // ============================================================
 // Метательное
 // ============================================================
-VoxelModel shuriken() {
-    VoxelModel m = make(9, 1, 9, true);
+/// Железный дротик: короткое древко, свинцовый груз за наконечником,
+/// оперение крестом. Тяжёлый метательный дротик — средневековое оружие
+/// пехоты; летит остриём вперёд (ROADMAP «Переработка сеттинга игры»,
+/// §3.2).
+VoxelModel ironDart() {
+    VoxelModel m = make(14, 3, 3, true);
     B b{ m, 0x5B1Eu };
-    b.box(3, 0, 3, 5, 0, 5, STEEL, 0.04f);
-    b.erase(4, 0, 4);
-    // Лопасть «мельницей» и три её поворота.
-    const i32 blade[6][2] = { {0, -4}, {0, -3}, {1, -3}, {1, -2}, {0, -2}, {-1, -2} };
-    for (int r = 0; r < 4; ++r)
-        for (const auto& p : blade) {
-            i32 dx = p[0], dz = p[1];
-            for (int k = 0; k < r; ++k) { const i32 t = dx; dx = -dz; dz = t; }
-            b.put(4 + dx, 0, 4 + dz, (dx == 0 || dz == 0) ? STEEL_EDGE : STEEL, 0.03f);
-        }
+    const u32 vane = rgb(220, 206, 182), band = rgb(176, 52, 44);
+    // Оперение — крестом, с полосой.
+    for (i32 x = 0; x <= 2; ++x) {
+        const u32 c = x == 1 ? band : vane;
+        b.box(x, 1, 0, x, 1, 2, c);
+        b.box(x, 0, 1, x, 2, 1, c);
+    }
+    b.box(2, 1, 1, 8, 1, 1, WOOD_LIGHT, 0.06f);                    // древко
+    b.box(9, 0, 0, 10, 2, 2, IRON_DARK, 0.05f);                    // груз
+    b.box(11, 1, 1, 12, 1, 1, STEEL, 0.03f);                       // наконечник
+    b.put(11, 0, 1, STEEL); b.put(11, 2, 1, STEEL);
+    b.put(11, 1, 0, STEEL); b.put(11, 1, 2, STEEL);
+    b.put(13, 1, 1, STEEL_EDGE);                                   // остриё
     return m;
 }
 
-VoxelModel trampoline() {
-    VoxelModel m = make(13, 3, 13, false);
+/// Руна-вихрь печати: три загнутых луча от середины и кольцо вокруг.
+/// `R` — радиус диска в вокселях, (cx, cz) — его середина.
+bool gustRune(f32 x, f32 z, f32 cx, f32 cz, f32 R) {
+    const f32 dx = x - cx, dz = z - cz;
+    const f32 r = std::hypot(dx, dz);
+    if (std::fabs(r - R * 0.78f) < 0.55f) return true;                // кольцо
+    if (r < R * 0.12f || r > R * 0.66f) return false;
+    // Луч закручивается: угол растёт с удалением от середины.
+    const f32 a = std::atan2(dz, dx) - r / R * 2.4f;
+    const f32 sector = 2.0943951f;                                  // треть оборота
+    f32 k = std::fmod(a, sector);
+    if (k < 0.f) k += sector;
+    return std::fabs(k - sector * 0.5f) * r < 0.75f;
+}
+
+constexpr u32 SEAL_STONE = 0x86868CFFu;
+constexpr u32 SEAL_EDGE  = 0x626268FFu;
+constexpr u32 SEAL_RUNE  = 0xAAF0DCFFu;   ///< руна ветра светлая, с зеленцой
+
+/// Печать вихря в руке и в сумке: каменный диск с вырезанной руной.
+VoxelModel gustSeal() {
+    VoxelModel m = make(11, 2, 11, false);
     B b{ m, 0x7A3Bu };
-    const i32 legs[4][2] = { {2, 2}, {10, 2}, {2, 10}, {10, 10} };
-    for (const auto& l : legs) b.put(l[0], 0, l[1], rgb(58, 58, 66));
-    for (i32 z = 0; z < 13; ++z)
-        for (i32 x = 0; x < 13; ++x) {
-            const f32 dx = (f32)x + 0.5f - 6.5f, dz = (f32)z + 0.5f - 6.5f;
-            const f32 r = std::sqrt(dx * dx + dz * dz);
-            if (r >= 6.5f) continue;
-            if (r >= 5.f && r < 6.5f) b.put(x, 1, z, rgb(80, 86, 104), 0.05f);
-            if (r >= 5.2f) b.put(x, 2, z, ((x + z) % 4 < 2) ? rgb(230, 70, 60) : rgb(250, 210, 70));
-            else b.put(x, 2, z, r < 1.6f ? rgb(90, 150, 240) : rgb(46, 110, 216), 0.05f);
+    for (i32 z = 0; z < 11; ++z)
+        for (i32 x = 0; x < 11; ++x) {
+            const f32 fx = (f32)x + 0.5f, fz = (f32)z + 0.5f;
+            const f32 r = std::hypot(fx - 5.5f, fz - 5.5f);
+            if (r >= 5.5f) continue;
+            b.put(x, 0, z, SEAL_EDGE, 0.05f);
+            b.put(x, 1, z, gustRune(fx, fz, 5.5f, 5.5f, 5.5f) ? SEAL_RUNE
+                           : (r > 4.7f ? SEAL_EDGE : SEAL_STONE), 0.05f);
         }
     return m;
 }
@@ -1323,8 +1398,8 @@ bool buildModel(u16 id, VoxelModel& out) {
         case ITEM_IRON_PICKAXE:      out = pickaxe(IRON_HEAD, LEATHER);               return true;
         case ITEM_IRON_SHOVEL:       out = shovel(STEEL, STEEL_EDGE, LEATHER);        return true;
 
-        case ITEM_TRAMPOLINE:        out = trampoline();       return true;
-        case ITEM_SHURIKEN:          out = shuriken();         return true;
+        case ITEM_GUST_SEAL:         out = gustSeal();         return true;
+        case ITEM_IRON_DART:         out = ironDart();         return true;
 
         case ITEM_IRON_SWORD:        out = blade(9, IRON_DARK);  return true;
         case ITEM_IRON_DAGGER:       out = blade(4, IRON_DARK);  return true;
@@ -1340,7 +1415,7 @@ bool buildModel(u16 id, VoxelModel& out) {
             out = staff(rgb(196, 204, 214), rgb(70, 110, 190), rgb(214, 246, 255),
                         rgb(120, 200, 240), 9, true);
             return true;
-        case ITEM_ARCANE_BRACELET:   out = bracelet();         return true;
+        case ITEM_ARCANE_BRACER:     out = bracer();           return true;
 
         case ITEM_LEATHER_CAP:       out = helmet(LEATHER_LOOK);     return true;
         case ITEM_LEATHER_TUNIC:     out = chestArmor(LEATHER_LOOK); return true;
@@ -1353,6 +1428,8 @@ bool buildModel(u16 id, VoxelModel& out) {
         case ITEM_GOLD_RING:         out = ring();                   return true;
         case ITEM_BONE_AMULET:       out = amulet();                 return true;
         case ITEM_HOLLOW_BELL:       out = hollowBell();             return true;
+        case ITEM_KEEPER_LANTERN:    out = keeperLantern();          return true;
+        case ITEM_HUNTER_KNIFE:      out = hunterKnife();            return true;
 
         case ITEM_RUNE_ICE_NEEDLES:  out = rune(rgb(150, 230, 255), true);  return true;
         case ITEM_RUNE_FLAME:        out = rune(rgb(255, 130, 40), false);  return true;
@@ -1430,37 +1507,28 @@ render::VoxelModel arrowModel(bool bolt) {
     return m;
 }
 
-render::VoxelModel trampolinePadModel() {
-    // Сторона — два радиуса площадки, высота — её высота: модель
-    // занимает ровно то место, в котором батут подбрасывает.
-    const f32 side = 2.f * Trampoline{}.radius;
+render::VoxelModel gustSealPadModel() {
+    // Поперечник — два радиуса печати, высота — её высота: модель
+    // занимает ровно то место, в котором порыв подбрасывает. Каменный
+    // диск лежит на земле, руна-вихрь на нём — светлая: её видно
+    // издали и в сумерках.
+    const f32 side = 2.f * GustSeal{}.radius;
     const i32 N = std::max(8, (i32)std::lround(side / VOXEL));
-    const i32 H = std::max(4, (i32)std::lround(TRAMPOLINE_PAD_H / VOXEL));
+    const i32 H = std::max(4, (i32)std::lround(GUST_SEAL_H / VOXEL));
     VoxelModel m = make(N, H, N, false);
     B b{ m, 0x7A4Du };
-    const u32 metal = rgb(92, 100, 116), leg = rgb(52, 56, 64);
-    const u32 mat = rgb(46, 110, 216), ring = rgb(236, 236, 240);
-    const u32 spring = rgb(170, 176, 186);
-    const i32 top = H - 1, frameY = H - 3, rim = 3;
-    for (i32 z = 0; z < N; z += N - 3)
-        for (i32 x = 0; x < N; x += N - 3) b.box(x, 0, z, x + 2, frameY - 1, z + 2, leg);
-    // Рама.
-    b.box(0, frameY, 0, N - 1, top, rim - 1, metal, 0.04f);
-    b.box(0, frameY, N - rim, N - 1, top, N - 1, metal, 0.04f);
-    b.box(0, frameY, 0, rim - 1, top, N - 1, metal, 0.04f);
-    b.box(N - rim, frameY, 0, N - 1, top, N - 1, metal, 0.04f);
-    // Пружины вдоль рамы через воксель, мат внутри, мишень посередине.
-    for (i32 k = rim; k < N - rim; ++k) {
-        const u32 c = (k % 2) ? spring : metal;
-        b.put(k, top, rim, c); b.put(k, top, N - rim - 1, c);
-        b.put(rim, top, k, c); b.put(N - rim - 1, top, k, c);
-    }
-    b.box(rim + 1, top - 1, rim + 1, N - rim - 2, top, N - rim - 2, mat);
-    const f32 c0 = (f32)N * 0.5f;
-    for (i32 z = rim + 1; z < N - rim - 1; ++z)
-        for (i32 x = rim + 1; x < N - rim - 1; ++x) {
-            const f32 r = std::hypot((f32)x + 0.5f - c0, (f32)z + 0.5f - c0);
-            if (std::fabs(r - (f32)N * 0.22f) < 1.1f || r < 2.2f) b.put(x, top, z, ring);
+    const f32 R = (f32)N * 0.5f;
+    for (i32 z = 0; z < N; ++z)
+        for (i32 x = 0; x < N; ++x) {
+            const f32 fx = (f32)x + 0.5f, fz = (f32)z + 0.5f;
+            const f32 r = std::hypot(fx - R, fz - R);
+            if (r >= R) continue;
+            // Край скруглён: нижний слой шире верхнего.
+            const i32 top = r > R - 1.2f ? H - 2 : H - 1;
+            for (i32 y = 0; y < top; ++y) b.put(x, y, z, SEAL_EDGE, 0.06f);
+            const bool rune = gustRune(fx, fz, R, R, R);
+            b.put(x, top, z, rune ? SEAL_RUNE : (r > R - 2.f ? SEAL_EDGE : SEAL_STONE),
+                  rune ? 0.02f : 0.06f);
         }
     return m;
 }

@@ -252,6 +252,14 @@ text = "I have little to sell. We barely have enough ourselves."
 id = 10
 text = "Our stores are full this year. Nobody here goes to bed hungry."
 
+# Вещи с историей, которые житель узнаёт у героя (ROADMAP 3.2.11;
+# npc::keepsakeNode): реплика заменяет любое приветствие. 1 — нож
+# пропавшего охотника: узнают в стартовой деревне — он был отсюда.
+[keepsakes]
+[[keepsakes.node]]
+id = 1
+text = "That knife... it was our hunter's. He went to the den after the beasts and never came back. So that is where he lies."
+
 # Страж учит («Первые пять минут», решение автора 8 октября 2026): тому,
 # у кого нет защиты, он вместо обычного разговора отдаёт первое оружие —
 # с ним приходит защита (gift_weapon); тому, кто не умеет парировать,

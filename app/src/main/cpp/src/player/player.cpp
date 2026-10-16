@@ -547,19 +547,19 @@ void Player::updateImpl(world::ChunkManager& world,
         if (st.onGround && !st.inWater && !st.inLava) lastFooting_ = st.position;
     }
 
-    // ---- Батут ----
+    // ---- Печать вихря ----
     //
     // После движения, а не до: контроллер как раз обнулил падение,
     // приземлив игрока, — и подброс встаёт ровно на место посадки.
-    // Горизонтальная скорость при этом сохраняется, поэтому батут и
+    // Горизонтальная скорость при этом сохраняется, поэтому порыв и
     // разгоняет: с разбегу он кидает вперёд, а не только вверх.
     if (reg_) {
-        const f32 bounce = items::trampolineBounceAt(
+        const f32 bounce = items::gustSealLiftAt(
             *reg_, controller.state().position, controller.state().velocity.y);
         if (bounce > 0.f) {
             controller.state().velocity.y = bounce;
             controller.state().onGround   = false;
-            // Батут принял падение целиком: для того он и батут.
+            // Порыв принял падение целиком: для того печать и кладут.
             controller.state().landingDrop = 0.f;
             audio::events().jump(controller.state().position);
         }
@@ -748,6 +748,9 @@ void Player::updateImpl(world::ChunkManager& world,
             // числом урона, но и тем, как отзывается экран.
             const auto& wd = combat::weapons().get(equipped.weaponId);
             cameraShake_ += 0.10f + std::min(0.20f, wd.knockback * 0.045f);
+            // Из засады (нож охотника, ROADMAP 3.2.11) — толчок как от
+            // тяжёлого: лёгкий клинок вошёл в того, кто не ждал.
+            if (lastAction.didAmbush) cameraShake_ += 0.15f;
         }
 
         if (lastAction.didShoot) {

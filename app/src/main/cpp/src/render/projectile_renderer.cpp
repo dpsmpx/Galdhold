@@ -77,6 +77,7 @@ void particleInstances(const world::Particles& p, const glm::vec3& eye,
         inst.pos  = q.pos;
         inst.size = glm::vec3(q.size);
         inst.colorGpu = packInstanceColor(rgba);
+        inst.sky  = q.sky;
         // Кувыркается: куб, стоящий гранями по осям мира, читается
         // как забытый в воздухе блок, а не как обломок.
         inst.rot = orient::dirQuat({ std::cos(q.spin),
@@ -104,12 +105,13 @@ void projectilePose(const combat::Projectile& p, const glm::vec3& at, u32 mesh,
     rot = orient::dirQuat(p.velocity);
     if (mesh >= PROJ_MESH_ITEMS) {
         // Предмет лежит клинком вдоль +X: четверть оборота к +Z, и он
-        // вертится — нож через голову, сюрикен плашмя.
+        // вертится — нож через голову, дротик вокруг своей оси,
+        // остриём вперёд.
         rot = orient::qmul(rot, orient::axisQuat(glm::vec3(0.f, 1.f, 0.f), -1.5707963f));
         const f32 spin = p.lifeRemaining * 18.f;
         const bool knife = combat::weapons().get(p.weaponId).thrown;
         rot = orient::qmul(rot, orient::axisQuat(knife ? glm::vec3(0.f, 0.f, 1.f)
-                                                       : glm::vec3(0.f, 1.f, 0.f), spin));
+                                                       : glm::vec3(1.f, 0.f, 0.f), spin));
     }
     pos = at - orient::qrot(rot, glm::vec3(0.f, modelHeight * 0.5f, 0.f));
 }
@@ -173,9 +175,10 @@ void ProjectileRenderer::setPrecip(const BoxInstance* data, u32 count) {
     precipCount_ = count;
 }
 
-void ProjectileRenderer::setParticles(const BoxInstance* data, u32 count) {
+void ProjectileRenderer::setParticles(const BoxInstance* data, u32 count, u32 material) {
     particles_.assign(data, data + count);
     particleCount_ = count;
+    materialCount_ = std::min(material, count);
 }
 
 void ProjectileRenderer::rebuild(ecs::Registry& reg, f32 alpha) {
@@ -250,12 +253,17 @@ void ProjectileRenderer::rebuild(ecs::Registry& reg, f32 alpha) {
         }
     }
 
+    // --- Искры над лежащим ---
+    //
+    // Светятся сами — к снарядам и вспышкам, одним вызовом с ними.
+    cpu_.insert(cpu_.end(), particles_.begin() + materialCount_, particles_.end());
+
     // --- Осколки ---
     //
-    // После снарядов и вспышек, но ДО осадков: щепка сквозь дождь —
-    // это то, что нужно, дождь сквозь щепку — нет.
-    if (!particles_.empty())
-        cpu_.insert(cpu_.end(), particles_.begin(), particles_.end());
+    // После светящегося, но ДО осадков: щепка сквозь дождь — это то,
+    // что нужно, дождь сквозь щепку — нет. Своим вызовом: их освещает
+    // мир (GLOW_MATERIAL).
+    cpu_.insert(cpu_.end(), particles_.begin(), particles_.begin() + materialCount_);
 
     // --- Осадки ---
     //
@@ -296,20 +304,28 @@ void ProjectileRenderer::renderTransparent(vk::Context& ctx, VkDescriptorSet set
     VkDeviceSize offs[2] = { 0, 0 };
     vkCmdBindVertexBuffers(cmd, 0, 2, vbs, offs);
     vkCmdBindIndexBuffer(cmd, ibo_.handle(), 0, VK_INDEX_TYPE_UINT32);
-    // Осадки лежат в конце буфера (build): сначала то, что светится
-    // само, затем капли и снежинки — светом неба (GlowPush).
-    const u32 sky  = std::min(precipCount_, instanceCount_);
-    const u32 glow = instanceCount_ - sky;
-    auto draw = [&](u32 first, u32 count, f32 skyLit) {
+    // Буфер лежит тремя кусками (rebuild): то, что светится само,
+    // вещество — светом мира, капли и снежинки — светом неба.
+    const GlowRanges r = glowRanges();
+    auto draw = [&](u32 first, u32 count, f32 kind) {
         if (count == 0) return;
         GlowPush pc;
-        pc.skyLit = skyLit;
+        pc.kind = kind;
         vkCmdPushConstants(cmd, pipeline_.layout(), VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                            sizeof(pc), &pc);
         vkCmdDrawIndexed(cmd, 36, count, 0, 0, first);
     };
-    draw(0, glow, 0.f);
-    draw(glow, sky, 1.f);
+    draw(0, r.self, GLOW_SELF);
+    draw(r.self, r.material, GLOW_MATERIAL);
+    draw(r.self + r.material, r.precip, GLOW_PRECIP);
+}
+
+ProjectileRenderer::GlowRanges ProjectileRenderer::glowRanges() const {
+    GlowRanges r;
+    r.precip   = std::min(precipCount_, instanceCount_);
+    r.material = std::min(materialCount_, instanceCount_ - r.precip);
+    r.self     = instanceCount_ - r.precip - r.material;
+    return r;
 }
 
 void ProjectileRenderer::destroy() {

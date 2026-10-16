@@ -26,7 +26,10 @@
 #   durability          сколько работы выдерживает до поломки; нет —
 #                       не изнашивается
 #   slot                kind = armor: head | chest | legs | feet | ring |
-#                       amulet
+#                       amulet | belt
+#   light               надетое светит, как этот блок (ключ блока)
+#   resonance_hold      Резонанс держится дольше до затухания, секунды
+#   story               история предмета — строки карточки через \n
 #   physical, magic     защита надетого — доля снимаемого урона
 #   crit, dodge         прибавка к шансу крита и уворота
 #   max_health          прибавка к запасу здоровья
@@ -36,7 +39,7 @@
 #                       agility | intelligence | endurance — и на сколько
 #   duration            сколько секунд держится действие
 #   throw               kind = throwable: что выйдет из брошенного —
-#                       trampoline | shuriken
+#                       gust_seal | dart
 #   bound               привязан к навыку: не выбросить и не продать
 #   forgets_attributes  выпитый возвращает вложенные очки атрибутов
 #   craft_level         уровень, с которого предмет можно сделать
@@ -376,24 +379,28 @@ durability = 400
 
 # ============ Метательное ============
 
-[trampoline]
-name = "Trampoline"
+# Печать вихря: каменный диск с вырезанной руной ветра. Брошенная,
+# ложится на землю, и наступившего подбрасывает порыв — им
+# перепрыгивают тварь и разгоняются (ROADMAP «Переработка сеттинга
+# игры», §3.1).
+[gust_seal]
+name = "Gust Seal"
 kind = "throwable"
 rarity = "uncommon"
 stack = 8
 value = 35
 icon = 40
-throw = "trampoline"
+throw = "gust_seal"
 
-# Стопка большая: сюрикен — расходник, и бегать за десятком штук в
+# Стопка большая: дротик — расходник, и бегать за десятком штук в
 # сумку игрок не должен.
-[shuriken]
-name = "Shuriken"
+[iron_dart]
+name = "Iron Dart"
 kind = "throwable"
 stack = 32
 value = 6
 icon = 41
-throw = "shuriken"
+throw = "dart"
 
 # ============ Оружие ============
 #
@@ -472,12 +479,12 @@ value = 150
 weapon = "Frost Wand"
 durability = 180
 
-[arcane_bracelet]
-name = "Arcane Bracelet"
+[arcane_bracer]
+name = "Arcane Bracer"
 kind = "weapon"
 rarity = "epic"
 value = 200
-weapon = "Arcane Bracelet"
+weapon = "Arcane Bracer"
 durability = 200
 
 # ============ Экипировка ============
@@ -593,6 +600,29 @@ value = 320
 slot = "amulet"
 resonance_hold = 3.0
 story = "A cracked iron bell the Hollow Lord\nwore on a chain. It still hums\nafter every blow, and the echo\nwill not fade."
+
+# Предметы с историей среза (ROADMAP 3.2.11; ответы автора 15 октября
+# 2026). Фонарь — из клада под руиной среза, на поясе светит, как
+# фонарь деревни: в подземелье и ночью факелы не нужны.
+[keeper_lantern]
+name = "Keeper's Lantern"
+kind = "armor"
+rarity = "rare"
+value = 180
+slot = "belt"
+light = "lantern"
+story = "The last keeper of the old post\nlit it every night. The post fell,\nyet the lantern still burns\nwithout a drop of oil."
+
+# Нож пропавшего охотника — у логова среза, на его останках. По зверю,
+# который ещё не заметил, бьёт втрое (weapons.toml, ambush).
+[hunter_knife]
+name = "Hunter's Knife"
+kind = "weapon"
+rarity = "rare"
+value = 140
+weapon = "Hunter's Knife"
+durability = 400
+story = "A village hunter went after the\nbeasts of the den and never came\nback. His knife waited for him\nby the bones."
 
 # ============ Руны заклинаний ============
 #

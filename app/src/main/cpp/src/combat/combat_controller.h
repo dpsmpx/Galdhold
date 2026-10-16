@@ -24,6 +24,8 @@ struct CombatInput {
 
 struct CombatAction {
     bool      didMeleeHit    = false;
+    /// Удар пришёлся из засады (WeaponDef::ambushMult, ROADMAP 3.2.11).
+    bool      didAmbush      = false;
     bool      didCastSpell   = false;
     bool      didShoot       = false;
     i32       hitCount       = 0;

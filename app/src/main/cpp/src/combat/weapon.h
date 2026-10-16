@@ -74,6 +74,12 @@ struct WeaponDef {
     /// собирательство нет — его роль у кинжала; длинный меч для этого
     /// не годится (решение автора 12 октября 2026).
     bool shortBlade = false;
+
+    /// Удар из засады: по тому, кто бьющего ещё не заметил (тварь или
+    /// житель в покое или на обходе, ecs::AIAgent), удар — во столько
+    /// раз сильнее обычного и виден как крит. 1 — как всегда. Нож
+    /// пропавшего охотника (ROADMAP 3.2.11): подкрадываться выгодно.
+    f32 ambushMult = 1.f;
 };
 
 /// Реестр. Singleton, создаётся при первом обращении.
@@ -88,12 +94,14 @@ enum WeaponId : u16 {
     WEAPON_THROWING_KNIFE,
     WEAPON_FIRE_STAFF,
     WEAPON_FROST_WAND,
-    WEAPON_ARCANE_BRACELET,
+    WEAPON_ARCANE_BRACER,
     /// Заклинания Древа. Предмета-оружия у них нет: их держат в
     /// руке рунами, которые навык кладёт в сумку, а бьют они
     /// маной — см. combat/spells.h.
     WEAPON_ICE_NEEDLES,
     WEAPON_FLAME,
+    /// Нож пропавшего охотника — предмет с историей (ROADMAP 3.2.11).
+    WEAPON_HUNTER_KNIFE,
     WEAPON_COUNT,
     WEAPON_MAX_DEFS = 64
 };

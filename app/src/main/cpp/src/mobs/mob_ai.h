@@ -12,6 +12,7 @@
 #include "../sim/participants.h"
 #include "mob_def.h"
 #include <glm/glm.hpp>
+#include <cmath>
 #include <utility>
 #include <vector>
 
@@ -25,6 +26,14 @@ enum class RolePhase : u8 {
     Charge,     ///< таран: бросок по прямой
     ChargeTurn, ///< таран: промахнулся — тормозит и разворачивается
 };
+
+/// Замах тарана, роющего землю перед броском (RolePhase::ChargePrep,
+/// 3.2.7): голова ходит вниз и назад, как перед ударом, но удар не
+/// начинается. Значение — для `anim::AnimState::attack` (−1 — замах,
+/// +1 — удар прошёл). Кривая роли вида — игровая, не движка (Р1).
+inline f32 chargePrepAttack(f32 t) {
+    return -0.55f - 0.4f * std::fabs(std::sin(t * 9.f));
+}
 
 /// Компоненты ECS, специфичные для мобов.
 struct MobTag {

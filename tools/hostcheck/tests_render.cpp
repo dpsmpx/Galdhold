@@ -5177,7 +5177,7 @@ void testCreaturesReachTheFrame() {
 }
 
 void testFlyingThingsAreModels() {
-    group("снаряды и батут: то, что летит и лежит, — воксельные модели");
+    group("снаряды и печать вихря: то, что летит и лежит, — воксельные модели");
 
     world::blocks();
     items::items();
@@ -5200,9 +5200,9 @@ void testFlyingThingsAreModels() {
           render::projectileMesh(shot(combat::WEAPON_THROWING_KNIFE, false, 0)) ==
               render::PROJ_MESH_ITEMS + knife,
           "метательный нож летит своей моделью");
-    check(render::projectileMesh(shot(0, false, items::ITEM_SHURIKEN)) ==
-              render::PROJ_MESH_ITEMS + items::ITEM_SHURIKEN,
-          "сюрикен — своей");
+    check(render::projectileMesh(shot(0, false, items::ITEM_IRON_DART)) ==
+              render::PROJ_MESH_ITEMS + items::ITEM_IRON_DART,
+          "дротик — своей");
     check(render::projectileMesh(shot(combat::WEAPON_FIRE_STAFF, true, 0)) == render::PROJ_MESH_NONE,
           "а заклинание по-прежнему светится");
 
@@ -5222,28 +5222,28 @@ void testFlyingThingsAreModels() {
 
     const f32 VS = render::MODEL_VOXEL;
     check(items::arrowModel(false).voxelSize == VS && items::arrowModel(true).voxelSize == VS &&
-          items::trampolinePadModel().voxelSize == VS,
-          "стрела, болт и батут — того же вокселя, что предметы");
+          items::gustSealPadModel().voxelSize == VS,
+          "стрела, болт и печать — того же вокселя, что предметы");
     {
-        const render::VoxelModel pad = items::trampolinePadModel();
-        const items::Trampoline tr{};
+        const render::VoxelModel pad = items::gustSealPadModel();
+        const items::GustSeal tr{};
         check(std::fabs((f32)pad.sx * VS - tr.radius * 2.f) <= VS &&
-              std::fabs((f32)pad.sy * VS - items::TRAMPOLINE_PAD_H) <= VS,
-              "площадка батута ровно того размера, в котором он подбрасывает");
+              std::fabs((f32)pad.sy * VS - items::GUST_SEAL_H) <= VS,
+              "диск печати ровно того размера, в котором она подбрасывает");
     }
 
-    // Брошенный батут доходит до кадра моделью.
+    // Брошенная печать доходит до кадра моделью.
     {
         ecs::Registry reg;
         const ecs::Entity e = reg.create();
         ecs::Transform tf; tf.position = glm::vec3(3.5f, 40.f, 3.5f);
         reg.add(e, tf);
-        reg.add(e, items::Trampoline{});
+        reg.add(e, items::GustSeal{});
         render::ItemRenderer ir;
         ir.rebuild(reg);
         u32 pads = 0;
         for (const auto& [mesh, inst] : ir.frame()) pads += mesh == render::ItemRenderer::PAD_MODEL;
-        check(pads == 1, "брошенный батут в кадре — моделью площадки");
+        check(pads == 1, "брошенная печать в кадре — моделью диска");
     }
 }
 
@@ -5579,4 +5579,33 @@ void testLodDistanceSetting() {
     const std::string rs = readSource("app/src/main/cpp/src/render/render_system.cpp");
     check(rs.find("g.objectDetailNow(), g.lodDistance") != std::string::npos,
           "кадр берёт ступени по ползунку");
+}
+
+// ------------------------------------------------------------
+// Рамка цели — опцией (3.3.5, постановка автора: «визуальное
+// обозначение блока или сущности, на которую смотрит игрок, сделай
+// опцией, по умолчанию включённой»). Выключенная прячет рамку прицела,
+// но набитое на блоке под ударом видно всегда: иначе добыча шла бы
+// вслепую.
+// ------------------------------------------------------------
+void testTargetOutlineOption() {
+    group("рамка цели — опцией: без удара прячется, набитое при добыче видно всегда");
+    world::blocks();
+    items::items();
+    world::ChunkManager wd(0x51A87ULL, 1);
+    ecs::Registry reg;
+    player::Player pl;
+    pl.init(reg, glm::vec3(0.5f, 64.f, 0.5f));
+    physics::RayHit hit;
+    hit.hit       = true;
+    hit.block     = glm::ivec3(3, 60, 3);
+    hit.blockType = world::STONE;
+    check(render::aimOutline(wd, hit, &pl, true).visible, "включена — рамка у блока под прицелом");
+    check(!render::aimOutline(wd, hit, &pl, false).visible, "выключена — рамки прицела нет");
+    pl.mining.block     = hit.block;
+    pl.mining.blockType = hit.blockType;
+    pl.mining.progress  = 0.4f;
+    pl.mining.active    = true;
+    check(render::aimOutline(wd, hit, &pl, false).visible,
+          "но блок под ударом виден и с выключенной: набитое показывается");
 }

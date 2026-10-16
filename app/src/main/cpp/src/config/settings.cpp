@@ -224,6 +224,7 @@ bool Settings::save(const std::string& path) const {
     wf("ui_opacity",         uiOpacity);
     wb("show_fps",           showFps);
     wb("show_coordinates",   showCoordinates);
+    wb("show_target_outline", showTargetOutline);
     wb("fullscreen",         fullscreen);
     wi("window_width",       windowW);
     wi("window_height",      windowH);
@@ -372,6 +373,8 @@ bool Settings::load(const std::string& path) {
             showFps = readBool(kv.value, showFps);
         else if (std::strcmp(kv.key, "show_coordinates") == 0)
             showCoordinates = readBool(kv.value, showCoordinates);
+        else if (std::strcmp(kv.key, "show_target_outline") == 0)
+            showTargetOutline = readBool(kv.value, showTargetOutline);
         else if (std::strcmp(kv.key, "fullscreen") == 0)
             fullscreen = readBool(kv.value, fullscreen);
         else if (std::strcmp(kv.key, "window_width") == 0)

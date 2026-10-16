@@ -48,8 +48,7 @@ inline bool blocksLight(const BlockRegistry& reg, u16 id) {
     // появлялась бы тень от блока, которого, может, и нет вовсе.
     // Когда сосед подгрузится, чанк перемешируется и посчитает честно.
     if (id == UNKNOWN) return false;
-    const BlockDef& d = reg.get(id);
-    return d.isSolid && !d.isTransparent;
+    return reg.get(id).blocksLight();
 }
 
 // Затенение одного угла грани по трём соседям над ней: два «ребра»

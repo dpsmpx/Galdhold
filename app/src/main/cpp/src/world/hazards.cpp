@@ -6,6 +6,7 @@
 #include "block_types.h"
 #include "dungeon.h"
 #include "features.h"
+#include "slice.h"
 #include "terrain.h"
 #include "../core/log.h"
 #include "../data/toml.h"
@@ -14,9 +15,12 @@
 #include "../items/item_pickup.h"
 #include "../items/loot_table.h"
 #include "../items/item_def.h"
+#include "../content/random_streams.h"
+#include "../sim/keyed_random.h"
 #include "../audio/audio_events.h"
 #include <cmath>
 #include <algorithm>
+#include <initializer_list>
 #include <utility>
 #include <vector>
 
@@ -272,100 +276,140 @@ void TreasureKeeper::setOpenedKeys(std::vector<u64> keys) {
     std::sort(opened_.begin(), opened_.end());
 }
 
+glm::ivec3 TreasureKeeper::remainsSpot(world::ChunkManager& world, i32 x, i32 z) {
+    // Первое сквозное место на твёрдом в столбце середины логова: кости
+    // лежат на земле — вместо травинки или цветка, но не в воде и не на
+    // кроне дерева над ней.
+    auto& blocks = world::blocks();
+    const i32 sh = world.generator().surfaceHeight(x, z);
+    for (i32 y = std::max(1, sh - 2); y < sh + 6 && y < world::CHUNK_SIZE_Y - 1; ++y) {
+        const world::BlockDef& here = blocks.get(world.getVoxel(x, y, z));
+        if (here.isSolid || here.isLiquid()) continue;
+        if (!blocks.get(world.getVoxel(x, y - 1, z)).isSolid) continue;
+        return { x, y, z };
+    }
+    return { x, 0, z };
+}
+
 u32 TreasureKeeper::update(world::ChunkManager& world, ecs::Registry& reg,
-                           const glm::vec3& playerPos, u64 worldSeed)
+                           sim::Participants who, u64 worldSeed,
+                           std::vector<TreasureFind>* found)
 {
-    const i32 sc0x = (i32)std::floor(playerPos.x / (f32)SUPER_BLOCKS);
-    const i32 sc0z = (i32)std::floor(playerPos.z / (f32)SUPER_BLOCKS);
+    // Ячейки вокруг всех участников, без повторов: двое рядом видят одни
+    // и те же клады, и раскладку подземелья считать дважды незачем.
+    std::vector<glm::ivec2> cells;
+    for (const sim::ParticipantView& p : who) {
+        const i32 sx = (i32)std::floor(p.position.x / (f32)SUPER_BLOCKS);
+        const i32 sz = (i32)std::floor(p.position.z / (f32)SUPER_BLOCKS);
+        for (i32 dz = -1; dz <= 1; ++dz)
+            for (i32 dx = -1; dx <= 1; ++dx) {
+                const glm::ivec2 c{ sx + dx, sz + dz };
+                if (std::find(cells.begin(), cells.end(), c) == cells.end()) cells.push_back(c);
+            }
+    }
+    // Открывает ближайший из дошедших до места.
+    auto finder = [&](const glm::vec3& at, f32 reach) -> const sim::ParticipantView* {
+        const sim::ParticipantView* best = nullptr;
+        f32 bestD = reach;
+        for (const sim::ParticipantView& p : who) {
+            const f32 d = glm::distance(at, p.position);
+            if (d <= bestD) { best = &p; bestD = d; }
+        }
+        return best;
+    };
+    auto markOpened = [&](u64 key) {
+        opened_.push_back(key);
+        std::sort(opened_.begin(), opened_.end());
+    };
 
     u32 spilled = 0;
-    auto spill = [&](const glm::vec3& at, const std::vector<items::ItemStack>& haul) {
+    // Содержимое — из content/treasures.toml, бросок по ключу места: тот
+    // же клад — то же содержимое. Не высыпалось ничего — место не
+    // помечается и ждёт следующего такта.
+    auto open = [&](u64 key, const glm::vec3& at, const sim::ParticipantView& by,
+                    std::initializer_list<items::TreasurePlace> places) {
+        std::vector<items::ItemStack> haul;
+        const u64 rollKey = sim::randomKey(worldSeed, content::RAND_TREASURE, key, 0);
+        u64 k = 0;
+        for (items::TreasurePlace pl : places)
+            items::treasureLoot(pl).roll(haul, 1.f, sim::subKey(rollKey, k++));
         u32 n = 0;
-        for (const auto& st : haul)
-            if (items::spawnPickup(reg, at + glm::vec3(0.f, 0.6f, 0.f), st,
-                                   glm::vec3(0.f, 2.f, 0.f)).valid())
-                ++n;
-        return n;
+        for (const auto& st : haul) {
+            const ecs::Entity pe = items::spawnPickup(reg, at + glm::vec3(0.f, 0.6f, 0.f), st,
+                                                      glm::vec3(0.f, 2.f, 0.f));
+            if (!pe.valid()) continue;
+            // Клад — один раз на мир: высыпанное ждёт, пока его подберут,
+            // а не истлевает за пять минут при полной сумке (фонарь
+            // смотрителя — один на мир; проверяющий, 16 октября 2026).
+            if (auto* pk = reg.get<items::ItemPickup>(pe)) pk->waits = true;
+            ++n;
+        }
+        if (n == 0) return;
+        markOpened(key);
+        spilled += n;
+        audio::events().uiClick();
+        if (found) found->push_back({ by.entity, n });
     };
-    for (i32 dz = -1; dz <= 1; ++dz)
-        for (i32 dx = -1; dx <= 1; ++dx) {
-            // ---- Тайники в тупиках ветвей подземелья ----
-            //
-            // Из той же раскладки, по которой генератор их построил
-            // (world::dungeonLayout, ROADMAP 3.2.10): дошедший до
-            // середины тупика получает всё разом, как в камере под
-            // руиной, но меньше — тупик стерегут ловушка и паутина, а
-            // не свод.
-            if (const world::DungeonSite ds = world::dungeonAt(sc0x + dx, sc0z + dz, worldSeed);
-                ds.exists) {
-                const world::DungeonLayout L = world::dungeonLayout(ds.center.x, ds.center.z, ds.seed);
-                for (u32 i = 0; i < L.cacheCount; ++i) {
-                    const glm::ivec3 c = L.caches[i];
-                    const u64 key = (((u64)(u32)c.x << 32) ^ (u32)c.z) ^ (0xCA5Eull << 48);
-                    if (std::binary_search(opened_.begin(), opened_.end(), key)) continue;
-                    const glm::vec3 mid{ (f32)c.x + 0.5f, (f32)c.y, (f32)c.z + 0.5f };
-                    if (glm::distance(mid, playerPos) > REACH) continue;
-                    const u32 h = ds.seed ^ (i * 0x9E3779B9u);
-                    std::vector<items::ItemStack> haul;
-                    auto add = [&](u16 id, u16 n) {
-                        items::ItemStack st;
-                        st.itemId = id;
-                        st.count  = n;
-                        haul.push_back(st);
-                    };
-                    add(items::ITEM_GOLD_COIN, (u16)(20 + h % 41u));
-                    add(items::ITEM_POTION_HEALTH_SMALL, (u16)(1 + (h >> 8) % 2u));
-                    if ((h >> 12) % 3u == 0) add(items::ITEM_IRON_INGOT, 2);
-                    else if ((h >> 12) % 3u == 1) add(items::ITEM_BANDAGE, 3);
-                    const u32 n = spill(mid, haul);
-                    if (n > 0) {
-                        spilled += n;
-                        opened_.push_back(key);
-                        std::sort(opened_.begin(), opened_.end());
-                        audio::events().uiClick();
-                    }
-                }
-            }
 
-            const world::TreasureSite t = world::treasureAt(
-                sc0x + dx, sc0z + dz, worldSeed, &world.generator());
-            if (!t.exists) continue;
-
-            const u64 key = ((u64)(u32)t.center.x << 32) ^ (u32)t.center.z;
-            if (std::binary_search(opened_.begin(), opened_.end(), key))
-                continue;
-
-            const glm::vec3 mid{ (f32)t.center.x + 0.5f,
-                                 (f32)t.center.y,
-                                 (f32)t.center.z + 0.5f };
-            if (glm::distance(mid, playerPos) > REACH) continue;
-
-            // Содержимое: то же, что падает с богатого сундука.
-            // Отдельной таблицы у клада нет намеренно — две таблицы
-            // об одном и том же расходятся молча.
-            std::vector<items::ItemStack> haul;
-            auto add = [&](u16 id, u16 n) {
-                items::ItemStack st;
-                st.itemId = id;
-                st.count  = n;
-                haul.push_back(st);
-            };
-            add(items::ITEM_GOLD_COIN,  (u16)(60 + (t.seed % 140)));
-            add(items::ITEM_GOLD_INGOT, (u16)(2 + (t.seed % 4)));
-            add(items::ITEM_POTION_HEALTH_LARGE, 2);
-            if ((t.seed & 3) == 0) add(items::ITEM_ELIXIR_STRENGTH, 1);
-
-            for (const auto& st : haul) {
-                if (items::spawnPickup(reg, mid + glm::vec3(0.f, 0.6f, 0.f), st,
-                                       glm::vec3(0.f, 2.f, 0.f)).valid())
-                    ++spilled;
-            }
-            if (spilled > 0) {
-                opened_.push_back(key);
-                std::sort(opened_.begin(), opened_.end());
-                audio::events().uiClick();
+    for (const glm::ivec2& c : cells) {
+        // ---- Тайники в тупиках ветвей подземелья ----
+        //
+        // Из той же раскладки, по которой генератор их построил
+        // (world::dungeonLayout, ROADMAP 3.2.10): дошедший до середины
+        // тупика получает всё разом, как в камере под руиной, но меньше —
+        // тупик стерегут ловушка и паутина, а не свод.
+        if (const world::DungeonSite ds = world::dungeonAt(c.x, c.y, worldSeed); ds.exists) {
+            const world::DungeonLayout L = world::dungeonLayout(ds.center.x, ds.center.z, ds.seed);
+            for (u32 i = 0; i < L.cacheCount; ++i) {
+                const glm::ivec3 cp = L.caches[i];
+                const u64 key = (((u64)(u32)cp.x << 32) ^ (u32)cp.z) ^ (0xCA5Eull << 48);
+                if (std::binary_search(opened_.begin(), opened_.end(), key)) continue;
+                const glm::vec3 mid{ (f32)cp.x + 0.5f, (f32)cp.y, (f32)cp.z + 0.5f };
+                if (const sim::ParticipantView* by = finder(mid, REACH))
+                    open(key, mid, *by, { items::TreasurePlace::Cache });
             }
         }
+
+        // ---- Останки охотника у логова среза ----
+        //
+        // Нож пропавшего охотника (ROADMAP 3.2.11) лежит на его костях
+        // посреди логова среза (глава 4). Показываются, когда участник
+        // подходит на глаз, а не вплотную, — их видно издали, за ними
+        // идут; один раз на мир. Это не клад: в счёт высыпанного не идут.
+        if (world::sliceRoleAt(c.x, c.y, worldSeed) == world::SliceRole::Lair) {
+            const world::LairSite lair = world::lairAt(c.x, c.y, worldSeed, &world.generator());
+            const u64 key = (((u64)(u32)lair.center.x << 32) ^ (u32)lair.center.z) ^ REMAINS_SALT;
+            if (lair.exists && !std::binary_search(opened_.begin(), opened_.end(), key)) {
+                const glm::ivec3 at = remainsSpot(world, lair.center.x, lair.center.z);
+                const glm::vec3 mid{ (f32)at.x + 0.5f, (f32)at.y, (f32)at.z + 0.5f };
+                if (at.y > 0 && finder(mid, REMAINS_SIGHT) &&
+                    world.findChunk(at.x >> 5, at.z >> 5)) {
+                    world.setVoxel(at.x, at.y, at.z, world::PROP_BONES);
+                    items::ItemStack knife;
+                    knife.itemId = items::ITEM_HUNTER_KNIFE;
+                    knife.count  = 1;
+                    const ecs::Entity e = items::spawnPickup(reg, mid + glm::vec3(0.f, 0.4f, 0.f), knife,
+                                                             glm::vec3(0.f));
+                    if (auto* pk = reg.get<items::ItemPickup>(e)) pk->waits = true;
+                    markOpened(key);
+                }
+            }
+        }
+
+        // ---- Камера под руиной ----
+        const world::TreasureSite t = world::treasureAt(c.x, c.y, worldSeed, &world.generator());
+        if (!t.exists) continue;
+        const u64 key = ((u64)(u32)t.center.x << 32) ^ (u32)t.center.z;
+        if (std::binary_search(opened_.begin(), opened_.end(), key)) continue;
+        const glm::vec3 mid{ (f32)t.center.x + 0.5f, (f32)t.center.y, (f32)t.center.z + 0.5f };
+        const sim::ParticipantView* by = finder(mid, REACH);
+        if (!by) continue;
+        // Клад руины среза (глава 3) — сверх обычного: фонарь смотрителя.
+        if (world::sliceRoleAt(c.x, c.y, worldSeed) == world::SliceRole::Ruin)
+            open(key, mid, *by, { items::TreasurePlace::Ruin, items::TreasurePlace::SliceRuin });
+        else
+            open(key, mid, *by, { items::TreasurePlace::Ruin });
+    }
     return spilled;
 }
 

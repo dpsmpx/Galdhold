@@ -369,6 +369,268 @@ void testHollowBell() {
 }
 
 // ------------------------------------------------------------
+// Предметы с историей среза (ROADMAP 3.2.11): фонарь смотрителя висит
+// на поясе и светит, пока надет; нож пропавшего охотника бьёт не
+// заметившую тварь втрое сильнее, и жители стартовой деревни его узнают.
+void testStoryItems() {
+    group("предметы с историей: фонарь на поясе светит, нож бьёт из засады, нож узнают");
+    char m[200];
+    world::blocks();
+    items::items();
+    combat::weapons();
+
+    // ---- Фонарь смотрителя ----
+    const items::ItemDef& lantern = items::items().get(items::ITEM_KEEPER_LANTERN);
+    check(lantern.name && lantern.category == items::ItemCategory::Armor &&
+          lantern.equipSlot == items::EquipSlot::Belt && lantern.lightBlock == world::LANTERN,
+          "фонарь надевается на пояс и светит, как фонарь-блок");
+    check(lantern.description && std::string(lantern.description).find('\n') != std::string::npos,
+          "у фонаря есть история — строками для карточки");
+    const u32 belt = items::equipSlotIndex(items::EquipSlot::Belt);
+    check(belt == items::INV_ACC_OFFSET + items::ACC_BELT && items::isEquipSlot(belt) &&
+          belt + 1 == items::INV_TOTAL_SLOTS, "пояс — третья ячейка украшений, последняя в сумке");
+    check(items::slotAccepts(belt, items::ITEM_KEEPER_LANTERN) &&
+          !items::slotAccepts(belt, items::ITEM_HOLLOW_BELL) &&
+          !items::slotAccepts(items::equipSlotIndex(items::EquipSlot::Amulet), items::ITEM_KEEPER_LANTERN),
+          "на пояс — фонарь, но не амулет; фонарь — не на шею");
+    {
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+        world::ChunkManager wd(0x51A87ULL, 1);
+        items::Inventory* inv = pl.inventory();
+        check(inv && inv->wornLightBlock() == 0, "без фонаря от героя не светит");
+        if (inv) {
+            inv->addItem(items::ITEM_KEEPER_LANTERN, 1);
+            const i32 slot = inv->findItem(items::ITEM_KEEPER_LANTERN);
+            check(slot >= 0 && inv->wornLightBlock() == 0, "фонарь в сумке не светит");
+            check(slot >= 0 && pl.useItem(wd, (u32)slot) == items::UseResult::Equipped &&
+                  inv->at(belt).itemId == items::ITEM_KEEPER_LANTERN,
+                  "надетый фонарь встаёт на пояс");
+            check(inv->wornLightBlock() == world::LANTERN, "и светит, пока надет");
+        }
+    }
+    {
+        const glm::vec3 feet{ 4.f, 64.f, 4.f };
+        const render::PointLight worn = render::wornLight(world::LANTERN, feet);
+        const render::PointLight held = render::LightField::heldLight(world::LANTERN, feet);
+        const render::PointLight torch = render::LightField::heldLight(world::TORCH, feet);
+        std::snprintf(m, sizeof(m), "сила света: на поясе %.2f, в руке %.2f, факел в руке %.2f",
+                      (double)worn.power, (double)held.power, (double)torch.power);
+        check(worn.power > 0.f && worn.power < held.power && worn.power <= torch.power &&
+              worn.pos.y > feet.y && worn.pos.y < feet.y + 1.5f, m);
+        check(render::wornLight(world::STONE, feet).power == 0.f,
+              "что не светит как блок, то не светит и на поясе");
+    }
+    {
+        // Положенный в ряд быстрых предметов фонарь светит из руки, как
+        // факел (проверяющий: ряд подписан «пояс», и фонарь, положенный
+        // туда, иначе не светил бы вовсе).
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(0.5f, 64.f, 0.5f));
+        world::fires().reset();
+        std::vector<render::PointLight> lights;
+        render::gameLights(&pl, lights);
+        auto lit = [&]() {
+            u32 n = 0;
+            for (const render::PointLight& l : lights) n += l.power > 0.f;
+            return n;
+        };
+        const u32 dark = lit();
+        if (items::Inventory* inv = pl.inventory()) {
+            items::ItemStack& hand = inv->at(items::INV_HOTBAR_OFFSET + inv->activeHotbar);
+            hand.itemId = items::ITEM_KEEPER_LANTERN;
+            hand.count  = 1;
+        }
+        render::gameLights(&pl, lights);
+        const u32 held = lit();
+        check(dark == 0 && held == 1, "фонарь в руке светит, без него — темно");
+    }
+
+    // ---- Нож пропавшего охотника ----
+    const items::ItemDef& knifeItem = items::items().get(items::ITEM_HUNTER_KNIFE);
+    const combat::WeaponDef& knife = combat::weapons().get(combat::WEAPON_HUNTER_KNIFE);
+    check(knifeItem.name && knifeItem.category == items::ItemCategory::Weapon &&
+          knifeItem.payload.weaponId == combat::WEAPON_HUNTER_KNIFE &&
+          knifeItem.description && std::string(knifeItem.description).find('\n') != std::string::npos,
+          "нож — оружие с историей");
+    // Всё, что изнашивается, чинится: сломанное без правила пропало бы
+    // насовсем, а нож охотника — один на мир (проверяющий, 16 октября
+    // 2026).
+    {
+        u32 unrepairable = 0;
+        std::string which;
+        for (u16 id = 1; id < items::ITEM_MAX_DEFS; ++id)
+            if (items::items().get(id).name && items::items().wears(id) &&
+                crafting::repairRuleFor(id).material == items::ITEM_NONE) {
+                ++unrepairable;
+                if (which.size() < 80) which += std::string(items::items().get(id).name) + " ";
+            }
+        std::snprintf(m, sizeof(m), "изнашиваемых без починки: %u %s", unrepairable, which.c_str());
+        check(unrepairable == 0, m);
+    }
+    check(knife.style == combat::AttackStyle::Melee && knife.ambushMult == 3.f &&
+          combat::weapons().get(combat::WEAPON_IRON_DAGGER).ambushMult == 1.f,
+          "нож бьёт из засады втрое; обычный кинжал — нет");
+
+    // Один удар по одной твари в свежем мире: тот же ключ крита, без
+    // Резонанса прошлых ударов, — разница только в том, заметила ли.
+    struct Strike { f32 dealt = 0.f; bool ambush = false; };
+    auto strike = [&](u16 weapon, ecs::AIAgent::State state, int warm = 0) {
+        Strike s;
+        ecs::Registry reg;
+        for (int k = 0; k < warm; ++k) nextTick(reg);   // другой такт — другой бросок крита
+        player::Player pl;
+        pl.init(reg, glm::vec3(0.5f, 64.f, 0.5f));
+        world::ChunkManager wd(0x51A87ULL, 1);
+        const ecs::Entity me = pl.entity();
+        auto* eq = reg.get<combat::EquippedWeapon>(me);
+        if (!eq) return s;
+        eq->weaponId = weapon;
+        const ecs::Entity t = reg.create();
+        ecs::Transform tf;
+        tf.position = glm::vec3(0.5f, 64.f, -0.8f);
+        reg.add(t, tf);
+        reg.add(t, ecs::Health{ 400.f, 400.f, 0.f, 0.f });
+        reg.add(t, ecs::Collider{ glm::vec3(0.4f, 0.9f, 0.4f) });
+        reg.add(t, ecs::EnemyTag{});
+        reg.add(t, combat::Combatant{});
+        ecs::AIAgent ai;
+        ai.state = state;
+        reg.add(t, ai);
+        const glm::vec3 origin = pl.controller.state().position + glm::vec3(0.f, 1.3f, 0.f);
+        const glm::vec3 aim = glm::normalize(glm::vec3(0.f, -0.35f, -1.f));
+        for (int i = 0; i < 40; ++i) {
+            combat::CombatInput in;
+            in.attackPressed = i == 0;
+            combat::CombatAction act;
+            combat::updateCombat(wd, nextTick(reg), nullptr, me, origin, aim, in, 1.f / 60.f, act);
+            s.ambush |= act.didAmbush;
+        }
+        if (const auto* h = reg.get<ecs::Health>(t)) s.dealt = h->max - h->current;
+        return s;
+    };
+    const Strike calm   = strike(combat::WEAPON_HUNTER_KNIFE, ecs::AIAgent::Idle);
+    const Strike patrol = strike(combat::WEAPON_HUNTER_KNIFE, ecs::AIAgent::Patrol);
+    const Strike chase  = strike(combat::WEAPON_HUNTER_KNIFE, ecs::AIAgent::Chase);
+    const Strike dagger = strike(combat::WEAPON_IRON_DAGGER, ecs::AIAgent::Idle);
+    std::snprintf(m, sizeof(m), "ножом: в покое −%.1f, на обходе −%.1f, в погоне −%.1f; кинжалом в покое −%.1f",
+                  (double)calm.dealt, (double)patrol.dealt, (double)chase.dealt, (double)dagger.dealt);
+    check(calm.ambush && patrol.ambush && patrol.dealt == calm.dealt && !chase.ambush, m);
+    // Без засады удар — простой или крит; из засады — всегда ровно втрое
+    // простого. Простой — самый слабый из ударов в погоне на восьми
+    // тактах (крит бросается по такту): так ×1,5 при крите в погоне не
+    // сойдёт за ×3 (проверяющий, 16 октября 2026).
+    {
+        f32 base = 1e9f, worst = 0.f;
+        bool flags = true;
+        f32 calmK[8];
+        for (int k = 0; k < 8; ++k) {
+            const Strike c = strike(combat::WEAPON_HUNTER_KNIFE, ecs::AIAgent::Chase, k);
+            const Strike q = strike(combat::WEAPON_HUNTER_KNIFE, ecs::AIAgent::Idle, k);
+            base = std::min(base, c.dealt);
+            calmK[k] = q.dealt;
+            flags &= q.ambush && !c.ambush;
+        }
+        for (f32 v : calmK) worst = std::max(worst, std::fabs(v - 3.f * base));
+        std::snprintf(m, sizeof(m), "простой удар −%.2f; из засады на восьми тактах отклонение от ×3 — %.3f",
+                      (double)base, (double)worst);
+        check(base > 0.f && base < 1e8f && worst < 0.01f && flags, m);
+    }
+    check(dagger.dealt > 0.f && !dagger.ambush, "кинжал из засады не бьёт: это свойство ножа");
+
+    // ---- Жители узнают нож ----
+    {
+        ecs::Registry reg;
+        const ecs::Entity hero = reg.create();
+        items::Inventory inv;
+        reg.add(hero, inv);
+        reg.add(hero, combat::EquippedWeapon{});
+        check(npc::keepsakeNode(reg, (u32)hero, true) == 0, "без ножа узнавать нечего");
+        reg.get<items::Inventory>(hero)->addItem(items::ITEM_HUNTER_KNIFE, 1);
+        check(npc::keepsakeNode(reg, (u32)hero, true) == 1, "нож в сумке — житель стартовой деревни узнаёт");
+        check(npc::keepsakeNode(reg, (u32)hero, false) == 0, "в чужой деревне охотника не знали");
+        reg.get<items::Inventory>(hero)->clearAll();
+        reg.get<combat::EquippedWeapon>(hero)->weaponId = combat::WEAPON_HUNTER_KNIFE;
+        check(npc::keepsakeNode(reg, (u32)hero, true) == 1, "нож в руке — тоже");
+        bool line = false;
+        for (const npc::DialogueNode& n : npc::dialogues().get(npc::KEEPSAKE_DIALOGUE).nodes)
+            line |= n.id == 1 && !n.text.empty();
+        check(line, "реплика про охотника есть в dialogues.toml");
+    }
+}
+
+// ------------------------------------------------------------
+// Сеттинг среза — единый (С4; ROADMAP «Переработка сеттинга игры»):
+// выбивавшиеся образы заменены своими — печать вихря, железный дротик,
+// чародейский наруч, магия грозы, — и в данных и переводах прежних нет.
+void testSettingIsWhole() {
+    group("сеттинг: печать вихря, дротик, наруч и молния вместо чужеродного");
+    char m[200];
+    items::items();
+    combat::weapons();
+
+    const auto& ru = config::contentTranslations(config::Language::Russian);
+    auto translated = [&](const char* en) {
+        for (const config::ContentPair& pr : ru)
+            if (pr.en == en && !pr.tr.empty()) return true;
+        return false;
+    };
+    struct Renamed { u16 id; const char* key; const char* name; };
+    const Renamed list[] = {
+        { items::ITEM_GUST_SEAL,     "gust_seal",     "Gust Seal" },
+        { items::ITEM_IRON_DART,     "iron_dart",     "Iron Dart" },
+        { items::ITEM_ARCANE_BRACER, "arcane_bracer", "Arcane Bracer" },
+    };
+    for (const Renamed& r : list) {
+        const items::ItemDef& d = items::items().get(r.id);
+        std::snprintf(m, sizeof(m), "«%s»: ключ, имя, перевод и рецепт", r.name);
+        check(items::itemByKey(r.key) == r.id && d.name && std::strcmp(d.name, r.name) == 0 &&
+              translated(r.name) && !crafting::recipes().findByOutput(r.id).empty(), m);
+    }
+    check(items::items().get(items::ITEM_GUST_SEAL).throwKind == items::ThrowKind::GustSeal &&
+          items::items().get(items::ITEM_IRON_DART).throwKind == items::ThrowKind::Dart,
+          "печать ложится и подбрасывает, дротик летит — механика прежняя");
+    check(std::strcmp(combat::weapons().get(combat::WEAPON_ARCANE_BRACER).name, "Arcane Bracer") == 0 &&
+          translated("Lightning") && translated("Lightning I"),
+          "оружие наруча и зачарование грозы названы по-новому и переведены");
+
+    // Прежних образов нет ни в данных, ни в переводах, ни в строках
+    // интерфейса.
+    const char* files[] = {
+        "app/src/main/data/content/books.toml",      "app/src/main/data/content/bosses.toml",
+        "app/src/main/data/content/dialogues.toml",  "app/src/main/data/content/finishers.toml",
+        "app/src/main/data/content/gathering.toml",  "app/src/main/data/content/hazards.toml",
+        "app/src/main/data/content/items.toml",      "app/src/main/data/content/loot.toml",
+        "app/src/main/data/content/mobs.toml",       "app/src/main/data/content/npcs.toml",
+        "app/src/main/data/content/professions.toml", "app/src/main/data/content/props.toml",
+        "app/src/main/data/content/recipes.toml",    "app/src/main/data/content/stocks.toml",
+        "app/src/main/data/content/story.toml",      "app/src/main/data/content/weapons.toml",
+        "app/src/main/data/content/treasures.toml",
+        "app/src/main/data/content/lang/ru.toml",    "app/src/main/cpp/src/config/localization.cpp",
+    };
+    const char* gone[] = { "trampoline", "shuriken", "bracelet", "shock",
+                           "батут", "Батут", "сюрикен", "Сюрикен", "браслет", "Браслет" };
+    u32 read = 0, found = 0;
+    std::string where;
+    for (const char* f : files) {
+        std::string text = readSource(f);
+        if (text.empty()) continue;
+        ++read;
+        for (char& c : text) c = (char)std::tolower((unsigned char)c);   // ASCII; русские — оба регистра
+        for (const char* g : gone)
+            if (text.find(g) != std::string::npos) {
+                ++found;
+                if (where.size() < 120) where += std::string(f).substr(std::string(f).rfind('/') + 1) + ":" + g + " ";
+            }
+    }
+    std::snprintf(m, sizeof(m), "файлов прочитано %u из %zu; прежних образов %u %s", read,
+                  sizeof(files) / sizeof(files[0]), found, where.c_str());
+    check(read == sizeof(files) / sizeof(files[0]) && found == 0, m);
+}
+
+// ------------------------------------------------------------
 // Профиль встречи с боссом (ROADMAP 3.2.10, шаг 6 «Уникальности мест и
 // встреч»): из двух боссов — много разных боёв, по ключу места и беде
 // ближней деревни; тот же мир — тот же бой.
@@ -409,6 +671,22 @@ void testBossProfiles() {
                       (double)calm.chargeRestMult, (double)angry.chargeRestMult, calm.helpers, angry.helpers);
         check(calm.profile == angry.profile && angry.wrath == 2 &&
               angry.chargeRestMult < calm.chargeRestMult && angry.helpers > calm.helpers, m);
+    }
+
+    // Злость после загрузки (проверяющий #186): деревни вокруг зала
+    // игра спрашивает с постройкой по требованию (Settlements::at), а
+    // не только построенные (find), — иначе босс, вставший раньше
+    // деревень, был бы спокоен при той же беде.
+    {
+        const std::string mn = readSource("app/src/main/cpp/src/main.cpp");
+        const usize at = mn.find("void wireBossWrath()");
+        // Тело — до конца функции: окно с запасом захватило бы соседнюю.
+        const usize end = at == std::string::npos ? std::string::npos : mn.find("\n    }\n", at);
+        const std::string body = at == std::string::npos || end == std::string::npos
+                                     ? std::string() : mn.substr(at, end - at);
+        check(body.find("all->at(world->generator(), sx + dx, sz + dz, worldSeed)") != std::string::npos &&
+                  body.find("all->find(") == std::string::npos,
+              "злость считается по деревням, построенным по требованию, а не по уже построенным");
     }
 }
 
@@ -793,6 +1071,32 @@ void testBossesAndDaylightMonsters() {
                 check(true, m);
                 check(total > 0, "твари вокруг дерева водятся");
                 check(onFloors > 0, "и внутрь ствола они тоже попадают");
+
+                // Гарнизон ушёл с участником — и встаёт снова, когда тот
+                // вернётся (проверяющий #186: прежде ячейка помечалась
+                // навсегда, и дерево оставалось пустым).
+                auto floors = [&]() {
+                    i32 n = 0;
+                    for (usize i = 0; i < pool.size(); ++i) {
+                        const ecs::Entity e = pool.entityAt((u32)i);
+                        const auto* tf = reg.get<ecs::Transform>(e);
+                        const auto* tag = pool.get(e);
+                        if (!tf || !tag || mobs::mobRegistry().get(tag->id).isBoss) continue;
+                        const f32 dx = tf->position.x - (f32)tree.center.x;
+                        const f32 dz = tf->position.z - (f32)tree.center.z;
+                        n += dx * dx + dz * dz < 10.f * 10.f && tf->position.y > (f32)ground + 3.f;
+                    }
+                    return n;
+                };
+                const glm::vec3 away = at + glm::vec3(300.f, 0.f, 0.f);
+                for (i32 i = 0; i < 8; ++i)
+                    sp.update(mgr, nextTick(reg), sim::one({ ecs::Entity{}, away }), day, SEED, 0.5f);
+                const i32 gone = floors();
+                for (i32 i = 0; i < 12; ++i)
+                    sp.update(mgr, nextTick(reg), sim::one({ ecs::Entity{}, at }), day, SEED, 0.5f);
+                const i32 back = floors();
+                std::snprintf(m, sizeof(m), "на этажах: ушёл — %d, вернулся — %d", gone, back);
+                check(gone == 0 && back > 0, m);
             }
         }
     }
@@ -997,15 +1301,15 @@ void testLairHoldsOneBeast() {
 }
 
 // ------------------------------------------------------------
-void testShurikenFliesAndHits() {
-    group("сюрикен: летит настильно и бьёт");
+void testDartFliesAndHits() {
+    group("железный дротик: летит настильно и бьёт");
 
     world::blocks();
     items::items();
 
-    check(items::items().get(items::ITEM_SHURIKEN).category ==
-          items::ItemCategory::Throwable, "сюрикен — метательный предмет");
-    check(items::items().get(items::ITEM_SHURIKEN).maxStack >= 16,
+    check(items::items().get(items::ITEM_IRON_DART).category ==
+          items::ItemCategory::Throwable, "дротик — метательный предмет");
+    check(items::items().get(items::ITEM_IRON_DART).maxStack >= 16,
           "и носится большой стопкой");
 
     // Мир настоящий: снаряд на каждом шаге проверяет вокселя, и в
@@ -1032,13 +1336,13 @@ void testShurikenFliesAndHits() {
     check(inv != nullptr, "инвентарь есть");
     if (!inv) { jobs::gJobs.stop(); return; }
     auto& slot = inv->activeSlot();
-    slot.itemId = items::ITEM_SHURIKEN;
+    slot.itemId = items::ITEM_IRON_DART;
     slot.count  = 5;
 
     // ---- Бросок ----
     const items::UseResult r = pl.useItem(
         world, items::INV_HOTBAR_OFFSET + inv->activeHotbar);
-    check(r == items::UseResult::Consumed, "сюрикен брошен");
+    check(r == items::UseResult::Consumed, "дротик брошен");
     check(inv->activeSlot().count == 4, "и списан из стопки");
     check(reg.pool<combat::Projectile>().size() == 1,
           "в мире появился ровно один снаряд");
@@ -1050,7 +1354,7 @@ void testShurikenFliesAndHits() {
         if (p) {
             check(!p->affectedByGravity, "летит настильно");
             check(p->ownerEntity == (u32)me, "и помнит, кто бросил");
-            check(std::fabs(p->damage.amount - items::SHURIKEN_DAMAGE) < 0.01f,
+            check(std::fabs(p->damage.amount - items::DART_DAMAGE) < 0.01f,
                   "урон — свой собственный, не от оружия в руках");
         }
     }
@@ -1079,7 +1383,7 @@ void testShurikenFliesAndHits() {
     check(hp != nullptr, "цель на месте");
     if (hp) {
         std::printf("       здоровья у цели осталось %.1f\n", (double)hp->current);
-        check(hp->current < 100.f, "сюрикен долетел и ударил");
+        check(hp->current < 100.f, "дротик долетел и ударил");
     }
     check(reg.pool<combat::Projectile>().size() == 0,
           "и на этом снаряд кончился");
@@ -2604,6 +2908,73 @@ void testHitsLeaveAMark() {
                     mgr.setVoxel(8 + dx, surf, 8 + dz, world::AIR);
         }
 
+        // Под сводом осколок темнее, чем под небом: открытость неба
+        // над ним — правилом граней мира (skyAt, world/chunk.cpp), и
+        // по ней его освещает рендер. Светясь сам, он был ярче
+        // пещеры, в которой откололся.
+        {
+            const i32 y0 = ground + 3;
+            for (i32 y = ground + 1; y <= y0 + Particles::SKY_PROBE + 1; ++y)
+                mgr.setVoxel(8, y, 8, world::AIR);
+            Burst sb = b;
+            sb.origin = { 8.5f, (f32)y0 + 0.5f, 8.5f };
+            sb.count = 6; sb.speed = 0.f; sb.spread = 0.f; sb.gravity = 0.f;
+            auto skyOf = [&](f32& lo, f32& hi) {
+                Particles q;
+                q.emit(sb);
+                q.update(mgr, eye, 1.f / 60.f);
+                lo = 1.f; hi = 0.f;
+                for (const Particle& o : q.items()) {
+                    if (!o.alive || !o.probed) continue;
+                    lo = std::min(lo, o.sky);
+                    hi = std::max(hi, o.sky);
+                }
+            };
+            f32 openLo = 0.f, openHi = 0.f;
+            skyOf(openLo, openHi);
+            check(openLo == 1.f && openHi == 1.f,
+                  "под открытым небом открытость неба над осколком — полная");
+
+            // Тонкая кровля над головой: чуть светлее пещеры, как и
+            // грань мира под ней (глубина 3 — 3/7).
+            mgr.setVoxel(8, y0 + 2, 8, world::STONE);
+            f32 roofLo = 0.f, roofHi = 0.f;
+            skyOf(roofLo, roofHi);
+            std::snprintf(m, sizeof(m),
+                          "под кровлей в два блока над собой — %.2f (у грани мира 3/7)",
+                          (double)roofLo);
+            check(std::fabs(roofLo - 3.f / 7.f) < 1e-4f && roofHi == roofLo, m);
+
+            // Толща над сводом — пещера: неба нет.
+            for (i32 y = y0 + 2; y <= y0 + 9; ++y) mgr.setVoxel(8, y, 8, world::STONE);
+            Particles cave;
+            cave.emit(sb);
+            cave.update(mgr, eye, 1.f / 60.f);
+            f32 caveHi = 0.f;
+            for (const Particle& o : cave.items())
+                if (o.alive) caveHi = std::max(caveHi, o.sky);
+            check(caveHi == 0.f, "в пещере под толщей камня неба над осколком нет");
+
+            // Новая горсть до своего поиска — как последняя найденная:
+            // в пещере она не вспыхивает дневным светом на первый кадр.
+            sb.origin.x += 0.2f;
+            cave.emit(sb);
+            f32 freshHi = 0.f;
+            i32 fresh = 0;
+            for (const Particle& o : cave.items())
+                if (o.alive && !o.probed) { freshHi = std::max(freshHi, o.sky); ++fresh; }
+            check(fresh > 0 && freshHi == 0.f, "новая горсть до поиска — с небом прошлой");
+
+            // И открытость доезжает до инстанса.
+            std::vector<render::BoxInstance> inst;
+            render::particleInstances(cave, glm::vec3(8.5f, (f32)y0 + 6.f, 8.5f), inst);
+            bool carried = !inst.empty();
+            for (const render::BoxInstance& q : inst) carried = carried && q.sky == 0.f;
+            check(carried, "открытость неба доезжает до инстанса осколка");
+
+            for (i32 y = y0 + 2; y <= y0 + 9; ++y) mgr.setVoxel(8, y, 8, world::AIR);
+        }
+
         // ---- Цена кадра ----
         //
         // Полный пул, каждый кадр: если бы осколки стоили дорого,
@@ -2751,6 +3122,63 @@ void testHitsLeaveAMark() {
               psrc.find("blocks().get") != std::string::npos,
               "цвет щепок берётся из реестра блоков, а не из своей таблицы");
     }
+
+    // ---- 11. Осколки освещает мир, искры светятся сами ----
+    //
+    // Один поток частиц, два вида: осколки, пыль и брызги — вещество,
+    // им свет мира (GLOW_MATERIAL); искры над лежащим — свечение. В
+    // буфере кадра они лежат кусками подряд, и каждый кусок — своим
+    // вызовом: перемешай их — и ночью искра погаснет, а щепка
+    // засветится.
+    {
+        auto box = [](u32 rgba) {
+            render::BoxInstance q{};
+            q.size = glm::vec3(0.1f);
+            q.colorGpu = render::packInstanceColor(rgba);
+            return q;
+        };
+        const render::BoxInstance precip[2] = { box(0x0000FFFFu), box(0x0000FFFFu) };
+        const render::BoxInstance parts[5] = {
+            box(0xFF0000FFu), box(0xFF0000FFu), box(0xFF0000FFu),   // осколки
+            box(0x00FF00FFu), box(0x00FF00FFu),                     // искры
+        };
+        render::ProjectileRenderer pr;
+        ecs::Registry reg;
+        pr.setPrecip(precip, 2);
+        pr.setParticles(parts, 5, 3);
+        pr.rebuild(reg);
+
+        const auto& f = pr.glowFrame();
+        const u32 sparkGpu = render::packInstanceColor(0x00FF00FFu);
+        const u32 shardGpu = render::packInstanceColor(0xFF0000FFu);
+        const u32 rainGpu  = render::packInstanceColor(0x0000FFFFu);
+        const bool order = f.size() == 7 &&
+            f[0].colorGpu == sparkGpu && f[1].colorGpu == sparkGpu &&
+            f[2].colorGpu == shardGpu && f[3].colorGpu == shardGpu &&
+            f[4].colorGpu == shardGpu &&
+            f[5].colorGpu == rainGpu && f[6].colorGpu == rainGpu;
+        check(order, "в кадре подряд: искры (светятся), осколки (свет мира), осадки (свет неба)");
+        check(pr.materialCount() == 3, "веществом отмечены ровно осколки");
+        check(pr.glowDrawCount() == 3, "три вида — три вызова");
+
+        // Без искр и без осадков — один вызов на одни осколки.
+        render::ProjectileRenderer only;
+        only.setPrecip(nullptr, 0);
+        only.setParticles(parts, 3, 3);
+        only.rebuild(reg);
+        check(only.glowDrawCount() == 1 && only.materialCount() == 3,
+              "одни осколки — один вызов");
+
+        // И шейдер различает все три вида.
+        const std::string frag =
+            stripComments(readSource("app/src/main/cpp/shaders/projectile.frag"));
+        check(!frag.empty() && frag.find("glowPush.kind.x > 1.5") != std::string::npos &&
+              frag.find("glowPush.kind.x > 0.5") != std::string::npos,
+              "шейдер свечения различает вещество, осадки и свечение");
+        check(frag.find("pointLights(vWorldPos") != std::string::npos &&
+              frag.find("vSky") != std::string::npos,
+              "вещество освещают факелы и небо над ним");
+    }
 }
 
 // ------------------------------------------------------------
@@ -2838,8 +3266,8 @@ void testGuardBlocksParriesAndBreaks() {
         auto frac = [](u16 id) { return combat::weapons().get(id).guardFraction; };
         check(frac(combat::WEAPON_IRON_SWORD) > frac(combat::WEAPON_IRON_DAGGER),
               "мечом закрываются лучше, чем кинжалом");
-        check(frac(combat::WEAPON_ARCANE_BRACELET) > frac(combat::WEAPON_IRON_SWORD),
-              "тайный браслет — оберег: держит лучше любого клинка");
+        check(frac(combat::WEAPON_ARCANE_BRACER) > frac(combat::WEAPON_IRON_SWORD),
+              "чародейский наруч — оберег: держит лучше любого клинка");
         check(frac(combat::WEAPON_NONE) > 0.f,
               "и голыми руками что-то держат");
         u32 unset = 0;

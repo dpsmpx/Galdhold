@@ -193,14 +193,6 @@ std::vector<Site> sitesOf(const world::TerrainGenerator& terrain, const world::V
     return out;
 }
 
-/// Сколько человек кормит за сутки работник этой профессии.
-u32 feeds(Profession p) {
-    u32 n = 0;
-    for (const Stock& o : professions().get(p).outputs)
-        if (items::items().isFood(o.itemId)) n += o.count;
-    return n;
-}
-
 } // namespace
 
 void Settlement::put(u16 itemId, u32 count) {

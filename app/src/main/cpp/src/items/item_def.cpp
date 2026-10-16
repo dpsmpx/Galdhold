@@ -70,8 +70,8 @@ constexpr ItemKey KEYS[] = {
     { ITEM_STONE_SHOVEL, "stone_shovel" },
     { ITEM_IRON_PICKAXE, "iron_pickaxe" },
     { ITEM_IRON_SHOVEL, "iron_shovel" },
-    { ITEM_TRAMPOLINE, "trampoline" },
-    { ITEM_SHURIKEN, "shuriken" },
+    { ITEM_GUST_SEAL, "gust_seal" },
+    { ITEM_IRON_DART, "iron_dart" },
     { ITEM_IRON_SWORD, "iron_sword" },
     { ITEM_IRON_AXE, "iron_axe" },
     { ITEM_IRON_SPEAR, "iron_spear" },
@@ -81,7 +81,7 @@ constexpr ItemKey KEYS[] = {
     { ITEM_THROWING_KNIFE, "throwing_knife" },
     { ITEM_FIRE_STAFF, "fire_staff" },
     { ITEM_FROST_WAND, "frost_wand" },
-    { ITEM_ARCANE_BRACELET, "arcane_bracelet" },
+    { ITEM_ARCANE_BRACER, "arcane_bracer" },
     { ITEM_LEATHER_CAP, "leather_cap" },
     { ITEM_LEATHER_TUNIC, "leather_tunic" },
     { ITEM_LEATHER_PANTS, "leather_pants" },
@@ -93,6 +93,8 @@ constexpr ItemKey KEYS[] = {
     { ITEM_GOLD_RING, "gold_ring" },
     { ITEM_BONE_AMULET, "bone_amulet" },
     { ITEM_HOLLOW_BELL, "hollow_bell" },
+    { ITEM_KEEPER_LANTERN, "keeper_lantern" },
+    { ITEM_HUNTER_KNIFE, "hunter_knife" },
     { ITEM_RUNE_ICE_NEEDLES, "rune_ice_needles" },
     { ITEM_RUNE_FLAME, "rune_flame" },
     { ITEM_POTION_HEALTH_SMALL, "potion_health_small" },
@@ -161,7 +163,7 @@ ItemDef readItem(data::Table& t, std::string& name, data::Errors& err) {
     d.maxDurability = (u16)t.integer("durability", 0, err);
 
     d.equipSlot = (EquipSlot)t.choice(
-        "slot", { "none", "head", "chest", "legs", "feet", "ring", "amulet" },
+        "slot", { "none", "head", "chest", "legs", "feet", "ring", "amulet", "belt" },
         (u32)EquipSlot::None, err);
     if ((d.category == ItemCategory::Armor) != (d.equipSlot != EquipSlot::None))
         t.fail(err, "slot", "место на теле есть у экипировки, и только у неё");
@@ -174,6 +176,14 @@ ItemDef readItem(data::Table& t, std::string& name, data::Errors& err) {
     d.equip.resonanceHold = t.number("resonance_hold", 0.f, err);
     if (d.equip.resonanceHold < 0.f || d.equip.resonanceHold > 10.f)
         t.fail(err, "resonance_hold", "от 0 до 10 секунд");
+    if (t.has("light")) {
+        const std::string lb = t.string("light", err);
+        d.lightBlock = world::blockByKey(lb);
+        if (d.lightBlock == world::AIR || !world::blocks().get(d.lightBlock).emitsLight)
+            t.fail(err, "light", "«" + lb + "» — не светящийся блок");
+        if (d.equipSlot == EquipSlot::None)
+            t.fail(err, "light", "светит надетое — нужно место на теле (slot)");
+    }
 
     d.restoreHealth  = t.number("heal", 0.f, err);
     d.restoreMana    = t.number("mana", 0.f, err);
@@ -183,7 +193,7 @@ ItemDef readItem(data::Table& t, std::string& name, data::Errors& err) {
         (u32)BuffAttr::None, err);
     d.buffAmount     = (i32)t.integer("buff_amount", 0, err);
     d.effectDuration = t.number("duration", 0.f, err);
-    d.throwKind = (ThrowKind)t.choice("throw", { "none", "trampoline", "shuriken" },
+    d.throwKind = (ThrowKind)t.choice("throw", { "none", "gust_seal", "dart" },
                                       (u32)ThrowKind::None, err);
     if ((d.category == ItemCategory::Throwable) != (d.throwKind != ThrowKind::None))
         t.fail(err, "throw", "что выйдет из брошенного, говорит метательное, и только оно");
