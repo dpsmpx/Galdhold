@@ -406,20 +406,6 @@ Git и PR (`docs/CHANGELOG.md` — к выпуску и вехам), устро�
   `tools/vkcheck/run.sh`: смена `FLAGS` не делает объекты устаревшими
   (пересборка только `VKCHECK_REBUILD`).
 
-- `М` **Нет перевода строки в конце 48 файлов** (DP Verify,
-  `format.text`, при подключении 6 октября 2026, Р21; приняты базовой
-  линией `tools/dpverify.baseline.json`): `ROADMAP/` — 15 задач, код
-  игры — 19 файлов (`save/`, `quests/`, `npc/`, `items/`, `player/`,
-  `combat/`, `world/`), сборка — `build.gradle`, `app/build.gradle`,
-  `settings.gradle`, `gradle.properties`, обёртка Gradle,
-  `build_gradle.sh`, `app/proguard-rules.pro`, `AndroidManifest.xml`;
-  документы — `docs/ARCHITECTURE.md`, `docs/CHANGELOG.md`,
-  `docs/direction/ENGINE_SEPARATION.md`, два в `docs/archive/`. Список
-  — `tools/dpv/dpv run static --no-baseline`. Дописать перевод строки,
-  затем `tools/dpv/dpv baseline prune`. Правка задевает сохранения и
-  сборку — полный hostcheck; ветки с правками тех же файлов сначала
-  влить.
-
 - `М` **Осколки ночью — цвета дня** (проверяющий, 10 октября 2026):
   осколки блоков рисует тот же конвейер свечения, что снаряды
   (`ProjectileRenderer`, `particles_`), цвет делится на множитель
