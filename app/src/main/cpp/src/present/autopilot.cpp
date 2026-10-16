@@ -82,7 +82,22 @@ void topUp(items::Inventory& inv, u16 item, u16 want) {
     if (have < want) inv.addItem(item, (u16)(want - have));
 }
 
+/// Сколько штук в сумке, не считая пояса.
+u32 inBag(const items::Inventory& inv, u16 item) {
+    u32 n = 0;
+    for (u32 i = 0; i < items::INV_HOTBAR_OFFSET; ++i)
+        if (inv.at(i).itemId == item) n += inv.at(i).count;
+    return n;
+}
+
 } // namespace
+
+void Autopilot::restock(items::Inventory& inv) {
+    for (u32 i = 0; i < BENCH_COUNT; ++i)
+        if (inBag(inv, BENCH_ITEMS[i]) == 0) inv.addItem(BENCH_ITEMS[i], 1);
+    if (const crafting::Recipe* r = craftRecipe())
+        for (const crafting::RecipeIngredient& in : r->inputs) topUp(inv, in.itemId, in.count);
+}
 
 void Autopilot::equip(world::ChunkManager& world, ecs::Registry& reg, player::Player& hero) {
     auto* inv = reg.get<items::Inventory>(hero.entity());
@@ -91,9 +106,7 @@ void Autopilot::equip(world::ChunkManager& world, ecs::Registry& reg, player::Pl
     inv->hotbarSlot(SLOT_PICKAXE) = items::ItemStack{ items::ITEM_IRON_PICKAXE, 1 };
     inv->hotbarSlot(SLOT_SWORD)   = items::ItemStack{ items::ITEM_IRON_SWORD, 1 };
     inv->hotbarSlot(SLOT_TORCH)   = items::ItemStack{ items::ITEM_TORCH, 32 };
-    for (u32 i = 0; i < BENCH_COUNT; ++i) inv->addItem(BENCH_ITEMS[i], 1);
-    if (const crafting::Recipe* r = craftRecipe())
-        for (const crafting::RecipeIngredient& in : r->inputs) inv->addItem(in.itemId, in.count);
+    restock(*inv);
     // Герой ролика — обученный боец: защита у него есть, иначе
     // «закрывается на замах» в поединке не случилось бы — блок
     // поднимается, только когда способность получена (Player::update).
@@ -284,9 +297,9 @@ void Autopilot::craft(player::Player& hero, f32 dt, PilotOutput& out) {
     out.cmd.yaw = 0.f;
     const crafting::Recipe* r = craftRecipe();
     if (!crafted_ && timer_ > 1.2f && r) {
-        // Материалы — то, что герой принёс с собой (их кладёт equip);
+        // Материалы — то, что герой принёс с собой (реквизит, restock);
         // в новом круге ролика — снова в сумке.
-        for (const crafting::RecipeIngredient& in : r->inputs) topUp(*inv, in.itemId, in.count);
+        restock(*inv);
         player::ScreenAction a;
         a.kind = player::ScreenActionKind::Craft;
         a.recipe = r->id;
@@ -333,7 +346,11 @@ void Autopilot::lay(player::Player& hero, f32 dt, PilotOutput& out) {
     // проезжая вдоль стола, видит их по одному, а не кучей.
     const glm::vec2 to{ ITEMS_STAND.x + (f32)spots_ * LAY_STEP - p.x, mid + side * LAY_REACH - p.z };
     const f32 off = glm::length(to);
-    if (off > 0.2f) {
+    // К месту — не дольше LAY_WAIT_S с прошлого броска: упёрся в стол или
+    // в жителя — бросает оттуда, где стоит, а не ждёт без срока
+    // (хвосты #181).
+    constexpr f32 LAY_WAIT_S = 2.f;
+    if (off > 0.2f && timer_ < LAY_WAIT_S) {
         // Шаг в осях взгляда: вправо (−cos, sin), вперёд (sin, cos).
         const f32 cy = std::cos(yaw), sy = std::sin(yaw);
         const glm::vec2 m{ -to.x * cy + to.y * sy, to.x * sy + to.y * cy };
@@ -342,12 +359,13 @@ void Autopilot::lay(player::Player& hero, f32 dt, PilotOutput& out) {
     }
     if (laid_ >= BENCH_COUNT || timer_ < 0.6f) return;
     timer_ = 0.f;
+    // Подобранное в прошлом круге — снова в сумке (реквизит, restock).
+    if (laid_ == 0) restock(*inv);
     // Следующий предмет, который есть в сумке, а не на поясе: орудия
     // пояса герой из рук не бросает, и место у стола за ними не
     // пропускается.
     while (laid_ < BENCH_COUNT) {
         const u16 item = BENCH_ITEMS[laid_++];
-        if (countOf(*inv, item) == 0) inv->addItem(item, 1);   // подобрал в прошлом круге — снова в сумке
         for (u32 i = 0; i < items::INV_HOTBAR_OFFSET; ++i)
             if (inv->at(i).itemId == item) {
                 player::ScreenAction a;
