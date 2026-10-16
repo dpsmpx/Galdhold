@@ -889,8 +889,12 @@ glm::vec3 homeForNewcomer(const Settlement& t, u64 key) {
 ///     когда других не осталось: уйди он первым, дома еды станет меньше,
 ///     а не ртов; причина — голод;
 ///   - без работы — работник, чьё место (поле, лес, рудник, угодья)
-///     опустело насовсем, к соседу, у которого такое место есть;
-///     причина — опустевшее место.
+///     опустело насовсем, к соседу, у которого такое место есть и где
+///     его прокормят — по тому же правилу еды, что при голоде: иначе
+///     рудокоп уходил бы в вымершую деревню к целому руднику, там
+///     голодал, возвращался — и так без конца (100000 суток проверки
+///     переселения без цикла, 16 октября 2026); причина — опустевшее
+///     место.
 /// @return было ли событие: такие сутки в повтор не берутся
 bool migrateDay(const std::vector<Settlement*>& group, u64 day, std::vector<DayLog>& logs,
                 std::vector<Report>& rep) {
@@ -899,6 +903,19 @@ bool migrateDay(const std::vector<Settlement*>& group, u64 day, std::vector<DayL
         return group.size();
     };
     bool any = false;
+
+    // Прокормит ли сосед ещё одного: не голодает сам, и еды на складе
+    // хватит всем, кто там живёт и кто к нему идёт, и новому — на
+    // MIGRANT_FOOD_DAYS суток. Еды и ртов — для выбора, у кого её на
+    // душу больше.
+    auto feedsOneMore = [&](const Settlement& t, u64& food, u64& mouths) {
+        if (t.hungerDays > 0) return false;
+        mouths = (u64)t.alive() + 1;
+        for (const Settlement* g : group)
+            for (const Migrant& m : g->leaving) mouths += m.to == t.id ? 1u : 0u;
+        food = foodOf(t);
+        return food >= mouths * MIGRANT_FOOD_DAYS;
+    };
 
     // ---- Приход ----
     for (usize i = 0; i < group.size(); ++i) {
@@ -943,13 +960,8 @@ bool migrateDay(const std::vector<Settlement*>& group, u64 day, std::vector<DayL
             for (const Link& l : s.links) {
                 const usize j = indexOf(l.to);
                 if (j == group.size()) continue;
-                const Settlement& t = *group[j];
-                if (t.hungerDays > 0) continue;
-                u64 mouths = (u64)t.alive() + 1;
-                for (const Settlement* g : group)
-                    for (const Migrant& m : g->leaving) mouths += m.to == t.id ? 1u : 0u;
-                const u64 food = foodOf(t);
-                if (food < mouths * MIGRANT_FOOD_DAYS) continue;
+                u64 food = 0, mouths = 1;
+                if (!feedsOneMore(*group[j], food, mouths)) continue;
                 // Больше еды на душу — сравнение дробей без деления.
                 if (dest == group.size() || food * bestMouths > bestFood * mouths) {
                     dest = j;
@@ -995,6 +1007,8 @@ bool migrateDay(const std::vector<Settlement*>& group, u64 day, std::vector<DayL
                     if (j == group.size()) continue;
                     const Site* there = group[j]->siteOf(kind);
                     if (!there || siteExhausted(*there)) continue;
+                    u64 food = 0, mouths = 1;
+                    if (!feedsOneMore(*group[j], food, mouths)) continue;
                     dest = j;
                     who = k;
                     why = lastEvent(s, EventType::SiteExhausted, (u64)kind);
