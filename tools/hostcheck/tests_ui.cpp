@@ -2072,6 +2072,8 @@ void testNoEnglishOnScreen() {
     // смотрит на «FPS 60» (docs/audits/UI_UX_AUDIT_V1.md, И5).
     check(!config::settingsConst().showFps && !config::settingsConst().showCoordinates,
           "счётчик кадров и координаты по умолчанию выключены");
+    check(config::settingsConst().showTargetOutline,
+          "рамка цели по умолчанию включена (3.3.5, постановка автора)");
     // Язык — и в словаре, и в настройках: строка «Язык» показывает
     // значение из настроек, и прежде проверка видела там английский.
     config::settings().language = config::Language::Russian;
@@ -4400,8 +4402,8 @@ void testDebugWindow() {
             readSource("app/src/main/cpp/src/main.cpp");
         check(src.find("VOXEL_DEV_TOOLS") == std::string::npos,
               "вход в окно отладки не зависит от флага сборки — он есть и в выпуске");
-        check(ui::settingsRowCount(ui::SettingsTab::Ui) == 5 &&
-              ui::settingsRowCount(ui::SettingsTab::Ui, true) == 6,
+        check(ui::settingsRowCount(ui::SettingsTab::Ui) == 6 &&
+              ui::settingsRowCount(ui::SettingsTab::Ui, true) == 7,
               "строка входа — во вкладке «Интерфейс» на телефоне и на компьютере");
     }
 
@@ -6546,7 +6548,7 @@ void testWindowSettings() {
         rig.sys.settingsTab = ui::SettingsTab::Ui;
         int changed = 0;
         rig.sys.onSettingsChanged = [&changed]() { ++changed; };
-        const u32 row = 4;   // масштаб, видимость, кадры, координаты — и он
+        const u32 row = 5;   // масштаб, видимость, кадры, координаты, рамка цели — и он
         rig.tap([&]() { return rig.sys.settingsLayout().row(row); });
         check(config::settingsConst().fullscreen && changed == 1,
               "касание строки включает полный экран и сообщает игре");
@@ -6558,11 +6560,13 @@ void testWindowSettings() {
         a.fullscreen = true;
         a.windowW = 1600;
         a.windowH = 900;
+        a.showTargetOutline = false;
         a.save(path);
         config::Settings b;
         b.load(path);
         check(b.fullscreen && b.windowW == 1600 && b.windowH == 900,
               "полный экран и размер окна переживают settings.cfg");
+        check(!b.showTargetOutline, "выключенная рамка цели переживает settings.cfg");
         config::Settings c;
         c.windowW = 10;
         c.windowH = 99999;
@@ -9453,6 +9457,8 @@ void testSettingsButtonsWork() {
           "счётчик кадров" },
         { ui::SettingsTab::Ui,     3, &config::Settings::showCoordinates,
           "координаты" },
+        { ui::SettingsTab::Ui,     4, &config::Settings::showTargetOutline,
+          "рамка цели" },
         { ui::SettingsTab::Game,   1, &config::Settings::autosaveEnabled,
           "автосохранение" },
     };

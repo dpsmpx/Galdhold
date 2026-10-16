@@ -117,7 +117,7 @@ void EntityLayer::scenePipelines(std::vector<vk::GraphicsPipeline*>& out) {
 }
 
 OutlineTarget aimOutline(const world::VoxelWorld& world, const physics::RayHit& hit,
-                         const player::Player* player) {
+                         const player::Player* player, bool aimFrame) {
     OutlineTarget o{};
     if (!hit.hit) return o;
     const glm::ivec3 b = hit.block;
@@ -161,6 +161,9 @@ OutlineTarget aimOutline(const world::VoxelWorld& world, const physics::RayHit& 
         }
         refused = player->mineRefused;
     }
+    // Рамка цели выключена: без удара по блоку рамки нет, набитое —
+    // есть.
+    if (!aimFrame && progress <= 0.f && !active && refused <= 0.f) return OutlineTarget{};
     outlineStyle(o, progress, active, refused, pulse);
     return o;
 }

@@ -5580,3 +5580,32 @@ void testLodDistanceSetting() {
     check(rs.find("g.objectDetailNow(), g.lodDistance") != std::string::npos,
           "кадр берёт ступени по ползунку");
 }
+
+// ------------------------------------------------------------
+// Рамка цели — опцией (3.3.5, постановка автора: «визуальное
+// обозначение блока или сущности, на которую смотрит игрок, сделай
+// опцией, по умолчанию включённой»). Выключенная прячет рамку прицела,
+// но набитое на блоке под ударом видно всегда: иначе добыча шла бы
+// вслепую.
+// ------------------------------------------------------------
+void testTargetOutlineOption() {
+    group("рамка цели — опцией: без удара прячется, набитое при добыче видно всегда");
+    world::blocks();
+    items::items();
+    world::ChunkManager wd(0x51A87ULL, 1);
+    ecs::Registry reg;
+    player::Player pl;
+    pl.init(reg, glm::vec3(0.5f, 64.f, 0.5f));
+    physics::RayHit hit;
+    hit.hit       = true;
+    hit.block     = glm::ivec3(3, 60, 3);
+    hit.blockType = world::STONE;
+    check(render::aimOutline(wd, hit, &pl, true).visible, "включена — рамка у блока под прицелом");
+    check(!render::aimOutline(wd, hit, &pl, false).visible, "выключена — рамки прицела нет");
+    pl.mining.block     = hit.block;
+    pl.mining.blockType = hit.blockType;
+    pl.mining.progress  = 0.4f;
+    pl.mining.active    = true;
+    check(render::aimOutline(wd, hit, &pl, false).visible,
+          "но блок под ударом виден и с выключенной: набитое показывается");
+}

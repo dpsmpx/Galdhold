@@ -135,6 +135,7 @@ void testHotbarShape();
 void testHudButtonHints();
 void testInputBindsScreen();
 void testWindowSettings();
+void testTargetOutlineOption();
 void testInputBindings();
 void testInventoryShowsEverySlot();
 void testSortButtonOnEveryScreen();
@@ -517,6 +518,7 @@ int main(int argc, char** argv) {
     RUN(testHudButtonHints);
     RUN(testInputBindsScreen);
     RUN(testWindowSettings);
+    RUN(testTargetOutlineOption);
     RUN(testInputBindings);
     RUN(testInventoryShowsEverySlot);
     RUN(testSortButtonOnEveryScreen);

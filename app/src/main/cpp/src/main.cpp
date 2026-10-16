@@ -4037,13 +4037,16 @@ struct Engine final : platform::App {
             const bool beingFirst = aiming && look.entity.valid() &&
                                     (!hit.hit || look.entityDist < hit.distance);
             render::OutlineKind kind = render::OutlineKind::None;
-            if (beingFirst)
+            // Рамка цели — опцией (3.3.5): выключена — существо не
+            // обводится, у блока остаётся только набитое при добыче.
+            const bool aimFrame = cfg::settingsConst().showTargetOutline;
+            if (beingFirst && aimFrame)
                 kind = registry.get<npc::NpcTag>(look.entity) ? render::OutlineKind::Friend
                      : registry.get<ecs::EnemyTag>(look.entity) ? render::OutlineKind::Enemy
                      : render::OutlineKind::Neutral;
             entityLayer_.setOutline(look.entity, kind);
             render->setOutline(render::aimOutline(*world, beingFirst ? physics::RayHit{} : hit,
-                                                  player.get()));
+                                                  player.get(), aimFrame));
             render::gameLights(player.get(), gameLights_);
             render->setTransientLights(gameLights_.data(), (u32)gameLights_.size());
             overlayPlayer_ = player.get();
