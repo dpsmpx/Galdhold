@@ -535,6 +535,8 @@ void UiSystem::buildFrame(player::Player& player,
     }
     motionScrimFrom_ = motionFrom_ = motionContentFrom_ = MOTION_NONE;
     menuSheet_ = Rect{};
+    titleTextRight_ = -1.f;
+    titleRowTaken_.clear();
 
     // Обновляем кэш ресурсов
     {
@@ -680,6 +682,8 @@ void UiSystem::buildFrame(player::Player& player,
         }
     }
 
+    // Строка состояния — часть окна: проявляется вместе с ним.
+    drawWindowStatus();
     // Полосы прокрутки — поверх списков, но под тем, что выше экрана.
     drawScrollbars();
     applyOpenMotion();
@@ -1535,6 +1539,86 @@ void UiSystem::drawJournal() {
         const f32 bx = right ? area.x + area.w - bw : area.x;
         ui_.rect(bx, area.y + area.h + pad * 0.5f, bw, bh,
                  hudTint(withAlpha(theme::TextSecondary, 200)));
+    }
+}
+
+// ============================================================
+// Строка состояния окна
+// ============================================================
+//
+// Журнал событий рисуется под окнами (решение автора 16 октября 2026),
+// и то, что сказано при открытом окне — путь выгруженного мира,
+// «сохранено», отказ торговца, цена синхронизации в настройках, — под
+// окном не видно. Окно показывает последнее событие само: в строке
+// заголовка, где между заголовком и кнопками справа свободно; в
+// главном меню — в ряду версии, над миром.
+void UiSystem::drawWindowStatus() {
+    windowStatusRect_ = Rect{};
+    if (screen == Screen::Hud || screen == Screen::ButtonLayout ||
+        screen == Screen::Presentation)
+        return;
+    const Notice* n = nullptr;
+    for (auto it = notices_.rbegin(); it != notices_.rend(); ++it)
+        if (!it->leaving()) { n = &*it; break; }
+    if (!n) return;
+
+    const f32 gap = layout_.dp(theme::SPACE_L_DP);
+    Rect band{};
+    if (titleTextRight_ >= 0.f) {
+        // Кнопки строки заголовка («новый мир», «сортировать», закрыть)
+        // — те, что стоят в ней правее заголовка; строка — до первой.
+        const Rect t = layout_.menuTitle();
+        const f32 x0 = titleTextRight_ + gap;
+        f32 x1 = t.x + t.w;
+        auto obstacle = [&](const Rect& r) {
+            if (r.w <= 0.f || r.h <= 0.f || r.x < x0) return;
+            if (r.y >= t.y + t.h || r.y + r.h <= t.y) return;
+            x1 = std::min(x1, r.x - gap);
+        };
+        for (const Rect& r : ui_.interactiveRects()) obstacle(r);
+        for (const Rect& r : titleRowTaken_) obstacle(r);
+        band = { x0, t.y, x1 - x0, t.h };
+    } else if (screen == Screen::MainMenu) {
+        const MainMenuLayout L = mainMenuLayout();
+        band = L.version;
+        if (!gameVersion.empty() && band.w > 0.f) {
+            const f32 vs = ui_.fitScale(gameVersion, band.w, theme::TEXT_CAPTION);
+            band.w -= ui_.textWidth(gameVersion, vs) + gap;
+        }
+    }
+    if (band.w < layout_.dp(WINDOW_STATUS_MIN_W_DP) || band.h <= 0.f) return;
+
+    // Строкой подписи; не помещается — в две, тесно и так — мельче.
+    const f32 pad  = layout_.dp(theme::SPACE_XS_DP);
+    const f32 mark = layout_.dp(JOURNAL_MARK_DP);
+    const f32 textW = band.w - pad * 3.f - mark;
+    f32 scale = theme::TEXT_LABEL;
+    auto lines = ui_.wrappedLines(n->text, textW, scale);
+    auto fits = [&](usize count, f32 sc) {
+        return count <= 2 && (f32)count * ui_.lineStep(sc) + pad * 2.f <= band.h;
+    };
+    if (!fits(lines.size(), scale)) {
+        scale = theme::TEXT_CAPTION;
+        lines = ui_.wrappedLines(n->text, textW, scale);
+    }
+    if (lines.size() > 2) lines.resize(2);   // остальное — в журнале под окном
+    if (lines.empty()) return;
+
+    f32 lineW = 0.f;
+    for (const auto& l : lines) lineW = std::max(lineW, ui_.textWidth(l, scale));
+    const f32 step = ui_.lineStep(scale);
+    const f32 h = (f32)lines.size() * step + pad * 2.f;
+    const Rect r{ band.x, band.y + (band.h - h) * 0.5f, lineW + pad * 3.f + mark, h };
+    windowStatusRect_ = r;
+
+    const u8 a = (u8)(255.f * std::clamp(n->age / theme::ANIM_TOAST_IN_S, 0.f, 1.f));
+    const UiColor tone = theme::noticeColor(n->kind);
+    ui_.rect(r.x, r.y, r.w, r.h, withAlpha(theme::Panel, (u8)(a * theme::ALPHA_PANEL / 255)));
+    ui_.rect(r.x, r.y, mark, r.h, withAlpha(tone, a));
+    f32 ty = r.y + pad + (step - ui_.textHeight(scale)) * 0.5f;
+    for (const auto& l : lines) {
+        ui_.text(l, r.x + mark + pad * 2.f, ty, scale, withAlpha(tone, a));
+        ty += step;
     }
 }
 

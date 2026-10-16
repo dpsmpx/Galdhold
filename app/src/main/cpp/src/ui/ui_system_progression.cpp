@@ -34,6 +34,7 @@ void UiSystem::drawSkillTreeScreen(player::Player& player) {
                  r.y + (r.h - ui_.textHeight(theme::TEXT_LABEL)) * 0.5f,
                  theme::TEXT_LABEL,
                  tree->unspentPoints > 0 ? theme::Accent : theme::TextPrimary);
+        takeTitleRow({ r.x + r.w - tw, r.y, tw, r.h });
     }
 
     // Три столбца ветвей.
@@ -309,6 +310,7 @@ void UiSystem::drawAttributesScreen(player::Player& player) {
     ui_.text(pts, apply.x - layout_.dp(theme::SPACE_L_DP) - pw,
              title.y + (title.h - ui_.textHeight(theme::TEXT_BODY)) * 0.5f,
              theme::TEXT_BODY, left > 0 ? theme::Accent : theme::TextSecondary);
+    takeTitleRow({ apply.x - layout_.dp(theme::SPACE_L_DP) - pw, title.y, pw, title.h });
 
     struct AttrRow { const char* label; const char* desc; i32 value; UiColor color; };
     const AttrRow rows[4] = {

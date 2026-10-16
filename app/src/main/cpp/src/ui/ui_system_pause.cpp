@@ -195,6 +195,7 @@ void UiSystem::drawMenuBackdrop(const char* title, const Rect* fit) {
     ui_.text(title, t.x,
              t.y + (t.h - ui_.textHeight(ts)) * 0.5f,
              ts, theme::TextPrimary);
+    titleTextRight_ = t.x + ui_.textWidth(title, ts);
 }
 
 void UiSystem::drawPauseMenu(player::Player& player) {

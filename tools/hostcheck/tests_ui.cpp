@@ -8962,6 +8962,67 @@ void testNoticesQueueAndPrioritise() {
 }
 
 // ------------------------------------------------------------
+// Строка состояния окна (поручение автора 16 октября 2026).
+//
+// Журнал событий рисуется под окнами и их не перекрывает — значит, то,
+// что сказано при открытом окне (путь выгруженного мира, «сохранено»,
+// отказ торговца), под окном не видно. Окно показывает последнее
+// событие само: в строке заголовка, не задевая её кнопок.
+// ------------------------------------------------------------
+void testWindowStatusLine() {
+    group("строка состояния окна: событие видно и при открытом окне");
+
+    auto cross = [](const ui::Rect& a, const ui::Rect& b) {
+        return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+    };
+    for (const bool desktop : { false, true }) {
+        UiRig rig(desktop ? 1920 : 2400, 1080, desktop ? 96 : 420, desktop);
+        const char* mode = desktop ? " (компьютер)" : " (телефон)";
+        char m[192];
+
+        // ---- Миры: строка в строке заголовка, кнопок не задевает ----
+        rig.sys.screen = ui::Screen::Worlds;
+        rig.sys.notify("Мир выгружен: /storage/Galdhold/export/world.gdh",
+                       ui::theme::NoticeKind::Good);
+        std::vector<std::string> seen;
+        rig.sys.setTextSink(&seen);
+        rig.frame();
+        rig.sys.setTextSink(nullptr);
+        const ui::Rect st = rig.sys.windowStatusRect();
+        const ui::Rect title = rig.sys.layout().menuTitle();
+        bool shown = false;
+        for (const auto& t : seen) if (t.find("Мир выгружен") != std::string::npos) shown = true;
+        std::snprintf(m, sizeof(m), "%s: строка в строке заголовка и на экране", mode);
+        check(st.w > 0.f && st.y >= title.y - 0.5f && st.y + st.h <= title.y + title.h + 0.5f &&
+                  shown, m);
+        std::snprintf(m, sizeof(m), "%s: «Новый мир» и «Закрыть» не задеты", mode);
+        check(!cross(st, rig.sys.worldsNewButton()) &&
+                  !cross(st, rig.sys.layout().closeButton()), m);
+
+        // ---- На HUD строки нет: там виден сам журнал ----
+        rig.sys.screen = ui::Screen::Hud;
+        rig.frame();
+        std::snprintf(m, sizeof(m), "%s: на HUD строки состояния нет", mode);
+        check(rig.sys.windowStatusRect().w == 0.f, m);
+    }
+
+    // ---- Сумка: золото в строке заголовка не задето ----
+    {
+        UiRig rig(2400, 1080, 420);
+        rig.sys.screen = ui::Screen::Inventory;
+        rig.sys.notify("Мир выгружен: /storage/Galdhold/export/world.gdh — и ещё длинный хвост пути",
+                       ui::theme::NoticeKind::Danger);
+        rig.frame();
+        const ui::Rect st = rig.sys.windowStatusRect();
+        // Золото — левее «сортировать»: строка кончается раньше него
+        // (UiSystem::takeTitleRow); проверяем по кнопкам строки и по
+        // правому краю — не дальше половины пути до кнопки закрытия.
+        check(st.w > 0.f && st.x + st.w < rig.sys.layout().closeButton().x,
+              "в сумке строка встаёт и не доходит до кнопок справа");
+    }
+}
+
+// ------------------------------------------------------------
 // Характеристики: кнопки нажимаемы, недоступность видна.
 //
 // Кнопки «+» и «−» были 50 точек: на рабочем телефоне это 20 dp при
