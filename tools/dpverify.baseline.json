@@ -2,33 +2,6 @@
   "schema": 1,
   "entries": [
     {
-      "fingerprint": "sha256:f4cf88a4cb5077cf5b0e8b274df8c5e2b607ddb88f71a762f292f34b785e1205",
-      "check": "docs.links",
-      "rule": "missing-path-ref",
-      "path": "app/src/main/cpp/src/world/features.h",
-      "message": "нет tools/preview",
-      "reason": "комментарии называют удалённый tools/preview — было до подключения DP Verify (Р21); пункт TODO.md «Комментарии называют удалённый инструмент preview»",
-      "date": "2026-10-06"
-    },
-    {
-      "fingerprint": "sha256:52a4af5e13e016dad53295ad8dbf3b20e93c2d75398e1b4da66afba0f7bb48ed",
-      "check": "docs.links",
-      "rule": "missing-path-ref",
-      "path": "tools/vkcheck/vkcheck.cpp",
-      "message": "нет tools/preview",
-      "reason": "комментарии называют удалённый tools/preview — было до подключения DP Verify (Р21); пункт TODO.md «Комментарии называют удалённый инструмент preview»",
-      "date": "2026-10-06"
-    },
-    {
-      "fingerprint": "sha256:06a2fbca76a068de75636c1680a3d57ed45a7b504dffeffe9d6f05a6125bde09",
-      "check": "docs.refs",
-      "rule": "missing-section",
-      "path": "ROADMAP/Соцсети и публичный образ.md",
-      "message": "в ROADMAP/ROADMAP.md нет раздела «Соцсети и публичный образ, боты Discord»",
-      "reason": "в ROADMAP.md это пункт списка, а не раздел — было до подключения DP Verify (Р21); пункт TODO.md «Ссылка на раздел «Соцсети и публичный образ, боты Discord»»",
-      "date": "2026-10-06"
-    },
-    {
       "fingerprint": "sha256:f8bb1b404399614e4c300e39d1b51bf067a55e71b7a0576fb4c2e673cc2cbc9d",
       "check": "format.text",
       "rule": "no-final-newline",
