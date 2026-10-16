@@ -616,6 +616,19 @@ void testBossProfiles() {
         check(calm.profile == angry.profile && angry.wrath == 2 &&
               angry.chargeRestMult < calm.chargeRestMult && angry.helpers > calm.helpers, m);
     }
+
+    // Злость после загрузки (проверяющий #186): деревни вокруг зала
+    // игра спрашивает с постройкой по требованию (Settlements::at), а
+    // не только построенные (find), — иначе босс, вставший раньше
+    // деревень, был бы спокоен при той же беде.
+    {
+        const std::string mn = readSource("app/src/main/cpp/src/main.cpp");
+        const usize at = mn.find("void wireBossWrath()");
+        const std::string body = at == std::string::npos ? std::string() : mn.substr(at, 2400);
+        check(body.find("all->at(world->generator(), sx + dx, sz + dz, worldSeed)") != std::string::npos &&
+                  body.find("all->find(") == std::string::npos,
+              "злость считается по деревням, построенным по требованию, а не по уже построенным");
+    }
 }
 
 // ------------------------------------------------------------

@@ -3323,16 +3323,23 @@ struct Engine final : platform::App {
     /// злее. Поселения ведёт игра — спавнер спрашивает её. Смотрим
     /// ячейку зала и восемь соседних: деревня, из которой ходят в это
     /// подземелье, рядом, но не в той же ячейке.
+    ///
+    /// Поселения — `at`, а не `find`: после загрузки босс встаёт раньше,
+    /// чем построятся деревни вокруг, и по одним построенным злость
+    /// выходила бы 0 — «те же события — тот же бой» не держалось бы
+    /// (проверяющий #186). `at` строит регион с сохранённым поверх и
+    /// догоняет время — то же состояние, что увидел бы пришедший в
+    /// деревню.
     void wireBossWrath() {
         spawner->setBossWrath([this](glm::ivec2 hall) -> u8 {
-            const auto* all = registry.service<settlement::Settlements>();
+            auto* all = registry.service<settlement::Settlements>();
             if (!all || !world) return 0;
             const i32 sx = (i32)std::floor((f32)hall.x / (f32)world::SUPER_CHUNK_BLOCKS);
             const i32 sz = (i32)std::floor((f32)hall.y / (f32)world::SUPER_CHUNK_BLOCKS);
             u8 worst = 0;
             for (i32 dz = -1; dz <= 1; ++dz)
                 for (i32 dx = -1; dx <= 1; ++dx) {
-                    const settlement::Settlement* st = all->find(settlement::settlementId(sx + dx, sz + dz));
+                    const settlement::Settlement* st = all->at(world->generator(), sx + dx, sz + dz, worldSeed);
                     if (!st) continue;
                     const settlement::Situation sit = settlement::situationOf(*st, &world->generator());
                     if (sit.threat == settlement::Threat::Violence || sit.threat == settlement::Threat::Roads)
