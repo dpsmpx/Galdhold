@@ -68,12 +68,22 @@ private:
 /// получает её содержимое разом, россыпью подбираемых предметов.
 /// Держать в мире сундук, который никто не откроет, незачем — камера
 /// замурована, и дойти до неё можно только одним способом.
+/// Кто что нашёл за такт: по записи на вскрытое место.
+struct TreasureFind {
+    ecs::Entity by{};      ///< кто дошёл первым
+    u32         items = 0; ///< сколько стопок высыпалось
+};
+
 class TreasureKeeper {
 public:
-    /// @return сколько предметов высыпано за этот кадр (0 — никто
-    ///         ни до чего не докопался)
+    /// who — участники (Р3): клад открывает ближайший из дошедших до
+    /// него; что кем найдено — в `found`. Содержимое — таблицы места
+    /// (content/treasures.toml, items::treasureLoot).
+    /// @return сколько предметов высыпано за этот такт (0 — никто ни до
+    ///         чего не докопался); кости охотника у логова — не клад.
     u32 update(world::ChunkManager& world, ecs::Registry& reg,
-               const glm::vec3& playerPos, u64 worldSeed);
+               sim::Participants who, u64 worldSeed,
+               std::vector<TreasureFind>* found = nullptr);
 
     u32 openedCount() const { return (u32)opened_.size(); }
 

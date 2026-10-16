@@ -818,9 +818,9 @@ void testSecretTreasureAndItsQuest() {
                                 (f32)site.center.z + 0.5f };
         const glm::vec3 far = inside + glm::vec3(60.f, 0.f, 60.f);
 
-        check(keeper.update(world, reg, far, SEED) == 0,
+        check(keeper.update(world, reg, sim::one({ ecs::Entity{}, far }), SEED) == 0,
               "издали клад не открывается");
-        const u32 spilled = keeper.update(world, reg, inside, SEED);
+        const u32 spilled = keeper.update(world, reg, sim::one({ ecs::Entity{}, inside }), SEED);
         {
             char m[120];
             std::snprintf(m, sizeof(m), "в камере высыпалось стопок: %u", spilled);
@@ -831,7 +831,7 @@ void testSecretTreasureAndItsQuest() {
 
         // Второй раз тот же клад не наполняется: иначе это не клад,
         // а бесконечный источник золота.
-        const u32 again = keeper.update(world, reg, inside, SEED);
+        const u32 again = keeper.update(world, reg, sim::one({ ecs::Entity{}, inside }), SEED);
         check(again == 0, "вскрытый клад второй раз не наполняется");
 
         // И переживает сохранение: докопался, вышел, загрузился —
@@ -844,7 +844,7 @@ void testSecretTreasureAndItsQuest() {
             check(save::deserializeTreasures(r, k2), "список вскрытых прочитан");
             check(k2.openedCount() == 1, "и в нём тот же тайник");
             ecs::Registry reg2;
-            check(k2.update(world, reg2, inside, SEED) == 0,
+            check(k2.update(world, reg2, sim::one({ ecs::Entity{}, inside }), SEED) == 0,
                   "после загрузки вскрытый клад пуст");
         }
     }

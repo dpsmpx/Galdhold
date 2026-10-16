@@ -551,6 +551,7 @@ void testSettingIsWhole() {
         "app/src/main/data/content/professions.toml", "app/src/main/data/content/props.toml",
         "app/src/main/data/content/recipes.toml",    "app/src/main/data/content/stocks.toml",
         "app/src/main/data/content/story.toml",      "app/src/main/data/content/weapons.toml",
+        "app/src/main/data/content/treasures.toml",
         "app/src/main/data/content/lang/ru.toml",    "app/src/main/cpp/src/config/localization.cpp",
     };
     const char* gone[] = { "trampoline", "shuriken", "bracelet", "shock",

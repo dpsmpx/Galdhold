@@ -7159,12 +7159,24 @@ void testDungeonLayout() {
             ecs::Registry reg;
             hazards::TreasureKeeper keeper;
             const glm::vec3 at{ (f32)L.caches[0].x + 0.5f, (f32)L.caches[0].y, (f32)L.caches[0].z + 0.5f };
-            const u32 far = keeper.update(mgr, reg, at + glm::vec3(6.f, 0.f, 0.f), SEED);
-            const u32 first = keeper.update(mgr, reg, at, SEED);
-            const u32 again = keeper.update(mgr, reg, at, SEED);
+            const u32 far = keeper.update(mgr, reg, sim::one({ ecs::Entity{}, at + glm::vec3(6.f, 0.f, 0.f) }), SEED);
+            const u32 first = keeper.update(mgr, reg, sim::one({ ecs::Entity{}, at }), SEED);
+            const u32 again = keeper.update(mgr, reg, sim::one({ ecs::Entity{}, at }), SEED);
             std::snprintf(m, sizeof(m), "в шести шагах — %u, у тайника — %u предметов, второй раз — %u",
                           far, first, again);
             check(far == 0 && first >= 2 && again == 0 && keeper.openedCount() == 1, m);
+
+            // Участников двое (Р3): открывает дошедший, весть — ему; то же
+            // место — то же содержимое (content/treasures.toml, бросок по
+            // ключу места).
+            ecs::Registry reg2;
+            const ecs::Entity near = reg2.create(), away = reg2.create();
+            const sim::ParticipantView two[] = { { away, at + glm::vec3(6.f, 0.f, 0.f) }, { near, at } };
+            hazards::TreasureKeeper k2;
+            std::vector<hazards::TreasureFind> found;
+            const u32 again2 = k2.update(mgr, reg2, sim::Participants(two), SEED, &found);
+            check(again2 == first && found.size() == 1 && found[0].by == near && found[0].items == first,
+                  "из двоих открывает дошедший, весть — ему, содержимое то же");
         }
     }
 }
@@ -7211,7 +7223,7 @@ void testStoryItemPlaces() {
             ecs::Registry reg;
             hazards::TreasureKeeper keeper;
             const glm::vec3 inside{ (f32)t.center.x + 0.5f, (f32)t.center.y, (f32)t.center.z + 0.5f };
-            const u32 spilled = keeper.update(mgr, reg, inside, seed);
+            const u32 spilled = keeper.update(mgr, reg, sim::one({ ecs::Entity{}, inside }), seed);
             std::snprintf(m, sizeof(m), "в кладе руины среза стопок %u, фонарей %u",
                           spilled, countOf(reg, items::ITEM_KEEPER_LANTERN));
             check(spilled >= 4 && countOf(reg, items::ITEM_KEEPER_LANTERN) == 1, m);
@@ -7227,7 +7239,7 @@ void testStoryItemPlaces() {
             hazards::TreasureKeeper keeper;
             const glm::vec3 inside{ (f32)other.center.x + 0.5f, (f32)other.center.y,
                                     (f32)other.center.z + 0.5f };
-            const u32 spilled = keeper.update(mgr, reg, inside, seed);
+            const u32 spilled = keeper.update(mgr, reg, sim::one({ ecs::Entity{}, inside }), seed);
             check(spilled >= 3 && countOf(reg, items::ITEM_KEEPER_LANTERN) == 0,
                   "в прочих кладах фонаря нет: он один на мир");
         }
@@ -7256,13 +7268,13 @@ void testStoryItemPlaces() {
     check(spot.y > 0, "кости есть куда положить");
     const glm::vec3 far  = mid + glm::vec3(40.f, 0.f, 0.f);
     const glm::vec3 near = mid + glm::vec3(12.f, 0.f, 0.f);
-    keeper.update(mgr, reg, far, seed);
+    keeper.update(mgr, reg, sim::one({ ecs::Entity{}, far }), seed);
     const u32 knivesFar = countOf(reg, items::ITEM_HUNTER_KNIFE);
-    keeper.update(mgr, reg, near, seed);
+    keeper.update(mgr, reg, sim::one({ ecs::Entity{}, near }), seed);
     bool waits = false;
     const u32 knivesNear = countOf(reg, items::ITEM_HUNTER_KNIFE, &waits);
     const u16 bones = mgr.getVoxel(spot.x, spot.y, spot.z);
-    keeper.update(mgr, reg, near, seed);
+    keeper.update(mgr, reg, sim::one({ ecs::Entity{}, near }), seed);
     const u32 knivesAgain = countOf(reg, items::ITEM_HUNTER_KNIFE);
     std::snprintf(m, sizeof(m), "ножей: в 40 блоках — %u, в 12 — %u, второй раз — %u; на месте — «%s»",
                   knivesFar, knivesNear, knivesAgain, world::blockKey(bones));
@@ -7272,7 +7284,7 @@ void testStoryItemPlaces() {
     hazards::TreasureKeeper k2;
     k2.setOpenedKeys(keeper.openedKeys());
     ecs::Registry reg2;
-    k2.update(mgr, reg2, near, seed);
+    k2.update(mgr, reg2, sim::one({ ecs::Entity{}, near }), seed);
     check(countOf(reg2, items::ITEM_HUNTER_KNIFE) == 0, "вскрытые останки после загрузки пусты");
     jobs::gJobs.stop();
 }

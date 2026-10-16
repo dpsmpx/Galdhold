@@ -115,6 +115,41 @@ bool LootRegistry::load(const platform::Assets& assets, data::Errors& err) {
     return ok;
 }
 
+namespace {
+LootTable g_treasures[(u32)TreasurePlace::Count];
+} // namespace
+
+const LootTable& treasureLoot(TreasurePlace place) {
+    return g_treasures[(u32)place < (u32)TreasurePlace::Count ? (u32)place : 0];
+}
+
+bool loadTreasures(const platform::Assets& assets, data::Errors& err) {
+    const usize before = err.count();
+    data::Document doc;
+    if (!doc.load(assets, "content/treasures.toml", err)) return false;
+    data::Table root = doc.root();
+    // Порядок — как у TreasurePlace: имя раздела — место.
+    static const char* const PLACES[(u32)TreasurePlace::Count] = { "ruin", "slice_ruin", "cache" };
+    for (u32 p = 0; p < (u32)TreasurePlace::Count; ++p) {
+        g_treasures[p].entries.clear();
+        data::Table t = root.table(PLACES[p], err);
+        if (!t.valid()) continue;
+        for (data::Table& e : t.tables("drops", err)) {
+            std::string item;
+            LootEntry le = readLootEntry(e, item, err);
+            le.itemId    = itemByKey(item);
+            if (le.itemId == ITEM_NONE && !item.empty())
+                e.fail(err, "item", "«" + item + "» — такого предмета нет");
+            g_treasures[p].entries.push_back(le);
+        }
+        t.finish(err);
+    }
+    root.finish(err);
+    const bool ok = err.count() == before;
+    LOGI("Клады: из %s%s", doc.name().c_str(), ok ? "" : ", с ошибками");
+    return ok;
+}
+
 const LootTable& LootRegistry::get(u16 mobId) const {
     if (mobId >= 256) return tables_[0];
     return tables_[mobId];

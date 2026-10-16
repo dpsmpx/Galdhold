@@ -302,6 +302,7 @@ struct Engine final : platform::App {
     /// Вскрытые тайники живут рядом с сохранением, а не в спавнере:
     /// это то, что в мире УЖЕ случилось.
     hazards::TreasureKeeper                treasures;
+    std::vector<hazards::TreasureFind>     treasureFinds_;   ///< кто что нашёл за такт
     std::unique_ptr<npc::NpcSpawner>       npcSpawner;
 
     save::SaveManager                      saveMgr;
@@ -3217,13 +3218,18 @@ struct Engine final : platform::App {
                 if (hurt > 0.f && ui && p.entity == self)
                     ui->notify(cfg::T(cfg::StrKey::Notif_Trap),
                                ui::theme::NotifyPriority::High);
-
-                // Тайник: докопавшемуся высыпается всё разом.
-                if (treasures.update(*world, registry, p.position, worldSeed) > 0 &&
-                    ui && p.entity == self)
-                    ui->notify(cfg::T(cfg::StrKey::Notif_Treasure),
-                               ui::theme::NotifyPriority::High);
             }
+
+            // Тайник: докопавшемуся высыпается всё разом. Весть — тому,
+            // кто дошёл.
+            treasureFinds_.clear();
+            if (treasures.update(*world, registry, participants_, worldSeed, &treasureFinds_) > 0 && ui)
+                for (const hazards::TreasureFind& f : treasureFinds_)
+                    if (f.by == self) {
+                        ui->notify(cfg::T(cfg::StrKey::Notif_Treasure),
+                                   ui::theme::NotifyPriority::High);
+                        break;
+                    }
         }
 
         lap(dbg::SimHazardsMs);
