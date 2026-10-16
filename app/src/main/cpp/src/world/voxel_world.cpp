@@ -206,7 +206,7 @@ void VoxelWorld::jobGenerate(void* data) {
         if (src) src(ctx->coord, *c);
 
         // Черновик генерации — в слои с палитрой (VoxelLayers): дальше
-        // чанк живёт в 17 КБ, а не в 256.
+        // чанк живёт в ~14 КБ, а не в 256.
         c->pack();
     }
 

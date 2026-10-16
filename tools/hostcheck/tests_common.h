@@ -256,10 +256,6 @@ void fillFlat(world::Chunk& c, i32 height, u16 block) {
 
 } // namespace
 
-/// Следующий такт симуляции. Спавнер тварей и ИИ решают по ключу, в
-/// котором есть такт (sim/keyed_random.h): проверка, зовущая их подряд
-/// без такта, получала бы одно и то же решение — как мир, в котором
-/// стоит время. В игре такт идёт сам (simTick).
 /// Одни ли воксели у двух чанков — из черновика или из слоёв (Chunk::copyVoxels).
 inline bool sameVoxels(const world::Chunk& a, const world::Chunk& b) {
     std::vector<u16> va((usize)world::CHUNK_VOL), vb((usize)world::CHUNK_VOL);
@@ -268,6 +264,10 @@ inline bool sameVoxels(const world::Chunk& a, const world::Chunk& b) {
     return va == vb;
 }
 
+/// Следующий такт симуляции. Спавнер тварей и ИИ решают по ключу, в
+/// котором есть такт (sim/keyed_random.h): проверка, зовущая их подряд
+/// без такта, получала бы одно и то же решение — как мир, в котором
+/// стоит время. В игре такт идёт сам (simTick).
 inline ecs::Registry& nextTick(ecs::Registry& r) {
     ++r.sim().tick;
     return r;

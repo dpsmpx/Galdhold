@@ -3803,10 +3803,14 @@ struct Engine final : platform::App {
             // и рендер.
             auto overBudget = world->collectOverBudget(participantCenters_);
             if (!overBudget.empty()) {
-                LOGI("память мира: %zu МБ при потолке %zu МБ — "
-                     "выгружаем %zu дальних чанков",
-                     world->residentBytes() >> 20,
+                // Выгрузку решает число чанков под потолок (по
+                // CHUNK_BYTES на чанк, с запасом), а не занятое: оно
+                // по настоящим вокселям меньше заложенного.
+                LOGI("память мира: чанков %zu при вместимости %zu (потолок %zu МБ, "
+                     "занято %zu МБ) — выгружаем %zu дальних",
+                     world->loadedChunks(), world->chunkCapacity(),
                      world->memoryBudget()  >> 20,
+                     world->residentBytes() >> 20,
                      overBudget.size());
                 toUnload.insert(toUnload.end(),
                                 overBudget.begin(), overBudget.end());

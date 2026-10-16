@@ -68,7 +68,7 @@ Chunk::Draft& Chunk::draft() {
     if (!draft_) {
         draft_ = takeDraft();
         voxels.unpack(draft_->data());
-        residentVoxelBytes.store((u32)(sizeof(VoxelLayers) + sizeof(Draft)), std::memory_order_relaxed);
+        residentVoxelBytes.store((u32)sizeof(Draft), std::memory_order_relaxed);
     }
     return *draft_;
 }
@@ -77,7 +77,7 @@ void Chunk::pack() {
     if (!draft_) return;
     voxels.assign(draft_->data());
     giveDraft(std::move(draft_));
-    residentVoxelBytes.store((u32)(sizeof(VoxelLayers) + voxels.heapBytes()), std::memory_order_relaxed);
+    residentVoxelBytes.store((u32)voxels.heapBytes(), std::memory_order_relaxed);
 }
 
 void Chunk::copyVoxels(u16* out) const {

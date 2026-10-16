@@ -201,8 +201,6 @@ ChunkRenderer::Upload ChunkRenderer::uploadMesh(vk::Context& ctx,
         // дырой, про которую все думают, что она нарисована.
         gm.uploaded = false;
     }
-    // Был широким, стал узким: свои индексы больше не нужны.
-    if (gm.valid && narrow) retire(gm.ib);
     if (!gm.valid) {
         // С запасом 25%, чтобы мелкие правки блоков не пересоздавали буфер.
         const u64 vbCap = vbBytes + vbBytes / 4;
@@ -231,6 +229,10 @@ ChunkRenderer::Upload ChunkRenderer::uploadMesh(vk::Context& ctx,
         VkBufferCopy c2{0, 0, ibBytes};
         vkCmdCopyBuffer(cmd, sIb->buffer, gm.ib.handle(), 1, &c2);
     }
+    // Был широким, стал узким: свои индексы больше не нужны — отпускаем
+    // только теперь, когда новый меш уже в пакете. Сорвись загрузка
+    // раньше, прежний меш остался бы со своими индексами без буфера.
+    if (narrow) retire(gm.ib);
     gm.sharedIndices = narrow;
     gm.indexType = narrow ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32;
 

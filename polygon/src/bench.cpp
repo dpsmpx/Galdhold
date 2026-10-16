@@ -138,6 +138,7 @@ int runBench(const char* filter) {
     auto makeChunk = [&](i32 cx, i32 cz) {
         auto c = std::make_shared<world::Chunk>();
         c->coord = { cx, 0, cz };
+        c->draft();
         source->generate(*c);
         c->pack();
         c->generated.store(true);

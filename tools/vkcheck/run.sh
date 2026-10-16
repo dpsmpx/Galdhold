@@ -94,7 +94,7 @@ SRCS=(
     "$SRC"/npc/{npc_rig,npc_def}.cpp "$SRC"/player/player_rig.cpp "$SRC"/mobs/mob_def.cpp
     "$SRC"/present/{scene,script}.cpp "$SRC"/combat/weapon.cpp
     "$SRC"/items/{item_def,item_models}.cpp "$SRC"/config/{localization,settings,graphics}.cpp "$SRC"/i18n/dictionary.cpp
-    "$SRC"/world/{chunk,block,block_types,flora_kinds,terrain,biome,noise,features,earthworks,building_plan,dungeon,interiors,slice,hydrology,landform,flora,spawn,start_marker}.cpp
+    "$SRC"/world/{chunk,voxel_layers,block,block_types,flora_kinds,terrain,biome,noise,features,earthworks,building_plan,dungeon,interiors,slice,hydrology,landform,flora,spawn,start_marker}.cpp
     "$SRC"/core/crashlog.cpp "$SRC"/core/debug_metrics.cpp "$SRC"/core/det_math.cpp "$SRC"/core/log_ring.cpp
     "$SRC"/core/shared_dir.cpp
     "$SRC"/core/file_io.cpp
