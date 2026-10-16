@@ -57,31 +57,30 @@ void emitQuad(const world::Quad& q, const world::BlockDef& def,
     const u32 base = (u32)verts.size();
     const u8* w    = WINDING[q.v0.face];
 
-    u8 ao[4];
-    for (int i = 0; i < 4; ++i) {
-        const u8 c = w[i];
+    // Разрез квада по диагонали. Если затенение углов несимметрично,
+    // разрез выбирается по нему: диагональ — между углами с большей
+    // суммой (затенение 3 — открытый угол, chunk.cpp, cornerAo), так
+    // было и до общей таблицы индексов. Иначе интерполяция легла бы
+    // поперёк квада по-разному на соседних гранях.
+    //
+    // Индексы при этом у каждого квада одни и те же — (0, 1, 2), (0, 2, 3)
+    // от его первой вершины: другой разрез — это вершины, выложенные со
+    // сдвигом на одну по кругу (те же треугольники, тот же обход). Так
+    // индексы всех чанков — один общий буфер (QUAD_INDEX_PATTERN,
+    // ChunkRenderer), и видеопамять под меш — одни вершины.
+    const bool shift = q.ao[w[0]] + q.ao[w[2]] <= q.ao[w[1]] + q.ao[w[3]];
+    for (int k = 0; k < 4; ++k) {
+        const u8 c = w[(k + (shift ? 1 : 0)) & 3];
         const glm::vec3& p = corners[c];
-        ao[i] = q.ao[c];
         const u8 r = waterTop ? (u8)(std::min(q.waterDepth[c], world::WATER_DEPTH_MAX) *
                                      WATER_DEPTH_STEP)
                               : cr;
         verts.push_back({
             packVoxelPos((u32)p.x, (u32)p.y, (u32)p.z,
-                         q.v0.face, ao[i], q.sky[c], def.colorJitter, waterTop),
+                         q.v0.face, q.ao[c], q.sky[c], def.colorJitter, waterTop),
             r, cg, cb, ca });
     }
-
-    // Разрез квада по диагонали. Если затенение углов несимметрично,
-    // разрез обязан идти через два ТЁМНЫХ угла: иначе интерполяция
-    // размажет тень поперёк квада, и на ровной стене проступит
-    // характерная «складка» из двух треугольников.
-    if (ao[0] + ao[2] > ao[1] + ao[3]) {
-        idx.push_back(base + 0); idx.push_back(base + 1); idx.push_back(base + 2);
-        idx.push_back(base + 0); idx.push_back(base + 2); idx.push_back(base + 3);
-    } else {
-        idx.push_back(base + 1); idx.push_back(base + 2); idx.push_back(base + 3);
-        idx.push_back(base + 1); idx.push_back(base + 3); idx.push_back(base + 0);
-    }
+    for (const u32 i : QUAD_INDEX_PATTERN) idx.push_back(base + i);
 }
 
 } // namespace

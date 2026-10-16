@@ -10,7 +10,7 @@
 # Поля (обязательные отмечены *):
 #   name*               английское имя, оно же ключ словаря перевода
 #   style*              melee | ranged | magic | aoe | buff | stream
-#   damage_type         physical | fire | frost | shock | poison | arcane
+#   damage_type         physical | fire | frost | lightning | poison | arcane
 #                       (по умолчанию physical)
 #   damage*             урон удара; у струи — в секунду
 #   reach*              досягаемость, метры (у ближнего — длина конуса)
@@ -29,6 +29,9 @@
 #   guard               какую долю удара держит поднятая защита, 0..1
 #   thrown              летит само оружие (метательный нож)
 #   short_blade         короткий клинок: срезает куст (items/gathering.h)
+#   ambush              удар из засады: по тому, кто бьющего ещё не
+#                       заметил, — во столько раз сильнее (1–5; по
+#                       умолчанию 1)
 
 # Пустая рука бьёт по-настоящему. Игра начинается без оружия, и
 # «нет оружия» не может значить «нечем защититься от первого же
@@ -205,8 +208,8 @@ recovery = 0.6
 shape = "cast"
 guard = 0.3
 
-[arcane_bracelet]
-name = "Arcane Bracelet"
+[arcane_bracer]
+name = "Arcane Bracer"
 style = "buff"
 damage_type = "arcane"
 damage = 0.0
@@ -216,9 +219,9 @@ mana = 25.0
 windup = 0.6
 recovery = 0.4
 shape = "cast"
-# Браслет не наносит урона вовсе — и держит лучше
+# Наруч не наносит урона вовсе — и держит лучше
 # всего в игре. Это и есть его роль: не оружие, а оберег,
-# и теперь у него она есть.
+# закрывающий руку.
 guard = 0.75
 
 # Иглы не носят с собой и не куют: каждую лепит мана в момент
@@ -257,3 +260,24 @@ cone = 0.55
 mana = 14.0
 shape = "cast"
 guard = 0.2
+
+# Нож пропавшего охотника (ROADMAP 3.2.11) — предмет с историей: лежит у
+# логова на останках охотника. Кинжал по руке, но заточен под охоту: по
+# зверю, который ещё не заметил, удар втрое сильнее. Подкрадываться
+# выгодно — со спины, пока тварь в покое или на обходе.
+[hunter_knife]
+name = "Hunter's Knife"
+style = "melee"
+damage = 6.0
+reach = 1.7
+cone = 1.0
+stamina = 3.0
+crit_chance = 0.2
+crit_mult = 2.0
+knockback = 0.6
+windup = 0.08
+recovery = 0.22
+shape = "stab"
+guard = 0.25
+short_blade = true
+ambush = 3.0

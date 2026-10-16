@@ -1301,37 +1301,27 @@ public:
     static constexpr f32 ATTR_ROW_H_DP     =  88.f;   ///< потолок
     static constexpr f32 ATTR_ROW_MAX_W_DP = 520.f;
 
-    // ---- уведомления ----
+    // ---- журнал событий (3.3.5) ----
     //
-    // Важное по центру, рядовое снизу. Место — тоже признак: по
-    // одному цвету отличить «новый уровень» от «предмет получен»
-    // нельзя.
-    Rect notice(u32 i, bool high, f32 textWidth) const {
-        const f32 pad = dp(theme::SPACE_L_DP);
-        const f32 hgt = dp(high ? NOTICE_HIGH_H_DP : NOTICE_H_DP);
-        const f32 wdt = textWidth + pad * 2.f;
-        const f32 gap = dp(theme::SPACE_S_DP);
-
-        // Важное — в верхней трети, но НИЖЕ служебных строк. Доля от
-        // высоты экрана и раскладка служебных строк считаются от
-        // разного: на 1280x720 уведомление начиналось на 202-й точке,
-        // а вторая служебная строка кончалась на 208-й — и накрывало
-        // её собой.
-        if (high) {
-            const f32 y = std::max(h_ * NOTICE_HIGH_Y_FRAC,
-                                   debugBottom() + dp(theme::SPACE_L_DP));
-            return { (w_ - wdt) * 0.5f, y, wdt, hgt };
-        }
-
-        // Рядовые стопкой снизу вверх, над подсказкой и поясом.
-        const f32 base = interactPrompt().y - dp(theme::SPACE_L_DP);
-        return { (w_ - wdt) * 0.5f,
-                 base - (f32)(i + 1) * (hgt + gap), wdt, hgt };
+    // Решение автора 16 октября 2026: всё — в журнал, сбоку над
+    // джойстиком — одно место для глаз (у левши — справа, вместе с
+    // джойстиком: flip). Ширина — полоса строк; верх — под столбцом
+    // полос; низ — нижняя строка: на ней встаёт новое, старое уезжает
+    // вверх. Низ — над кругом большого пальца (JOURNAL_THUMB_DP от низа
+    // рабочей области); не помещаются и две строки высотой rowH — журнал
+    // опускается ниже, в зону пальца: читаемость важнее.
+    Rect journal(f32 rowH) const {
+        const Rect col = hudLeftColumn();
+        const f32 gap = dp(theme::SPACE_XS_DP);
+        const f32 y0  = col.y + col.h + dp(theme::SPACE_L_DP);
+        const f32 need = (f32)theme::JOURNAL_LINES_MIN * (rowH + gap);
+        const f32 y1  = std::max(bottom() - dp(JOURNAL_THUMB_DP), y0 + need);
+        const f32 wdt = std::min(dp(JOURNAL_W_DP), (right() - left()) * JOURNAL_W_FRAC);
+        return flip({ left() + dp(theme::SPACE_L_DP), y0, wdt, y1 - y0 });
     }
-
-    static constexpr f32 NOTICE_H_DP       = 44.f;
-    static constexpr f32 NOTICE_HIGH_H_DP  = 64.f;
-    static constexpr f32 NOTICE_HIGH_Y_FRAC = 0.28f;
+    static constexpr f32 JOURNAL_W_DP     = 320.f;
+    static constexpr f32 JOURNAL_W_FRAC   = 0.42f;
+    static constexpr f32 JOURNAL_THUMB_DP = 150.f;
 
     // ---- диалог: панель у нижнего края ----
     //

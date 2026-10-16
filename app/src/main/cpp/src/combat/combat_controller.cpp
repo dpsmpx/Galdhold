@@ -53,6 +53,13 @@ bool tryConsumeAttackCost(ecs::Registry& reg,
     return true;
 }
 
+/// Цель бьющего ещё не заметила: её ИИ в покое или на обходе, а не в
+/// погоне, ударе или бегстве. Без ИИ (герой, чучело) — заметила всегда.
+bool unawareOf(ecs::Registry& reg, ecs::Entity target) {
+    const auto* agent = reg.get<ecs::AIAgent>(target);
+    return agent && (agent->state == ecs::AIAgent::Idle || agent->state == ecs::AIAgent::Patrol);
+}
+
 f32 applyHits(ecs::Registry& reg,
               ecs::Entity attacker,
               u32 attackerFaction,
@@ -90,6 +97,14 @@ f32 applyHits(ecs::Registry& reg,
         d.criticalMult = critMult;
         d.sourceEntity = (u32)attacker;
         d.targetEntity = (u32)h.entity;
+        // Удар из засады (WeaponDef::ambushMult — нож охотника, ROADMAP
+        // 3.2.11): кто бьющего ещё не заметил — в покое или на обходе,
+        // — получает удар во столько раз сильнее; виден как крит.
+        if (def.ambushMult > 1.f && unawareOf(reg, h.entity)) {
+            d.isCritical   = true;
+            d.criticalMult = std::max(d.criticalMult, def.ambushMult);
+            out.didAmbush  = true;
+        }
 
         const f32 dmgMain = applyDamage(reg, h.entity, enchThis.primary);
         total += dmgMain;

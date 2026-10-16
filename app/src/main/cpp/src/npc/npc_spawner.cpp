@@ -14,7 +14,6 @@
 #include "../combat/components.h"
 #include "../trade/trade.h"
 #include "../books/book.h"
-#include "../world/slice.h"
 #include "../world/features.h"
 #include "../items/item_def.h"
 #include "../items/item_pickup.h"
@@ -405,17 +404,18 @@ void NpcSpawner::update(world::ChunkManager& world,
                 // своего запаса и кошелька у торговца нет, торгует он
                 // предметами и монетами поселения.
                 // Знахарю тоже: он скупает и продаёт собранное — цветы,
-                // повязки (ROADMAP 3.4.14).
+                // повязки (ROADMAP 3.4.14). Старосте — прилавок с одной
+                // книгой рецептов: её продают старосты всех деревень и
+                // только они (решение автора 16 октября 2026; прежде —
+                // торговец первой деревни). Склада у книги нет.
+                const bool elder = r.job == settlement::Profession::Elder;
                 if (def.role == NpcRole::Trader ||
                     def.role == NpcRole::Blacksmith ||
-                    def.role == NpcRole::Healer)
+                    def.role == NpcRole::Healer || elder)
                 {
                     trade::TradeInventory shop;
                     trade::setupCounter(shop, r.job, home->id);
-                    // Книгу рецептов продаёт торговец первой деревни
-                    // (решение автора 13 октября 2026, ROADMAP 3.3.7).
-                    if (r.job == settlement::Profession::Trader &&
-                        world::sliceRoleAt(sx, sz, worldSeed) == world::SliceRole::StartVillage)
+                    if (elder)
                         trade::offerBook(shop, books::bookRegistry().get(books::BOOK_RECIPES).item);
                     reg.add(e, std::move(shop));
                 }

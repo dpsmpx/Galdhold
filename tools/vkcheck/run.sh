@@ -40,9 +40,18 @@ glsl_find || { echo "vkcheck: $(glsl_hint)"; exit 1; }
 # графики), и пересобирать одно и то же каждый раз — минуты впустую.
 # Признак — метка сборки новее всех исходников, шейдеров и самого
 # сценария. VKCHECK_REBUILD=1 — собрать заново в любом случае.
+FLAGS=(-std=c++20 -O1 -g
+       -D__ANDROID__ -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_ENABLE_EXPERIMENTAL -DHOSTCHECK=1
+       -DVK_USE_PLATFORM_ANDROID_KHR
+       -I "$SRC" -I "$PROJ/tools/hostcheck/include" -isystem "$TP/glm"
+       -isystem "$TP/Vulkan-Headers/include" -isystem "$TP/entt/include" -isystem "$TP/tomlplusplus/include")
+# Отпечаток флагов и компилятора: смена флагов делает объекты
+# устаревшими сама, без VKCHECK_REBUILD (хвосты #181).
+FLAGS_ID="$(printf '%s\n' "${CXX:-}" "${FLAGS[@]}" | sha1sum | cut -c1-16)"
 STAMP="$OUT/.built"
 FRESH=""
 if [ -z "${VKCHECK_REBUILD:-}" ] && [ -x "$OUT/vkcheck" ] && [ -f "$STAMP" ] &&
+   [ "$(cat "$OUT/.flags" 2>/dev/null)" = "$FLAGS_ID" ] &&
    [ -z "$(find "$SRC" "$PROJ/tools/vkcheck" "$PROJ/tools/presentstate" "$PROJ/app/src/main/cpp/shaders" \
                 "$PROJ/tools/hostcheck/include" -newer "$STAMP" -type f 2>/dev/null | head -1)" ]; then
     FRESH=1
@@ -85,19 +94,17 @@ SRCS=(
     "$SRC"/npc/{npc_rig,npc_def}.cpp "$SRC"/player/player_rig.cpp "$SRC"/mobs/mob_def.cpp
     "$SRC"/present/{scene,script}.cpp "$SRC"/combat/weapon.cpp
     "$SRC"/items/{item_def,item_models}.cpp "$SRC"/config/{localization,settings,graphics}.cpp "$SRC"/i18n/dictionary.cpp
-    "$SRC"/world/{chunk,block,block_types,flora_kinds,terrain,biome,noise,features,earthworks,building_plan,dungeon,interiors,slice,hydrology,landform,flora,spawn,start_marker}.cpp
+    "$SRC"/world/{chunk,voxel_layers,block,block_types,flora_kinds,terrain,biome,noise,features,earthworks,building_plan,dungeon,interiors,slice,hydrology,landform,flora,spawn,start_marker}.cpp
     "$SRC"/core/crashlog.cpp "$SRC"/core/debug_metrics.cpp "$SRC"/core/det_math.cpp "$SRC"/core/log_ring.cpp
     "$SRC"/core/shared_dir.cpp
     "$SRC"/core/file_io.cpp
 )
-FLAGS=(-std=c++20 -O1 -g
-       -D__ANDROID__ -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_ENABLE_EXPERIMENTAL -DHOSTCHECK=1
-       -DVK_USE_PLATFORM_ANDROID_KHR
-       -I "$SRC" -I "$PROJ/tools/hostcheck/include" -isystem "$TP/glm"
-       -isystem "$TP/Vulkan-Headers/include" -isystem "$TP/entt/include" -isystem "$TP/tomlplusplus/include")
 OBJ_DIR="$OUT/obj"
 mkdir -p "$OBJ_DIR"
-[ -n "${VKCHECK_REBUILD:-}" ] && rm -f "$OBJ_DIR"/*.o "$OBJ_DIR"/*.d
+if [ -n "${VKCHECK_REBUILD:-}" ] || [ "$(cat "$OBJ_DIR/.flags" 2>/dev/null)" != "$FLAGS_ID" ]; then
+    rm -f "$OBJ_DIR"/*.o "$OBJ_DIR"/*.d
+fi
+echo "$FLAGS_ID" > "$OBJ_DIR/.flags"
 stale() {
     local obj="$1" dep="${1%.o}.d" f
     [ -f "$obj" ] && [ -f "$dep" ] || return 0
@@ -129,6 +136,7 @@ if ls "$OBJ_DIR"/*.failed >/dev/null 2>&1; then
 fi
 echo "    пересобрано $built из ${#OBJS[@]} файлов (-j$JOBS)"
 "$CXX" "${FLAGS[@]}" -o "$OUT/vkcheck" "${OBJS[@]}" -lvulkan -ldl -lpthread
+echo "$FLAGS_ID" > "$OUT/.flags"
 touch "$STAMP"
 else
 echo "==> Сборка: без изменений, берём готовую"

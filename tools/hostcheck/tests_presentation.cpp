@@ -178,8 +178,8 @@ void testPresentationEdits() {
         return c;
     };
     auto at = [](const world::Chunk& c, i32 x, i32 y, i32 z) {
-        return c.voxels[world::chunkIndex(x - c.coord.x * world::CHUNK_SIZE, y,
-                                          z - c.coord.z * world::CHUNK_SIZE)];
+        return c.atIndex(world::chunkIndex(x - c.coord.x * world::CHUNK_SIZE, y,
+                                          z - c.coord.z * world::CHUNK_SIZE));
     };
     const auto rock  = build(0, 0, true);
     // Стол может лечь на два чанка: каждый столбец — из своего.
@@ -230,8 +230,7 @@ void testPresentationEdits() {
     // Правки ложатся только в свой чанк.
     auto far = build(5, 5, false);
     auto farEdited = build(5, 5, true);
-    check(std::memcmp(far->voxels.data(), farEdited->voxels.data(),
-                      sizeof(far->voxels[0]) * far->voxels.size()) == 0,
+    check(sameVoxels(*far, *farEdited),
           "в чужой чанк правки сцены не попадают");
 }
 
@@ -489,12 +488,19 @@ void testPresentationRuns() {
             P.go((u32)present::Beat::Combat);
             arrive();
             u32 duelSeen = 0, duelFrames = 0;
-            bool guarded = false;
+            bool guarded = false, hurtOrDead = false;
             for (int i = 0; i < 30 * 16; ++i) {
                 step();
                 if (const auto* g = reg.get<combat::GuardState>(P.hero().entity()); g && g->up)
                     guarded = true;
                 const ecs::Entity f = P.foe();
+                // Ранена или повержена хоть одна за поединок: последняя в
+                // конце окна могла только что прийти целой.
+                if (f.valid()) {
+                    if (!reg.alive(f)) hurtOrDead = true;
+                    else if (const auto* h = reg.get<ecs::Health>(f); h && h->current < h->max)
+                        hurtOrDead = true;
+                }
                 const auto* ftf = f.valid() && reg.alive(f) ? reg.get<ecs::Transform>(f) : nullptr;
                 // Бой — когда тварь дошла: пока она идёт издалека,
                 // камера отступает за ней, а не держит обоих сразу.
@@ -509,11 +515,6 @@ void testPresentationRuns() {
             // камера с полсекунды перестраивает кадр под двоих.
             check(duelFrames > 0 && duelSeen * 100 >= duelFrames * 85, m);
             const ecs::Entity foe = P.foe();
-            bool hurtOrDead = false;
-            if (foe.valid()) {
-                if (!reg.alive(foe)) hurtOrDead = true;
-                else if (const auto* h = reg.get<ecs::Health>(foe)) hurtOrDead = h->current < h->max;
-            }
             check(foe.valid(), "на поединок пришла тварь — поставил спавнер тварей, ведёт её ИИ");
             check(hurtOrDead, "и герой бьётся с ней по-настоящему: она ранена или повержена");
             check(guarded, "на замах разбойника герой закрывается: защита поднималась");

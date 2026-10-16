@@ -108,4 +108,19 @@ f32 dayForward(f32 a, f32 b, f32 u);
 /// (forward = (cos p·sin y, sin p, cos p·cos y)).
 void lookAngles(const glm::vec3& eye, const glm::vec3& look, f32& yaw, f32& pitch);
 
+/// π — сценарию и режиссёру одно.
+constexpr f32 PI = 3.14159265f;
+
+/// Гладкий шаг 0..1: разгон и торможение без рывка на концах.
+f32 smooth(f32 s);
+
+/// Взгляд в перелёте от (eyeA, lookA) к (eyeB, lookB) на долю `u`:
+/// поворот углом по кратчайшей дуге, а не ведение точкой — точка
+/// взгляда, пролетая рядом с глазом, разворачивала бы камеру рывком.
+/// Одно правило сценарию и режиссёру (хвосты #181).
+/// @return точка взгляда из глаза `eye`
+glm::vec3 turnLook(const glm::vec3& eyeA, const glm::vec3& lookA,
+                   const glm::vec3& eyeB, const glm::vec3& lookB,
+                   const glm::vec3& eye, f32 u);
+
 } // namespace present

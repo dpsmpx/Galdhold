@@ -87,7 +87,7 @@ void testTerrain() {
         for (i32 c = 0; c < 6; ++c) {
             auto ch = std::make_unique<world::Chunk>();
             ch->coord = { c * 7 - 20, 0, c * 5 - 13 };
-            ch->voxels.fill(world::STONE);
+            ch->draft().fill(world::STONE);
             world::FeatureContext ctx{ &gen, 0xC0FFEEull };
             world::applyOres(*ch, ctx);
             const i32 bx = ch->coord.x * world::CHUNK_SIZE, bz = ch->coord.z * world::CHUNK_SIZE;
@@ -96,7 +96,7 @@ void testTerrain() {
                     // Выше поверхности-3 руда не кладётся, ниже 2 — тоже.
                     const i32 limit = gen.column(bx + x, bz + z).surface - 3;
                     for (i32 y = 2; y < limit && y < world::CHUNK_SIZE_Y; ++y) {
-                        const u16 got = ch->voxels[world::chunkIndex(x, y, z)];
+                        const u16 got = ch->atIndex(world::chunkIndex(x, y, z));
                         if (got != world::STONE) ++ore;
                         if (got != gen.oreAt(bx + x, y, bz + z)) ++mismatch;
                     }
@@ -217,7 +217,7 @@ void testLandformHierarchy() {
                         if (c.surface <= world::TerrainGenerator::SEA_LEVEL + 1) continue;
                         if (gen.hydrology().column(wx, wz, c.surface).kind !=
                             world::hydro::ColumnWater::None) continue;
-                        const u16 top = ch->voxels[world::chunkIndex(x, c.surface - 1, z)];
+                        const u16 top = ch->atIndex(world::chunkIndex(x, c.surface - 1, z));
                         const bool edge = x == 0 || x == 31 || z == 0 || z == 31;
                         const bool bad = top != world::naturalSurface(gen, wx, wz, SEEDM).top;
                         (edge ? nEdge : nIn)++;
@@ -1583,11 +1583,14 @@ void testWorldStaysWithinMemoryBudget() {
     world::blocks();
     if (!jobs::gJobs.running()) jobs::gJobs.start(2);
 
-    // Размер чанка считается от типа, а не записан числом.
+    // На чанк потолок закладывает сам чанк и воксели с запасом: они
+    // лежат по слоям палитрой (VoxelLayers), в среднем ~14 КБ, а не
+    // сырыми 256 КБ (ROADMAP «Глубокая оптимизация памяти»).
     const usize per = world::ChunkManager::CHUNK_BYTES;
     char m[220];
-    std::snprintf(m, sizeof(m), "резидентный размер чанка: %zu КБ", per >> 10);
-    check(per > 200u * 1024u && per < 400u * 1024u, m);
+    std::snprintf(m, sizeof(m), "на чанк в потолок закладывается %zu КБ", per >> 10);
+    check(per > 32u * 1024u && per < 128u * 1024u &&
+          per == sizeof(world::Chunk) + world::ChunkManager::CHUNK_VOXEL_PLAN_BYTES, m);
 
     std::snprintf(m, sizeof(m), "потолок по умолчанию: %zu МБ",
                   world::ChunkManager::DEFAULT_MEMORY_BUDGET >> 20);
@@ -1628,6 +1631,20 @@ void testWorldStaysWithinMemoryBudget() {
         std::snprintf(m, sizeof(m), "занято %zu КБ при потолке %zu КБ",
                       mgr.residentBytes() >> 10, mgr.memoryBudget() >> 10);
         check(mgr.residentBytes() <= mgr.memoryBudget(), m);
+        // Занятое — по настоящим вокселям (Chunk::residentVoxelBytes), и
+        // в среднем оно меньше заложенного: потолок считает с запасом.
+        for (int i = 0; i < 600 && mgr.pendingJobs() > 0; ++i) {   // чанки — построенными
+            mgr.update(pos);
+            auto over = mgr.collectOverBudget(pos);
+            if (!over.empty()) mgr.removeChunks(over);
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        if (mgr.loadedChunks() > 0) {
+            const usize avg = mgr.residentBytes() / mgr.loadedChunks();
+            std::snprintf(m, sizeof(m), "чанк мира в среднем %zu КБ при заложенных %zu КБ",
+                          avg >> 10, per >> 10);
+            check(avg > sizeof(world::Chunk) && avg <= per, m);
+        }
 
         // Выгоняются ДАЛЬНИЕ, а не случайные: под игроком мир обязан
         // остаться, иначе он провалится сквозь него.
@@ -4060,7 +4077,7 @@ void testFloraDeterministicAndSeamless() {
                (a.flora.empty() ||
                 std::memcmp(a.flora.data(), b.flora.data(),
                             a.flora.size() * sizeof(world::FloraInstance)) == 0) &&
-               a.voxels == b.voxels;
+               sameVoxels(a, b);
     };
 
     const auto a = build(gen, 3, -2);
@@ -4602,8 +4619,8 @@ void testTreeDungeonIsClimbable() {
             const i32 ccx = wx >> 5, ccz = wz >> 5;
             auto it = chunks.find({ ccx, ccz });
             if (it == chunks.end()) return world::UNKNOWN;
-            return it->second->voxels[world::chunkIndex(wx - ccx * 32, wy,
-                                                       wz - ccz * 32)];
+            return it->second->atIndex(world::chunkIndex(wx - ccx * 32, wy,
+                                                       wz - ccz * 32));
         };
         auto solid = [&](i32 wx, i32 wy, i32 wz) { return world::blocks().isSolid(at(wx, wy, wz)); };
 
@@ -4617,7 +4634,7 @@ void testTreeDungeonIsClimbable() {
             world::computeChunkColumns(gen, cx >> 5, cz >> 5, cols);
             world::generateChunkVoxels(*again, gen, cols.data(), SEED);
             const auto& first = chunks.at({ cx >> 5, cz >> 5 });
-            check(again->voxels == first->voxels, "чанк дерева, построенный заново, — тот же");
+            check(sameVoxels(*again, *first), "чанк дерева, построенный заново, — тот же");
         }
 
         // ---- Ствол есть, и он полый ----
@@ -6715,7 +6732,7 @@ void testRivers() {
                     // Верх воды: крона над рекой — не земля и не вода.
                     i32 top = -1;
                     for (i32 y = world::CHUNK_SIZE_Y - 2; y > 0; --y) {
-                        const u16 id = chunk->voxels[world::chunkIndex(x, y, z)];
+                        const u16 id = chunk->atIndex(world::chunkIndex(x, y, z));
                         if (id == world::AIR || id == world::LEAVES || id == world::WOOD)
                             continue;
                         if (id == world::WATER) top = y;
@@ -6730,8 +6747,8 @@ void testRivers() {
                     if (r.waterTop >= 0 && !r.frozen &&
                         cols[k].surface > world::TerrainGenerator::SEA_LEVEL &&
                         cols[k].lavaTop <= 0) {
-                        const u16 at = chunk->voxels[world::chunkIndex(x, r.waterTop, z)];
-                        const u16 above = chunk->voxels[world::chunkIndex(x, r.waterTop + 1, z)];
+                        const u16 at = chunk->atIndex(world::chunkIndex(x, r.waterTop, z));
+                        const u16 above = chunk->atIndex(world::chunkIndex(x, r.waterTop + 1, z));
                         if (at == world::AIR || at == world::DIRT || at == world::GRASS ||
                             at == world::SAND || above == world::WATER)
                             ++pointMismatch;
@@ -6748,8 +6765,8 @@ void testRivers() {
                     for (i32 d = 0; d < 4; ++d) {
                         const i32 nx = x + dx[d], nz = z + dz[d];
                         if ((u32)nx >= 32u || (u32)nz >= 32u) continue;
-                        if (chunk->voxels[world::chunkIndex(nx, top, nz)] != world::AIR) continue;
-                        const u16 below = chunk->voxels[world::chunkIndex(nx, top - 1, nz)];
+                        if (chunk->atIndex(world::chunkIndex(nx, top, nz)) != world::AIR) continue;
+                        const u16 below = chunk->atIndex(world::chunkIndex(nx, top - 1, nz));
                         if (below != world::AIR && below != world::WATER) ++leaks;
                     }
                 }
@@ -7159,14 +7176,136 @@ void testDungeonLayout() {
             ecs::Registry reg;
             hazards::TreasureKeeper keeper;
             const glm::vec3 at{ (f32)L.caches[0].x + 0.5f, (f32)L.caches[0].y, (f32)L.caches[0].z + 0.5f };
-            const u32 far = keeper.update(mgr, reg, at + glm::vec3(6.f, 0.f, 0.f), SEED);
-            const u32 first = keeper.update(mgr, reg, at, SEED);
-            const u32 again = keeper.update(mgr, reg, at, SEED);
+            const u32 far = keeper.update(mgr, reg, sim::one({ ecs::Entity{}, at + glm::vec3(6.f, 0.f, 0.f) }), SEED);
+            const u32 first = keeper.update(mgr, reg, sim::one({ ecs::Entity{}, at }), SEED);
+            const u32 again = keeper.update(mgr, reg, sim::one({ ecs::Entity{}, at }), SEED);
             std::snprintf(m, sizeof(m), "в шести шагах — %u, у тайника — %u предметов, второй раз — %u",
                           far, first, again);
             check(far == 0 && first >= 2 && again == 0 && keeper.openedCount() == 1, m);
+
+            // Участников двое (Р3): открывает дошедший, весть — ему; то же
+            // место — то же содержимое (content/treasures.toml, бросок по
+            // ключу места).
+            ecs::Registry reg2;
+            const ecs::Entity near = reg2.create(), away = reg2.create();
+            const sim::ParticipantView two[] = { { away, at + glm::vec3(6.f, 0.f, 0.f) }, { near, at } };
+            hazards::TreasureKeeper k2;
+            std::vector<hazards::TreasureFind> found;
+            const u32 again2 = k2.update(mgr, reg2, sim::Participants(two), SEED, &found);
+            check(again2 == first && found.size() == 1 && found[0].by == near && found[0].items == first,
+                  "из двоих открывает дошедший, весть — ему, содержимое то же");
         }
     }
+}
+
+// ------------------------------------------------------------
+// Где лежат предметы с историей среза (ROADMAP 3.2.11): фонарь
+// смотрителя — в кладе под руиной среза, и только там; нож пропавшего
+// охотника — на его костях посреди логова среза, один раз на мир.
+void testStoryItemPlaces() {
+    group("предметы с историей: фонарь в кладе руины среза, нож на костях у логова");
+    char m[200];
+    world::blocks();
+    items::items();
+
+    auto countOf = [](ecs::Registry& reg, u16 id, bool* waits = nullptr) {
+        u32 n = 0;
+        auto& pool = reg.pool<items::ItemPickup>();
+        for (usize i = 0; i < pool.size(); ++i)
+            if (const auto* p = pool.get(pool.entityAt((u32)i)); p && p->stack.itemId == id) {
+                ++n;
+                if (waits) *waits = p->waits;
+            }
+        return n;
+    };
+
+    u64 seed = 0;
+    for (i32 k = 0; k < 16 && !seed; ++k) {
+        const u64 s = (u64)(k + 3) * 0xD1342543DE82EF95ull + 0x2545F4914F6CDD1Dull;
+        const world::SlicePlan& p = world::slicePlan(s);
+        if (p.at(world::SliceRole::Ruin).exists && p.at(world::SliceRole::Lair).exists) seed = s;
+    }
+    check(seed != 0, "мир с руиной и логовом среза нашёлся");
+    if (!seed) return;
+    const world::SlicePlan& plan = world::slicePlan(seed);
+    world::ChunkManager mgr(seed, 2);
+    const auto& gen = mgr.generator();
+
+    // ---- Фонарь — в кладе руины среза ----
+    {
+        const glm::ivec2 c = plan.at(world::SliceRole::Ruin).cell;
+        const world::TreasureSite t = world::treasureAt(c.x, c.y, seed, &gen);
+        check(t.exists, "под руиной среза есть клад");
+        if (t.exists) {
+            ecs::Registry reg;
+            hazards::TreasureKeeper keeper;
+            const glm::vec3 inside{ (f32)t.center.x + 0.5f, (f32)t.center.y, (f32)t.center.z + 0.5f };
+            const u32 spilled = keeper.update(mgr, reg, sim::one({ ecs::Entity{}, inside }), seed);
+            bool lanternWaits = false;
+            std::snprintf(m, sizeof(m), "в кладе руины среза стопок %u, фонарей %u",
+                          spilled, countOf(reg, items::ITEM_KEEPER_LANTERN, &lanternWaits));
+            check(spilled >= 4 && countOf(reg, items::ITEM_KEEPER_LANTERN) == 1, m);
+            check(lanternWaits, "фонарь ждёт, пока его подберут: второго в мире нет");
+        }
+    }
+    {
+        world::TreasureSite other;
+        for (i32 sx = 3; sx < 40 && !other.exists; ++sx)
+            other = world::treasureAt(sx, 5, seed, &gen);
+        check(other.exists, "клад вне среза нашёлся");
+        if (other.exists) {
+            ecs::Registry reg;
+            hazards::TreasureKeeper keeper;
+            const glm::vec3 inside{ (f32)other.center.x + 0.5f, (f32)other.center.y,
+                                    (f32)other.center.z + 0.5f };
+            const u32 spilled = keeper.update(mgr, reg, sim::one({ ecs::Entity{}, inside }), seed);
+            check(spilled >= 3 && countOf(reg, items::ITEM_KEEPER_LANTERN) == 0,
+                  "в прочих кладах фонаря нет: он один на мир");
+        }
+    }
+
+    // ---- Нож — на костях охотника посреди логова среза ----
+    const glm::ivec2 lc = plan.at(world::SliceRole::Lair).cell;
+    const world::LairSite lair = world::lairAt(lc.x, lc.y, seed, &gen);
+    check(lair.exists, "логово среза стоит");
+    if (!lair.exists) return;
+    if (!jobs::gJobs.running()) jobs::gJobs.start(2);
+    const glm::vec3 mid{ (f32)lair.center.x + 0.5f, (f32)gen.surfaceHeight(lair.center.x, lair.center.z),
+                         (f32)lair.center.z + 0.5f };
+    bool ready = false;
+    for (i32 i = 0; i < 900 && !ready; ++i) {
+        mgr.update(mid);
+        ready = mgr.isReadyAt(lair.center.x, lair.center.z) && mgr.pendingJobs() == 0;
+        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    check(ready, "логово построено");
+    if (!ready) { jobs::gJobs.stop(); return; }
+
+    ecs::Registry reg;
+    hazards::TreasureKeeper keeper;
+    const glm::ivec3 spot = hazards::TreasureKeeper::remainsSpot(mgr, lair.center.x, lair.center.z);
+    check(spot.y > 0, "кости есть куда положить");
+    const glm::vec3 far  = mid + glm::vec3(40.f, 0.f, 0.f);
+    const glm::vec3 near = mid + glm::vec3(12.f, 0.f, 0.f);
+    keeper.update(mgr, reg, sim::one({ ecs::Entity{}, far }), seed);
+    const u32 knivesFar = countOf(reg, items::ITEM_HUNTER_KNIFE);
+    keeper.update(mgr, reg, sim::one({ ecs::Entity{}, near }), seed);
+    bool waits = false;
+    const u32 knivesNear = countOf(reg, items::ITEM_HUNTER_KNIFE, &waits);
+    const u16 bones = mgr.getVoxel(spot.x, spot.y, spot.z);
+    keeper.update(mgr, reg, sim::one({ ecs::Entity{}, near }), seed);
+    const u32 knivesAgain = countOf(reg, items::ITEM_HUNTER_KNIFE);
+    std::snprintf(m, sizeof(m), "ножей: в 40 блоках — %u, в 12 — %u, второй раз — %u; на месте — «%s»",
+                  knivesFar, knivesNear, knivesAgain, world::blockKey(bones));
+    check(knivesFar == 0 && knivesNear == 1 && knivesAgain == 1 && waits && bones == world::PROP_BONES, m);
+
+    // После загрузки останки не появляются снова.
+    hazards::TreasureKeeper k2;
+    k2.setOpenedKeys(keeper.openedKeys());
+    ecs::Registry reg2;
+    k2.update(mgr, reg2, sim::one({ ecs::Entity{}, near }), seed);
+    check(countOf(reg2, items::ITEM_HUNTER_KNIFE) == 0, "вскрытые останки после загрузки пусты");
+    jobs::gJobs.stop();
 }
 
 // ------------------------------------------------------------

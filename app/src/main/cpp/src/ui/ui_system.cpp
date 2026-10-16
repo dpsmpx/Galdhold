@@ -148,36 +148,120 @@ void UiSystem::refreshSlotMeta(save::SaveSlotManager& mgr) {
 }
 
 // ============================================================
-// Уведомления
+// Журнал событий (3.3.5)
 // ============================================================
 //
-// Слот был один, и новое сообщение затирало предыдущее: «предмет
-// получен» стирало «задание выполнено». Теперь очередь с приоритетом.
-void UiSystem::notify(const std::string& text, theme::NotifyPriority p) {
-    if (text.empty()) return;
+// Прежде — очередь с приоритетом: важное крупно по центру, рядовое
+// над поясом, видно два. Теперь — журнал сбоку (решение автора
+// 16 октября 2026): строка на событие, вид — тоном, таймер общий.
+u32 UiSystem::journalStaying() const {
+    u32 n = 0;
+    for (const Notice& x : notices_) if (!x.leaving()) ++n;
+    return n;
+}
 
-    // Повтор того же текста не множится, а продлевается: подбор
-    // десяти предметов подряд не должен занимать весь экран.
-    for (auto& n : notices_) {
-        if (n.text != text) continue;
-        n.timeLeft = theme::notifyDuration(p);
-        n.priority = p;
+Rect UiSystem::journalArea() const {
+    const f32 pad  = layout_.dp(theme::SPACE_XS_DP);
+    const f32 rowH = ui_.lineStep(theme::TEXT_LABEL) + pad * 2.f;
+    Rect a = layout_.journal(rowH);
+    if (!touch_) return a;
+    // Над зоной джойстика стоят и кнопки своей стороны (рука, зелье,
+    // рывок — раскладку игрок двигает сам): низ журнала — над самой
+    // высокой из тех, что под ним, с полоской таймера и зазором.
+    const f32 gap = layout_.dp(theme::SPACE_S_DP);
+    f32 bottom = a.y + a.h;
+    for (const auto& b : touch_->buttons()) {
+        if (!b.visible) continue;
+        const glm::vec2 c = touch_->buttonCenterPx(b.id);
+        const f32 r = touch_->buttonRadiusPx(b.id);
+        if (r <= 0.f || c.x + r < a.x || c.x - r > a.x + a.w || c.y + r < a.y) continue;
+        bottom = std::min(bottom, c.y - r - gap);
+    }
+    // Двух строк не остаётся — полоса всё равно в две (постановка
+    // 3.3.5): на тесном экране она заходит под кнопки своей стороны, и
+    // те рисуются поверх строк — нажать кнопку важнее.
+    a.h = std::max(bottom - a.y, (f32)theme::JOURNAL_LINES_MIN * (rowH + pad));
+    return a;
+}
+
+f32 UiSystem::journalEntryH(const std::string& text) const {
+    // Строка — одно событие, но длинное (подсказка, цена смерти) не
+    // режется: переносится по словам в полосе журнала.
+    const f32 pad = layout_.dp(theme::SPACE_XS_DP);
+    const Rect area = journalArea();
+    const f32 textW = area.w - pad * 3.f - layout_.dp(JOURNAL_MARK_DP);
+    const usize rows = textW > 0.f
+        ? std::max<usize>(1, ui_.wrappedLines(text, textW, theme::TEXT_LABEL).size())
+        : 1;
+    return (f32)rows * ui_.lineStep(theme::TEXT_LABEL) + pad * 2.f;
+}
+
+void UiSystem::trimJournal() {
+    if (notices_.empty()) return;
+    // Сверх JOURNAL_LINES_MAX — и сверх полосы журнала на экране, но не
+    // меньше двух строк — старшая уходит сразу, не дожидаясь таймера.
+    const f32 gap = layout_.dp(theme::SPACE_XS_DP);
+    // Без размеров экрана (проверки, первый кадр) полосы ещё нет —
+    // тогда предел один: JOURNAL_LINES_MAX.
+    const bool sized = layout_.width() > 0.f && layout_.height() > 0.f;
+    const f32 room = sized ? journalArea().h : 0.f;
+    for (;;) {
+        u32 staying = 0;
+        f32 used = 0.f;
+        for (const Notice& n : notices_) {
+            if (n.leaving()) continue;
+            ++staying;
+            used += journalEntryH(n.text) + gap;
+        }
+        const bool over = staying > theme::JOURNAL_LINES_MAX ||
+                          (staying > theme::JOURNAL_LINES_MIN && room > 0.f && used > room);
+        if (!over) break;
+        for (Notice& n : notices_)
+            if (!n.leaving()) { n.out = 0.f; break; }
+    }
+    // Растаявшие — прочь; совсем уж лишние уходящие — тоже.
+    notices_.erase(std::remove_if(notices_.begin(), notices_.end(),
+                                  [](const Notice& n) { return n.out >= theme::ANIM_TOAST_OUT_S; }),
+                   notices_.end());
+    constexpr usize CAP = 2 * theme::JOURNAL_LINES_MAX;
+    if (notices_.size() > CAP)
+        notices_.erase(notices_.begin(), notices_.begin() + (std::ptrdiff_t)(notices_.size() - CAP));
+}
+
+void UiSystem::notify(const std::string& text, theme::NoticeKind kind) {
+    if (text.empty()) return;
+    const f32 gap = layout_.dp(theme::SPACE_XS_DP);
+
+    // То же, что уже стоит нижней строкой, — та же строка: таймер
+    // заводится заново, сама она не пересоздаётся и не мигает.
+    if (!notices_.empty() && !notices_.back().leaving() && notices_.back().text == text) {
+        notices_.back().kind = kind;
+        journalTimer_ = theme::JOURNAL_TIMER_S;
         return;
     }
 
-    notices_.push_back({ text, p, theme::notifyDuration(p), 0.f });
+    // Тот же текст, пока он стоит, — не новая строка: прежняя уходит
+    // со своего места и встаёт вниз свежей. Подбор десяти одинаковых
+    // подряд не должен занимать весь журнал. Строки выше вынутой
+    // опускаются на её высоту — и тут же поднимаются под новой.
+    for (usize i = 0; i < notices_.size(); ++i) {
+        if (notices_[i].leaving() || notices_[i].text != text) continue;
+        const f32 h = journalEntryH(text) + gap;
+        for (usize k = 0; k < i; ++k) notices_[k].lag -= h;
+        notices_.erase(notices_.begin() + (std::ptrdiff_t)i);
+        break;
+    }
 
-    // Важное вперёд. Порядок устойчивый: при равном приоритете
-    // остаётся тот, что пришёл раньше.
-    std::stable_sort(notices_.begin(), notices_.end(),
-                     [](const Notice& a, const Notice& b) {
-                         return (u8)a.priority > (u8)b.priority;
-                     });
-
-    // Очередь не растёт без предела: лишнее рядовое отбрасывается,
-    // а важное — нет.
-    constexpr usize CAP = 8;
-    if (notices_.size() > CAP) notices_.resize(CAP);
+    // Новое встаёт на место нижней строки, все прежние — на её высоту
+    // выше: не скачком, а за доли секунды (Notice::lag, tickUi).
+    const f32 h = journalEntryH(text) + gap;
+    for (Notice& n : notices_) n.lag += h;
+    Notice n;
+    n.text = text;
+    n.kind = kind;
+    notices_.push_back(std::move(n));
+    journalTimer_ = theme::JOURNAL_TIMER_S;
+    trimJournal();
 }
 
 void UiSystem::noteAutoTune(i32 delta, f64 now) {
@@ -187,20 +271,20 @@ void UiSystem::noteAutoTune(i32 delta, f64 now) {
     tuneNoticeAt_[dir] = now;
     // Рядовое и короткое: игре оно не мешает, а объясняет, почему
     // картинка сменилась сама.
-    notify(cfg::T(delta > 0 ? StrKey::Notif_GraphicsLowered : StrKey::Notif_GraphicsRaised),
-           theme::NotifyPriority::Low);
+    notify(cfg::T(delta > 0 ? StrKey::Notif_GraphicsLowered : StrKey::Notif_GraphicsRaised));
 }
 
 void UiSystem::noteVsyncHighRate() {
-    // Не рядовое: игрок сам щёлкнул переключатель и должен успеть
-    // прочесть, чем он заплатит (решение автора 12 октября 2026, Р15).
-    notify(cfg::T(StrKey::Notif_VsyncHighRate), theme::NotifyPriority::Normal);
+    // Игрок сам щёлкнул переключатель и должен прочесть, чем он
+    // заплатит (решение автора 12 октября 2026, Р15): строка журнала,
+    // рядовая — цена выбора, а не опасность.
+    notify(cfg::T(StrKey::Notif_VsyncHighRate));
 }
 
 void UiSystem::noteFrameFloor(f64 now) {
     if (now - floorNoticeAt_ < AUTOTUNE_NOTICE_GAP_S) return;
     floorNoticeAt_ = now;
-    notify(cfg::T(StrKey::Notif_GraphicsFloor), theme::NotifyPriority::Low);
+    notify(cfg::T(StrKey::Notif_GraphicsFloor));
 }
 
 void UiSystem::notePickup(u16 itemId, u32 count) {
@@ -223,10 +307,29 @@ void UiSystem::notePickup(u16 itemId, u32 count) {
 
 void UiSystem::tickUi(f32 dt) {
     motionAge_ += dt;
-    for (auto& n : notices_) { n.timeLeft -= dt; n.age += dt; }
-    notices_.erase(std::remove_if(notices_.begin(), notices_.end(),
-                                  [](const Notice& n) { return n.timeLeft <= 0.f; }),
-                   notices_.end());
+    // Журнал: строки проявляются, уходящие уезжают; подъём под новой
+    // строкой — за ~0,2 с, в пределах потолка анимации.
+    const f32 settle = std::exp(-dt / (theme::ANIM_TOAST_IN_S * 0.4f));
+    for (Notice& n : notices_) {
+        n.age += dt;
+        if (n.leaving()) n.out += dt;
+        n.lag *= settle;
+        if (std::fabs(n.lag) < 0.5f) n.lag = 0.f;
+    }
+    // Общий таймер. Истёк — уходит верхняя строка, и таймер заводится
+    // снова для оставшихся (решение автора 16 октября 2026). После
+    // шага строк: ушедшая на этом такте начинает путь с нуля.
+    if (journalStaying() > 0) {
+        journalTimer_ -= dt;
+        if (journalTimer_ <= 0.f) {
+            for (Notice& n : notices_)
+                if (!n.leaving()) { n.out = 0.f; break; }
+            journalTimer_ = journalStaying() > 0 ? theme::JOURNAL_TIMER_S : 0.f;
+        }
+    } else {
+        journalTimer_ = 0.f;
+    }
+    trimJournal();
     for (auto& l : pickups_) { l.timeLeft -= dt; l.age += dt; }
     pickups_.erase(std::remove_if(pickups_.begin(), pickups_.end(),
                                   [](const PickupLine& l) { return l.timeLeft <= 0.f; }),
@@ -317,10 +420,10 @@ void UiSystem::showOutcome(player::Player& actor, const player::ScreenOutcome& o
             char buf[96];
             std::snprintf(buf, sizeof(buf), cfg::tr("Forgotten. Points free: %d"),
                           prog ? prog->availableAttrPoints : 0);
-            notify(buf, theme::NotifyPriority::High);
+            notify(buf);
             return;
         }
-        notify(cfg::tr("Consumed"), theme::NotifyPriority::Low);
+        notify(cfg::tr("Consumed"));
     };
     switch (o.kind) {
     case K::UseItem:
@@ -336,19 +439,19 @@ void UiSystem::showOutcome(player::Player& actor, const player::ScreenOutcome& o
             selectedInvSlot = -1;
         } else if (r == items::UseResult::NoRoom) {
             audio::events().uiError();
-            notify(cfg::tr("Inventory full"), theme::NotifyPriority::Normal);
+            notify(cfg::tr("Inventory full"), theme::NoticeKind::Danger);
         } else if (r == items::UseResult::NoEffect) {
-            notify(cfg::tr("No effect"), theme::NotifyPriority::Low);
+            notify(cfg::tr("No effect"));
         } else if (r == items::UseResult::Consumed) {
             sayConsumed(o.itemId);
         } else if (r == items::UseResult::Broken) {
             audio::events().uiError();
-            notify(cfg::tr("Broken — repair it first"), theme::NotifyPriority::Normal);
+            notify(cfg::tr("Broken — repair it first"), theme::NoticeKind::Danger);
         } else if (r == items::UseResult::Read) {
             // Книга уже на полке: открыть её, а из паузы — перечитать.
             audio::events().uiClick();
             selectedInvSlot = -1;
-            notify(cfg::tr("The book is now in the pause menu"), theme::NotifyPriority::Normal);
+            notify(cfg::tr("The book is now in the pause menu"));
             openBook(books::bookRegistry().byItem(o.itemId));
         } else if (o.kind == K::TapHotbar) {
             audio::events().uiClick();
@@ -371,31 +474,38 @@ void UiSystem::showOutcome(player::Player& actor, const player::ScreenOutcome& o
         if ((crafting::CraftStatus)o.result == crafting::CraftStatus::Ok) {
             audio::events().craft();
             if (o.kind == K::Craft)
-                notify(T(StrKey::Notif_Crafted), theme::NotifyPriority::High);
+                notify(T(StrKey::Notif_Crafted), theme::NoticeKind::Good);
             else
-                notify(cfg::tr("Repaired"), theme::NotifyPriority::Normal);
+                notify(cfg::tr("Repaired"), theme::NoticeKind::Good);
         } else {
             audio::events().uiError();
-            setStatus(crafting::statusString((crafting::CraftStatus)o.result));
+            // Отказ — строкой «плохого» тона, как прочие отказы (3.3.5).
+            notify(crafting::statusString((crafting::CraftStatus)o.result),
+                   theme::NoticeKind::Danger);
         }
         break;
-    case K::Enchant:
-        if ((world::EnchantResult)o.result == world::EnchantResult::Ok)
-            audio::events().enchant();
-        setStatus(world::enchantResultString((world::EnchantResult)o.result));
+    case K::Enchant: {
+        const bool ok = (world::EnchantResult)o.result == world::EnchantResult::Ok;
+        if (ok) audio::events().enchant();
+        notify(world::enchantResultString((world::EnchantResult)o.result),
+               ok ? theme::NoticeKind::Good : theme::NoticeKind::Danger);
         break;
+    }
     case K::TradeBuy:
-    case K::TradeSell:
-        if ((trade::TradeResult)o.result == trade::TradeResult::Ok) audio::events().pickupCoin();
-        else                                                         audio::events().uiError();
-        setStatus(trade::statusString((trade::TradeResult)o.result));
+    case K::TradeSell: {
+        const bool ok = (trade::TradeResult)o.result == trade::TradeResult::Ok;
+        if (ok) audio::events().pickupCoin();
+        else    audio::events().uiError();
+        notify(trade::statusString((trade::TradeResult)o.result),
+               ok ? theme::NoticeKind::Info : theme::NoticeKind::Danger);
         break;
+    }
     case K::DialogueChoice:
         // Разговор кончился — экран разговора тоже.
         if (!o.dialogueGoesOn && screen == Screen::Dialogue) resetTo(Screen::Hud);
         break;
     case K::SpendAttributes:
-        if (o.spent > 0) notify(T(StrKey::Menu_Attributes), theme::NotifyPriority::Low);
+        if (o.spent > 0) notify(T(StrKey::Menu_Attributes));
         break;
     case K::DragItem:
     case K::CloseDialogue:
@@ -453,93 +563,117 @@ void UiSystem::buildFrame(player::Player& player,
     switch (screen) {
         case Screen::Hud:
             drawHud(player, world, fps);
+            drawJournal();
             drawTouchControls();
             drawHudHints();
             if (loading()) drawLoadingOverlay();
             break;
         case Screen::PauseMenu:
             drawHud(player, world, fps);
+            drawJournal();
             drawPauseMenu(player);
             break;
         case Screen::Inventory:
             drawHud(player, world, fps);
+            drawJournal();
             drawInventory(player);
             break;
         case Screen::Settings:
+            drawJournal();
             drawSettingsScreen(player);
             break;
         case Screen::SkillTree:
             drawHud(player, world, fps);
+            drawJournal();
             drawSkillTreeScreen(player);
             break;
         case Screen::Attributes:
             drawHud(player, world, fps);
+            drawJournal();
             drawAttributesScreen(player);
             break;
         case Screen::Dialogue:
             drawHud(player, world, fps);
+            drawJournal();
             drawDialogueScreen(player, world);
             break;
         case Screen::QuestLog:
             drawHud(player, world, fps);
+            drawJournal();
             drawQuestLogScreen(player);
             break;
         case Screen::Reputation:
             drawHud(player, world, fps);
+            drawJournal();
             drawReputationScreen(player);
             break;
         case Screen::SaveLoad:
             drawHud(player, world, fps);
+            drawJournal();
             drawSaveLoadScreen(player);
             break;
         case Screen::Crafting:
             drawHud(player, world, fps);
+            drawJournal();
             drawCraftingScreen(player);
             break;
         case Screen::Trade:
             drawHud(player, world, fps);
+            drawJournal();
             drawTradeScreen(player);
             break;
         case Screen::Enchant:
             drawHud(player, world, fps);
+            drawJournal();
             drawEnchantScreen(player);
             break;
         case Screen::Worlds:
+            drawJournal();
             drawWorldsScreen();
             break;
         case Screen::NewWorld:
+            drawJournal();
             drawNewWorldScreen();
             break;
         case Screen::IsoSnapshot:
+            drawJournal();
             drawIsoSnapshotScreen();
             break;
         case Screen::GenLayers:
+            drawJournal();
             drawGenLayersScreen();
             break;
         case Screen::Legal:
+            drawJournal();
             drawLegalScreen();
             break;
         case Screen::InputBinds:
+            drawJournal();
             drawInputBindsScreen();
             break;
         case Screen::Book:
             drawHud(player, world, fps);
+            drawJournal();
             drawBookScreen();
             break;
         case Screen::Debug:
             // Под окном — игра как есть, без HUD: окно его всё равно
             // закрывает, а цифры HUD мешали бы читать свои.
+            drawJournal();
             drawDebugScreen();
             break;
         case Screen::MainMenu:
+            drawJournal();
             drawMainMenu();
             break;
         case Screen::Presentation:
+            drawJournal();
             drawPresentation();
             break;
         case Screen::ButtonLayout: {
             const usize from = ui_.interactiveCount();
             drawHud(player, world, fps);
+            drawJournal();
             ui_.dropInteractives(from);
             drawButtonLayoutEditor();
             break;
@@ -550,7 +684,8 @@ void UiSystem::buildFrame(player::Player& player,
     drawScrollbars();
     applyOpenMotion();
     drawDragOverlay();
-    drawStatusToast();
+    // Журнал событий рисуется выше, в своём экране: сразу над HUD и под
+    // окном — окна он не перекрывает (решение автора 16 октября 2026).
     // Подтверждение — поверх всего: оно модальное.
     drawConfirm();
     // Фокус — по всем зонам кадра, вопрос тоже; рамка — поверх них.
@@ -1330,45 +1465,76 @@ void UiSystem::drawConfirm() {
     }
 }
 
-void UiSystem::drawStatusToast() {
+void UiSystem::drawJournal() {
     if (notices_.empty()) return;
+    const f32 pad  = layout_.dp(theme::SPACE_XS_DP);
+    const f32 gap  = pad;
+    const f32 mark = layout_.dp(JOURNAL_MARK_DP);
+    const f32 step = ui_.lineStep(theme::TEXT_LABEL);
+    const Rect area = journalArea();
+    const f32 textW = area.w - pad * 3.f - mark;
+    if (textW <= 0.f) return;
+    // У левши журнал справа — строки прижаты к своему краю.
+    const bool right = layout_.mirrored();
 
-    const u32 shown = (u32)std::min<usize>(notices_.size(),
-                                           theme::NOTIFY_MAX_VISIBLE);
-    for (u32 i = 0; i < shown; ++i) {
-        const Notice& n = notices_[i];
-        const bool high = (n.priority == theme::NotifyPriority::High);
+    // Снизу вверх: новое — на месте нижней строки, старшие — выше.
+    f32 yBottom = area.y + area.h;
+    f32 widest = 0.f;
+    u32 staying = 0;
+    for (usize k = notices_.size(); k-- > 0;) {
+        const Notice& n = notices_[k];
+        const auto lines = ui_.wrappedLines(n.text, textW, theme::TEXT_LABEL);
+        const usize rows = std::max<usize>(1, lines.size());
+        const f32 h = (f32)rows * step + pad * 2.f;
+        f32 lineW = 0.f;
+        for (const auto& l : lines) lineW = std::max(lineW, ui_.textWidth(l, theme::TEXT_LABEL));
+        const f32 w = lineW + pad * 3.f + mark;
+        if (!n.leaving()) widest = std::max(widest, w);
 
-        // Важное — по центру и крупнее, рядовое — снизу. Отличаются
-        // не только цветом: место, кегль и длительность.
-        const f32 scale = high ? theme::TEXT_DISPLAY
-                               : (n.priority == theme::NotifyPriority::Low
-                                      ? theme::TEXT_CAPTION : theme::TEXT_BODY);
-        const Rect r = layout_.notice(i, high, ui_.textWidth(n.text, scale));
+        // Проявляется — за ANIM_TOAST_IN_S; уходит — вверх на свою
+        // высоту и в прозрачность за ANIM_TOAST_OUT_S.
+        f32 k01 = std::clamp(n.age / theme::ANIM_TOAST_IN_S, 0.f, 1.f);
+        f32 rise = 0.f;
+        if (n.leaving()) {
+            const f32 t = std::clamp(n.out / theme::ANIM_TOAST_OUT_S, 0.f, 1.f);
+            k01 = std::min(k01, 1.f - t);
+            rise = t * (h + gap);
+        }
+        const f32 y = yBottom - h + n.lag - rise;
+        // Выше полосы журнала — строка задания и полосы: строка тает,
+        // переходя верхний край, а не ложится на них. Кроме двух новых
+        // (постановка 3.3.5: не меньше двух строк) — длинные, с
+        // переносом, могут выйти выше полосы, но видны.
+        const bool keep = !n.leaving() && staying < theme::JOURNAL_LINES_MIN;
+        if (!n.leaving()) ++staying;
+        if (y < area.y && !keep)
+            k01 = std::min(k01, std::clamp(1.f - (area.y - y) / h, 0.f, 1.f));
+        const u8 a = (u8)(255.f * k01);
+        const f32 x = right ? area.x + area.w - w : area.x;
+        yBottom -= h + gap;
+        if (a == 0) continue;
 
-        // Вход и выход — сдвигом и затуханием, в пределах потолка.
-        f32 k = 1.f;
-        if (n.age < theme::ANIM_TOAST_IN_S)
-            k = n.age / theme::ANIM_TOAST_IN_S;
-        else if (n.timeLeft < theme::ANIM_TOAST_OUT_S)
-            k = n.timeLeft / theme::ANIM_TOAST_OUT_S;
-        if (k < 0.f) k = 0.f;
-        if (k > 1.f) k = 1.f;
+        // Подложка — прозрачностью HUD из настроек, как у всех плашек;
+        // у края — метка тона: вид события виден и боковым зрением.
+        const UiColor tone = theme::noticeColor(n.kind);
+        ui_.rect(x, y, w, h, hudTint(withAlpha(theme::Panel, (u8)(a * 0.88f))));
+        ui_.rect(right ? x + w - mark : x, y, mark, h, withAlpha(tone, a));
+        f32 ty = y + pad + (step - ui_.textHeight(theme::TEXT_LABEL)) * 0.5f;
+        const f32 tx = right ? x + pad : x + mark + pad * 2.f;
+        for (const auto& l : lines) {
+            ui_.text(l, tx, ty, theme::TEXT_LABEL, withAlpha(tone, a));
+            ty += step;
+        }
+    }
 
-        const f32 slide = (1.f - k) * layout_.dp(12.f);
-        const u8  a     = (u8)(255.f * k);
-
-        ui_.cutRect(r.x, r.y + slide, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
-                 withAlpha(theme::Panel, (u8)(a * 0.94f)));
-        ui_.cutRectOutline(r.x, r.y + slide, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
-                        layout_.dp(high ? theme::STROKE_SELECTED_DP
-                                        : theme::STROKE_DP),
-                        withAlpha(high ? theme::Accent : theme::Stroke, a));
-
-        const f32 tw = ui_.textWidth(n.text, scale);
-        ui_.text(n.text, r.x + (r.w - tw) * 0.5f,
-                 r.y + slide + (r.h - ui_.textHeight(scale)) * 0.5f,
-                 scale, withAlpha(high ? theme::Accent : theme::TextPrimary, a));
+    // Общий таймер — полоска под нижней строкой: полна при новом
+    // событии и утекает; истекла — уходит верхняя строка.
+    if (widest > 0.f && journalTimer_ > 0.f) {
+        const f32 bw = widest * std::clamp(journalTimer01(), 0.f, 1.f);
+        const f32 bh = std::max(1.f, layout_.dp(2.f));
+        const f32 bx = right ? area.x + area.w - bw : area.x;
+        ui_.rect(bx, area.y + area.h + pad * 0.5f, bw, bh,
+                 hudTint(withAlpha(theme::TextSecondary, 200)));
     }
 }
 

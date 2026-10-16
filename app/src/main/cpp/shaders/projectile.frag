@@ -1,6 +1,9 @@
 #version 450
 
 layout(location = 0) in vec4 vColor;
+layout(location = 1) in vec3 vWorldPos;
+layout(location = 2) in vec3 vNormal;
+layout(location = 3) in float vSky;
 
 layout(set = 0, binding = 0) uniform CameraUbo {
     mat4 viewProj;
@@ -41,8 +44,10 @@ layout(set = 0, binding = 0) uniform CameraUbo {
     vec4 water;          // rgb — цвет верхней грани воды (sRGB), a — её прозрачность
 } cam;
 
-// render::GlowPush. x — 1: капли и снежинки, их освещают небо и
-// рассеянный свет; 0: снаряды, вспышки, осколки — светятся сами.
+// render::GlowPush. x — что рисуется: 0 — светится само (снаряды,
+// вспышки, искры над лежащим); 1 — капли и снежинки, их освещают небо
+// и рассеянный свет; 2 — вещество мира (осколки, пыль, брызги), его
+// освещает мир.
 layout(push_constant) uniform GlowPush {
     vec4 kind;
 } glowPush;
@@ -68,9 +73,49 @@ vec3 brightness(vec3 srgb) {
 const float PRECIP_GAIN_DAY   = 2.9;
 const float PRECIP_GAIN_NIGHT = 1.5;
 
+// Свет факелов в точке P с нормалью N — та же формула, что у мира и
+// существ (voxel.frag, mob.frag): затухание по доле радиуса, Ламберт
+// приподнят до 0.25. Квалификаторов точности нет: умолчаний precision
+// в файле нет, и всё в нём и так полной точности.
+vec3 pointLights(vec3 P, vec3 N) {
+    int n = int(cam.lightInfo.x + 0.5);
+    vec3 sum = vec3(0.0);
+    for (int i = 0; i < n; ++i) {
+        vec3 d = cam.lightPos[i].xyz - P;
+        float r = cam.lightPos[i].w;
+        float d2 = dot(d, d);
+        if (d2 >= r * r) continue;
+        float inv = inversesqrt(max(d2, 1e-6));
+        vec3 L = d * inv;
+        float att = clamp(1.0 - 1.0 / (inv * r), 0.0, 1.0);
+        att *= att;
+        float ndl = max(dot(N, L), 0.0) * 0.75 + 0.25;
+        sum += cam.lightColor[i].rgb * (cam.lightColor[i].w * att * ndl);
+    }
+    return sum;
+}
+
 void main() {
     vec3 c = vColor.rgb * 1.4;
-    if (glowPush.kind.x > 0.5) {
+    if (glowPush.kind.x > 1.5) {
+        // Вещество мира: c — цвет блока (код делил его ровно на столько,
+        // на сколько здесь умножено), и освещён он так же, как блок:
+        // освещённость грани по нормали (FACE_LIGHT террейна), рассеянный
+        // свет и солнце — по открытости неба над осколком, тем же
+        // правилом, что у граней, и факелы. Без этого ночью и в пещере
+        // осколок светился ярче блока, от которого откололся.
+        vec3 N = normalize(vNormal);
+        float faceLight = mix(mix(0.76, 0.88, abs(N.z)),
+                              mix(0.50, 1.00, step(0.0, N.y)),
+                              abs(N.y));
+        float sky    = 0.20 + 0.80 * vSky;
+        float skySun = smoothstep(0.35, 0.85, vSky);
+        float ndl    = max(dot(N, cam.sunDir.xyz), 0.0);
+        vec3 ambient = cam.ambLight.rgb * (cam.ambLight.w * sky);
+        vec3 sun     = cam.sunLight.rgb * (ndl * 0.46 * cam.sunLight.w * skySun);
+        vec3 lit = c * c * (faceLight * (ambient + sun + pointLights(vWorldPos, N)));
+        c = sqrt(min(lit, vec3(1.0)));
+    } else if (glowPush.kind.x > 0.5) {
         vec3 light = cam.ambLight.rgb * cam.ambLight.w
                    + cam.sunLight.rgb * (0.46 * cam.sunLight.w);
         float gain = mix(PRECIP_GAIN_NIGHT, PRECIP_GAIN_DAY, cam.skyColor.w);

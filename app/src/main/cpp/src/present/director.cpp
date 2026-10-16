@@ -18,7 +18,6 @@ namespace present {
 
 namespace {
 
-constexpr f32 PI = 3.14159265f;
 /// Грудь от ступней: камера смотрит в лицо, а не под ноги.
 constexpr f32 CHEST = 1.1f;
 /// Сколько ближних к месту сценария берётся в толпу: жители у колодца,
@@ -29,6 +28,9 @@ constexpr u32 CROWD = 4;
 constexpr f32 RISE_STEP = 0.0873f;
 constexpr int RISE_STEPS = 12;
 constexpr f32 RISE_TOP = 1.40f;
+/// Как быстро заслонённая камера поднимается, радиан в секунду: 60° —
+/// за ~0,4 с.
+constexpr f32 RISE_RATE = 2.6f;
 /// Перелёт идёт над твёрдым с таким запасом, блоков.
 constexpr f32 FLIGHT_CLEAR = 1.5f;
 /// Выше этого перелёт над препятствием не поднимается.
@@ -42,8 +44,6 @@ constexpr f32 FLIGHT_LIFT_GROW = 8.f;
 constexpr f32 HEADROOM = 2.f;
 /// Точек пути, по которым ищется препятствие.
 constexpr int FLIGHT_PROBES = 16;
-
-f32 smooth(f32 s) { s = std::clamp(s, 0.f, 1.f); return s * s * (3.f - 2.f * s); }
 
 /// Доля пути к цели за `dt` при скорости догона `rate`: от частоты
 /// кадров не зависит.
@@ -206,6 +206,18 @@ void Director::place(world::ChunkManager& world, ecs::Registry& reg, const Cast&
         const f32 len = glm::length(want);
         if (len > MAX_DRIFT) want *= MAX_DRIFT / len;
     }
+    // Цель в твёрдом (середина между бойцами на склоне) — поднять саму
+    // цель, а не только сдвиг: иначе догон тянул сдвиг обратно в склон,
+    // подъём ниже выталкивал его наверх, и взгляд дёргался пилой
+    // (хвосты #181).
+    if (lively(sh.beat)) {
+        world::VoxelReader rd(world);
+        for (int k = 0; k < 8; ++k) {
+            const glm::vec3 p = lookS + want;
+            if (!rd.isSolid((i32)std::floor(p.x), (i32)std::floor(p.y), (i32)std::floor(p.z))) break;
+            want.y = std::floor(p.y) + 1.05f - lookS.y;
+        }
+    }
     drift_ = fresh ? want : drift_ + (want - drift_) * follow(FOLLOW_RATE, dt);
 
     // Взгляд — в воздух: середина между бойцами на склоне, путь
@@ -263,7 +275,10 @@ void Director::place(world::ChunkManager& world, ecs::Registry& reg, const Cast&
                 break;
             }
             const f32 goal = need < 0.f ? (f32)RISE_STEPS * RISE_STEP : need;
-            if (fresh || goal > rise_) rise_ = goal;
+            // Вверх — быстро, но не скачком в кадр (до 60° разом
+            // дёргало камеру, хвосты #181); вниз — плавно.
+            if (fresh) rise_ = goal;
+            else if (goal > rise_) rise_ = std::min(goal, rise_ + RISE_RATE * dt);
             else rise_ += (goal - rise_) * follow(FOLLOW_RATE, dt);
             const glm::vec3 dir = dirAt(rise_);
             out.eye = out.look + dir * (need < 0.f ? physics::cameraBoom(world, out.look, dir, len) : len);
@@ -321,15 +336,8 @@ void Director::frame(world::ChunkManager& world, ecs::Registry& reg, const Cast&
         }
 
         // Взгляд поворачивается углом по кратчайшей дуге, а не ведётся
-        // точкой (script.cpp, переход).
-        f32 y0, p0, y1, p1;
-        lookAngles(from_.eye, from_.look, y0, p0);
-        lookAngles(to.eye, to.look, y1, p1);
-        const f32 yaw = y0 + std::remainder(y1 - y0, 2.f * PI) * u;
-        const f32 pitch = glm::mix(p0, p1, u);
-        const f32 reach = glm::mix(glm::length(from_.look - from_.eye), glm::length(to.look - to.eye), u);
-        v.look = v.eye + glm::vec3(std::cos(pitch) * std::sin(yaw), std::sin(pitch),
-                                   std::cos(pitch) * std::cos(yaw)) * reach;
+        // точкой — то же правило, что у перехода сценария (turnLook).
+        v.look = turnLook(from_.eye, from_.look, to.eye, to.look, v.eye, u);
 
         // Небо — от того, что было видно, к небу кадра: после «Далее»
         // из ночи в день — через рассвет, а не вспышкой.

@@ -5,7 +5,7 @@
  * Слой сцены игры (render/scene_layer.h). Кадр — ландшафт, растения,
  * небо, вода, тени — рисует движок; всё, что Galdhold ставит в мир
  * сверх этого, рисует этот слой: мобы, жители вместе с игроком,
- * предметы на земле и батуты, снаряды и вспышки ударов, а ещё осадки
+ * предметы на земле и печати вихря, снаряды и вспышки ударов, а ещё осадки
  * и осколки — они идут тем же потоком свечения, что и заклинания.
  */
 #pragma once
@@ -58,8 +58,11 @@ public:
     }
 
     /// Осадки и частицы на этот кадр. Зовутся ДО prepareFrame.
+    /// У частиц первые `material` — вещество (ProjectileRenderer::setParticles).
     void setPrecip(const BoxInstance* data, u32 count) { proj_.setPrecip(data, count); }
-    void setParticles(const BoxInstance* data, u32 count) { proj_.setParticles(data, count); }
+    void setParticles(const BoxInstance* data, u32 count, u32 material) {
+        proj_.setParticles(data, count, material);
+    }
 
     // ---- Для сводки кадров ----
     u32 mobInstances()      const { return mob_.instanceCount(); }
@@ -80,11 +83,22 @@ private:
 /// Рамка под прицелом: у ствола — весь столб (VoxelWorld::fellRange,
 /// то же правило, по которому он и валится), у поставленного факела —
 /// его модель; набитое добычей — только на том блоке, который бьют.
+/// `aimFrame` — рамка прицела над блоком, который не бьют (настройка
+/// «Рамка цели», 3.3.5); набитое на блоке под ударом видно всегда.
 OutlineTarget aimOutline(const world::VoxelWorld& world, const physics::RayHit& hit,
-                         const player::Player* player);
+                         const player::Player* player, bool aimFrame = true);
 
-/// Источники света, которые знает только игра: факел в руке и огонь —
-/// горящие пятна, горящие существа и струя из ладони.
+/// Источники света, которые знает только игра: факел или фонарь в
+/// руке, фонарь на поясе и огонь — горящие пятна, горящие существа и
+/// струя из ладони.
 void gameLights(const player::Player* player, std::vector<PointLight>& out);
+
+/// Огонь на поясе (items::ItemDef::lightBlock — фонарь смотрителя,
+/// ROADMAP 3.2.11): тот же блок, что светит, но висит у бедра и прикрыт
+/// стеклом — ниже и слабее несомого в руке. Руки при этом свободны.
+/// Числа пояса — игровые, не движка (Р1).
+PointLight wornLight(u16 block, const glm::vec3& feet);
+constexpr f32 BELT_LIGHT_HEIGHT = 0.95f;
+constexpr f32 BELT_LIGHT_DIM    = 0.75f;
 
 } // namespace render

@@ -477,9 +477,10 @@ public:
     /// brokenItem и wornItem. Зовётся из update каждый кадр.
     void watchArmor();
 
-    bool pendingLevelUpNotification = false;
-    f32  levelUpFlashTimer = 0.f;
-    u32  lastLevelGained   = 1;
+    /// Новый уровень на этом такте — строкой журнала (main, 3.3.5):
+    /// прежде — плашкой по центру на две секунды.
+    bool justLeveledUp   = false;
+    u32  lastLevelGained = 1;
 
     /// ---- Смерть и возвращение ----
     ///
@@ -523,8 +524,10 @@ public:
     f32  deathTimer    = 0.f;     ///< сколько лежать осталось
     bool dead          = false;
 
-    bool reputationFlashActive = false;
-    f32  reputationFlashTimer  = 0.f;
+    /// Тир репутации сменился на этом такте — строкой журнала (main,
+    /// 3.3.5): какая фракция, какой тир и в лучшую ли сторону.
+    bool reputationChanged = false;
+    bool reputationRose    = false;
     factions::FactionId lastRepFaction = factions::FactionId::None;
     factions::ReputationTier lastRepTier = factions::ReputationTier::Neutral;
 

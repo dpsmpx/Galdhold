@@ -1139,24 +1139,44 @@ public:
     }
 
     // ============================================================
-    // Уведомления
+    // Журнал событий (3.3.5)
     // ============================================================
     //
-    // Слот был ОДИН: новое сообщение затирало предыдущее. «Предмет
-    // получен» стирало «задание выполнено», и различить важное от
-    // рядового было нечем — вид у всех один.
+    // Прежде важное шло крупно по центру, рядовое — стопкой над поясом,
+    // и видно было два сообщения. Решение автора 16 октября 2026: всё —
+    // в журнал сбоку, над джойстиком (HudLayout::journal), строкой на
+    // событие, вид — тоном строки (theme::noticeColor). Нижняя строка
+    // стоит на месте: новое встаёт на неё, старое уезжает вверх. Таймер
+    // общий (theme::JOURNAL_TIMER_S): новое заводит его заново, истёк —
+    // уходит верхняя строка, и таймер заводится для оставшихся.
     struct Notice {
-        std::string          text;
-        theme::NotifyPriority priority = theme::NotifyPriority::Normal;
-        f32                  timeLeft = 0.f;
-        f32                  age      = 0.f;
+        std::string       text;
+        theme::NoticeKind kind = theme::NoticeKind::Info;
+        f32 age  = 0.f;    ///< с появления: строка проявляется
+        /// Уходит: сколько секунд уже (вверх и в прозрачность за
+        /// theme::ANIM_TOAST_OUT_S); < 0 — стоит.
+        f32 out  = -1.f;
+        /// Насколько строка ниже своего места, в точках экрана: под
+        /// новой строкой она поднимается не скачком, а за доли секунды.
+        f32 lag  = 0.f;
+        bool leaving() const { return out >= 0.f; }
     };
 
-    /// Показать уведомление. Новое встаёт в очередь, а не затирает.
-    void notify(const std::string& text,
-                theme::NotifyPriority p = theme::NotifyPriority::Normal);
+    /// Метка тона у края строки журнала.
+    static constexpr f32 JOURNAL_MARK_DP = 3.f;
 
+    /// Записать событие в журнал. Тот же текст, пока он на экране, —
+    /// не новая строка: прежняя встаёт вниз свежей.
+    void notify(const std::string& text,
+                theme::NoticeKind kind = theme::NoticeKind::Info);
+
+    /// Строки журнала сверху вниз: старшая первой, новое — последним.
+    /// Уходящие (Notice::leaving) — тоже здесь, пока не растаяли.
     const std::vector<Notice>& notices() const { return notices_; }
+    /// Сколько осталось общего таймера, 0..1 (рисуется полоской).
+    f32 journalTimer01() const { return journalTimer_ / theme::JOURNAL_TIMER_S; }
+    /// Сколько строк журнала стоит (без уходящих).
+    u32 journalStaying() const;
 
     /// Автонастройка сама сменила графику: коротко сказать игроку, что
     /// картинка стала проще (delta > 0) или вернулась ближе к выбранной
@@ -1204,9 +1224,9 @@ public:
     u32  pickupFeedShown() const { return pickupFeedShown_; }
 
     /// ---- Утилиты ----
-    /// Прежнее имя: рядовое уведомление.
+    /// Прежнее имя: рядовая строка журнала.
     void setStatus(const std::string& msg) {
-        notify(msg, theme::NotifyPriority::Normal);
+        notify(msg);
     }
     void drawLoadingOverlay();
     /// Лежит ли под точкой видимая круглая кнопка.
@@ -1621,8 +1641,6 @@ private:
     void drawTargetBar();
     void drawResonanceBar(player::Player& player);
     void drawStatusIcons(player::Player& player);
-    void drawLevelUpNotification(player::Player& player);
-    void drawReputationNotification(player::Player& player);
     /// Подсказка «использовать»: отпирает ремесло и зачарование.
     void drawInteractPrompt();
     void drawHudResources(player::Player& player);
@@ -1773,10 +1791,6 @@ private:
     f32 drawPerfMeter(f32 x, f32 y, f32 cell, dbg::Grade g, UiColor tone);
     /// Редактор раскладки: рамки кнопок, панель и подсказка.
     void drawButtonLayoutEditor();
-    /// Всплывающее событие по центру: заголовок (может не быть) и
-    /// строка, прозрачность 0..1, рамка акцента или обычная.
-    void drawEventBanner(const char* head, const char* line, f32 yFrac,
-                         f32 alpha01, bool accent);
     /// Сказать игре, что настройки поменялись.
     ///
     /// Раньше это был лямбда-объект на стеке drawSettingsScreen, и
@@ -1795,7 +1809,9 @@ private:
         if (onSettingsChanged) onSettingsChanged();
     }
 
-    void drawStatusToast();
+    /// Журнал событий (3.3.5): слой HUD — над миром и HUD, под окнами
+    /// экранов (решение автора 16 октября 2026): окна он не перекрывает.
+    void drawJournal();
     /// Служебная строка HUD: частота кадров, координаты.
     void drawDebugLine(u32 line, const char* text, f32 scale, UiColor c);
     /// Кнопка закрытия одного вида на всю игру.
@@ -2004,10 +2020,16 @@ private:
     /// Куда смотрит игрок. Выставляет игровой цикл каждым кадром.
     f32 viewYaw_ = 0.f;
 
-    /// Очередь уведомлений. Показывается не больше
-    /// theme::NOTIFY_MAX_VISIBLE сразу; важное вытесняет рядовое, а
-    /// не наоборот.
+    /// Строки журнала событий сверху вниз (Notice); общий таймер — ниже.
     std::vector<Notice> notices_;
+    f32 journalTimer_ = 0.f;
+    /// Высота строки журнала на экране: текст с переносом и поля.
+    f32 journalEntryH(const std::string& text) const;
+    /// Полоса журнала на экране: раскладка (HudLayout::journal), низ —
+    /// над экранными кнопками своей стороны.
+    Rect journalArea() const;
+    /// Что не помещается в журнал — старшие строки уходят.
+    void trimJournal();
     std::vector<PickupLine> pickups_;
     std::vector<ScrollMark> scrollMarks_;
     f32  hoverX_ = 0.f, hoverY_ = 0.f;

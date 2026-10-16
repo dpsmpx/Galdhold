@@ -228,6 +228,7 @@ struct Opts {
     /// яд — `--status fire,glue,stun,poison` (любые из них).
     std::string status;
     bool items = false;           ///< сумка с одним предметом каждого вида
+    std::string give;             ///< --give ключ,ключ: эти предметы — в сумку с первой ячейки
     /// Поношенные вещи: у инструментов и оружия износ от нуля до
     /// поломки — видно полосу прочности во всех её цветах.
     bool worn = false;
@@ -293,6 +294,8 @@ struct Opts {
     /// HUD: уведомление автонастройки (--tune-notice 1 — «упрощена»,
     /// -1 — «улучшена»).
     int tuneNotice = 0;
+    /// Журнал событий (3.3.5): столько строк трёх видов по очереди.
+    int journal = 0;
     /// Вкладка «Графика»: тяжёлая нагрузка (--heavy 1 — разрешена,
     /// строки под кнопкой видны; 2 — выключена, открыт вопрос
     /// подтверждения, как после касания кнопки).
@@ -482,6 +485,7 @@ int main(int argc, char** argv) {
         else if (k == "--boot-save") o.bootSave = true;
         else if (k == "--target") o.target = true;
         else if (k == "--items")  o.items = true;
+        else if (k == "--give")   o.give = next();
         else if (k == "--worn")   o.worn = true;
         else if (k == "--armor")  o.armor = true;
         else if (k == "--select") o.select = std::atoi(next());
@@ -507,6 +511,7 @@ int main(int argc, char** argv) {
         else if (k == "--load")   o.debugLoad = (f32)std::atof(next());
         else if (k == "--tune")   o.tuneDepth = std::atoi(next());
         else if (k == "--tune-notice") o.tuneNotice = std::atoi(next());
+        else if (k == "--journal") o.journal = std::atoi(next());
         else if (k == "--heavy")  o.heavy = std::atoi(next());
         else if (k == "--nav")    o.nav = next();
         else if (k == "--keyboard") o.keyboard = std::atoi(next()) != 0;
@@ -725,6 +730,26 @@ int main(int argc, char** argv) {
         }
     }
 
+    // Названные предметы — с первой ячейки: снимок нового предмета, до
+    // которого --items по номерам не доходит.
+    if (!o.give.empty()) {
+        if (auto* inv = pl.inventory()) {
+            u32 slot = 0;
+            usize from = 0;
+            while (from <= o.give.size() && slot < items::INV_MAIN_SLOTS) {
+                const usize comma = o.give.find(',', from);
+                const std::string key = o.give.substr(from, comma == std::string::npos ? std::string::npos : comma - from);
+                if (const u16 id = items::itemByKey(key)) {
+                    inv->at(slot).itemId = id;
+                    inv->at(slot).count  = 1;
+                    ++slot;
+                }
+                if (comma == std::string::npos) break;
+                from = comma + 1;
+            }
+        }
+    }
+
     // Поношенное: износ разной глубины, от почти нового до сломанного,
     // и поношенный меч в руке — он появится в списке починки.
     if (o.worn) {
@@ -748,7 +773,8 @@ int main(int argc, char** argv) {
         if (auto* inv = pl.inventory()) {
             const u16 worn[] = { items::ITEM_IRON_HELMET, items::ITEM_LEATHER_TUNIC,
                                  items::ITEM_IRON_GREAVES, items::ITEM_LEATHER_BOOTS,
-                                 items::ITEM_GOLD_RING, items::ITEM_BONE_AMULET };
+                                 items::ITEM_GOLD_RING, items::ITEM_BONE_AMULET,
+                                 items::ITEM_KEEPER_LANTERN };
             for (u16 id : worn) {
                 items::ItemStack& st = inv->at(items::equipSlotIndex(items::items().get(id).equipSlot));
                 st.itemId = id;
@@ -927,6 +953,26 @@ int main(int argc, char** argv) {
         }
     }
 
+    // Журнал событий: строки трёх видов, длинная — с переносом. После
+    // кнопок: низ журнала — над ними (UiSystem::journalArea). Снимок —
+    // в покое: строки проявились, лишние ушли.
+    if (o.journal > 0) {
+        using K = ui::theme::NoticeKind;
+        const struct { config::StrKey key; const char* text; K kind; } SAMPLE[] = {
+            { config::StrKey::Notif_VillageFarmstead, nullptr, K::Info },
+            { config::StrKey::Notif_Treasure,         nullptr, K::Good },
+            { config::StrKey::Notif_Trap,             nullptr, K::Danger },
+            { config::StrKey::None, "Lost %llu gold and %llu XP — the gold waits where you fell", K::Danger },
+            { config::StrKey::Notif_Crafted,          nullptr, K::Good },
+        };
+        for (int i = 0; i < o.journal; ++i) {
+            const auto& e = SAMPLE[(usize)i % (sizeof(SAMPLE) / sizeof(SAMPLE[0]))];
+            sys.notify(e.text ? config::trf(e.text, 120ull, 340ull) : std::string(config::T(e.key)),
+                       e.kind);
+            for (int t = 0; t < 30; ++t) sys.tickUi(1.f / 60.f);
+        }
+        sys.tickUi(ui::theme::ANIM_TOAST_OUT_S + 0.01f);
+    }
     // Снимок — экран в покое, без появления (applyOpenMotion).
     sys.openMotion = false;
     // Подсказка кнопки — после паузы, с которой она и появляется в

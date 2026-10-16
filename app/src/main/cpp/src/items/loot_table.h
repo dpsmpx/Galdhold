@@ -67,4 +67,21 @@ private:
 
 inline const LootRegistry& loot() { return LootRegistry::instance(); }
 
+/// Места кладов: у каждого своя таблица в content/treasures.toml
+/// (DECISIONS, Р8) — содержимое не в коде.
+enum class TreasurePlace : u8 {
+    Ruin = 0,    ///< камера под руиной
+    SliceRuin,   ///< клад под руиной среза — сверх таблицы руины
+    Cache,       ///< тайник в тупике ветви подземелья
+    Count
+};
+
+/// Таблица места; бросают её по ключу места
+/// (content::RAND_TREASURE): тот же клад — то же содержимое.
+const LootTable& treasureLoot(TreasurePlace place);
+
+/// Прочитать content/treasures.toml. Звать после предметов. При ошибке
+/// раздела его таблица пуста — клад высыплет остальное.
+bool loadTreasures(const platform::Assets& assets, data::Errors& err);
+
 } // namespace items

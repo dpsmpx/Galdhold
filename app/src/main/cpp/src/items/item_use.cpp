@@ -248,7 +248,7 @@ UseResult useItemFromSlot(ecs::Registry& reg,
 
     // ---- Метательное: бросают, а не «используют» ----
     //
-    // Тап по предмету в поясе не должен швырять батут под ноги:
+    // Тап по предмету в поясе не должен швырять печать под ноги:
     // бросок идёт по направлению взгляда и через throwItemFromSlot.
     if (def.category == ItemCategory::Throwable) return UseResult::NotUsable;
 
@@ -275,17 +275,17 @@ UseResult throwItemFromSlot(ecs::Registry& reg,
 
     bool thrown = false;
     switch (def.throwKind) {
-        case ThrowKind::Trampoline:
-            thrown = throwTrampoline(reg, world, origin, dir).valid();
+        case ThrowKind::GustSeal:
+            thrown = throwGustSeal(reg, world, origin, dir).valid();
             break;
-        case ThrowKind::Shuriken:
-            thrown = throwShuriken(reg, playerEntity, origin, dir).valid();
+        case ThrowKind::Dart:
+            thrown = throwDart(reg, playerEntity, origin, dir).valid();
             break;
         default:
             break;
     }
-    // Бросать некуда — предмет остаётся в поясе. Иначе батут,
-    // кинутый в пропасть, просто исчезал бы из рук.
+    // Бросать некуда — предмет остаётся в поясе. Иначе печать,
+    // кинутая в пропасть, просто исчезала бы из рук.
     if (!thrown) return UseResult::NoEffect;
 
     s.count -= 1;

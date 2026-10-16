@@ -29,6 +29,8 @@ void ChunkRenderer::shutdown() {
         if (g.valid) { g.vb.destroy(); g.ib.destroy(); }
     }
     meshes_.clear();
+    sharedIndices_.destroy();
+    sharedIndicesReady_ = false;
 
     // Здесь уже всё дождались: устройство простаивает.
     for (auto& r : retired_) {
@@ -57,6 +59,30 @@ void ChunkRenderer::collectRetired() {
         vkFreeMemory(retired_[i].h.dev, retired_[i].h.mem, nullptr);
     }
     retired_.resize(w);
+}
+
+bool ChunkRenderer::ensureSharedIndices(VkCommandBuffer cmd) {
+    if (sharedIndicesReady_) return true;
+    const u64 bytes = (u64)SHARED_QUADS * 6 * sizeof(u16);
+    if (!sharedIndices_.create(dev_, phys_, bytes, vk::BufferUsage::Index, false)) return false;
+    auto* st = staging_.acquire(bytes);
+    if (!st) { sharedIndices_.destroy(); return false; }
+    std::vector<u16> idx((usize)SHARED_QUADS * 6);
+    for (u32 q = 0; q < SHARED_QUADS; ++q)
+        for (u32 k = 0; k < 6; ++k) idx[(usize)q * 6 + k] = (u16)(q * 4 + QUAD_INDEX_PATTERN[k]);
+    std::memcpy(st->mapped, idx.data(), bytes);
+    // Тем же пакетом, что и первые меши: барьер передачи в конце пакета
+    // (vk::Context::endTransferBatch) открывает индексы для отрисовки.
+    VkBufferCopy c{0, 0, bytes};
+    vkCmdCopyBuffer(cmd, st->buffer, sharedIndices_.handle(), 1, &c);
+    pendingStaging_.push_back(st);
+    sharedIndicesReady_ = true;
+    return true;
+}
+
+void ChunkRenderer::bindIndices(VkCommandBuffer cmd, const GpuMesh& m) const {
+    if (m.sharedIndices) vkCmdBindIndexBuffer(cmd, sharedIndices_.handle(), 0, VK_INDEX_TYPE_UINT16);
+    else                 vkCmdBindIndexBuffer(cmd, m.ib.handle(), 0, m.indexType);
 }
 
 void ChunkRenderer::forgetChunk(world::ChunkCoord c) {
@@ -157,22 +183,15 @@ ChunkRenderer::Upload ChunkRenderer::uploadMesh(vk::Context& ctx,
         return Upload::Done;
     }
 
-    // Индекс в 16 бит, пока вершин меньше 65536. Для чанка 32x128x32
-    // после жадного слияния это практически всегда так, а трафик и
-    // видеопамять под индексы сразу вдвое меньше.
+    // Индексы у каждого квада одни (QUAD_INDEX_PATTERN): пока вершин
+    // меньше 65536 — а для чанка 32x128x32 после жадного слияния это
+    // практически всегда так, — меш берёт общий 16-битный буфер индексов
+    // (sharedIndices_), и в видеопамять едут одни вершины. Шире — свои
+    // 32-битные индексы, как прежде.
     const bool narrow = scratchVerts_.size() <= 65535;
-    gm.indexType = narrow ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32;
-
-    const void* ibSrc = scratchIndices_.data();
-    u64 ibBytes = scratchIndices_.size() * sizeof(u32);
-    if (narrow) {
-        scratchIndices16_.resize(scratchIndices_.size());
-        for (usize i = 0; i < scratchIndices_.size(); ++i)
-            scratchIndices16_[i] = (u16)scratchIndices_[i];
-        ibSrc   = scratchIndices16_.data();
-        ibBytes = scratchIndices16_.size() * sizeof(u16);
-    }
+    if (narrow && !ensureSharedIndices(cmd)) return Upload::Failed;
     const u64 vbBytes = scratchVerts_.size() * sizeof(VoxelVertex);
+    const u64 ibBytes = narrow ? 0 : scratchIndices_.size() * sizeof(u32);
 
     if (gm.valid && (gm.vb.size() < vbBytes || gm.ib.size() < ibBytes)) {
         retire(gm.vb); retire(gm.ib);
@@ -185,10 +204,9 @@ ChunkRenderer::Upload ChunkRenderer::uploadMesh(vk::Context& ctx,
     if (!gm.valid) {
         // С запасом 25%, чтобы мелкие правки блоков не пересоздавали буфер.
         const u64 vbCap = vbBytes + vbBytes / 4;
-        const u64 ibCap = ibBytes + ibBytes / 4;
         if (!gm.vb.create(dev_, phys_, vbCap, vk::BufferUsage::Vertex, false))
             return Upload::Failed;
-        if (!gm.ib.create(dev_, phys_, ibCap, vk::BufferUsage::Index, false)) {
+        if (!narrow && !gm.ib.create(dev_, phys_, ibBytes + ibBytes / 4, vk::BufferUsage::Index, false)) {
             gm.vb.destroy();
             return Upload::Failed;
         }
@@ -197,22 +215,32 @@ ChunkRenderer::Upload ChunkRenderer::uploadMesh(vk::Context& ctx,
 
     auto* sVb = staging_.acquire(vbBytes);
     if (!sVb) return Upload::Failed;
-    auto* sIb = staging_.acquire(ibBytes);
-    if (!sIb) { staging_.retire(sVb); return Upload::Failed; }
+    vk::StagingBuffer* sIb = nullptr;
+    if (!narrow) {
+        sIb = staging_.acquire(ibBytes);
+        if (!sIb) { staging_.retire(sVb); return Upload::Failed; }
+    }
 
     std::memcpy(sVb->mapped, scratchVerts_.data(), vbBytes);
-    std::memcpy(sIb->mapped, ibSrc, ibBytes);
-
     VkBufferCopy c1{0, 0, vbBytes};
     vkCmdCopyBuffer(cmd, sVb->buffer, gm.vb.handle(), 1, &c1);
-    VkBufferCopy c2{0, 0, ibBytes};
-    vkCmdCopyBuffer(cmd, sIb->buffer, gm.ib.handle(), 1, &c2);
+    if (sIb) {
+        std::memcpy(sIb->mapped, scratchIndices_.data(), ibBytes);
+        VkBufferCopy c2{0, 0, ibBytes};
+        vkCmdCopyBuffer(cmd, sIb->buffer, gm.ib.handle(), 1, &c2);
+    }
+    // Был широким, стал узким: свои индексы больше не нужны — отпускаем
+    // только теперь, когда новый меш уже в пакете. Сорвись загрузка
+    // раньше, прежний меш остался бы со своими индексами без буфера.
+    if (narrow) retire(gm.ib);
+    gm.sharedIndices = narrow;
+    gm.indexType = narrow ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32;
 
     // Staging возвращается в оборот не сразу: после endTransferBatch()
     // вызывающий помечает его сроком годности, и он освободится, когда
     // GPU наверняка дочитает.
     pendingStaging_.push_back(sVb);
-    pendingStaging_.push_back(sIb);
+    if (sIb) pendingStaging_.push_back(sIb);
 
     gm.totalIndices = (u32)scratchIndices_.size();
     gm.uploaded = true;
@@ -319,7 +347,7 @@ void ChunkRenderer::drawMesh(VkCommandBuffer cmd, VkPipelineLayout layout,
     const VkBuffer vb = v.mesh->vb.handle();
     VkDeviceSize offsets[] = { 0 };
     vkCmdBindVertexBuffers(cmd, 0, 1, &vb, offsets);
-    vkCmdBindIndexBuffer(cmd, v.mesh->ib.handle(), 0, v.mesh->indexType);
+    bindIndices(cmd, *v.mesh);
     vkCmdDrawIndexed(cmd, count, 1, first, 0, 0);
 }
 
@@ -463,7 +491,7 @@ u32 ChunkRenderer::renderShadow(VkCommandBuffer cmd, VkPipeline pipe, VkPipeline
         const VkBuffer vb = m.vb.handle();
         VkDeviceSize offsets[] = { 0 };
         vkCmdBindVertexBuffers(cmd, 0, 1, &vb, offsets);
-        vkCmdBindIndexBuffer(cmd, m.ib.handle(), 0, m.indexType);
+        bindIndices(cmd, m);
         vkCmdDrawIndexed(cmd, m.opaqueIndices, 1, 0, 0, 0);
         ++drawn;
     }

@@ -18,7 +18,11 @@ namespace save {
 namespace {
 
 constexpr u32 MANIFEST_MAGIC  = 0x464D5856u;   // "VXMF"
-constexpr u32 MANIFEST_FORMAT = 1u;
+/// 2 — у записи части своя версия тела: при записи не открываются
+/// заголовки неизменных частей (лишнее чтение диска на каждом
+/// автосохранении телефона). Прежний формат не читается: совместимость
+/// сохранений — с первого публичного Playtest (CLAUDE.md).
+constexpr u32 MANIFEST_FORMAT = 2u;
 /// Предел на чтение манифеста и числа частей: испорченный файл не
 /// должен просить памяти на миллиард регионов.
 constexpr usize MANIFEST_MAX_BYTES = 4u * 1024u * 1024u;
@@ -29,6 +33,7 @@ struct Entry {
     u64 gen  = 0;    ///< какой записью лёг файл
     u64 hash = 0;    ///< хеш тела
     u32 size = 0;    ///< длина тела
+    u32 version = 0; ///< версия формата тела (SaveFileHeader::version)
 };
 
 struct Manifest {
@@ -98,6 +103,7 @@ std::vector<u8> encodeManifest(const Manifest& m) {
         w.writeU64(e.gen);
         w.writeU64(e.hash);
         w.writeU32(e.size);
+        w.writeU32(e.version);
     }
     w.writeU32(crc32_compute(w.data().data(), w.size()));
     return w.data();
@@ -133,7 +139,8 @@ bool readManifest(const std::string& dir, Manifest& m, bool* exists = nullptr) {
     if (!readMeta(r, m.meta) || !r.u64v(m.gen) || !r.varU32v(n) || n > MAX_PARTS) return false;
     m.entries.resize(n);
     for (Entry& e : m.entries) {
-        if (!r.strv(e.name) || !r.u64v(e.gen) || !r.u64v(e.hash) || !r.u32v(e.size))
+        if (!r.strv(e.name) || !r.u64v(e.gen) || !r.u64v(e.hash) || !r.u32v(e.size) ||
+            !r.u32v(e.version))
             return false;
         // Имя из файла становится путём: чужой каталог не выведет
         // запись за его пределы.
@@ -185,22 +192,20 @@ SaveStatus writeCatalog(const std::string& dir, const SlotMeta& meta,
         e.name = p.name;
         e.hash = hash64(p.body);
         e.size = (u32)p.body.size();
-        // Не изменилась — файл прежний. Только той же версии тел: в
-        // заголовке части — версия, и каталог новой версии поверх слота
-        // старой указал бы на её части — и не прочитался бы. Версия — из
-        // самой части: так чинится и уже испорченный этим слот.
+        // Не изменилась — файл прежний. Только той же версии тел: каталог
+        // новой версии поверх слота старой указал бы на её части — и не
+        // прочитался бы. Версия — в записи манифеста: заголовки частей
+        // при записи не открываются.
         const Entry* was = nullptr;
         if (hasOld)
             for (const Entry& o : old.entries) if (o.name == p.name) { was = &o; break; }
-        u32 wasVersion = 0;
-        if (was && was->hash == e.hash && was->size == e.size &&
-            saveFileVersion(dir + "/" + partFile(was->name, was->gen), wasVersion) &&
-            wasVersion == meta.version)
-        {
-            e.gen = was->gen;
+        if (was && was->hash == e.hash && was->size == e.size && was->version == meta.version) {
+            e.gen     = was->gen;
+            e.version = was->version;
             ++st.kept;
         } else {
-            e.gen = m.gen;
+            e.gen     = m.gen;
+            e.version = meta.version;
             SaveFileHeader h;
             h.version     = meta.version;
             h.profile     = meta.profileId;

@@ -13,17 +13,88 @@ STRICT_FP_BEGIN
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <memory>
 #include <memory_resource>
+#include <mutex>
 #include <vector>
 
 namespace world {
+
+// ---- Черновик вокселей ----
+//
+// Черновик — 256 КБ сырых u16 на время генерации чанка. Новый каждый
+// раз дорог не выделением, а первым касанием страниц (их обнуляет
+// ядро), — как прежде весь чанк (ChunkPool). Поэтому отпущенные
+// черновики ждут следующего в небольшом запасе: генерация идёт на
+// нескольких рабочих потоках, и черновиков разом — не больше, чем их.
+namespace {
+
+struct DraftStock {
+    static constexpr usize CAPACITY = 8;
+    std::mutex mtx;
+    std::vector<std::unique_ptr<Chunk::Draft>> free;
+};
+
+DraftStock& draftStock() {
+    static DraftStock* s = new DraftStock();   // переживает выход: чанки отпускают черновики и тогда
+    return *s;
+}
+
+std::unique_ptr<Chunk::Draft> takeDraft() {
+    DraftStock& st = draftStock();
+    {
+        std::lock_guard lk(st.mtx);
+        if (!st.free.empty()) {
+            std::unique_ptr<Chunk::Draft> d = std::move(st.free.back());
+            st.free.pop_back();
+            return d;
+        }
+    }
+    return std::make_unique<Chunk::Draft>();
+}
+
+void giveDraft(std::unique_ptr<Chunk::Draft> d) {
+    if (!d) return;
+    DraftStock& st = draftStock();
+    std::lock_guard lk(st.mtx);
+    if (st.free.size() < DraftStock::CAPACITY) st.free.push_back(std::move(d));
+}
+
+} // namespace
+
+Chunk::~Chunk() { giveDraft(std::move(draft_)); }
+
+Chunk::Draft& Chunk::draft() {
+    if (!draft_) {
+        draft_ = takeDraft();
+        voxels.unpack(draft_->data());
+        residentVoxelBytes.store((u32)sizeof(Draft), std::memory_order_relaxed);
+    }
+    return *draft_;
+}
+
+void Chunk::pack() {
+    if (!draft_) return;
+    voxels.assign(draft_->data());
+    giveDraft(std::move(draft_));
+    residentVoxelBytes.store((u32)voxels.heapBytes(), std::memory_order_relaxed);
+}
+
+void Chunk::copyVoxels(u16* out) const {
+    if (draft_) std::memcpy(out, draft_->data(), sizeof(Draft));
+    else        voxels.unpack(out);
+}
+
+usize Chunk::voxelBytes() const {
+    return sizeof(VoxelLayers) + (draft_ ? sizeof(Draft) : voxels.heapBytes());
+}
 
 // Сэмплирование вокселя с учётом границ чанка — обёртка над соседями.
 // Объявлена в chunk.h: договор о трёх исходах проверяется тестом.
 u16 sampleVoxel(const Chunk& c, const ChunkNeighbors& nb,
                 i32 x, i32 y, i32 z)
 {
-    if (c.inBounds(x, y, z)) return c.voxels[chunkIndex(x, y, z)];
+    if (c.inBounds(x, y, z)) return c.atIndex(chunkIndex(x, y, z));
 
     if (x < 0)             return nb.nx ? nb.nx->at(x + CHUNK_SIZE, y, z) : UNKNOWN;
     if (x >= CHUNK_SIZE)   return nb.px ? nb.px->at(x - CHUNK_SIZE, y, z) : UNKNOWN;
@@ -48,8 +119,7 @@ inline bool blocksLight(const BlockRegistry& reg, u16 id) {
     // появлялась бы тень от блока, которого, может, и нет вовсе.
     // Когда сосед подгрузится, чанк перемешируется и посчитает честно.
     if (id == UNKNOWN) return false;
-    const BlockDef& d = reg.get(id);
-    return d.isSolid && !d.isTransparent;
+    return reg.get(id).blocksLight();
 }
 
 // Затенение одного угла грани по трём соседям над ней: два «ребра»
@@ -81,9 +151,17 @@ constexpr FaceAxes FACES[6] = {
 struct MeshVolume {
     const Chunk*          chunk = nullptr;
     const ChunkNeighbors* nb    = nullptr;
+    /// Воксели своего чанка сырыми u16: черновик или развёрнутые слои
+    /// (Chunk::voxels — палитра). Мешер читает каждый воксель с
+    /// соседями по многу раз, и разворачивать слой на каждом чтении
+    /// стоило четверть времени меша; развернуть чанк целиком — около
+    /// 30 мкс на меш.
+    const u16*            raw   = nullptr;
     i32 dimX = CHUNK_SIZE, dimY = CHUNK_SIZE_Y, dimZ = CHUNK_SIZE;
 
     u16 at(i32 x, i32 y, i32 z) const {
+        if (raw && (u32)x < (u32)CHUNK_SIZE && (u32)y < (u32)CHUNK_SIZE_Y && (u32)z < (u32)CHUNK_SIZE)
+            return raw[chunkIndex(x, y, z)];
         return sampleVoxel(*chunk, *nb, x, y, z);
     }
 };
@@ -364,6 +442,16 @@ u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
     MeshVolume vol;
     vol.chunk = &chunk;
     vol.nb    = &nb;
+    // Свой чанк — сырыми u16 (MeshVolume::raw): черновик как есть, слои
+    // — развёрнутыми в буфер потока.
+    static thread_local std::unique_ptr<u16[]> rawVoxels;
+    if (const u16* d = chunk.draftData()) {
+        vol.raw = d;
+    } else {
+        if (!rawVoxels) rawVoxels = std::make_unique<u16[]>((usize)CHUNK_VOL);
+        chunk.copyVoxels(rawVoxels.get());
+        vol.raw = rawVoxels.get();
+    }
     vol.dimX  = CHUNK_SIZE;
     vol.dimY  = CHUNK_SIZE_Y;
     vol.dimZ  = CHUNK_SIZE;

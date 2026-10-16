@@ -124,13 +124,23 @@ int runBench(const char* filter) {
     });
     auto scratch = std::make_unique<world::Chunk>();
     scratch->coord = { 7, 0, -3 };
-    bench("генерация чанка холмов полигона", [&] { source->generate(*scratch); },
+    // Как в задаче генерации мира: в черновик (Chunk::draft).
+    bench("генерация чанка холмов полигона", [&] { scratch->draft(); source->generate(*scratch); },
           "воксель", (double)world::CHUNK_SIZE * world::CHUNK_SIZE * world::CHUNK_SIZE_Y);
+    // Задача генерации мира сжимает черновик в слои (Chunk::pack); здесь
+    // — черновик из слоёв и обратно: сжатие и та развёртка, с которой
+    // начинается следующая генерация.
+    bench("черновик чанка — в слои и обратно", [&] { scratch->draft(); scratch->pack(); },
+          "воксель", (double)world::CHUNK_SIZE * world::CHUNK_SIZE * world::CHUNK_SIZE_Y);
+    std::printf("  (воксели чанка в слоях: %.1f КБ)\n", (double)scratch->voxelBytes() / 1024.0);
 
+    // Как в мире: сгенерированный чанк сжат в слои, мешер читает их.
     auto makeChunk = [&](i32 cx, i32 cz) {
         auto c = std::make_shared<world::Chunk>();
         c->coord = { cx, 0, cz };
+        c->draft();
         source->generate(*c);
+        c->pack();
         c->generated.store(true);
         return c;
     };
@@ -208,7 +218,7 @@ int runBench(const char* filter) {
             bench("прямое чтение столба (замок один раз)", [&] {
                 u32 s = 0;
                 std::shared_lock lk(chunk->voxelMutex);
-                for (i32 y = 0; y < top; ++y) s += chunk->voxels[world::chunkIndex(8, y, 8)];
+                for (i32 y = 0; y < top; ++y) s += chunk->atIndex(world::chunkIndex(8, y, 8));
                 sink = s;
             }, "воксель", (double)top);
         }

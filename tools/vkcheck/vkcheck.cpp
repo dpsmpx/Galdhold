@@ -3,10 +3,11 @@
  * @brief Настоящий Vulkan на хосте: те же шейдеры и тот же конвейер,
  *        что в APK, только без устройства и без экрана.
  *
- * Зачем отдельный инструмент. tools/preview — программный растеризатор:
- * он проверяет мешер и ничего не знает ни про SPIR-V, ни про формат
- * вершины, ни про состояние конвейера. То есть ровно про ту половину
- * рендера, где ошибки и живут, он молчит. Здесь наоборот: берутся
+ * Зачем отдельный инструмент. Программный растеризатор (был прежде
+ * отдельным офлайн-инструментом) проверяет мешер и ничего не знает ни
+ * про SPIR-V, ни про формат вершины, ни про состояние конвейера. То
+ * есть ровно про ту половину рендера, где ошибки и живут, он молчит.
+ * Здесь наоборот: берутся
  * настоящие .spv из assets, настоящий vk::GraphicsPipeline, настоящий
  * проход рендера и настоящая раскладка вершин, а кадр рисуется в
  * память через программную реализацию Vulkan (lavapipe).
@@ -719,8 +720,8 @@ int main(int argc, char** argv) {
         const i32 cz = (i32)std::floor((float)z / (float)world::CHUNK_SIZE);
         for (auto& ch : chunks)
             if (ch->coord.x == cx && ch->coord.z == cz)
-                return &ch->voxels[world::chunkIndex(x - cx * world::CHUNK_SIZE, y,
-                                                     z - cz * world::CHUNK_SIZE)];
+                return &ch->draft()[(usize)world::chunkIndex(x - cx * world::CHUNK_SIZE, y,
+                                                             z - cz * world::CHUNK_SIZE)];
         return nullptr;
     };
     auto groundOf = [&](i32 x, i32 z) -> i32 {
@@ -773,7 +774,7 @@ int main(int argc, char** argv) {
         const i32 cz = (i32)std::floor((float)z / (float)world::CHUNK_SIZE);
         const world::Chunk* c = findChunk(cx, cz);
         if (!c) return world::AIR;
-        return c->voxels[world::chunkIndex(x - cx * world::CHUNK_SIZE, y, z - cz * world::CHUNK_SIZE)];
+        return c->atIndex(world::chunkIndex(x - cx * world::CHUNK_SIZE, y, z - cz * world::CHUNK_SIZE));
     };
 
     std::vector<world::Quad> quads;
@@ -886,7 +887,7 @@ int main(int argc, char** argv) {
         if (!c) return 0.f;
         const i32 lx = wx - cx * world::CHUNK_SIZE, lz = wz - cz * world::CHUNK_SIZE;
         for (i32 y = world::CHUNK_SIZE_Y - 1; y > 0; --y)
-            if (c->voxels[world::chunkIndex(lx, y, lz)] != world::AIR) return (float)(y + 1);
+            if (c->atIndex(world::chunkIndex(lx, y, lz)) != world::AIR) return (float)(y + 1);
         return 0.f;
     };
     glm::vec3 showAnchor{ 0.f };
@@ -1294,8 +1295,8 @@ int main(int argc, char** argv) {
             const i32 cz = (i32)std::floor((float)wz / (float)world::CHUNK_SIZE);
             const world::Chunk* c = findChunk(cx, cz);
             if (!c) continue;
-            const u16 b = c->voxels[world::chunkIndex(wx - cx * world::CHUNK_SIZE, wy,
-                                                      wz - cz * world::CHUNK_SIZE)];
+            const u16 b = c->atIndex(world::chunkIndex(wx - cx * world::CHUNK_SIZE, wy,
+                                                      wz - cz * world::CHUNK_SIZE));
             if (b == world::AIR || world::blocks().get(b).isLiquid()) continue;
             outlineAt = { wx, wy, wz };
             break;
@@ -1614,7 +1615,7 @@ int main(int argc, char** argv) {
             vkCmdBindIndexBuffer(cmd, cubeIb.handle(), 0, VK_INDEX_TYPE_UINT32);
             // Здесь только осадки — светом неба, как в игре.
             render::GlowPush pc;
-            pc.skyLit = 1.f;
+            pc.kind = render::GLOW_PRECIP;
             vkCmdPushConstants(cmd, glowPipe.layout(), VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                                sizeof(pc), &pc);
             vkCmdDrawIndexed(cmd, 36, glowCount, 0, 0, 0);

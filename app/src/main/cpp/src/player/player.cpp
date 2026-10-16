@@ -400,6 +400,16 @@ void Player::updateImpl(world::ChunkManager& world,
     if (dead) {
         controller.update(world, physics::MoveInput{}, dt);
         look_ = LookTarget{};   // мёртвый никуда не смотрит
+        // Флаги такта сбрасывает живая часть update, до которой мёртвый
+        // не доходит. Не сбросить их здесь — и main читал бы «упал»,
+        // «захлебнулся», «новый уровень» каждый такт до возвращения, а
+        // журнал (3.3.5) повторял бы строку.
+        lastFallDamage = 0.f;
+        justDrowned = false;
+        justLeveledUp = false;
+        reputationChanged = false;
+        newRespawnPoint = false;
+        enteredLair = enteredVillage = false;
         return;
     }
 
@@ -547,19 +557,19 @@ void Player::updateImpl(world::ChunkManager& world,
         if (st.onGround && !st.inWater && !st.inLava) lastFooting_ = st.position;
     }
 
-    // ---- Батут ----
+    // ---- Печать вихря ----
     //
     // После движения, а не до: контроллер как раз обнулил падение,
     // приземлив игрока, — и подброс встаёт ровно на место посадки.
-    // Горизонтальная скорость при этом сохраняется, поэтому батут и
+    // Горизонтальная скорость при этом сохраняется, поэтому порыв и
     // разгоняет: с разбегу он кидает вперёд, а не только вверх.
     if (reg_) {
-        const f32 bounce = items::trampolineBounceAt(
+        const f32 bounce = items::gustSealLiftAt(
             *reg_, controller.state().position, controller.state().velocity.y);
         if (bounce > 0.f) {
             controller.state().velocity.y = bounce;
             controller.state().onGround   = false;
-            // Батут принял падение целиком: для того он и батут.
+            // Порыв принял падение целиком: для того печать и кладут.
             controller.state().landingDrop = 0.f;
             audio::events().jump(controller.state().position);
         }
@@ -748,6 +758,9 @@ void Player::updateImpl(world::ChunkManager& world,
             // числом урона, но и тем, как отзывается экран.
             const auto& wd = combat::weapons().get(equipped.weaponId);
             cameraShake_ += 0.10f + std::min(0.20f, wd.knockback * 0.045f);
+            // Из засады (нож охотника, ROADMAP 3.2.11) — толчок как от
+            // тяжёлого: лёгкий клинок вошёл в того, кто не ждал.
+            if (lastAction.didAmbush) cameraShake_ += 0.15f;
         }
 
         if (lastAction.didShoot) {
@@ -932,21 +945,17 @@ void Player::updateImpl(world::ChunkManager& world,
     if (auto* se = reg_->get<combat::StatusEffects>(entity_))  statuses = *se;
     if (auto* eq = reg_->get<combat::EquippedWeapon>(entity_)) equipped = *eq;
 
-    // ---- Level-up уведомление ----
+    // ---- Новый уровень: строкой журнала ----
+    justLeveledUp = false;
     if (auto* prog = reg_->get<progression::Progression>(entity_)) {
         if (prog->pendingLevelUps > 0) {
-            pendingLevelUpNotification = true;
+            justLeveledUp = true;
             lastLevelGained = prog->level;
-            levelUpFlashTimer = 2.0f;
             prog->pendingLevelUps = 0;
 
             // Phase 14: звук level-up.
             audio::events().levelUp();
         }
-    }
-    if (levelUpFlashTimer > 0.f) {
-        levelUpFlashTimer -= dt;
-        if (levelUpFlashTimer <= 0.f) pendingLevelUpNotification = false;
     }
 
     // ---- Смерть, возвращение и колодцы ----
@@ -973,12 +982,9 @@ void Player::updateImpl(world::ChunkManager& world,
         if (auto* eq = reg_->get<combat::EquippedWeapon>(entity_)) equipped = *eq;
     }
 
-    // ---- Уведомление о смене тира репутации ----
+    // ---- Смена тира репутации: строкой журнала ----
+    reputationChanged = false;
     noticeReputationChange();
-    if (reputationFlashTimer > 0.f) {
-        reputationFlashTimer -= dt;
-        if (reputationFlashTimer <= 0.f) reputationFlashActive = false;
-    }
 
     // ---- Head bob ----
     const f32 hs = glm::length(glm::vec2(controller.state().velocity.x,
@@ -1725,15 +1731,16 @@ void Player::noticeReputationChange() {
     for (u8 i = 0; i < N; ++i) {
         const auto now = rep->tier((factions::FactionId)i);
         if (now == prevRepTiers_[i]) continue;
+        const bool rose = (i8)now > (i8)prevRepTiers_[i];
         prevRepTiers_[i] = now;
 
-        // Экран показывает одну смену за раз. Если за кадр сменилось
-        // несколько — покажется последняя; такое бывает только при
-        // загрузке, и там уведомление не нужно вовсе.
-        lastRepFaction        = (factions::FactionId)i;
-        lastRepTier           = now;
-        reputationFlashActive = true;
-        reputationFlashTimer  = 2.0f;
+        // Журнал пишет одну смену за такт. Если за такт сменилось
+        // несколько — запишется последняя; такое бывает только при
+        // загрузке, и там строка не нужна вовсе.
+        lastRepFaction    = (factions::FactionId)i;
+        lastRepTier       = now;
+        reputationRose    = rose;
+        reputationChanged = true;
     }
 }
 

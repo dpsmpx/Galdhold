@@ -156,13 +156,14 @@ void testBooks() {
               "прочитанная на полке — тоже есть, второй не продают");
     }
 
-    // ---- 6. В мире: книгу выкладывает торговец стартовой деревни, и только он ----
+    // ---- 6. В мире: книгу выкладывают старосты всех деревень, и только они ----
     //
-    // По профессии, а не по роли: трактирщик, мастер, кузнец и знахарь
-    // тоже торгуют (3.2.6, 3.4.14), но книги у них нет; у торговца
-    // соседней деревни — тоже нет. Проверяется тем, что выставил спавнер
-    // жителей в построенном мире, а не текстом исходника (находка
-    // проверяющего PR #184).
+    // Решение автора 16 октября 2026 (прежде — торговец первой деревни).
+    // У старосты — прилавок с одной книгой; у торговца, трактирщика,
+    // мастера, кузнеца и знахаря книги нет. Две деревни — стартовая и
+    // соседняя: продаёт не одна, а каждая. Проверяется тем, что выставил
+    // спавнер жителей в построенном мире, а не текстом исходника
+    // (находка проверяющего PR #184).
     {
         u64 seed = 0;
         world::SliceSite start{}, next{};
@@ -175,17 +176,18 @@ void testBooks() {
             settlement::Settlements towns;
             const settlement::Settlement* ta = towns.at(gen, a.cell.x, a.cell.y, s);
             const settlement::Settlement* tb = towns.at(gen, b.cell.x, b.cell.y, s);
-            if (ta && tb && ta->count(settlement::Profession::Trader) > 0 &&
-                tb->count(settlement::Profession::Trader) > 0) {
+            if (ta && tb && ta->count(settlement::Profession::Elder) > 0 &&
+                tb->count(settlement::Profession::Elder) > 0 &&
+                ta->count(settlement::Profession::Trader) > 0) {
                 seed = s; start = a; next = b;
             }
         }
-        check(seed != 0, "нашёлся мир, где торговцы есть в стартовой и в соседней деревне");
+        check(seed != 0, "нашёлся мир, где старосты есть в стартовой и в соседней деревне");
         if (!seed) return;
 
-        // Кто из выставленных спавнером жителей продаёт книгу: торговцы и
-        // прочие прилавки — отдельно.
-        struct Seen { u32 traders = 0, tradersWithBook = 0, othersWithBook = 0, counters = 0; };
+        // Кто из выставленных спавнером жителей продаёт книгу: старосты
+        // и прочие прилавки — отдельно.
+        struct Seen { u32 elders = 0, eldersWithBook = 0, othersWithBook = 0, traders = 0; };
         auto visit = [&](const world::SliceSite& v) {
             Seen out;
             world::ChunkManager mgr(seed, 3);
@@ -206,11 +208,11 @@ void testBooks() {
                 const auto* shop = pool.get(e);
                 const auto* tag = reg.get<npc::NpcTag>(e);
                 if (!shop || !tag) continue;
-                ++out.counters;
                 const bool book = shop->find(items::ITEM_RECIPE_BOOK) != nullptr;
-                if (tag->id == npc::NPC_TRADER) {
-                    ++out.traders;
-                    if (book) ++out.tradersWithBook;
+                if (tag->id == npc::NPC_TRADER) ++out.traders;
+                if (tag->id == npc::NPC_QUEST_GIVER) {
+                    ++out.elders;
+                    if (book) ++out.eldersWithBook;
                 } else if (book) {
                     ++out.othersWithBook;
                 }
@@ -222,12 +224,18 @@ void testBooks() {
         const Seen b = visit(next);
         jobs::gJobs.stop();
         std::snprintf(m, sizeof(m),
-                      "стартовая: прилавков %u, торговцев %u, с книгой %u, прочих с книгой %u; "
-                      "соседняя: торговцев %u, с книгой %u, прочих с книгой %u",
-                      a.counters, a.traders, a.tradersWithBook, a.othersWithBook,
-                      b.traders, b.tradersWithBook, b.othersWithBook);
-        check(a.traders > 0 && a.tradersWithBook == a.traders && a.othersWithBook == 0 &&
-              b.traders > 0 && b.tradersWithBook == 0 && b.othersWithBook == 0, m);
+                      "стартовая: старост %u, с книгой %u, торговцев %u, прочих с книгой %u; "
+                      "соседняя: старост %u, с книгой %u, прочих с книгой %u",
+                      a.elders, a.eldersWithBook, a.traders, a.othersWithBook,
+                      b.elders, b.eldersWithBook, b.othersWithBook);
+        check(a.elders > 0 && a.eldersWithBook == a.elders && a.traders > 0 && a.othersWithBook == 0 &&
+              b.elders > 0 && b.eldersWithBook == b.elders && b.othersWithBook == 0, m);
+
+        // Прилавок старосты — одна книга: своего товара у него нет
+        // (content/professions.toml), со склада деревни он не торгует.
+        trade::TradeInventory elderShop;
+        trade::setupCounter(elderShop, settlement::Profession::Elder, 1);
+        check(elderShop.entries.empty(), "своего товара у старосты нет — на прилавке только книга");
     }
 }
 
@@ -318,8 +326,8 @@ void testBookScreens() {
         rig.sys.openCrafting(crafting::StationType::None);
         const auto empty = seenOn(rig);
         check(rig.sys.craftCellCount() == 0 && hasText(empty, "книге рецептов") &&
-                  hasText(empty, "торговец первой деревни") && rig.sys.craftBookButton().w == 0.f,
-              "ничего не сделать — подсказка: книга рецептов у торговца первой деревни");
+                  hasText(empty, "староста") && rig.sys.craftBookButton().w == 0.f,
+              "ничего не сделать — подсказка: книга рецептов у старосты любой деревни");
 
         auto* inv = rig.pl.inventory();
         inv->addItem(items::ITEM_WOOD, 12);

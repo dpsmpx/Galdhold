@@ -119,6 +119,7 @@ u32 equipSlotIndex(EquipSlot slot) {
         case EquipSlot::Feet:   return INV_ARMOR_OFFSET + ARMOR_FEET;
         case EquipSlot::Ring:   return INV_ACC_OFFSET + ACC_RING;
         case EquipSlot::Amulet: return INV_ACC_OFFSET + ACC_AMULET;
+        case EquipSlot::Belt:   return INV_ACC_OFFSET + ACC_BELT;
         default:                return INV_TOTAL_SLOTS;
     }
 }
@@ -147,6 +148,15 @@ EquipBonus Inventory::wornBonus() const {
         sum += items().get(s.itemId).equip;
     }
     return sum;
+}
+
+u16 Inventory::wornLightBlock() const {
+    for (u32 i = INV_ARMOR_OFFSET; i < INV_TOTAL_SLOTS; ++i) {
+        const ItemStack& s = slots[i];
+        if (s.empty() || s.broken()) continue;
+        if (const u16 b = items().get(s.itemId).lightBlock) return b;
+    }
+    return 0;
 }
 
 u32 Inventory::equipmentSignature() const {

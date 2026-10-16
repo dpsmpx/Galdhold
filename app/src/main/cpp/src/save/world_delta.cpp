@@ -201,10 +201,13 @@ void WorldDeltaStore::applyTo(world::ChunkCoord coord, world::Chunk& chunk) {
     auto it = deltas_.find(coord);
     if (it == deltas_.end()) return;
 
+    // Правки ложатся в черновик генерации (Chunk::draft): их зовут
+    // источником правок, пока чанк ещё не сжат в слои.
     auto& mods = it->second.mods;
+    world::Chunk::Draft* vox = mods.empty() ? nullptr : &chunk.draft();
     for (usize i = 0; i < mods.size();) {
         BlockMod& m = mods[i];
-        u16& voxel = chunk.voxels[m.index];
+        u16& voxel = (*vox)[m.index];
         // Что здесь сгенерировал мир — теперь известно. Правка из
         // сохранения, совпавшая с ним, — не правка: например, мир
         // сохранили до того, как игрок вернул блок на место.

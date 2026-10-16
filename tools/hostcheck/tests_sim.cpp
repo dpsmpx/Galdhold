@@ -829,9 +829,9 @@ void testVsyncSetting() {
               "слова игроку — короткие и по делу");
         ui::UiSystem sys;
         sys.noteVsyncHighRate();
-        check(!sys.notices().empty() && sys.notices().front().text == text &&
-                  sys.notices().front().priority == ui::theme::NotifyPriority::Normal,
-              "уведомление — не рядовое: игрок должен успеть прочесть");
+        check(!sys.notices().empty() && sys.notices().back().text == text &&
+                  sys.notices().back().kind == ui::theme::NoticeKind::Info,
+              "строка журнала — рядовая: цена выбора, а не опасность");
         config::L().setLanguage(wasLanguage);
 
         const std::string mainSrc = stripComments(readSource("app/src/main/cpp/src/main.cpp"));
@@ -1883,21 +1883,26 @@ void testContentFiles() {
         // бы 65535 и прошёл бы); max сверх предела стопки — на max; без
         // max — ровно min; у каждой ошибки — одно сообщение.
         mem.text = "[wolf]\ndrops = [ { item = \"bone\", min = -2 }, { item = \"bone\", min = 2, max = 70000 },"
-                   " { item = \"bone\", min = 3 } ]\n";
+                   " { item = \"bone\", min = 3 }, { item = \"\" }, { item = \"bone\", min = 70000 } ]\n";
         data::Errors cerr;
         check(!items::LootRegistry::load(mem, cerr), "добыча с плохими числами не проходит");
-        u32 minErr = 0, maxErr = 0, other = 0;
+        // Пустое имя предмета — ошибка на item (проходило молча); min
+        // сверх предела без max — на min, а не на max, которого в записи
+        // нет (проверяющий #184).
+        u32 minErr = 0, maxErr = 0, emptyErr = 0, bigMin = 0, other = 0;
         for (const std::string& e : cerr.list()) {
             if (e.find("[wolf.drops 1] min") != std::string::npos) ++minErr;
             else if (e.find("[wolf.drops 2] max") != std::string::npos) ++maxErr;
+            else if (e.find("[wolf.drops 4] item") != std::string::npos) ++emptyErr;
+            else if (e.find("[wolf.drops 5] min") != std::string::npos) ++bigMin;
             else ++other;
         }
-        char m[160];
-        std::snprintf(m, sizeof(m), "ошибки записи добычи: на min — %u, на max — %u, прочих — %u",
-                      minErr, maxErr, other);
-        check(minErr == 1 && maxErr == 1 && other == 0, m);
+        char m[200];
+        std::snprintf(m, sizeof(m), "ошибки записи добычи: на min — %u, на max — %u, пустой item — %u, "
+                      "большой min — %u, прочих — %u", minErr, maxErr, emptyErr, bigMin, other);
+        check(minErr == 1 && maxErr == 1 && emptyErr == 1 && bigMin == 1 && other == 0, m);
         const items::LootTable& wl = items::loot().get(mobs::MOB_WOLF);
-        check(wl.entries.size() == 3 && wl.entries[2].minCount == 3 && wl.entries[2].maxCount == 3,
+        check(wl.entries.size() == 5 && wl.entries[2].minCount == 3 && wl.entries[2].maxCount == 3,
               "без max — ровно min");
 
         const platform::DirAssets gameData({ "app/src/main/data" });

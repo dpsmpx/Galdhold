@@ -25,9 +25,10 @@ constexpr const char* KEYS[WEAPON_COUNT] = {
     "throwing_knife",
     "fire_staff",
     "frost_wand",
-    "arcane_bracelet",
+    "arcane_bracer",
     "ice_needles",
     "flame",
+    "hunter_knife",
 };
 static_assert(sizeof(KEYS) / sizeof(KEYS[0]) == WEAPON_COUNT, "у каждого оружия — свой ключ");
 
@@ -38,7 +39,7 @@ WeaponDef readWeapon(data::Table& t, std::string& name, data::Errors& err) {
         "style", { "melee", "ranged", "magic", "aoe", "buff", "stream" }, 0, err);
     if (!t.has("style")) t.fail(err, "style", "обязательное поле не задано");
     d.damageType = (DamageType)t.choice(
-        "damage_type", { "physical", "fire", "frost", "shock", "poison", "arcane" }, 0, err);
+        "damage_type", { "physical", "fire", "frost", "lightning", "poison", "arcane" }, 0, err);
     d.baseDamage        = t.number("damage", err);
     d.reach             = t.number("reach", err);
     d.coneAngle         = t.number("cone", 0.f, err);
@@ -57,6 +58,9 @@ WeaponDef readWeapon(data::Table& t, std::string& name, data::Errors& err) {
     d.guardFraction     = t.number("guard", 0.f, err);
     d.thrown            = t.boolean("thrown", false, err);
     d.shortBlade        = t.boolean("short_blade", false, err);
+    d.ambushMult        = t.number("ambush", 1.f, err);
+    if (d.ambushMult < 1.f || d.ambushMult > 5.f)
+        t.fail(err, "ambush", "от 1 до 5: из засады — не слабее обычного");
 
     if (d.baseDamage < 0.f) t.fail(err, "damage", "урон не бывает отрицательным");
     if (d.reach <= 0.f)     t.fail(err, "reach", "должно быть больше нуля");

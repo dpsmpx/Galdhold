@@ -151,6 +151,7 @@ static const char* EN[STR_KEY_COUNT] = {
     /* Settings_UiOpacity */"UI Opacity",
     /* Settings_ShowFps */  "Show FPS",
     /* Settings_ShowCoordinates */"Show coordinates",
+    /* Settings_ShowTargetOutline */"Highlight target",
     /* Settings_Fullscreen */ "Fullscreen",
     /* Settings_Master */   "Master Volume",
     /* Settings_Music */    "Music Volume",
@@ -257,7 +258,7 @@ static const char* EN[STR_KEY_COUNT] = {
 
     /* Debug_Open */        "Debug window",
 
-    /* Notif_LevelUp */     "LEVEL UP!",
+    /* Notif_LevelUp */     "New level",
     /* Notif_Crafted */     "Crafted!",
     /* Notif_Saved */       "Saved",
     /* Notif_Loaded */      "Loaded",
@@ -555,6 +556,7 @@ static const char* RU[STR_KEY_COUNT] = {
     /* Settings_UiOpacity */"Видимость интерфейса",
     /* Settings_ShowFps */  "Счётчик кадров",
     /* Settings_ShowCoordinates */"Показывать координаты",
+    /* Settings_ShowTargetOutline */"Рамка цели",
     /* Settings_Fullscreen */ "Полный экран",
     /* Settings_Master */   "Общая громкость",
     /* Settings_Music */    "Музыка",
@@ -661,7 +663,7 @@ static const char* RU[STR_KEY_COUNT] = {
 
     /* Debug_Open */        "Окно отладки",
 
-    /* Notif_LevelUp */     "НОВЫЙ УРОВЕНЬ!",
+    /* Notif_LevelUp */     "Новый уровень",
     /* Notif_Crafted */     "Создано!",
     /* Notif_Saved */       "Сохранено",
     /* Notif_Loaded */      "Загружено",

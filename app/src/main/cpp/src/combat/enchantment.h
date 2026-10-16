@@ -14,7 +14,7 @@ enum class EnchantmentId : u8 {
     None = 0,
     Fire,        // +fire-урон и поджог
     Frost,       // +frost-урон и замедление
-    Shock,       // +shock-урон и стан
+    Lightning,   // +урон молнией и оглушение
     Poison,      // DoT-яд
     Vampiric,    // lifesteal
     Sharpness,   // +% базового урона

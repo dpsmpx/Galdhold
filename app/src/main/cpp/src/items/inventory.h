@@ -13,20 +13,21 @@ namespace items {
 ///   - 27 основных слотов
 ///   -  9 слотов хотбара
 ///   -  4 слота брони (голова, тело, ноги, ступни)
-///   -  2 слота украшений (кольцо, амулет)
-/// Итого 42 слота. Оружие в руке лежит не здесь, а в
+///   -  3 слота украшений (кольцо, амулет, пояс)
+/// Итого 43 слота. Оружие в руке лежит не здесь, а в
 /// combat::EquippedWeapon.
 constexpr u32 INV_MAIN_SLOTS    = 27;
 constexpr u32 INV_HOTBAR_SLOTS  =  9;
 constexpr u32 INV_ARMOR_SLOTS   =  4;
-/// Аксессуары: кольцо и амулет (ТЗ 4.1).
-constexpr u32 INV_ACC_SLOTS     =  2;
+/// Аксессуары: кольцо, амулет и пояс (пояс — ROADMAP 3.2.11: на нём
+/// висит фонарь смотрителя).
+constexpr u32 INV_ACC_SLOTS     =  3;
 
 constexpr u32 INV_MAIN_OFFSET   = 0;
 constexpr u32 INV_HOTBAR_OFFSET = INV_MAIN_SLOTS;
 constexpr u32 INV_ARMOR_OFFSET  = INV_HOTBAR_OFFSET + INV_HOTBAR_SLOTS;
 constexpr u32 INV_ACC_OFFSET    = INV_ARMOR_OFFSET + INV_ARMOR_SLOTS;
-constexpr u32 INV_TOTAL_SLOTS   = INV_ACC_OFFSET + INV_ACC_SLOTS;  // 42
+constexpr u32 INV_TOTAL_SLOTS   = INV_ACC_OFFSET + INV_ACC_SLOTS;  // 43
 
 /// Слоты брони по назначению.
 enum ArmorSlot : u32 {
@@ -40,6 +41,7 @@ enum ArmorSlot : u32 {
 enum AccessorySlot : u32 {
     ACC_RING   = 0,
     ACC_AMULET = 1,
+    ACC_BELT   = 2,
 };
 
 /// Ячейка сумки, куда надевается предмет с этим местом;
@@ -137,6 +139,10 @@ struct Inventory {
     /// ---- Экипировка ----
     /// Что даёт всё надетое вместе; сломанное не в счёт.
     EquipBonus wornBonus() const;
+    /// Каким блоком светит надетое (ItemDef::lightBlock: фонарь на
+    /// поясе, ROADMAP 3.2.11); 0 — ничто надетое не светит. Сломанное
+    /// не светит, как и не защищает.
+    u16 wornLightBlock() const;
 
     /// Отпечаток надетого: меняется, когда надели, сняли или что-то
     /// из надетого сломалось. По нему прогрессия узнаёт, что

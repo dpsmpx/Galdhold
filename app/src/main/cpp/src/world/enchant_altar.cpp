@@ -65,16 +65,16 @@ EnchantRecipeRegistry::EnchantRecipeRegistry() {
         { mat(items::ITEM_ICE, 24), mat(items::ITEM_GOLD_INGOT, 3) },
         "Frost III");
 
-    // ---- Shock ----
-    add(combat::EnchantmentId::Shock, 1, 120,
+    // ---- Lightning: магия грозы ----
+    add(combat::EnchantmentId::Lightning, 1, 120,
         { mat(items::ITEM_IRON_INGOT, 3), mat(items::ITEM_BONE, 2) },
-        "Shock I");
-    add(combat::EnchantmentId::Shock, 2, 350,
+        "Lightning I");
+    add(combat::EnchantmentId::Lightning, 2, 350,
         { mat(items::ITEM_IRON_INGOT, 6), mat(items::ITEM_GOLD_ORE, 2) },
-        "Shock II");
-    add(combat::EnchantmentId::Shock, 3, 1000,
+        "Lightning II");
+    add(combat::EnchantmentId::Lightning, 3, 1000,
         { mat(items::ITEM_GOLD_INGOT, 5), mat(items::ITEM_BONE, 10) },
-        "Shock III");
+        "Lightning III");
 
     // ---- Poison ----
     add(combat::EnchantmentId::Poison, 1, 80,

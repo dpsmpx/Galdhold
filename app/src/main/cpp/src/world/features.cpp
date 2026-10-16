@@ -47,6 +47,7 @@ static bool castleCandidate(i32 superX, i32 superZ, u64 worldSeed,
 // CAVES
 // ============================================================
 void applyCaves(Chunk& chunk, const FeatureContext& ctx) {
+    Chunk::Draft& vox = chunk.draft();
     const auto& terrain = *ctx.terrain;
     const i32 baseX = chunk.coord.x * CHUNK_SIZE;
     const i32 baseZ = chunk.coord.z * CHUNK_SIZE;
@@ -86,7 +87,7 @@ void applyCaves(Chunk& chunk, const FeatureContext& ctx) {
 
             // Карвим только ниже поверхности - 1
             for (i32 y = 2; y < surface - 1 && y < CHUNK_SIZE_Y; ++y) {
-                const u16 cur = chunk.voxels[chunkIndex(x, y, z)];
+                const u16 cur = vox[chunkIndex(x, y, z)];
                 if (cur == AIR || cur == BEDROCK || cur == WATER) continue;
 
                 const i32 gy = y / STEP;
@@ -106,7 +107,7 @@ void applyCaves(Chunk& chunk, const FeatureContext& ctx) {
                 }
 
                 if (TerrainGenerator::isCaveAt(d, y))
-                    chunk.voxels[chunkIndex(x, y, z)] = AIR;
+                    vox[chunkIndex(x, y, z)] = AIR;
             }
         }
     }
@@ -116,6 +117,7 @@ void applyCaves(Chunk& chunk, const FeatureContext& ctx) {
 // ORES
 // ============================================================
 void applyOres(Chunk& chunk, const FeatureContext& ctx) {
+    Chunk::Draft& vox = chunk.draft();
     // Обходятся жилы, а не воксели. Прежде каждый воксель камня
     // спрашивал 27 соседних клеток (TerrainGenerator::oreAt): в горном
     // чанке это миллионы хэшей — ради жил, которых выше 84-го блока нет
@@ -159,7 +161,7 @@ void applyOres(Chunk& chunk, const FeatureContext& ctx) {
                             if (glm::dot(d, d) >= r2) continue;
                             // Камень до руд — или руда соседней жилы,
                             // легшая раньше: до этого шага руды нет.
-                            u16& cur = chunk.voxels[chunkIndex(x, y, z)];
+                            u16& cur = vox[chunkIndex(x, y, z)];
                             if (cur == STONE || cur == IRON_ORE || cur == GOLD_ORE) cur = v.kind;
                         }
                     }
@@ -170,6 +172,7 @@ void applyOres(Chunk& chunk, const FeatureContext& ctx) {
 // LIQUIDS — вода и лава
 // ============================================================
 void applyLiquids(Chunk& chunk, const FeatureContext& ctx) {
+    Chunk::Draft& vox = chunk.draft();
     const i32 baseX = chunk.coord.x * CHUNK_SIZE;
     const i32 baseZ = chunk.coord.z * CHUNK_SIZE;
 
@@ -181,14 +184,14 @@ void applyLiquids(Chunk& chunk, const FeatureContext& ctx) {
             // Вода: от текущей поверхности до SEA_LEVEL
             for (i32 y = surface; y <= TerrainGenerator::SEA_LEVEL; ++y) {
                 if (y >= CHUNK_SIZE_Y) break;
-                u16 cur = chunk.voxels[chunkIndex(x, y, z)];
-                if (cur == AIR) chunk.voxels[chunkIndex(x, y, z)] = WATER;
+                u16 cur = vox[chunkIndex(x, y, z)];
+                if (cur == AIR) vox[chunkIndex(x, y, z)] = WATER;
             }
 
             // Лава: ниже y=8, только в пустотах
             for (i32 y = 2; y <= 8; ++y) {
-                u16 cur = chunk.voxels[chunkIndex(x, y, z)];
-                if (cur == AIR) chunk.voxels[chunkIndex(x, y, z)] = LAVA;
+                u16 cur = vox[chunkIndex(x, y, z)];
+                if (cur == AIR) vox[chunkIndex(x, y, z)] = LAVA;
             }
         }
     }
@@ -228,6 +231,7 @@ i32 FeatureContext::groundAt(i32 lx, i32 lz, i32 wx, i32 wz, bool* wetOut, bool*
 void applyRivers(Chunk& chunk, const FeatureContext& ctx,
                  i16* groundOut, u8* wetOut, u8* nearOut)
 {
+    Chunk::Draft& vox = chunk.draft();
     const i32 bx0 = chunk.coord.x * CHUNK_SIZE;
     const i32 bz0 = chunk.coord.z * CHUNK_SIZE;
 
@@ -282,7 +286,7 @@ void applyRivers(Chunk& chunk, const FeatureContext& ctx,
                 r.kind != hydro::ColumnWater::Lake) {
                 const i32 ty = (r.kind == hydro::ColumnWater::None ? raw : r.surface) - 1;
                 if (ty >= 1 && ty < CHUNK_SIZE_Y) {
-                    u16& top = chunk.voxels[chunkIndex(lx, ty, lz)];
+                    u16& top = vox[chunkIndex(lx, ty, lz)];
                     const f32 j = (f32)(feat_util::hashXZ(wx, wz, ctx.seed ^ 0x6EE9ull) & 0xFFu) / 255.f;
                     if (top == DRY_GRASS && r.near > 0.25f + j * 0.3f) top = GRASS;
                     else if (top == SAND && col.climate.biome == Desert &&
@@ -301,7 +305,7 @@ void applyRivers(Chunk& chunk, const FeatureContext& ctx,
 
             auto set = [&](i32 y, u16 id) {
                 if ((u32)y < (u32)CHUNK_SIZE_Y)
-                    chunk.voxels[chunkIndex(lx, y, lz)] = id;
+                    vox[chunkIndex(lx, y, lz)] = id;
             };
 
             if (r.kind == hydro::ColumnWater::Ground) {
@@ -309,7 +313,7 @@ void applyRivers(Chunk& chunk, const FeatureContext& ctx,
                 // Что лежало сверху до реки — выбор surfaceFor: сухая
                 // трава, щебень, снег. Долина наследует его.
                 const u16 was = (raw >= 1 && raw <= CHUNK_SIZE_Y)
-                              ? chunk.voxels[chunkIndex(lx, raw - 1, lz)] : biome.surfaceBlock;
+                              ? vox[chunkIndex(lx, raw - 1, lz)] : biome.surfaceBlock;
                 // Врезанная долина: выше новой поверхности — воздух.
                 for (i32 y = s; y < raw; ++y) set(y, AIR);
                 // Береговой вал, коса, край озера: подсыпаем землю.
@@ -367,15 +371,15 @@ void applyRivers(Chunk& chunk, const FeatureContext& ctx,
             if (!wetOut[k] || chunk.waterFlowY[k] == 0) continue;
             const i32 top = (i32)chunk.waterFlowY[k] - 1;
             if (top < 2 || top >= CHUNK_SIZE_Y - 1) continue;
-            if (chunk.voxels[chunkIndex(lx, top, lz)] != WATER) continue;
+            if (vox[chunkIndex(lx, top, lz)] != WATER) continue;
             static const i32 DX[4] = { 1, -1, 0, 0 }, DZ[4] = { 0, 0, 1, -1 };
             for (i32 d = 0; d < 4; ++d) {
                 const i32 nx = lx + DX[d], nz = lz + DZ[d];
                 if ((u32)nx >= (u32)CHUNK_SIZE || (u32)nz >= (u32)CHUNK_SIZE) continue;
-                if (chunk.voxels[chunkIndex(nx, top, nz)] != AIR) continue;
-                const u16 below = chunk.voxels[chunkIndex(nx, top - 1, nz)];
+                if (vox[chunkIndex(nx, top, nz)] != AIR) continue;
+                const u16 below = vox[chunkIndex(nx, top - 1, nz)];
                 if (below == AIR || below == WATER) continue;
-                chunk.voxels[chunkIndex(nx, top, nz)] = DIRT;
+                vox[chunkIndex(nx, top, nz)] = DIRT;
             }
         }
 }
@@ -3865,6 +3869,9 @@ void generateChunkVoxels(Chunk& chunk, const TerrainGenerator& terrain,
                          const TerrainGenerator::Column* columns, u64 seed)
 {
     PhaseClock clk;
+    // Генерация пишет весь чанк — в черновик, сырые u16; в слои с
+    // палитрой его сожмёт тот, кто генерацию заказал (Chunk::pack).
+    Chunk::Draft& vox = chunk.draft();
     chunk.waterFlow.fill(0);
     chunk.waterFlowY.fill(0);
     chunk.seaLevel = (i16)TerrainGenerator::SEA_LEVEL;
@@ -3915,7 +3922,7 @@ void generateChunkVoxels(Chunk& chunk, const TerrainGenerator& terrain,
                     // а жерло стоит много выше него.
                     id = LAVA;
                 }
-                chunk.voxels[chunkIndex(x, y, z)] = id;
+                vox[chunkIndex(x, y, z)] = id;
             }
         }
     }
@@ -3984,7 +3991,7 @@ void generateChunkVoxels(Chunk& chunk, const TerrainGenerator& terrain,
             const usize k = (usize)x * CHUNK_SIZE + z;
             if (chunk.waterFlowY[k] != 0) continue;
             for (i32 y = CHUNK_SIZE_Y - 1; y > 0; --y) {
-                const u16 id = chunk.voxels[chunkIndex(x, y, z)];
+                const u16 id = vox[chunkIndex(x, y, z)];
                 if (id == AIR) continue;
                 if (id == WATER) chunk.waterFlowY[k] = (u8)(y + 1);
                 break;

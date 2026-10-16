@@ -302,6 +302,7 @@ struct Engine final : platform::App {
     /// Вскрытые тайники живут рядом с сохранением, а не в спавнере:
     /// это то, что в мире УЖЕ случилось.
     hazards::TreasureKeeper                treasures;
+    std::vector<hazards::TreasureFind>     treasureFinds_;   ///< кто что нашёл за такт
     std::unique_ptr<npc::NpcSpawner>       npcSpawner;
 
     save::SaveManager                      saveMgr;
@@ -835,7 +836,7 @@ struct Engine final : platform::App {
 
             refreshSlots();
             ui->notify(cfg::T(cfg::StrKey::Notif_Deleted),
-                       ui::theme::NotifyPriority::High);
+                       ui::theme::NoticeKind::Info);
         };
 
         ui->onCreateWorld = [this](const char* name, const char* seedText) {
@@ -868,11 +869,11 @@ struct Engine final : platform::App {
                 // Путь в уведомлении не для красоты: без него игрок не
                 // знает, где искать файл, и выгрузка бесполезна.
                 ui->notify(std::string(cfg::T(cfg::StrKey::Notif_Exported)) +
-                           ": " + outPath, ui::theme::NotifyPriority::High);
+                           ": " + outPath, ui::theme::NoticeKind::Good);
             } else {
                 ui->notify(std::string(cfg::T(cfg::StrKey::Notif_ExportFailed)) +
                            ": " + cfg::T(save::transferText(st)),
-                           ui::theme::NotifyPriority::High);
+                           ui::theme::NoticeKind::Danger);
             }
         };
 
@@ -1234,7 +1235,7 @@ struct Engine final : platform::App {
                 resumeInGame_ = false;
                 if (bootNotice_ != cfg::StrKey::None) {
                     LOGW("запуск: прошлый мир не открылся — %s", cfg::T(bootNotice_));
-                    ui->notify(cfg::T(bootNotice_), ui::theme::NotifyPriority::High);
+                    ui->notify(cfg::T(bootNotice_), ui::theme::NoticeKind::Danger);
                     bootNotice_ = cfg::StrKey::None;
                 }
             }
@@ -1344,7 +1345,9 @@ struct Engine final : platform::App {
             auto c = std::make_unique<world::Chunk>();
             c->coord = { p.origin.x + x, 0, p.origin.z + z };
             const f64 t0 = dbg::now();
+            c->draft();   // как задача мира: черновик, генерация, слои
             world->source().generate(*c);
+            c->pack();
             p.genMs.push_back((dbg::now() - t0) * 1000.0);
             p.chunks[(usize)p.step] = std::move(c);
         } else {
@@ -1361,8 +1364,10 @@ struct Engine final : platform::App {
             u32 opaque = 0;
             render::buildChunkVertices(*p.at(x, z), p.quads, p.verts, p.indices, opaque);
             p.meshMs.push_back((dbg::now() - t0) * 1000.0);
+            // В видеопамяти — вершины; индексы у меша до 65535 вершин —
+            // общие на все чанки (ChunkRenderer, QUAD_INDEX_PATTERN).
             p.meshBytes += (f64)(p.verts.size() * sizeof(render::VoxelVertex) +
-                                 p.indices.size() * sizeof(u32));
+                                 (p.verts.size() > 65535 ? p.indices.size() * sizeof(u32) : 0));
             ++p.meshed;
         }
         ++p.step;
@@ -1821,7 +1826,7 @@ struct Engine final : platform::App {
             ui->currentWorldName = worldName;
             ui->enterGame();
             ui->notify(cfg::T(cfg::StrKey::Notif_WorldCreated),
-                       ui::theme::NotifyPriority::High);
+                       ui::theme::NoticeKind::Good);
         }
     }
 
@@ -1841,7 +1846,7 @@ struct Engine final : platform::App {
                 // каждые несколько минут.
                 if (ui && !noFreeSlotTold_)
                     ui->notify(cfg::T(cfg::StrKey::Save_NoFreeSlot),
-                               ui::theme::NotifyPriority::High);
+                               ui::theme::NoticeKind::Danger);
                 noFreeSlotTold_ = true;
                 return;
             }
@@ -1871,7 +1876,7 @@ struct Engine final : platform::App {
         if (!ui) return;
         if (files.empty()) {
             ui->notify(std::string(cfg::T(cfg::StrKey::Notif_ImportFailed)) +
-                       ": " + dir, ui::theme::NotifyPriority::High);
+                       ": " + dir, ui::theme::NoticeKind::Danger);
             return;
         }
         applyImport(files[importPick % files.size()], p, s);
@@ -1890,11 +1895,11 @@ struct Engine final : platform::App {
         if (st == save::TransferStatus::Ok) {
             refreshSlots();
             ui->notify(cfg::T(cfg::StrKey::Notif_Imported),
-                       ui::theme::NotifyPriority::High);
+                       ui::theme::NoticeKind::Good);
         } else {
             ui->notify(std::string(cfg::T(cfg::StrKey::Notif_ImportFailed)) +
                        ": " + cfg::T(save::transferText(st)),
-                       ui::theme::NotifyPriority::High);
+                       ui::theme::NoticeKind::Danger);
         }
     }
 
@@ -1928,7 +1933,7 @@ struct Engine final : platform::App {
             LOGE("сохранение в П%u С%u не удалось: %s", profile + 1, slot + 1,
                  save::statusString(st));
             if (ui) ui->notify(cfg::T(save::problemText(st, true)),
-                               ui::theme::NotifyPriority::High);
+                               ui::theme::NoticeKind::Danger);
         }
     }
 
@@ -1946,7 +1951,7 @@ struct Engine final : platform::App {
             LOGW("мир П%u С%u не открыт: %s — открытый мир не тронут",
                  profile + 1, slot + 1, save::statusString(rs));
             if (ui) ui->notify(cfg::T(save::problemText(rs, false)),
-                               ui::theme::NotifyPriority::High);
+                               ui::theme::NoticeKind::Danger);
             return;
         }
         const save::SlotMeta& meta = loaded.meta;
@@ -2015,7 +2020,7 @@ struct Engine final : platform::App {
             LOGE("мир П%u С%u прочитан, но не лёг в мир: %s",
                  profile + 1, slot + 1, save::statusString(st));
             if (ui) ui->notify(cfg::T(save::problemText(st, false)),
-                               ui::theme::NotifyPriority::High);
+                               ui::theme::NoticeKind::Danger);
         }
     }
 
@@ -3216,14 +3221,19 @@ struct Engine final : platform::App {
                 const f32 hurt = hazards::tickTraps(registry, p.entity, p.position, dt);
                 if (hurt > 0.f && ui && p.entity == self)
                     ui->notify(cfg::T(cfg::StrKey::Notif_Trap),
-                               ui::theme::NotifyPriority::High);
-
-                // Тайник: докопавшемуся высыпается всё разом.
-                if (treasures.update(*world, registry, p.position, worldSeed) > 0 &&
-                    ui && p.entity == self)
-                    ui->notify(cfg::T(cfg::StrKey::Notif_Treasure),
-                               ui::theme::NotifyPriority::High);
+                               ui::theme::NoticeKind::Danger);
             }
+
+            // Тайник: докопавшемуся высыпается всё разом. Весть — тому,
+            // кто дошёл.
+            treasureFinds_.clear();
+            if (treasures.update(*world, registry, participants_, worldSeed, &treasureFinds_) > 0 && ui)
+                for (const hazards::TreasureFind& f : treasureFinds_)
+                    if (f.by == self) {
+                        ui->notify(cfg::T(cfg::StrKey::Notif_Treasure),
+                                   ui::theme::NoticeKind::Good);
+                        break;
+                    }
         }
 
         lap(dbg::SimHazardsMs);
@@ -3236,7 +3246,7 @@ struct Engine final : platform::App {
         if (ui)
             for (const auto& pk : pickedUp_)
                 if (pk.by == self) ui->notePickup(pk.itemId, pk.count);
-        items::updateTrampolines(registry, dt);
+        items::updateGustSeals(registry, dt);
         lap(dbg::SimItemsMs);
 
         combat::updateProjectiles(*world, registry, dt);
@@ -3317,16 +3327,23 @@ struct Engine final : platform::App {
     /// злее. Поселения ведёт игра — спавнер спрашивает её. Смотрим
     /// ячейку зала и восемь соседних: деревня, из которой ходят в это
     /// подземелье, рядом, но не в той же ячейке.
+    ///
+    /// Поселения — `at`, а не `find`: после загрузки босс встаёт раньше,
+    /// чем построятся деревни вокруг, и по одним построенным злость
+    /// выходила бы 0 — «те же события — тот же бой» не держалось бы
+    /// (проверяющий #186). `at` строит регион с сохранённым поверх и
+    /// догоняет время — то же состояние, что увидел бы пришедший в
+    /// деревню.
     void wireBossWrath() {
         spawner->setBossWrath([this](glm::ivec2 hall) -> u8 {
-            const auto* all = registry.service<settlement::Settlements>();
+            auto* all = registry.service<settlement::Settlements>();
             if (!all || !world) return 0;
             const i32 sx = (i32)std::floor((f32)hall.x / (f32)world::SUPER_CHUNK_BLOCKS);
             const i32 sz = (i32)std::floor((f32)hall.y / (f32)world::SUPER_CHUNK_BLOCKS);
             u8 worst = 0;
             for (i32 dz = -1; dz <= 1; ++dz)
                 for (i32 dx = -1; dx <= 1; ++dx) {
-                    const settlement::Settlement* st = all->find(settlement::settlementId(sx + dx, sz + dz));
+                    const settlement::Settlement* st = all->at(world->generator(), sx + dx, sz + dz, worldSeed);
                     if (!st) continue;
                     const settlement::Situation sit = settlement::situationOf(*st, &world->generator());
                     if (sit.threat == settlement::Threat::Violence || sit.threat == settlement::Threat::Roads)
@@ -3415,17 +3432,17 @@ struct Engine final : platform::App {
                     if (gold > 0 && xp > 0) {
                         ui->notify(cfg::trf("Lost %llu gold and %llu XP — the gold "
                                             "waits where you fell", gold, xp),
-                                   ui::theme::NotifyPriority::High);
+                                   ui::theme::NoticeKind::Danger);
                     } else if (gold > 0) {
                         ui->notify(cfg::trf("Lost %llu gold — it waits "
                                             "where you fell", gold),
-                                   ui::theme::NotifyPriority::High);
+                                   ui::theme::NoticeKind::Danger);
                     } else if (xp > 0) {
                         ui->notify(cfg::trf("You died and lost %llu XP", xp),
-                                   ui::theme::NotifyPriority::High);
+                                   ui::theme::NoticeKind::Danger);
                     } else {
                         ui->notify(cfg::T(cfg::StrKey::Notif_Died),
-                                   ui::theme::NotifyPriority::High);
+                                   ui::theme::NoticeKind::Danger);
                     }
                     // Прошлый узелок пропал — об этом тоже вслух:
                     // иначе игрок пойдёт за ним и не найдёт.
@@ -3433,27 +3450,38 @@ struct Engine final : platform::App {
                         ui->notify(cfg::trf("The %llu gold left at your last "
                                             "death is gone",
                                             (unsigned long long)player->burnedGold),
-                                   ui::theme::NotifyPriority::Normal);
+                                   ui::theme::NoticeKind::Danger);
                     player->lostGold = player->lostXp = player->burnedGold = 0;
                 }
                 if (player->justRespawned)
                     ui->notify(cfg::T(cfg::StrKey::Notif_Respawned),
-                               ui::theme::NotifyPriority::High);
+                               ui::theme::NoticeKind::Info);
                 if (player->newRespawnPoint)
                     ui->notify(cfg::T(cfg::StrKey::Notif_WellBound),
-                               ui::theme::NotifyPriority::Normal);
+                               ui::theme::NoticeKind::Good);
+                // Новый уровень и смена репутации — строкой журнала, как
+                // всё прочее (3.3.5): прежде — плашками по центру.
+                if (player->justLeveledUp)
+                    ui->notify(std::string(cfg::T(cfg::StrKey::Notif_LevelUp)) + ": " +
+                                   std::to_string(player->lastLevelGained),
+                               ui::theme::NoticeKind::Good);
+                if (player->reputationChanged)
+                    ui->notify(std::string(factions::factionName(player->lastRepFaction)) + ": " +
+                                   factions::tierName(player->lastRepTier),
+                               player->reputationRose ? ui::theme::NoticeKind::Good
+                                                      : ui::theme::NoticeKind::Danger);
                 // Логово: без слова об этом «вокруг одни волки»
                 // читается как поломка спавна.
                 // Удар о землю: без слова игрок не поймёт, за
                 // что у него убавилось здоровья.
                 if (player->lastFallDamage > 0.f)
                     ui->notify(cfg::T(cfg::StrKey::Notif_Fall),
-                               ui::theme::NotifyPriority::High);
+                               ui::theme::NoticeKind::Danger);
                 // Деревня: чем она живёт, видно по домам, но
                 // сказать об этом словами дешевле и вернее.
                 if (player->justDrowned)
                     ui->notify(cfg::T(cfg::StrKey::Notif_Drowning),
-                               ui::theme::NotifyPriority::High);
+                               ui::theme::NoticeKind::Danger);
                 // Про парирование рассказываем ровно один раз и
                 // ровно тогда, когда игрок уже что-то принял на
                 // защиту: до первого блока объяснять нечего, а
@@ -3462,7 +3490,7 @@ struct Engine final : platform::App {
                 if (player->pendingParryHint) {
                     player->pendingParryHint = false;
                     ui->notify(cfg::T(cfg::StrKey::Hint_Parry),
-                               ui::theme::NotifyPriority::High);
+                               ui::theme::NoticeKind::Info);
                 }
                 // Полученная способность — словом, один раз: кнопка
                 // появилась сама, и что она делает, иначе не понять
@@ -3470,7 +3498,7 @@ struct Engine final : platform::App {
                 if (auto* ab = registry.get<progression::Abilities>(player->entity())) {
                     if (ab->takeAwakening())
                         ui->notify(cfg::tr("Something answered your strike: Resonance woke."),
-                                   ui::theme::NotifyPriority::High);
+                                   ui::theme::NoticeKind::Good);
                     const u8 fresh = ab->takeFresh();
                     struct Said { progression::Ability a; const char* text; };
                     static constexpr Said SAID[] = {
@@ -3485,7 +3513,7 @@ struct Engine final : platform::App {
                     };
                     for (const Said& s : SAID)
                         if (fresh & s.a)
-                            ui->notify(cfg::tr(s.text), ui::theme::NotifyPriority::High);
+                            ui->notify(cfg::tr(s.text), ui::theme::NoticeKind::Good);
                 }
                 // Нападение на деревню отбито — страж зовёт к себе: у
                 // него первое оружие для того, кто дрался голыми руками.
@@ -3493,7 +3521,7 @@ struct Engine final : platform::App {
                     const auto* ab = registry.get<progression::Abilities>(player->entity());
                     if (ab && !ab->has(progression::ABILITY_GUARD))
                         ui->notify(cfg::tr("The guard waves you over."),
-                                   ui::theme::NotifyPriority::High);
+                                   ui::theme::NoticeKind::Info);
                 }
                 // Выученное заклинание: чем его колдовать, иначе
                 // не догадаться — руна молча появилась в поясе.
@@ -3502,7 +3530,7 @@ struct Engine final : platform::App {
                     ui->notify(cfg::trf("New spell: %s. Equip its rune and attack to cast.",
                                         cfg::tr(combat::weapons().get(
                                             rdef.payload.weaponId).name)),
-                               ui::theme::NotifyPriority::High);
+                               ui::theme::NoticeKind::Good);
                     player->grantedRune = 0;
                 }
                 if (player->enteredVillage) {
@@ -3516,7 +3544,7 @@ struct Engine final : platform::App {
                             k = cfg::StrKey::Notif_VillageWoodland;   break;
                         default: break;
                     }
-                    ui->notify(cfg::T(k), ui::theme::NotifyPriority::Normal);
+                    ui->notify(cfg::T(k), ui::theme::NoticeKind::Info);
                 }
                 if (player->enteredLair) {
                     cfg::StrKey k = cfg::StrKey::Notif_LairWolves;
@@ -3529,7 +3557,7 @@ struct Engine final : platform::App {
                             k = cfg::StrKey::Notif_LairSlimes;    break;
                         default: break;
                     }
-                    ui->notify(cfg::T(k), ui::theme::NotifyPriority::High);
+                    ui->notify(cfg::T(k), ui::theme::NoticeKind::Danger);
                 }
             }
 
@@ -3610,10 +3638,10 @@ struct Engine final : platform::App {
                     if (me.needTool != items::ITEM_NONE)
                         ui->notify(cfg::trf("Needs %s or better",
                                             items::items().name(me.needTool)),
-                                   ui::theme::NotifyPriority::Normal);
+                                   ui::theme::NoticeKind::Info);
                     else
                         ui->notify(cfg::tr("This can't be mined"),
-                                   ui::theme::NotifyPriority::Low);
+                                   ui::theme::NoticeKind::Info);
                 }
             }
             // Ткнул и отпустил — блок не поддался. Добывают
@@ -3622,18 +3650,18 @@ struct Engine final : platform::App {
             if (me.branch && ui && !branchHintShown_) {
                 branchHintShown_ = true;
                 ui->notify(cfg::tr("Branches break off by hand; fell the trunk with an axe"),
-                           ui::theme::NotifyPriority::Normal);
+                           ui::theme::NoticeKind::Info);
             } else if (me.branch && me.fromBush && ui && !bushHintShown_) {
                 // Вторая ветка с куста — и слово, чем его срезают целиком
                 // (ROADMAP 3.4.14).
                 bushHintShown_ = true;
                 ui->notify(cfg::tr("A bush is cut down with an axe or a dagger"),
-                           ui::theme::NotifyPriority::Normal);
+                           ui::theme::NoticeKind::Info);
             }
             if (me.shortTap && ui && !mineHoldHintShown_) {
                 mineHoldHintShown_ = true;
                 ui->notify(cfg::tr("Hold the button to mine"),
-                           ui::theme::NotifyPriority::Normal);
+                           ui::theme::NoticeKind::Info);
             }
             // Сорвано рукой (Player::tryInteract): шорох листвы и
             // горсть листочков там, где росло (ROADMAP 3.4.14).
@@ -3647,12 +3675,12 @@ struct Engine final : platform::App {
         // заранее, пока есть время дойти до наковальни.
         if (ui && player->brokenItem != items::ITEM_NONE) {
             ui->notify(cfg::trf("%s broke — repair it", items::items().name(player->brokenItem)),
-                       ui::theme::NotifyPriority::High);
+                       ui::theme::NoticeKind::Danger);
             audio::events().uiError();
         }
         if (ui && player->wornItem != items::ITEM_NONE)
             ui->notify(cfg::trf("%s is almost broken", items::items().name(player->wornItem)),
-                       ui::theme::NotifyPriority::Normal);
+                       ui::theme::NoticeKind::Danger);
         player->brokenItem = player->wornItem = items::ITEM_NONE;
 
     }
@@ -3786,10 +3814,14 @@ struct Engine final : platform::App {
             // и рендер.
             auto overBudget = world->collectOverBudget(participantCenters_);
             if (!overBudget.empty()) {
-                LOGI("память мира: %zu МБ при потолке %zu МБ — "
-                     "выгружаем %zu дальних чанков",
-                     world->residentBytes() >> 20,
+                // Выгрузку решает число чанков под потолок (по
+                // CHUNK_BYTES на чанк, с запасом), а не занятое: оно
+                // по настоящим вокселям меньше заложенного.
+                LOGI("память мира: чанков %zu при вместимости %zu (потолок %zu МБ, "
+                     "занято %zu МБ) — выгружаем %zu дальних",
+                     world->loadedChunks(), world->chunkCapacity(),
                      world->memoryBudget()  >> 20,
+                     world->residentBytes() >> 20,
                      overBudget.size());
                 toUnload.insert(toUnload.end(),
                                 overBudget.begin(), overBudget.end());
@@ -3972,12 +4004,14 @@ struct Engine final : platform::App {
             entityLayer_.setPrecip(precipInstances.data(), (u32)precipInstances.size());
             render::particleInstances(world::particles(), render->camera().position(),
                                       particleInstances, budget);
+            const u32 material = (u32)particleInstances.size();
             // Время мира ролика, а не приложения: вода, трава и искры
             // качаются по нему, и оно идёт только вперёд.
             const f32 t = P.worldTime();
             render::pickupGlints(P.registry(), t, render->camera().position(),
                                  particleInstances);
-            entityLayer_.setParticles(particleInstances.data(), (u32)particleInstances.size());
+            entityLayer_.setParticles(particleInstances.data(), (u32)particleInstances.size(),
+                                      material);
             render->setOutline(render::aimOutline(P.world(), P.target(), &P.hero()));
             render::gameLights(&P.hero(), gameLights_);
             render->setTransientLights(gameLights_.data(), (u32)gameLights_.size());
@@ -4008,11 +4042,14 @@ struct Engine final : platform::App {
             render::particleInstances(world::particles(),
                                       render->camera().position(),
                                       particleInstances, budget);
+            // Осколки освещает мир, искры светятся сами: первые
+            // `material` — вещество.
+            const u32 material = (u32)particleInstances.size();
             // Искры над тем, что лежит и ждёт, — тем же потоком.
             render::pickupGlints(registry, timeSec, render->camera().position(),
                                  particleInstances, drawAlpha_);
             entityLayer_.setParticles(particleInstances.data(),
-                                      (u32)particleInstances.size());
+                                      (u32)particleInstances.size(), material);
 
             // Существо под прицелом — обводкой по силуэту (решение
             // автора 13 октября 2026): житель — цветом акцента, враг —
@@ -4024,13 +4061,16 @@ struct Engine final : platform::App {
             const bool beingFirst = aiming && look.entity.valid() &&
                                     (!hit.hit || look.entityDist < hit.distance);
             render::OutlineKind kind = render::OutlineKind::None;
-            if (beingFirst)
+            // Рамка цели — опцией (3.3.5): выключена — существо не
+            // обводится, у блока остаётся только набитое при добыче.
+            const bool aimFrame = cfg::settingsConst().showTargetOutline;
+            if (beingFirst && aimFrame)
                 kind = registry.get<npc::NpcTag>(look.entity) ? render::OutlineKind::Friend
                      : registry.get<ecs::EnemyTag>(look.entity) ? render::OutlineKind::Enemy
                      : render::OutlineKind::Neutral;
             entityLayer_.setOutline(look.entity, kind);
             render->setOutline(render::aimOutline(*world, beingFirst ? physics::RayHit{} : hit,
-                                                  player.get()));
+                                                  player.get(), aimFrame));
             render::gameLights(player.get(), gameLights_);
             render->setTransientLights(gameLights_.data(), (u32)gameLights_.size());
             overlayPlayer_ = player.get();

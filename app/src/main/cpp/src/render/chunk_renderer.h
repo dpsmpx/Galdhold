@@ -155,6 +155,10 @@ private:
         /// 16 бит, пока вершин меньше 65536 — а это почти всегда.
         /// Вдвое меньше индексного трафика на ровном месте.
         VkIndexType indexType = VK_INDEX_TYPE_UINT16;
+        /// Индексы — общие (sharedIndices_), ib пуст: у каждого квада
+        /// они одни (QUAD_INDEX_PATTERN), и в видеопамяти у меша одни
+        /// вершины. Шире 65535 вершин — свои 32-битные в ib.
+        bool sharedIndices = false;
         bool valid = false;
         /// Меш уже побывал в видеопамяти. Отличает «чанк пуст —
         /// рисовать нечего» от «меш ещё не приехал»: в обоих случаях
@@ -176,6 +180,17 @@ private:
         GpuMesh                        mesh;
         std::shared_ptr<world::Chunk>  chunk;
     };
+
+    /// Общие индексы квадов (QUAD_INDEX_PATTERN) на SHARED_QUADS квадов,
+    /// 16 бит: их берёт каждый меш до 65535 вершин. Грузятся в
+    /// видеопамять первым пакетом передачи (ensureSharedIndices).
+    static constexpr u32 SHARED_QUADS = 16384;
+    vk::Buffer sharedIndices_;
+    bool       sharedIndicesReady_ = false;
+    /// Загрузить общие индексы в открытый пакет передачи — один раз.
+    bool ensureSharedIndices(VkCommandBuffer cmd);
+    /// Привязать индексы меша: общие или свои.
+    void bindIndices(VkCommandBuffer cmd, const GpuMesh& m) const;
 
     /// Откладывает уничтожение буфера. Кадр, в котором из него ещё
     /// читает GPU, может быть в работе — освобождать сразу нельзя.
@@ -232,7 +247,6 @@ private:
     std::vector<Blended>      blended_;
     std::vector<VoxelVertex>  scratchVerts_;
     std::vector<u32>          scratchIndices_;
-    std::vector<u16>          scratchIndices16_;
     std::vector<world::Quad>  scratchQuads_;
     /// Из них те, чей меш уже построен и правда грузится.
     std::vector<Visible>      visible_;

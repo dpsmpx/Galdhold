@@ -109,7 +109,7 @@ void MobRenderer::rebuild(ecs::Registry& reg, f32 timeSec, f32 alpha) {
         // голова ходит вниз и назад, как перед ударом; отравительница
         // готовит лечение — руки подняты, как в начале заклинания.
         if (!dying && ai->rolePhase == mobs::RolePhase::ChargePrep)
-            st.attack = anim::pawAttack(timeSec);
+            st.attack = mobs::chargePrepAttack(timeSec);
         if (!dying && ai->healPrep > 0.f) {
             st.attack      = -0.9f;
             st.attackShape = anim::AttackShape::Cast;

@@ -10,7 +10,6 @@ namespace present {
 
 namespace {
 
-constexpr f32 PI = 3.14159265f;
 
 // ---- Кадры ----
 //
@@ -154,8 +153,6 @@ const Shot SHOTS[] = {
 constexpr u32 SHOT_COUNT = (u32)(sizeof(SHOTS) / sizeof(SHOTS[0]));
 static_assert(SHOT_COUNT == (u32)Beat::Count, "по кадру на каждую тему, по порядку");
 
-f32 smooth(f32 s) { s = std::clamp(s, 0.f, 1.f); return s * s * (3.f - 2.f * s); }
-
 /// Кубический Эрмит: точка и скорость в начале и в конце. Скорости —
 /// те, с которыми камера едет в соседних кадрах: переход подхватывает
 /// движение, а не начинает его с места рывком.
@@ -209,6 +206,21 @@ void lookAngles(const glm::vec3& eye, const glm::vec3& look, f32& yaw, f32& pitc
     pitch = std::asin(std::clamp(d.y / len, -1.f, 1.f));
 }
 
+f32 smooth(f32 s) { s = std::clamp(s, 0.f, 1.f); return s * s * (3.f - 2.f * s); }
+
+glm::vec3 turnLook(const glm::vec3& eyeA, const glm::vec3& lookA,
+                   const glm::vec3& eyeB, const glm::vec3& lookB,
+                   const glm::vec3& eye, f32 u) {
+    f32 y0, p0, y1, p1;
+    lookAngles(eyeA, lookA, y0, p0);
+    lookAngles(eyeB, lookB, y1, p1);
+    const f32 yaw   = y0 + std::remainder(y1 - y0, 2.f * PI) * u;
+    const f32 pitch = glm::mix(p0, p1, u);
+    const f32 reach = glm::mix(glm::length(lookA - eyeA), glm::length(lookB - eyeB), u);
+    return eye + glm::vec3(std::cos(pitch) * std::sin(yaw), std::sin(pitch),
+                           std::cos(pitch) * std::cos(yaw)) * reach;
+}
+
 Sample sample(f32 t) {
     Sample out;
     const f32 total = totalDuration();
@@ -257,27 +269,15 @@ Sample sample(f32 t) {
             const f32 arc = std::sin(PI * s01);
             eye.y += lift * arc * arc;
 
-            // Взгляд поворачивается углом, а не ведётся точкой: точка
-            // взгляда, пролетая рядом с глазом, разворачивала бы камеру
-            // рывком. Поворот — по кратчайшей дуге, с разгоном и
-            // торможением.
+            // Взгляд поворачивается углом по кратчайшей дуге, с разгоном
+            // и торможением (turnLook).
             const f32 u = smooth(s01);
-            f32 y0, p0, y1, p1;
-            lookAngles(s.eyeB, s.lookB, y0, p0);
-            lookAngles(n.eyeA, n.lookA, y1, p1);
-            const f32 dy = std::remainder(y1 - y0, 2.f * PI);
-            const f32 yaw = y0 + dy * u;
-            const f32 pitch = glm::mix(p0, p1, u);
-            const f32 reach = glm::mix(glm::length(s.lookB - s.eyeB),
-                                       glm::length(n.lookA - n.eyeA), u);
-            const glm::vec3 fwd{ std::cos(pitch) * std::sin(yaw), std::sin(pitch),
-                                 std::cos(pitch) * std::cos(yaw) };
 
             out.shot = j;
             out.local = (t - holdEnd) - T;   // < 0: до показа
             out.transition = true;
             out.eye = eye;
-            out.look = eye + fwd * reach;
+            out.look = turnLook(s.eyeB, s.lookB, n.eyeA, n.lookA, eye, u);
             out.timeOfDay = dayForward(s.dayB, n.dayA, u);
             out.cloud   = glm::mix(s.cloudB, n.cloudA, u);
             out.rain    = glm::mix(s.rainB, n.rainA, u);

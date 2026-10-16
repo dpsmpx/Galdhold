@@ -30,8 +30,8 @@ bool hasOwnModel(u16 itemId);
 /// заклинанием.
 render::VoxelModel arrowModel(bool bolt);
 
-/// Площадка брошенного батута: рама на ножках, пружины, мат.
-render::VoxelModel trampolinePadModel();
+/// Брошенная печать вихря: каменный диск с руной-вихрем на земле.
+render::VoxelModel gustSealPadModel();
 
 /// Держат ли предмет в руке моделью: оружие, инструменты, факел. Блоки,
 /// еда и зелья в руке не рисуются — их не держат, а ставят и едят.

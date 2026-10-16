@@ -108,6 +108,45 @@ void testDeathCostsGold() {
 // узелок падает ему под ноги. Через три десятых секунды труп
 // подбирал его обратно, и «ждёт там, где вы пали» не ждало ничего.
 // ------------------------------------------------------------
+// ------------------------------------------------------------
+// Мёртвый не держит флагов такта.
+//
+// Флаги «упал», «захлебнулся», «новый уровень», «смена репутации»
+// сбрасывает живая часть Player::update, а мёртвый до неё не доходит.
+// main читает их каждый такт и пишет строкой журнала (3.3.5): гибель
+// от падения повторяла «Падение» каждый такт все две с половиной
+// секунды, и строку почти не было видно (находка проверяющего PR #189).
+// ------------------------------------------------------------
+void testDeadPlayerDropsTickFlags() {
+    group("смерть: флаги такта мёртвый сбрасывает");
+
+    world::blocks();
+    items::items();
+    world::ChunkManager wd(0xF1A65ull, 1);
+    ecs::Registry reg;
+    player::Player pl;
+    pl.init(reg, glm::vec3(0.5f, 80.f, 0.5f));
+    auto* hp = reg.get<ecs::Health>(pl.entity());
+    check(hp != nullptr, "у игрока есть здоровье");
+    if (!hp) return;
+
+    hp->current = 0.f;
+    pl.update(wd, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+    check(pl.dead && pl.justDied, "здоровье ноль — игрок погиб на этом такте");
+
+    // Как если бы на такте гибели их подняла живая часть.
+    pl.lastFallDamage    = 12.f;
+    pl.justDrowned       = true;
+    pl.justLeveledUp     = true;
+    pl.reputationChanged = true;
+    pl.newRespawnPoint   = true;
+    pl.update(wd, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+    check(pl.dead, "следующий такт — ещё лежит");
+    check(pl.lastFallDamage == 0.f && !pl.justDrowned && !pl.justLeveledUp &&
+              !pl.reputationChanged && !pl.newRespawnPoint,
+          "флаги такта сброшены: журнал не повторяет строку каждый такт");
+}
+
 void testDeathPenalty() {
     group("смерть: труп не подбирает своё золото, опыт убывает, прошлый узелок пропадает");
 
@@ -1187,10 +1226,10 @@ void testPlayerControls() {
 // «эффекта нет», и предмет даже не тратился: четыре предмета в игре
 // не делали ровно ничего.
 // ------------------------------------------------------------
-// Батут летит, ложится и подбрасывает.
+// Печать вихря летит, ложится и подбрасывает.
 //
 // Бросок идёт не по дуге, а лучом: место падения ищется взглядом и
-// опускается до земли. Дуга выглядела бы красивее, но батут кидают
+// опускается до земли. Дуга выглядела бы красивее, но печать кидают
 // ровно туда, куда собираются прыгнуть, — и промах на два блока
 // означал бы, что прыжок не состоялся.
 // ------------------------------------------------------------
@@ -1201,9 +1240,9 @@ void testPlayerControls() {
 // он протаскивал бы сквозь стены; скорость идёт через то же
 // разрешение коллизий, что и обычный шаг, и упирается сама.
 // ------------------------------------------------------------
-// Сюрикен летит и бьёт.
+// Дротик летит и бьёт.
 //
-// Урон у него не зависит от того, что в руках: сюрикен — не оружие, а
+// Урон у него не зависит от того, что в руках: дротик — не оружие, а
 // расходник, и вкладывать в него ни ковку, ни зачарование некуда.
 // Летит настильно, без гравитации: на его дистанции дуга была бы
 // только помехой прицелу.
@@ -1962,7 +2001,7 @@ void testHandcraftWorksAnywhere() {
           "но большинство по-прежнему за станками — деревня нужна");
 
     // Еда среди них обязательна: «простая еда на ходу» — это про
-    // жареное мясо у костра, а не про сюрикены.
+    // жареное мясо у костра, а не про дротики.
     bool hasFood = false;
     for (const auto* r : free)
         if (r->output.itemId == items::ITEM_MEAT_COOKED ||
@@ -2677,14 +2716,14 @@ void testRunningAndFightingTire() {
 }
 
 // ------------------------------------------------------------
-void testTrampolineThrowAndBounce() {
-    group("батут: бросается, ложится и подбрасывает");
+void testGustSealThrowAndLift() {
+    group("печать вихря: бросается, ложится и подбрасывает");
 
     world::blocks();
     items::items();
 
-    check(items::items().get(items::ITEM_TRAMPOLINE).category ==
-          items::ItemCategory::Throwable, "батут — метательный предмет");
+    check(items::items().get(items::ITEM_GUST_SEAL).category ==
+          items::ItemCategory::Throwable, "печать вихря — метательный предмет");
 
     // ---- Бросать некуда: земли под точкой падения нет ----
     {
@@ -2697,12 +2736,12 @@ void testTrampolineThrowAndBounce() {
         check(inv != nullptr, "инвентарь есть");
         if (!inv) return;
         auto& slot = inv->activeSlot();
-        slot.itemId = items::ITEM_TRAMPOLINE;
+        slot.itemId = items::ITEM_GUST_SEAL;
         slot.count  = 2;
 
         const items::UseResult r = pl.useItem(
             empty, items::INV_HOTBAR_OFFSET + inv->activeHotbar);
-        check(r == items::UseResult::NoEffect, "в пустоту батут не кидается");
+        check(r == items::UseResult::NoEffect, "в пустоту печать не кидается");
         check(inv->activeSlot().count == 2,
               "и из рук при этом не пропадает");
     }
@@ -2713,7 +2752,7 @@ void testTrampolineThrowAndBounce() {
 
         // Ровное место ищем тем же перебором, каким игра выбирает
         // место появления: прибитая точка (8, 8) однажды оказалась
-        // на склоне горы, и брошенный вперёд батут утыкался в этот
+        // на склоне горы, и брошенная вперёд печать утыкалась в этот
         // склон в двух шагах.
         const world::SpawnSearch flat =
             world::findSpawn(world.generator(), 0x7A3B, 0, 0);
@@ -2739,17 +2778,17 @@ void testTrampolineThrowAndBounce() {
             pl.init(reg, glm::vec3(SX, (f32)surf, SZ));
             auto* inv = pl.inventory();
             auto& slot = inv->activeSlot();
-            slot.itemId = items::ITEM_TRAMPOLINE;
+            slot.itemId = items::ITEM_GUST_SEAL;
             slot.count  = 2;
 
             // ---- Бросок ----
             const items::UseResult r = pl.useItem(
                 world, items::INV_HOTBAR_OFFSET + inv->activeHotbar);
-            check(r == items::UseResult::Consumed, "батут брошен");
+            check(r == items::UseResult::Consumed, "печать брошена");
             check(inv->activeSlot().count == 1, "и списан из пояса");
 
-            auto& pool = reg.pool<items::Trampoline>();
-            check(pool.size() == 1, "в мире появился ровно один батут");
+            auto& pool = reg.pool<items::GustSeal>();
+            check(pool.size() == 1, "в мире появилась ровно одна печать");
             if (pool.size() != 1) { jobs::gJobs.stop(); return; }
 
             const ecs::Entity te = pool.entityAt(0);
@@ -2771,24 +2810,24 @@ void testTrampolineThrowAndBounce() {
                   "лёг перед игроком, а не под ноги");
 
             // ---- Подброс ----
-            const f32 up = items::trampolineBounceAt(
+            const f32 up = items::gustSealLiftAt(
                 reg, ttf->position, -6.f);
             check(up > 5.f, "падающего он подбрасывает");
 
-            // Сразу второй раз — нет: иначе батут ловит игрока на
+            // Сразу второй раз — нет: иначе печать ловит игрока на
             // первом же кадре подъёма.
-            check(items::trampolineBounceAt(reg, ttf->position, -6.f) == 0.f,
+            check(items::gustSealLiftAt(reg, ttf->position, -6.f) == 0.f,
                   "и не подбрасывает второй раз подряд");
 
             // Летящего вверх не трогает вовсе.
-            items::updateTrampolines(reg, 1.f);
-            check(items::trampolineBounceAt(reg, ttf->position, 6.f) == 0.f,
+            items::updateGustSeals(reg, 1.f);
+            check(items::gustSealLiftAt(reg, ttf->position, 6.f) == 0.f,
                   "летящего вверх не трогает");
 
-            // Мимо площадки — тоже нет.
-            check(items::trampolineBounceAt(
+            // Мимо диска — тоже нет.
+            check(items::gustSealLiftAt(
                       reg, ttf->position + glm::vec3(3.f, 0.f, 0.f), -6.f) == 0.f,
-                  "и в стороне от площадки не срабатывает");
+                  "и в стороне от диска не срабатывает");
 
             // ---- Через весь путь игрока ----
             pl.controller.setPosition(ttf->position + glm::vec3(0.f, 0.2f, 0.f));
@@ -2798,9 +2837,9 @@ void testTrampolineThrowAndBounce() {
                   "наступивший улетает вверх");
 
             // ---- Не лежит вечно ----
-            for (int i = 0; i < 200; ++i) items::updateTrampolines(reg, 1.f);
-            check(reg.pool<items::Trampoline>().size() == 0,
-                  "со временем батут исчезает");
+            for (int i = 0; i < 200; ++i) items::updateGustSeals(reg, 1.f);
+            check(reg.pool<items::GustSeal>().size() == 0,
+                  "со временем руна гаснет, и печать исчезает");
         }
     }
     jobs::gJobs.stop();
@@ -3359,7 +3398,7 @@ void testInteractByGaze() {
 // ------------------------------------------------------------
 // Броня и украшения.
 //
-// У сумки шесть ячеек экипировки, а надеть в них было нечего:
+// У сумки шесть ячеек экипировки (с 3.2.11 — семь, с поясом), а надеть в них было нечего:
 // прочность и починка касались одного оружия. Теперь есть кожа,
 // железо, кольцо и амулет: их делают, надевают, они защищают,
 // тупятся от ударов и чинятся.

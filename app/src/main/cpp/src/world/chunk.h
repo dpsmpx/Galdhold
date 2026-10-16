@@ -6,11 +6,13 @@
 #include "../core/types.h"
 #include "block.h"
 #include "flora_kinds.h"
+#include "voxel_layers.h"
 #include <array>
 #include <atomic>
 #include <glm/glm.hpp>
 #include <mutex>
 #include <shared_mutex>
+#include <memory>
 #include <memory_resource>
 #include <vector>
 
@@ -111,7 +113,14 @@ struct Chunk {
     // shared для чтения.
     // ------------------------------------------------------------
     mutable std::shared_mutex  voxelMutex;
-    std::array<u16, CHUNK_VOL> voxels{};   ///< ID блоков
+    /// Блоки чанка по слоям — палитрой (VoxelLayers): в среднем 14 КБ
+    /// вместо 256 КБ сырых u16 (ROADMAP «Глубокая оптимизация памяти»).
+    /// Читать и писать — через at, set и setUnlocked; генерация и правки
+    /// поверх неё — через черновик (draft), который живёт до pack.
+    VoxelLayers voxels;
+    static_assert(VoxelLayers::SIDE == CHUNK_SIZE && VoxelLayers::HEIGHT == CHUNK_SIZE_Y &&
+                  VoxelLayers::VOLUME == CHUNK_VOL && VoxelLayers::LAYER == (1 << 10),
+                  "слои VoxelLayers — по размерам чанка: слой — index >> 10");
 
     /// Высота поверхности по колонкам, индексация x * CHUNK_SIZE + z.
     ///
@@ -125,7 +134,7 @@ struct Chunk {
     /// пересборку, и оба раза для местности, которая уже лежит в
     /// памяти рядом.
     ///
-    /// Две тысячи байт на чанк против четверти мегабайта вокселей.
+    /// Две тысячи байт на чанк против ~14 КБ вокселей в слоях.
     /// Пишется под voxelMutex до того, как чанк помечен generated.
     std::array<i16, CHUNK_SIZE * CHUNK_SIZE> surfaceY{};
 
@@ -202,8 +211,40 @@ struct Chunk {
     inline u16 at(i32 x, i32 y, i32 z) const {
         if ((u32)x >= (u32)CHUNK_SIZE || (u32)y >= (u32)CHUNK_SIZE_Y || (u32)z >= (u32)CHUNK_SIZE)
             return AIR;
-        return voxels[chunkIndex(x, y, z)];
+        return atIndex(chunkIndex(x, y, z));
     }
+    /// Чтение по индексу chunkIndex, без проверки границ.
+    inline u16 atIndex(i32 index) const {
+        return draft_ ? (*draft_)[(usize)index] : voxels.get(index);
+    }
+
+    /// Черновик вокселей — сырые u16 на время генерации и правок поверх
+    /// неё: генерации нужен быстрый произвольный доступ ко всему чанку,
+    /// и она пишет его целиком. Заводится из вокселей чанка (новый чанк
+    /// — воздух) и живёт до pack(); пока он есть, at и set работают с
+    /// ним. Вызывающий держит voxelMutex уникально (или чанк ещё никому
+    /// не виден — проверки, worldhash).
+    using Draft = std::array<u16, CHUNK_VOL>;
+    Draft& draft();
+    bool hasDraft() const { return draft_ != nullptr; }
+    /// Черновик для чтения; нет его — nullptr.
+    const u16* draftData() const { return draft_ ? draft_->data() : nullptr; }
+    /// Черновик — в слои, буфер черновика — в запас для следующего.
+    /// Без черновика — ничего. Под voxelMutex уникально.
+    void pack();
+    /// Все воксели — в out (CHUNK_VOL значений), из черновика или слоёв.
+    /// Под voxelMutex хотя бы shared.
+    void copyVoxels(u16* out) const;
+    /// Сколько памяти держат воксели: слои в куче или черновик.
+    usize voxelBytes() const;
+    /// Сверх sizeof(Chunk): куча слоёв или черновик — как запомнили
+    /// последние pack() или draft(). Его читает счёт памяти мира
+    /// (VoxelWorld::residentBytes) без замка вокселей. Запись блока
+    /// после сжатия может расширить слой (до 2 КБ на слой) — это число
+    /// её не видит: в игре чанк сжимается раз, при генерации, а правки
+    /// игрока малы против неё; потолок закладывает с запасом
+    /// (VoxelWorld::CHUNK_VOXEL_PLAN_BYTES).
+    std::atomic<u32> residentVoxelBytes{0};
     /// Записывает воксель, сам захватывая voxelMutex, и возвращает
     /// прежний блок (UNKNOWN — координата вне чанка).
     /// Не вызывать, если замок уже удерживается — используйте setUnlocked().
@@ -213,8 +254,8 @@ struct Chunk {
         u16 old;
         {
             std::unique_lock lk(voxelMutex);
-            old = voxels[chunkIndex(x, y, z)];
-            voxels[chunkIndex(x, y, z)] = id;
+            old = atIndex(chunkIndex(x, y, z));
+            writeIndex(chunkIndex(x, y, z), id);
         }
         version.fetch_add(1, std::memory_order_release);
         return old;
@@ -225,11 +266,23 @@ struct Chunk {
     inline void setUnlocked(i32 x, i32 y, i32 z, u16 id) {
         if ((u32)x >= (u32)CHUNK_SIZE || (u32)y >= (u32)CHUNK_SIZE_Y || (u32)z >= (u32)CHUNK_SIZE)
             return;
-        voxels[chunkIndex(x, y, z)] = id;
+        writeIndex(chunkIndex(x, y, z), id);
     }
     inline bool inBounds(i32 x, i32 y, i32 z) const {
         return (u32)x < (u32)CHUNK_SIZE && (u32)y < (u32)CHUNK_SIZE_Y && (u32)z < (u32)CHUNK_SIZE;
     }
+
+    Chunk() = default;
+    ~Chunk();
+    Chunk(const Chunk&) = delete;
+    Chunk& operator=(const Chunk&) = delete;
+
+private:
+    inline void writeIndex(i32 index, u16 id) {
+        if (draft_) (*draft_)[(usize)index] = id;
+        else        voxels.set(index, id);
+    }
+    std::unique_ptr<Draft> draft_;
 };
 
 /// Greedy Meshing. Возвращает количество квадов.

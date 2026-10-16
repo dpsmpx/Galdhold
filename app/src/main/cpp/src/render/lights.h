@@ -112,10 +112,17 @@ public:
     /// ладонью; это единственное, чем «нести» отличается от
     /// «поставить».
     static PointLight heldLight(u16 block, const glm::vec3& feet) {
+        return carriedLight(block, feet, HAND_HEIGHT, HAND_DIM);
+    }
+
+    /// Светящий блок, который несут: горит на `height` над ступнями и
+    /// слабее вкопанного в `dim` раз. Куда и как несут — дело игры
+    /// (в руке — heldLight, на поясе — render::wornLight в игре).
+    static PointLight carriedLight(u16 block, const glm::vec3& feet, f32 height, f32 dim) {
         PointLight l = lightOfBlock(block, glm::ivec3(0));
         if (l.power <= 0.f) return l;
-        l.pos = feet + glm::vec3(0.f, HAND_HEIGHT, 0.f);
-        l.power *= HAND_DIM;
+        l.pos = feet + glm::vec3(0.f, height, 0.f);
+        l.power *= dim;
         return l;
     }
 

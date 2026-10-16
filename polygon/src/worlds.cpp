@@ -20,7 +20,7 @@ using world::CHUNK_SIZE_Y;
 /// Верхний твёрдый блок колонки, по которому считается surfaceY.
 i16 topSolid(const Chunk& c, i32 x, i32 z) {
     for (i32 y = CHUNK_SIZE_Y - 1; y >= 0; --y) {
-        const u16 b = c.voxels[world::chunkIndex(x, y, z)];
+        const u16 b = c.atIndex(world::chunkIndex(x, y, z));
         if (b != world::AIR && b != palette().water) return (i16)y;
     }
     return 0;
