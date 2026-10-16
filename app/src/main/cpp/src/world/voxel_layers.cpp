@@ -4,6 +4,7 @@
  */
 #include "voxel_layers.h"
 #include <cstring>
+#include <memory>
 
 namespace world {
 
