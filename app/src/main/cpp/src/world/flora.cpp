@@ -122,7 +122,7 @@ struct Placer {
     }
     u16 at(i32 lx, i32 y, i32 lz) const {
         if ((u32)y >= (u32)CHUNK_SIZE_Y) return AIR;
-        return c.voxels[chunkIndex(lx, y, lz)];
+        return c.atIndex(chunkIndex(lx, y, lz));
     }
 
     /// Кандидатуры по мировой сетке клеток размера cell: одна на
@@ -340,7 +340,7 @@ void placeFlora(Chunk& chunk, const FeatureContext& ctx) {
         if (buildingNear(wx, wz, P.seed, &terrain)) return;
 
         const u16 core = kind == FloraKind::Cactus ? CACTUS_CORE : TRUNK;
-        for (i32 k = 0; k < trunk; ++k) chunk.voxels[chunkIndex(lx, y + k, lz)] = core;
+        for (i32 k = 0; k < trunk; ++k) chunk.setUnlocked(lx, y + k, lz, core);
         const u8 variant = (u8)((h >> 20) % FLORA_VARIANTS[(u32)kind]);
         P.add(kind, lx, lz, y, h, scale, variant, (u8)trunk, true);
     });
@@ -482,7 +482,7 @@ void placeFlora(Chunk& chunk, const FeatureContext& ctx) {
 
 void pruneFlora(Chunk& chunk) {
     auto voxel = [&](i32 x, i32 y, i32 z) -> u16 {
-        return (u32)y < (u32)CHUNK_SIZE_Y ? chunk.voxels[chunkIndex(x, y, z)] : AIR;
+        return (u32)y < (u32)CHUNK_SIZE_Y ? chunk.atIndex(chunkIndex(x, y, z)) : AIR;
     };
     usize w = 0;
     for (usize i = 0; i < chunk.flora.size(); ++i) {
@@ -495,7 +495,7 @@ void pruneFlora(Chunk& chunk) {
                 for (i32 k = 0; k < f.trunk; ++k) {
                     const i32 y = f.y + k;
                     if ((u32)y < (u32)CHUNK_SIZE_Y && voxel(f.lx, y, f.lz) == core)
-                        chunk.voxels[chunkIndex(f.lx, y, f.lz)] = AIR;
+                        chunk.setUnlocked(f.lx, y, f.lz, AIR);
                 }
             }
         }

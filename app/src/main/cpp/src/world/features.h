@@ -551,7 +551,7 @@ namespace feat_util {
 inline void put(Chunk& c, i32 lx, i32 ly, i32 lz, u16 block, bool overwrite = true) {
     if (!c.inBounds(lx, ly, lz)) return;
     if (!overwrite && c.at(lx, ly, lz) != AIR) return;
-    c.voxels[chunkIndex(lx, ly, lz)] = block;
+    c.draft()[(usize)chunkIndex(lx, ly, lz)] = block;
 }
 
 /// Записать блок в мировых координатах — может попасть в соседний чанк.

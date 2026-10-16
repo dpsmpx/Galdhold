@@ -251,7 +251,7 @@ void fillFlat(world::Chunk& c, i32 height, u16 block) {
     for (i32 x = 0; x < world::CHUNK_SIZE; ++x)
         for (i32 z = 0; z < world::CHUNK_SIZE; ++z)
             for (i32 y = 0; y < height; ++y)
-                c.voxels[world::chunkIndex(x, y, z)] = block;
+                c.draft()[world::chunkIndex(x, y, z)] = block;
 }
 
 } // namespace
@@ -260,6 +260,14 @@ void fillFlat(world::Chunk& c, i32 height, u16 block) {
 /// котором есть такт (sim/keyed_random.h): проверка, зовущая их подряд
 /// без такта, получала бы одно и то же решение — как мир, в котором
 /// стоит время. В игре такт идёт сам (simTick).
+/// Одни ли воксели у двух чанков — из черновика или из слоёв (Chunk::copyVoxels).
+inline bool sameVoxels(const world::Chunk& a, const world::Chunk& b) {
+    std::vector<u16> va((usize)world::CHUNK_VOL), vb((usize)world::CHUNK_VOL);
+    a.copyVoxels(va.data());
+    b.copyVoxels(vb.data());
+    return va == vb;
+}
+
 inline ecs::Registry& nextTick(ecs::Registry& r) {
     ++r.sim().tick;
     return r;

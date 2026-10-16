@@ -155,9 +155,9 @@ int main(int argc, char** argv) {
                     for (i32 y = 0; y < world::CHUNK_SIZE_Y; ++y)
                         for (i32 lx = 0; lx < world::CHUNK_SIZE; ++lx) {
                             const usize k = (usize)world::chunkIndex(lx, y, lz);
-                            if (live->voxels[k] == base->voxels[k]) continue;
+                            if (live->atIndex(k) == base->atIndex(k)) continue;
                             st.cells.push_back({ c.x * world::CHUNK_SIZE + lx, y,
-                                                 c.z * world::CHUNK_SIZE + lz, live->voxels[k] });
+                                                 c.z * world::CHUNK_SIZE + lz, live->atIndex(k) });
                         }
             }
 

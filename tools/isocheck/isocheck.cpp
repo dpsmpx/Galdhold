@@ -436,7 +436,7 @@ int main(int argc, char** argv) {
                         if ((u32)x >= (u32)world::CHUNK_SIZE || (u32)z >= (u32)world::CHUNK_SIZE)
                             return world::UNKNOWN;
                         return (u32)y < (u32)world::CHUNK_SIZE_Y
-                             ? ch->voxels[world::chunkIndex(x, y, z)] : world::AIR;
+                             ? ch->atIndex(world::chunkIndex(x, y, z)) : world::AIR;
                     };
                     const glm::vec3 org{ (f32)(cx * world::CHUNK_SIZE), 0.f,
                                          (f32)(cz * world::CHUNK_SIZE) };

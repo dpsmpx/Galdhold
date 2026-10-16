@@ -3123,9 +3123,16 @@ void testViewRangeWithinMemory() {
     // ---- Радиус подгрузки: дальность, но не шире потолка ----
     {
         VoxelWorld w(std::make_unique<EmptySource>(), 32);
+        // Воксели — палитрой по слоям (ROADMAP «Глубокая оптимизация
+        // памяти»): потолок по умолчанию держит круг 32 целиком, а
+        // сырыми u16 не держал.
         const i32 r = w.streamRadius();
         std::snprintf(m, sizeof(m), "дальность 32 при потолке 512 МБ — подгрузка до %d", r);
-        check(r < 32 && r == VoxelWorld::radiusForCapacity(w.chunkCapacity()), m);
+        check(r == 32, m);
+        w.setMemoryBudget(64ull * 1024 * 1024);
+        const i32 tight = w.streamRadius();
+        std::snprintf(m, sizeof(m), "при потолке 64 МБ — подгрузка до %d, не шире потолка", tight);
+        check(tight < 32 && tight == VoxelWorld::radiusForCapacity(w.chunkCapacity()), m);
         w.setMemoryBudget(VoxelWorld::circleChunks(34) * VoxelWorld::CHUNK_BYTES);
         check(w.streamRadius() == 32, "потолок под круг 34 держит дальность 32 целиком");
         w.setViewDistance(9);
@@ -3279,6 +3286,104 @@ void testWorldWaitsRunningTask() {
 }
 
 // ------------------------------------------------------------
+// Воксели чанка по слоям — палитрой (ROADMAP «Глубокая оптимизация
+// памяти»): то же, что сырой массив, при любых записях, и в самом
+// узком формате после сжатия.
+// ------------------------------------------------------------
+void testVoxelLayers() {
+    group("мир: воксели чанка по слоям — палитра вместо сырых u16");
+    using world::VoxelLayers;
+    char m[200];
+    std::vector<u16> raw((usize)VoxelLayers::VOLUME, 0);
+    VoxelLayers v;
+    check(v.heapBytes() == 0 && v.get(12345) == 0 && v.bitsOf(0) == 0,
+          "новый — весь воздух, без кучи");
+
+    // Случайные записи: от двух блоков в слое до трёхсот — через все
+    // форматы, вплоть до сырых u16; каждое чтение — как у массива.
+    u64 st = 0x9E3779B97F4A7C15ull;
+    auto rnd = [&]() { st ^= st << 13; st ^= st >> 7; st ^= st << 17; return st; };
+    bool same = true;
+    for (int round = 0; round < 60000; ++round) {
+        const i32 y = (i32)(rnd() % 6);                      // шесть слоёв — плотно
+        const i32 i = y * VoxelLayers::LAYER + (i32)(rnd() % VoxelLayers::LAYER);
+        const u16 kinds = y == 5 ? 300 : (u16)(2u << y);     // 2, 4, 8, 16, 32 и 300 блоков
+        const u16 id = (u16)(rnd() % kinds);
+        v.set(i, id);
+        raw[(usize)i] = id;
+        if (v.get(i) != id) same = false;
+        const i32 j = (i32)(rnd() % (6 * VoxelLayers::LAYER));
+        if (v.get(j) != raw[(usize)j]) same = false;
+    }
+    check(same, "60000 случайных записей — каждое чтение как у сырого массива");
+    std::snprintf(m, sizeof(m), "форматы слоёв 0–5: %u %u %u %u %u %u бит",
+                  v.bitsOf(0), v.bitsOf(1), v.bitsOf(2), v.bitsOf(3), v.bitsOf(4), v.bitsOf(5));
+    check(v.bitsOf(0) == 1 && v.bitsOf(1) == 2 && v.bitsOf(2) == 4 && v.bitsOf(3) == 4 &&
+          v.bitsOf(4) == 8 && v.bitsOf(5) == 16, m);
+
+    std::vector<u16> back((usize)VoxelLayers::VOLUME);
+    v.unpack(back.data());
+    check(back == raw, "развёрнутое — тот же массив");
+
+    // Сжатие: блок, ушедший из слоя, уходит и из палитры.
+    for (i32 i = 0; i < VoxelLayers::LAYER; ++i) {
+        const u16 id = i < 3 ? (u16)(i + 1) : (u16)0;          // в слое 4 блока: 0, 1, 2, 3
+        v.set(4 * VoxelLayers::LAYER + i, id);
+        raw[(usize)(4 * VoxelLayers::LAYER + i)] = id;
+    }
+    v.compact();
+    v.unpack(back.data());
+    check(back == raw && v.bitsOf(4) == 2 && v.paletteSize(4) == 4,
+          "compact сужает слой до своих блоков: было 8 бит, стало 2");
+
+    // assign — самый узкий формат каждого слоя.
+    std::vector<u16> layered((usize)VoxelLayers::VOLUME, 0);
+    for (i32 y = 0; y < VoxelLayers::HEIGHT; ++y) {
+        const u32 kinds = y < 40 ? 1u : y < 60 ? 3u : y < 70 ? 9u : y < 72 ? 200u : y < 73 ? 400u : 1u;
+        for (i32 i = 0; i < VoxelLayers::LAYER; ++i)
+            layered[(usize)(y * VoxelLayers::LAYER + i)] =
+                kinds == 1 ? (u16)(y < 40 ? 1 : 0) : (u16)(((u32)i * 7u + (u32)y) % kinds + 1u);
+    }
+    VoxelLayers w;
+    w.assign(layered.data());
+    std::vector<u16> wb((usize)VoxelLayers::VOLUME);
+    w.unpack(wb.data());
+    check(wb == layered, "сжатое и развёрнутое — тот же массив");
+    check(w.bitsOf(0) == 0 && w.bitsOf(39) == 0 && w.bitsOf(50) == 2 && w.bitsOf(65) == 4 &&
+          w.bitsOf(71) == 8 && w.bitsOf(72) == 16 && w.bitsOf(100) == 0,
+          "каждый слой — в самом узком формате: один блок, 2, 4, 8 бит, сырые u16");
+    std::snprintf(m, sizeof(m), "в куче %zu байт против %zu у сырого массива",
+                  w.heapBytes(), (usize)VoxelLayers::VOLUME * sizeof(u16));
+    check(w.heapBytes() < (usize)VoxelLayers::VOLUME * sizeof(u16) / 4, m);
+    w.clear(5);
+    check(w.heapBytes() == 0 && w.get(777) == 5, "clear — один блок, куча отпущена");
+
+    // Чанк: генерация пишет черновик, pack сжимает его в слои.
+    {
+        auto c = std::make_unique<world::Chunk>();
+        world::Chunk::Draft& d = c->draft();
+        check(c->hasDraft() && d[999] == world::AIR, "черновик нового чанка — воздух");
+        for (i32 y = 0; y < 50; ++y)
+            for (i32 z = 0; z < world::CHUNK_SIZE; ++z)
+                for (i32 x = 0; x < world::CHUNK_SIZE; ++x)
+                    d[(usize)world::chunkIndex(x, y, z)] = y < 45 ? 1 : (u16)((x + z) % 3 + 1);
+        const usize draftBytes = c->voxelBytes();
+        c->pack();
+        check(!c->hasDraft() && c->at(3, 10, 4) == 1 && c->at(5, 47, 6) == (u16)((5 + 6) % 3 + 1) &&
+              c->at(5, 90, 6) == world::AIR,
+              "после pack чтение — из слоёв, те же блоки");
+        std::snprintf(m, sizeof(m), "память вокселей чанка: черновик %zu байт, слои %zu байт",
+                      draftBytes, c->voxelBytes());
+        check(c->voxelBytes() * 8 < draftBytes, m);
+        c->setUnlocked(7, 100, 7, 3);
+        std::vector<u16> all((usize)world::CHUNK_VOL);
+        c->copyVoxels(all.data());
+        check(c->at(7, 100, 7) == 3 && all[(usize)world::chunkIndex(7, 100, 7)] == 3,
+              "запись после сжатия — в слой, и copyVoxels её видит");
+    }
+}
+
+// ------------------------------------------------------------
 // Запас освобождённых чанков
 //
 // Новый чанк дорог первым касанием страниц, и мир при движении
@@ -3295,7 +3400,7 @@ void testChunkPool() {
         auto c = world::ChunkPool::take(pool);
         first = c.get();
         c->coord = { 3, 0, -4 };
-        c->voxels[123] = 7;
+        c->draft()[123] = 7;
         c->surfaceY[5] = 40;
         c->waterFlow[6] = 2;
         c->seaLevel = 12;
@@ -3314,7 +3419,7 @@ void testChunkPool() {
         auto c = world::ChunkPool::take(pool);
         check(c.get() == first, "следующий чанк — из запаса, та же память");
         const bool clean =
-            c->coord == glm::ivec3(0) && c->voxels[123] == 0 && c->surfaceY[5] == 0 &&
+            c->coord == glm::ivec3(0) && c->atIndex(123) == 0 && c->surfaceY[5] == 0 &&
             c->waterFlow[6] == 0 && c->seaLevel == world::Chunk::NO_SEA && c->flora.empty() &&
             !c->generated.load() && !c->removed.load() && !c->queuedForUpload.load() &&
             c->version.load() == 0 && c->meshSeq.load() == 0 && c->requestedAt < 0.0 &&
@@ -5040,6 +5145,7 @@ int main(int argc, char** argv) {
     RUN(testDesktopPadAndWindow);
     RUN(testSingleInstanceLock);
     RUN(testWorldWaitsRunningTask);
+    RUN(testVoxelLayers);
     RUN(testChunkPool);
     RUN(testFloraEdits);
     RUN(testUiGeometry);

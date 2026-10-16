@@ -720,8 +720,8 @@ int main(int argc, char** argv) {
         const i32 cz = (i32)std::floor((float)z / (float)world::CHUNK_SIZE);
         for (auto& ch : chunks)
             if (ch->coord.x == cx && ch->coord.z == cz)
-                return &ch->voxels[world::chunkIndex(x - cx * world::CHUNK_SIZE, y,
-                                                     z - cz * world::CHUNK_SIZE)];
+                return &ch->draft()[(usize)world::chunkIndex(x - cx * world::CHUNK_SIZE, y,
+                                                             z - cz * world::CHUNK_SIZE)];
         return nullptr;
     };
     auto groundOf = [&](i32 x, i32 z) -> i32 {
@@ -774,7 +774,7 @@ int main(int argc, char** argv) {
         const i32 cz = (i32)std::floor((float)z / (float)world::CHUNK_SIZE);
         const world::Chunk* c = findChunk(cx, cz);
         if (!c) return world::AIR;
-        return c->voxels[world::chunkIndex(x - cx * world::CHUNK_SIZE, y, z - cz * world::CHUNK_SIZE)];
+        return c->atIndex(world::chunkIndex(x - cx * world::CHUNK_SIZE, y, z - cz * world::CHUNK_SIZE));
     };
 
     std::vector<world::Quad> quads;
@@ -887,7 +887,7 @@ int main(int argc, char** argv) {
         if (!c) return 0.f;
         const i32 lx = wx - cx * world::CHUNK_SIZE, lz = wz - cz * world::CHUNK_SIZE;
         for (i32 y = world::CHUNK_SIZE_Y - 1; y > 0; --y)
-            if (c->voxels[world::chunkIndex(lx, y, lz)] != world::AIR) return (float)(y + 1);
+            if (c->atIndex(world::chunkIndex(lx, y, lz)) != world::AIR) return (float)(y + 1);
         return 0.f;
     };
     glm::vec3 showAnchor{ 0.f };
@@ -1295,8 +1295,8 @@ int main(int argc, char** argv) {
             const i32 cz = (i32)std::floor((float)wz / (float)world::CHUNK_SIZE);
             const world::Chunk* c = findChunk(cx, cz);
             if (!c) continue;
-            const u16 b = c->voxels[world::chunkIndex(wx - cx * world::CHUNK_SIZE, wy,
-                                                      wz - cz * world::CHUNK_SIZE)];
+            const u16 b = c->atIndex(world::chunkIndex(wx - cx * world::CHUNK_SIZE, wy,
+                                                      wz - cz * world::CHUNK_SIZE));
             if (b == world::AIR || world::blocks().get(b).isLiquid()) continue;
             outlineAt = { wx, wy, wz };
             break;

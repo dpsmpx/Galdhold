@@ -65,7 +65,9 @@ std::vector<Coord> chunkList() {
 
 u64 chunkHash(const Chunk& c) {
     Hash h;
-    h.bytes(c.voxels.data(), c.voxels.size() * sizeof(c.voxels[0]));
+    static std::vector<u16> vox(CHUNK_VOL);   // воксели — из черновика или слоёв
+    c.copyVoxels(vox.data());
+    h.bytes(vox.data(), vox.size() * sizeof(vox[0]));
     h.bytes(c.surfaceY.data(), c.surfaceY.size() * sizeof(c.surfaceY[0]));
     h.bytes(c.waterFlow.data(), c.waterFlow.size());
     h.bytes(c.waterFlowY.data(), c.waterFlowY.size());
@@ -115,8 +117,9 @@ int main(int argc, char** argv) {
                 std::snprintf(path, sizeof(path), "%s/%016llx_%d_%d.vox", dumpDir,
                               (unsigned long long)seed, c.x, c.z);
                 if (std::FILE* f = std::fopen(path, "wb")) {
-                    std::fwrite(chunk->voxels.data(), sizeof(chunk->voxels[0]),
-                                chunk->voxels.size(), f);
+                    std::vector<u16> vox(CHUNK_VOL);
+                    chunk->copyVoxels(vox.data());
+                    std::fwrite(vox.data(), sizeof(vox[0]), vox.size(), f);
                     std::fclose(f);
                 }
             }

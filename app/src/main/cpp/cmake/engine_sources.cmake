@@ -57,6 +57,7 @@ set(VOXEL_ENGINE_SOURCES
     src/world/noise.cpp
     src/world/particles.cpp
     src/world/precipitation.cpp
+    src/world/voxel_layers.cpp
     src/world/voxel_world.cpp
     src/world/world_spec.cpp
 

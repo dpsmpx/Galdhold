@@ -39,15 +39,15 @@ void testGreedyMesh() {
 
     // Одиночный блок: ровно 6 граней.
     auto single = std::make_unique<world::Chunk>();
-    single->voxels[world::chunkIndex(5, 5, 5)] = world::STONE;
+    single->draft()[world::chunkIndex(5, 5, 5)] = world::STONE;
     n = world::buildGreedyMesh(*single, nb, quads);
     check(n == 6, "у одиночного блока ровно 6 граней");
 
     // Два соседних блока вдоль X. Внутренние грани отсекаются (10 из 12),
     // а оставшиеся четыре боковые сливаются в квады шириной 2 — итого 6.
     auto pair = std::make_unique<world::Chunk>();
-    pair->voxels[world::chunkIndex(5, 5, 5)] = world::STONE;
-    pair->voxels[world::chunkIndex(6, 5, 5)] = world::STONE;
+    pair->draft()[world::chunkIndex(5, 5, 5)] = world::STONE;
+    pair->draft()[world::chunkIndex(6, 5, 5)] = world::STONE;
     n = world::buildGreedyMesh(*pair, nb, quads);
     check(n == 6, "внутренние грани отсекаются, внешние сливаются");
 
@@ -77,7 +77,7 @@ void testGreedyMesh() {
     for (i32 x = 0; x < world::CHUNK_SIZE; ++x)
         for (i32 z = 0; z < world::CHUNK_SIZE; ++z)
             for (i32 y = 0; y < TOP; ++y)
-                slab->voxels[world::chunkIndex(x, y, z)] = world::STONE;
+                slab->draft()[world::chunkIndex(x, y, z)] = world::STONE;
 
     {
         std::vector<world::Quad> lq;
@@ -125,9 +125,9 @@ void testVoxelShading() {
     auto step = std::make_unique<world::Chunk>();
     for (i32 x = 0; x < world::CHUNK_SIZE; ++x)
         for (i32 z = 0; z < world::CHUNK_SIZE; ++z)
-            step->voxels[world::chunkIndex(x, 0, z)] = world::STONE;
+            step->draft()[world::chunkIndex(x, 0, z)] = world::STONE;
     for (i32 z = 0; z < world::CHUNK_SIZE; ++z)
-        step->voxels[world::chunkIndex(10, 1, z)] = world::STONE;
+        step->draft()[world::chunkIndex(10, 1, z)] = world::STONE;
     world::buildGreedyMesh(*step, nb, quads);
     bool anyShaded = false;
     for (const auto& q : quads)
@@ -202,12 +202,12 @@ void testVoxelShading() {
     for (i32 x = 0; x < world::CHUNK_SIZE; ++x)
         for (i32 z = 0; z < world::CHUNK_SIZE; ++z)
             for (i32 y = 0; y < 40; ++y)
-                cave->voxels[world::chunkIndex(x, y, z)] = world::STONE;
+                cave->draft()[world::chunkIndex(x, y, z)] = world::STONE;
     // Полость в толще: её пол неба не видит.
     for (i32 x = 8; x < 24; ++x)
         for (i32 z = 8; z < 24; ++z)
             for (i32 y = 20; y < 24; ++y)
-                cave->voxels[world::chunkIndex(x, y, z)] = world::AIR;
+                cave->draft()[world::chunkIndex(x, y, z)] = world::AIR;
     world::buildGreedyMesh(*cave, nb, quads);
     bool openLit = false, caveDark = false;
     for (const auto& q : quads) {
@@ -225,8 +225,8 @@ void testVoxelShading() {
     auto lake = std::make_unique<world::Chunk>();
     for (i32 x = 0; x < world::CHUNK_SIZE; ++x)
         for (i32 z = 0; z < world::CHUNK_SIZE; ++z) {
-            lake->voxels[world::chunkIndex(x, 0, z)] = world::STONE;
-            lake->voxels[world::chunkIndex(x, 1, z)] = world::WATER;
+            lake->draft()[world::chunkIndex(x, 0, z)] = world::STONE;
+            lake->draft()[world::chunkIndex(x, 1, z)] = world::WATER;
         }
     world::buildGreedyMesh(*lake, nb, quads);
     render::buildChunkVertices(*lake, quads, verts, idx, opaqueIdx);
@@ -244,8 +244,8 @@ void testVoxelShading() {
     for (i32 x = 0; x < world::CHUNK_SIZE; ++x)
         for (i32 z = 0; z < world::CHUNK_SIZE; ++z) {
             const i32 floorY = LEVEL - 1 - x / 2;
-            for (i32 y = 0; y <= floorY; ++y) basin->voxels[world::chunkIndex(x, y, z)] = world::STONE;
-            for (i32 y = floorY + 1; y <= LEVEL; ++y) basin->voxels[world::chunkIndex(x, y, z)] = world::WATER;
+            for (i32 y = 0; y <= floorY; ++y) basin->draft()[world::chunkIndex(x, y, z)] = world::STONE;
+            for (i32 y = floorY + 1; y <= LEVEL; ++y) basin->draft()[world::chunkIndex(x, y, z)] = world::WATER;
             // Вода стоит: течение запечено нулём, мешер его не оценивает.
             basin->waterFlowY[(usize)x * world::CHUNK_SIZE + (usize)z] = (u8)(LEVEL + 1);
             basin->waterFlow[(usize)x * world::CHUNK_SIZE + (usize)z] = 0;
@@ -319,8 +319,8 @@ void testVoxelShading() {
         auto deep = std::make_unique<world::Chunk>();
         for (i32 x = 0; x < world::CHUNK_SIZE; ++x)
             for (i32 z = 0; z < world::CHUNK_SIZE; ++z) {
-                deep->voxels[world::chunkIndex(x, 0, z)] = world::STONE;
-                for (i32 y = 1; y <= 14; ++y) deep->voxels[world::chunkIndex(x, y, z)] = world::WATER;
+                deep->draft()[world::chunkIndex(x, 0, z)] = world::STONE;
+                for (i32 y = 1; y <= 14; ++y) deep->draft()[world::chunkIndex(x, y, z)] = world::WATER;
                 deep->waterFlowY[(usize)x * world::CHUNK_SIZE + (usize)z] = 15;
                 deep->waterFlow[(usize)x * world::CHUNK_SIZE + (usize)z] = 0;
             }
@@ -4053,16 +4053,16 @@ void testModelsAreVoxelsEverywhere() {
         std::vector<world::Quad> quads;
         for (i32 z = 0; z < world::CHUNK_SIZE; ++z)
             for (i32 x = 0; x < world::CHUNK_SIZE; ++x)
-                chunk->voxels[world::chunkIndex(x, 10, z)] = world::STONE;
+                chunk->draft()[world::chunkIndex(x, 10, z)] = world::STONE;
         const u32 bare = world::buildGreedyMesh(*chunk, nb, quads);
-        chunk->voxels[world::chunkIndex(7, 11, 9)] = world::TORCH;
+        chunk->draft()[world::chunkIndex(7, 11, 9)] = world::TORCH;
         const u32 lit = world::buildGreedyMesh(*chunk, nb, quads);
         std::snprintf(m, sizeof(m), "квадов без факела %u, с факелом %u", bare, lit);
         check(bare == lit, m);
 
         std::vector<world::FloraInstance> placed;
         auto voxel = [&](i32 x, i32 y, i32 z) -> u16 {
-            return chunk->inBounds(x, y, z) ? chunk->voxels[world::chunkIndex(x, y, z)]
+            return chunk->inBounds(x, y, z) ? chunk->atIndex(world::chunkIndex(x, y, z))
                                             : world::AIR;
         };
         world::collectBlockModels(voxel, placed);
@@ -4072,7 +4072,7 @@ void testModelsAreVoxelsEverywhere() {
               "вместо граней — запись модели на месте факела, на полу");
         check(!placed.empty() && world::floraStillStands(placed[0], voxel),
               "стоит, пока стоит блок");
-        chunk->voxels[world::chunkIndex(7, 11, 9)] = world::AIR;
+        chunk->draft()[world::chunkIndex(7, 11, 9)] = world::AIR;
         check(!placed.empty() && !world::floraStillStands(placed[0], voxel),
               "и пропадает вместе с ним");
 
@@ -4140,8 +4140,8 @@ void testModelsAreVoxelsEverywhere() {
         // а пока соседа нет, стоит на месте.
         auto here = std::make_unique<world::Chunk>();
         auto east = std::make_unique<world::Chunk>();
-        here->voxels[world::chunkIndex(world::CHUNK_SIZE - 1, 40, 5)] = world::TORCH;
-        east->voxels[world::chunkIndex(0, 40, 5)] = world::STONE;
+        here->draft()[world::chunkIndex(world::CHUNK_SIZE - 1, 40, 5)] = world::TORCH;
+        east->draft()[world::chunkIndex(0, 40, 5)] = world::STONE;
         world::ChunkNeighbors nb;
         auto collect = [&](const world::ChunkNeighbors& n) {
             std::vector<world::FloraInstance> out;

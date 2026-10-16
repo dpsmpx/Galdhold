@@ -85,6 +85,9 @@ Edits buildEdits() {
 void applyEdits(const Edits& e, const world::ChunkCoord& coord, world::Chunk& chunk) {
     using namespace world;
     const i32 bx = coord.x * CHUNK_SIZE, bz = coord.z * CHUNK_SIZE;
+    // Правки — в черновик генерации (Chunk::draft): сцену кладёт
+    // источник правок, пока чанк ещё не сжат в слои.
+    Chunk::Draft& vox = chunk.draft();
 
     for (const Clearing& c : e.clearings) {
         const i32 x0 = std::max(c.x0, bx), x1 = std::min(c.x1, bx + CHUNK_SIZE - 1);
@@ -92,7 +95,7 @@ void applyEdits(const Edits& e, const world::ChunkCoord& coord, world::Chunk& ch
         for (i32 z = z0; z <= z1; ++z)
             for (i32 x = x0; x <= x1; ++x)
                 for (i32 y = 1; y < CHUNK_SIZE_Y; ++y) {
-                    u16& v = chunk.voxels[chunkIndex(x - bx, y, z - bz)];
+                    u16& v = vox[chunkIndex(x - bx, y, z - bz)];
                     if (v == TRUNK || v == CACTUS_CORE) v = AIR;
                 }
     }
@@ -102,17 +105,17 @@ void applyEdits(const Edits& e, const world::ChunkCoord& coord, world::Chunk& ch
         const i32 lx = ed.x - bx, lz = ed.z - bz;
         if (ed.mode == Edit::Mode::At) {
             if (ed.y <= 0 || ed.y >= CHUNK_SIZE_Y) continue;
-            chunk.voxels[chunkIndex(lx, ed.y, lz)] = ed.block;
+            vox[chunkIndex(lx, ed.y, lz)] = ed.block;
             continue;
         }
         // Верх столбца — по самим вокселям: первый твёрдый сверху.
         i32 top = CHUNK_SIZE_Y - 1;
-        while (top > 0 && !reg.isSolid(chunk.voxels[chunkIndex(lx, top, lz)])) --top;
+        while (top > 0 && !reg.isSolid(vox[chunkIndex(lx, top, lz)])) --top;
         if (ed.mode == Edit::Mode::Top) {
-            if (top > 0) chunk.voxels[chunkIndex(lx, top, lz)] = ed.block;
+            if (top > 0) vox[chunkIndex(lx, top, lz)] = ed.block;
         } else {
             for (i32 y = top + 1; y <= ed.y && y < CHUNK_SIZE_Y; ++y)
-                chunk.voxels[chunkIndex(lx, y, lz)] = ed.block;
+                vox[chunkIndex(lx, y, lz)] = ed.block;
         }
     }
 }

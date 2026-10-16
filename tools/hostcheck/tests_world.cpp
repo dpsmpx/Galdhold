@@ -87,7 +87,7 @@ void testTerrain() {
         for (i32 c = 0; c < 6; ++c) {
             auto ch = std::make_unique<world::Chunk>();
             ch->coord = { c * 7 - 20, 0, c * 5 - 13 };
-            ch->voxels.fill(world::STONE);
+            ch->draft().fill(world::STONE);
             world::FeatureContext ctx{ &gen, 0xC0FFEEull };
             world::applyOres(*ch, ctx);
             const i32 bx = ch->coord.x * world::CHUNK_SIZE, bz = ch->coord.z * world::CHUNK_SIZE;
@@ -96,7 +96,7 @@ void testTerrain() {
                     // Выше поверхности-3 руда не кладётся, ниже 2 — тоже.
                     const i32 limit = gen.column(bx + x, bz + z).surface - 3;
                     for (i32 y = 2; y < limit && y < world::CHUNK_SIZE_Y; ++y) {
-                        const u16 got = ch->voxels[world::chunkIndex(x, y, z)];
+                        const u16 got = ch->atIndex(world::chunkIndex(x, y, z));
                         if (got != world::STONE) ++ore;
                         if (got != gen.oreAt(bx + x, y, bz + z)) ++mismatch;
                     }
@@ -217,7 +217,7 @@ void testLandformHierarchy() {
                         if (c.surface <= world::TerrainGenerator::SEA_LEVEL + 1) continue;
                         if (gen.hydrology().column(wx, wz, c.surface).kind !=
                             world::hydro::ColumnWater::None) continue;
-                        const u16 top = ch->voxels[world::chunkIndex(x, c.surface - 1, z)];
+                        const u16 top = ch->atIndex(world::chunkIndex(x, c.surface - 1, z));
                         const bool edge = x == 0 || x == 31 || z == 0 || z == 31;
                         const bool bad = top != world::naturalSurface(gen, wx, wz, SEEDM).top;
                         (edge ? nEdge : nIn)++;
@@ -1583,11 +1583,14 @@ void testWorldStaysWithinMemoryBudget() {
     world::blocks();
     if (!jobs::gJobs.running()) jobs::gJobs.start(2);
 
-    // Размер чанка считается от типа, а не записан числом.
+    // На чанк потолок закладывает сам чанк и воксели с запасом: они
+    // лежат по слоям палитрой (VoxelLayers), в среднем ~14 КБ, а не
+    // сырыми 256 КБ (ROADMAP «Глубокая оптимизация памяти»).
     const usize per = world::ChunkManager::CHUNK_BYTES;
     char m[220];
-    std::snprintf(m, sizeof(m), "резидентный размер чанка: %zu КБ", per >> 10);
-    check(per > 200u * 1024u && per < 400u * 1024u, m);
+    std::snprintf(m, sizeof(m), "на чанк в потолок закладывается %zu КБ", per >> 10);
+    check(per > 32u * 1024u && per < 128u * 1024u &&
+          per == sizeof(world::Chunk) + world::ChunkManager::CHUNK_VOXEL_PLAN_BYTES, m);
 
     std::snprintf(m, sizeof(m), "потолок по умолчанию: %zu МБ",
                   world::ChunkManager::DEFAULT_MEMORY_BUDGET >> 20);
@@ -1628,6 +1631,20 @@ void testWorldStaysWithinMemoryBudget() {
         std::snprintf(m, sizeof(m), "занято %zu КБ при потолке %zu КБ",
                       mgr.residentBytes() >> 10, mgr.memoryBudget() >> 10);
         check(mgr.residentBytes() <= mgr.memoryBudget(), m);
+        // Занятое — по настоящим вокселям (Chunk::residentVoxelBytes), и
+        // в среднем оно меньше заложенного: потолок считает с запасом.
+        for (int i = 0; i < 600 && mgr.pendingJobs() > 0; ++i) {   // чанки — построенными
+            mgr.update(pos);
+            auto over = mgr.collectOverBudget(pos);
+            if (!over.empty()) mgr.removeChunks(over);
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        if (mgr.loadedChunks() > 0) {
+            const usize avg = mgr.residentBytes() / mgr.loadedChunks();
+            std::snprintf(m, sizeof(m), "чанк мира в среднем %zu КБ при заложенных %zu КБ",
+                          avg >> 10, per >> 10);
+            check(avg > sizeof(world::Chunk) && avg <= per, m);
+        }
 
         // Выгоняются ДАЛЬНИЕ, а не случайные: под игроком мир обязан
         // остаться, иначе он провалится сквозь него.
@@ -4060,7 +4077,7 @@ void testFloraDeterministicAndSeamless() {
                (a.flora.empty() ||
                 std::memcmp(a.flora.data(), b.flora.data(),
                             a.flora.size() * sizeof(world::FloraInstance)) == 0) &&
-               a.voxels == b.voxels;
+               sameVoxels(a, b);
     };
 
     const auto a = build(gen, 3, -2);
@@ -4602,8 +4619,8 @@ void testTreeDungeonIsClimbable() {
             const i32 ccx = wx >> 5, ccz = wz >> 5;
             auto it = chunks.find({ ccx, ccz });
             if (it == chunks.end()) return world::UNKNOWN;
-            return it->second->voxels[world::chunkIndex(wx - ccx * 32, wy,
-                                                       wz - ccz * 32)];
+            return it->second->atIndex(world::chunkIndex(wx - ccx * 32, wy,
+                                                       wz - ccz * 32));
         };
         auto solid = [&](i32 wx, i32 wy, i32 wz) { return world::blocks().isSolid(at(wx, wy, wz)); };
 
@@ -4617,7 +4634,7 @@ void testTreeDungeonIsClimbable() {
             world::computeChunkColumns(gen, cx >> 5, cz >> 5, cols);
             world::generateChunkVoxels(*again, gen, cols.data(), SEED);
             const auto& first = chunks.at({ cx >> 5, cz >> 5 });
-            check(again->voxels == first->voxels, "чанк дерева, построенный заново, — тот же");
+            check(sameVoxels(*again, *first), "чанк дерева, построенный заново, — тот же");
         }
 
         // ---- Ствол есть, и он полый ----
@@ -6715,7 +6732,7 @@ void testRivers() {
                     // Верх воды: крона над рекой — не земля и не вода.
                     i32 top = -1;
                     for (i32 y = world::CHUNK_SIZE_Y - 2; y > 0; --y) {
-                        const u16 id = chunk->voxels[world::chunkIndex(x, y, z)];
+                        const u16 id = chunk->atIndex(world::chunkIndex(x, y, z));
                         if (id == world::AIR || id == world::LEAVES || id == world::WOOD)
                             continue;
                         if (id == world::WATER) top = y;
@@ -6730,8 +6747,8 @@ void testRivers() {
                     if (r.waterTop >= 0 && !r.frozen &&
                         cols[k].surface > world::TerrainGenerator::SEA_LEVEL &&
                         cols[k].lavaTop <= 0) {
-                        const u16 at = chunk->voxels[world::chunkIndex(x, r.waterTop, z)];
-                        const u16 above = chunk->voxels[world::chunkIndex(x, r.waterTop + 1, z)];
+                        const u16 at = chunk->atIndex(world::chunkIndex(x, r.waterTop, z));
+                        const u16 above = chunk->atIndex(world::chunkIndex(x, r.waterTop + 1, z));
                         if (at == world::AIR || at == world::DIRT || at == world::GRASS ||
                             at == world::SAND || above == world::WATER)
                             ++pointMismatch;
@@ -6748,8 +6765,8 @@ void testRivers() {
                     for (i32 d = 0; d < 4; ++d) {
                         const i32 nx = x + dx[d], nz = z + dz[d];
                         if ((u32)nx >= 32u || (u32)nz >= 32u) continue;
-                        if (chunk->voxels[world::chunkIndex(nx, top, nz)] != world::AIR) continue;
-                        const u16 below = chunk->voxels[world::chunkIndex(nx, top - 1, nz)];
+                        if (chunk->atIndex(world::chunkIndex(nx, top, nz)) != world::AIR) continue;
+                        const u16 below = chunk->atIndex(world::chunkIndex(nx, top - 1, nz));
                         if (below != world::AIR && below != world::WATER) ++leaks;
                     }
                 }

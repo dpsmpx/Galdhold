@@ -208,7 +208,7 @@ int runBench(const char* filter) {
             bench("прямое чтение столба (замок один раз)", [&] {
                 u32 s = 0;
                 std::shared_lock lk(chunk->voxelMutex);
-                for (i32 y = 0; y < top; ++y) s += chunk->voxels[world::chunkIndex(8, y, 8)];
+                for (i32 y = 0; y < top; ++y) s += chunk->atIndex(world::chunkIndex(8, y, 8));
                 sink = s;
             }, "воксель", (double)top);
         }

@@ -14,16 +14,86 @@ STRICT_FP_BEGIN
 #include <array>
 #include <atomic>
 #include <memory_resource>
+#include <mutex>
 #include <vector>
 
 namespace world {
+
+// ---- Черновик вокселей ----
+//
+// Черновик — 256 КБ сырых u16 на время генерации чанка. Новый каждый
+// раз дорог не выделением, а первым касанием страниц (их обнуляет
+// ядро), — как прежде весь чанк (ChunkPool). Поэтому отпущенные
+// черновики ждут следующего в небольшом запасе: генерация идёт на
+// нескольких рабочих потоках, и черновиков разом — не больше, чем их.
+namespace {
+
+struct DraftStock {
+    static constexpr usize CAPACITY = 8;
+    std::mutex mtx;
+    std::vector<std::unique_ptr<Chunk::Draft>> free;
+};
+
+DraftStock& draftStock() {
+    static DraftStock* s = new DraftStock();   // переживает выход: чанки отпускают черновики и тогда
+    return *s;
+}
+
+std::unique_ptr<Chunk::Draft> takeDraft() {
+    DraftStock& st = draftStock();
+    {
+        std::lock_guard lk(st.mtx);
+        if (!st.free.empty()) {
+            std::unique_ptr<Chunk::Draft> d = std::move(st.free.back());
+            st.free.pop_back();
+            return d;
+        }
+    }
+    return std::make_unique<Chunk::Draft>();
+}
+
+void giveDraft(std::unique_ptr<Chunk::Draft> d) {
+    if (!d) return;
+    DraftStock& st = draftStock();
+    std::lock_guard lk(st.mtx);
+    if (st.free.size() < DraftStock::CAPACITY) st.free.push_back(std::move(d));
+}
+
+} // namespace
+
+Chunk::~Chunk() { giveDraft(std::move(draft_)); }
+
+Chunk::Draft& Chunk::draft() {
+    if (!draft_) {
+        draft_ = takeDraft();
+        voxels.unpack(draft_->data());
+        residentVoxelBytes.store((u32)(sizeof(VoxelLayers) + sizeof(Draft)), std::memory_order_relaxed);
+    }
+    return *draft_;
+}
+
+void Chunk::pack() {
+    if (!draft_) return;
+    voxels.assign(draft_->data());
+    giveDraft(std::move(draft_));
+    residentVoxelBytes.store((u32)(sizeof(VoxelLayers) + voxels.heapBytes()), std::memory_order_relaxed);
+}
+
+void Chunk::copyVoxels(u16* out) const {
+    if (draft_) std::memcpy(out, draft_->data(), sizeof(Draft));
+    else        voxels.unpack(out);
+}
+
+usize Chunk::voxelBytes() const {
+    return sizeof(VoxelLayers) + (draft_ ? sizeof(Draft) : voxels.heapBytes());
+}
 
 // Сэмплирование вокселя с учётом границ чанка — обёртка над соседями.
 // Объявлена в chunk.h: договор о трёх исходах проверяется тестом.
 u16 sampleVoxel(const Chunk& c, const ChunkNeighbors& nb,
                 i32 x, i32 y, i32 z)
 {
-    if (c.inBounds(x, y, z)) return c.voxels[chunkIndex(x, y, z)];
+    if (c.inBounds(x, y, z)) return c.atIndex(chunkIndex(x, y, z));
 
     if (x < 0)             return nb.nx ? nb.nx->at(x + CHUNK_SIZE, y, z) : UNKNOWN;
     if (x >= CHUNK_SIZE)   return nb.px ? nb.px->at(x - CHUNK_SIZE, y, z) : UNKNOWN;

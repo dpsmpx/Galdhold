@@ -178,8 +178,8 @@ void testPresentationEdits() {
         return c;
     };
     auto at = [](const world::Chunk& c, i32 x, i32 y, i32 z) {
-        return c.voxels[world::chunkIndex(x - c.coord.x * world::CHUNK_SIZE, y,
-                                          z - c.coord.z * world::CHUNK_SIZE)];
+        return c.atIndex(world::chunkIndex(x - c.coord.x * world::CHUNK_SIZE, y,
+                                          z - c.coord.z * world::CHUNK_SIZE));
     };
     const auto rock  = build(0, 0, true);
     // Стол может лечь на два чанка: каждый столбец — из своего.
@@ -230,8 +230,7 @@ void testPresentationEdits() {
     // Правки ложатся только в свой чанк.
     auto far = build(5, 5, false);
     auto farEdited = build(5, 5, true);
-    check(std::memcmp(far->voxels.data(), farEdited->voxels.data(),
-                      sizeof(far->voxels[0]) * far->voxels.size()) == 0,
+    check(sameVoxels(*far, *farEdited),
           "в чужой чанк правки сцены не попадают");
 }
 

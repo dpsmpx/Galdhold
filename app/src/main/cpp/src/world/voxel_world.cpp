@@ -200,6 +200,10 @@ void VoxelWorld::jobGenerate(void* data) {
             src = mgr->deltaSource_;
         }
         if (src) src(ctx->coord, *c);
+
+        // Черновик генерации — в слои с палитрой (VoxelLayers): дальше
+        // чанк живёт в 17 КБ, а не в 256.
+        c->pack();
     }
 
     c->version.fetch_add(1, std::memory_order_release);
@@ -529,6 +533,14 @@ usize VoxelWorld::circleChunks(i32 r) {
     return n;
 }
 
+usize VoxelWorld::residentBytes() const {
+    usize n = 0;
+    auto lk = mapShared();
+    for (const auto& [coord, chunk] : chunks_)
+        n += sizeof(Chunk) + chunk->residentVoxelBytes.load(std::memory_order_relaxed);
+    return n;
+}
+
 i32 VoxelWorld::radiusForCapacity(usize capacity) {
     i32 r = 1;
     while (r < 1024 && circleChunks(r + 1 + UNLOAD_MARGIN) <= capacity) ++r;
@@ -547,10 +559,10 @@ RangeVerdict rangeVerdict(const RangeProbe& p, i32 floor, i32 ceil, i32 farCeil)
         allowance = allowance < 0.0 ? t : std::min(allowance, t);
     }
     if (allowance > 0.0) {
-        // Меш не измерен — считаем его равным вокселям: на
-        // поверхности мира он того же порядка.
+        // Меш не измерен — по MESH_BYTES_UNMEASURED: столько же, сколько
+        // закладывали, пока воксели лежали сырыми.
         const f64 perChunk = (f64)VoxelWorld::CHUNK_BYTES +
-                             (p.meshBytes >= 0.0 ? p.meshBytes : (f64)VoxelWorld::CHUNK_BYTES);
+                             (p.meshBytes >= 0.0 ? p.meshBytes : (f64)VoxelWorld::MESH_BYTES_UNMEASURED);
         i32 r = 0;
         while (r < farCeil &&
                (f64)VoxelWorld::circleChunks(r + 1 + VoxelWorld::UNLOAD_MARGIN) * perChunk <= allowance)
@@ -869,7 +881,7 @@ u16 VoxelReader::at(i32 wx, i32 wy, i32 wz) {
     if (!haveChunk_) return mgr_->boundaryBlock();
 
     const i32 lx = wx & 31, lz = wz & 31;
-    return chunk_->voxels[chunkIndex(lx, wy, lz)];
+    return chunk_->atIndex(chunkIndex(lx, wy, lz));
 }
 
 bool VoxelReader::isSolid(i32 wx, i32 wy, i32 wz) {
