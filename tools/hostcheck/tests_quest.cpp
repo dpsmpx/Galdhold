@@ -1096,29 +1096,28 @@ void testTrade() {
           "выкупить можно всё свободное, и склад остаётся при своём запасе");
 
     // Пополняется только работой: ткань не делает никто. Караваном она
-    // может прийти от соседа — у богатой деревни её сверх норм (3.2.9), —
-    // но в регионе её не прибавляется.
+    // может прийти от соседа — у богатой деревни её сверх норм (3.2.9):
+    // это подготовка, а не мера, — у соседей и в караванах региона ткань
+    // убирается, и проверка снова на одной деревне (проверяющий #186).
     const u16 CLOTH = items::ITEM_CLOTH;
-    auto clothInRegion = [&]() {
-        u64 n = 0;
-        for (settlement::SettlementId id : towns.members(settlement::regionOf(town->id)))
-            if (const settlement::Settlement* t = towns.find(id)) {
-                n += t->stockOf(CLOTH);
-                for (const auto& c : t->outgoing)
-                    for (const auto& g : c.cargo) n += g.itemId == CLOTH ? g.count : 0u;
-            }
-        return n;
-    };
+    for (settlement::SettlementId id : towns.members(settlement::regionOf(town->id)))
+        if (settlement::Settlement* t = towns.find(id)) {
+            if (t != town) t->take(CLOTH, t->stockOf(CLOTH));
+            for (auto& c : t->outgoing)
+                std::erase_if(c.cargo, [&](const settlement::Stock& g) { return g.itemId == CLOTH; });
+        }
     // У бедной деревни ткани на продажу может не быть: положить её сверх
-    // того, что деревня держит для себя, — это подготовка, а не мера.
+    // того, что деревня держит для себя, — тоже подготовка.
     if (trade::available(reg, trader, CLOTH) == 0) town->put(CLOTH, trade::kept(*town, CLOTH) + 4);
     const u32 cloth = trade::available(reg, trader, CLOTH);
     if (cloth > 0) trade::buy(reg, player, trader, CLOTH, (u16)cloth);
-    const u64 region0 = clothInRegion();
+    const u32 left = town->stockOf(CLOTH);
     towns.setTime(5.0 * (f64)world::DayCycle::DAY_LENGTH_SEC + 1.0);
     towns.at(gen, town->sx, town->sz, SEED);
-    check(cloth > 0 && clothInRegion() == region0,
-          "раскупленное за пять суток само не вернулось: ткани в регионе не прибавилось из воздуха");
+    char cm[160];
+    std::snprintf(cm, sizeof(cm), "ткани на складе: после покупки %u, через пять суток %u",
+                  left, town->stockOf(CLOTH));
+    check(cloth > 0 && town->stockOf(CLOTH) <= left, cm);
 
     // Продать то, чего нет, нельзя.
     check(trade::sell(reg, player, trader, BREAD, 9999) != trade::TradeResult::Ok,
