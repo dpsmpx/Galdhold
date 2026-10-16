@@ -201,7 +201,7 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
         const char* hint = haveBook
             ? cfg::tr("Nothing to make right now. The Book of Recipes tells what is made of what.")
             : cfg::tr("Nothing to make right now. The Book of Recipes tells what is made of what: "
-                      "the trader of the first village sells it.");
+                      "any village elder sells it.");
         f32 y = listArea.y;
         y += ui_.textWrapped(hint, listArea.x, y, listArea.w, theme::TEXT_BODY,
                              theme::TextSecondary);
