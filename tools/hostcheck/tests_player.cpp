@@ -108,6 +108,45 @@ void testDeathCostsGold() {
 // узелок падает ему под ноги. Через три десятых секунды труп
 // подбирал его обратно, и «ждёт там, где вы пали» не ждало ничего.
 // ------------------------------------------------------------
+// ------------------------------------------------------------
+// Мёртвый не держит флагов такта.
+//
+// Флаги «упал», «захлебнулся», «новый уровень», «смена репутации»
+// сбрасывает живая часть Player::update, а мёртвый до неё не доходит.
+// main читает их каждый такт и пишет строкой журнала (3.3.5): гибель
+// от падения повторяла «Падение» каждый такт все две с половиной
+// секунды, и строку почти не было видно (находка проверяющего PR #189).
+// ------------------------------------------------------------
+void testDeadPlayerDropsTickFlags() {
+    group("смерть: флаги такта мёртвый сбрасывает");
+
+    world::blocks();
+    items::items();
+    world::ChunkManager wd(0xF1A65ull, 1);
+    ecs::Registry reg;
+    player::Player pl;
+    pl.init(reg, glm::vec3(0.5f, 80.f, 0.5f));
+    auto* hp = reg.get<ecs::Health>(pl.entity());
+    check(hp != nullptr, "у игрока есть здоровье");
+    if (!hp) return;
+
+    hp->current = 0.f;
+    pl.update(wd, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+    check(pl.dead && pl.justDied, "здоровье ноль — игрок погиб на этом такте");
+
+    // Как если бы на такте гибели их подняла живая часть.
+    pl.lastFallDamage    = 12.f;
+    pl.justDrowned       = true;
+    pl.justLeveledUp     = true;
+    pl.reputationChanged = true;
+    pl.newRespawnPoint   = true;
+    pl.update(wd, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+    check(pl.dead, "следующий такт — ещё лежит");
+    check(pl.lastFallDamage == 0.f && !pl.justDrowned && !pl.justLeveledUp &&
+              !pl.reputationChanged && !pl.newRespawnPoint,
+          "флаги такта сброшены: журнал не повторяет строку каждый такт");
+}
+
 void testDeathPenalty() {
     group("смерть: труп не подбирает своё золото, опыт убывает, прошлый узелок пропадает");
 

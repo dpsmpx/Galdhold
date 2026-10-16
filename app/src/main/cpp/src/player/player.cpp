@@ -400,6 +400,16 @@ void Player::updateImpl(world::ChunkManager& world,
     if (dead) {
         controller.update(world, physics::MoveInput{}, dt);
         look_ = LookTarget{};   // мёртвый никуда не смотрит
+        // Флаги такта сбрасывает живая часть update, до которой мёртвый
+        // не доходит. Не сбросить их здесь — и main читал бы «упал»,
+        // «захлебнулся», «новый уровень» каждый такт до возвращения, а
+        // журнал (3.3.5) повторял бы строку.
+        lastFallDamage = 0.f;
+        justDrowned = false;
+        justLeveledUp = false;
+        reputationChanged = false;
+        newRespawnPoint = false;
+        enteredLair = enteredVillage = false;
         return;
     }
 

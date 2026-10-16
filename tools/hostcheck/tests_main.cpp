@@ -66,6 +66,7 @@ void testOneLanguageEverywhere();
 void testSaveKeepsQuestsWithoutText();
 void testDeathCostsGold();
 void testDeathPenalty();
+void testDeadPlayerDropsTickFlags();
 void testHealthRegenWaitsForCalm();
 void testMobsThreatenNewPlayer();
 void testCoinsGoToTheWallet();
@@ -449,6 +450,7 @@ int main(int argc, char** argv) {
     RUN(testSaveKeepsQuestsWithoutText);
     RUN(testDeathCostsGold);
     RUN(testDeathPenalty);
+    RUN(testDeadPlayerDropsTickFlags);
     RUN(testHealthRegenWaitsForCalm);
     RUN(testMobsThreatenNewPlayer);
     RUN(testCoinsGoToTheWallet);

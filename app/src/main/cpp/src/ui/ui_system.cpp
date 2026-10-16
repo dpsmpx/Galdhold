@@ -177,8 +177,9 @@ Rect UiSystem::journalArea() const {
         if (r <= 0.f || c.x + r < a.x || c.x - r > a.x + a.w || c.y + r < a.y) continue;
         bottom = std::min(bottom, c.y - r - gap);
     }
-    // Двух строк не остаётся — журнал их всё равно показывает
-    // (постановка 3.3.5): строки временные, кнопка под ними видна.
+    // Двух строк не остаётся — полоса всё равно в две (постановка
+    // 3.3.5): на тесном экране она заходит под кнопки своей стороны, и
+    // те рисуются поверх строк — нажать кнопку важнее.
     a.h = std::max(bottom - a.y, (f32)theme::JOURNAL_LINES_MIN * (rowH + pad));
     return a;
 }
@@ -196,6 +197,7 @@ f32 UiSystem::journalEntryH(const std::string& text) const {
 }
 
 void UiSystem::trimJournal() {
+    if (notices_.empty()) return;
     // Сверх JOURNAL_LINES_MAX — и сверх полосы журнала на экране, но не
     // меньше двух строк — старшая уходит сразу, не дожидаясь таймера.
     const f32 gap = layout_.dp(theme::SPACE_XS_DP);
@@ -229,6 +231,14 @@ void UiSystem::trimJournal() {
 void UiSystem::notify(const std::string& text, theme::NoticeKind kind) {
     if (text.empty()) return;
     const f32 gap = layout_.dp(theme::SPACE_XS_DP);
+
+    // То же, что уже стоит нижней строкой, — та же строка: таймер
+    // заводится заново, сама она не пересоздаётся и не мигает.
+    if (!notices_.empty() && !notices_.back().leaving() && notices_.back().text == text) {
+        notices_.back().kind = kind;
+        journalTimer_ = theme::JOURNAL_TIMER_S;
+        return;
+    }
 
     // Тот же текст, пока он стоит, — не новая строка: прежняя уходит
     // со своего места и встаёт вниз свежей. Подбор десяти одинаковых
@@ -265,8 +275,9 @@ void UiSystem::noteAutoTune(i32 delta, f64 now) {
 }
 
 void UiSystem::noteVsyncHighRate() {
-    // Не рядовое: игрок сам щёлкнул переключатель и должен успеть
-    // прочесть, чем он заплатит (решение автора 12 октября 2026, Р15).
+    // Игрок сам щёлкнул переключатель и должен прочесть, чем он
+    // заплатит (решение автора 12 октября 2026, Р15): строка журнала,
+    // рядовая — цена выбора, а не опасность.
     notify(cfg::T(StrKey::Notif_VsyncHighRate));
 }
 
@@ -468,20 +479,27 @@ void UiSystem::showOutcome(player::Player& actor, const player::ScreenOutcome& o
                 notify(cfg::tr("Repaired"), theme::NoticeKind::Good);
         } else {
             audio::events().uiError();
-            setStatus(crafting::statusString((crafting::CraftStatus)o.result));
+            // Отказ — строкой «плохого» тона, как прочие отказы (3.3.5).
+            notify(crafting::statusString((crafting::CraftStatus)o.result),
+                   theme::NoticeKind::Danger);
         }
         break;
-    case K::Enchant:
-        if ((world::EnchantResult)o.result == world::EnchantResult::Ok)
-            audio::events().enchant();
-        setStatus(world::enchantResultString((world::EnchantResult)o.result));
+    case K::Enchant: {
+        const bool ok = (world::EnchantResult)o.result == world::EnchantResult::Ok;
+        if (ok) audio::events().enchant();
+        notify(world::enchantResultString((world::EnchantResult)o.result),
+               ok ? theme::NoticeKind::Good : theme::NoticeKind::Danger);
         break;
+    }
     case K::TradeBuy:
-    case K::TradeSell:
-        if ((trade::TradeResult)o.result == trade::TradeResult::Ok) audio::events().pickupCoin();
-        else                                                         audio::events().uiError();
-        setStatus(trade::statusString((trade::TradeResult)o.result));
+    case K::TradeSell: {
+        const bool ok = (trade::TradeResult)o.result == trade::TradeResult::Ok;
+        if (ok) audio::events().pickupCoin();
+        else    audio::events().uiError();
+        notify(trade::statusString((trade::TradeResult)o.result),
+               ok ? theme::NoticeKind::Info : theme::NoticeKind::Danger);
         break;
+    }
     case K::DialogueChoice:
         // Разговор кончился — экран разговора тоже.
         if (!o.dialogueGoesOn && screen == Screen::Dialogue) resetTo(Screen::Hud);
@@ -1462,6 +1480,7 @@ void UiSystem::drawJournal() {
     // Снизу вверх: новое — на месте нижней строки, старшие — выше.
     f32 yBottom = area.y + area.h;
     f32 widest = 0.f;
+    u32 staying = 0;
     for (usize k = notices_.size(); k-- > 0;) {
         const Notice& n = notices_[k];
         const auto lines = ui_.wrappedLines(n.text, textW, theme::TEXT_LABEL);
@@ -1482,9 +1501,14 @@ void UiSystem::drawJournal() {
             rise = t * (h + gap);
         }
         const f32 y = yBottom - h + n.lag - rise;
-        // Выше полосы журнала — строка задания и полосы: уходящая строка
-        // тает, переходя верхний край, а не ложится на них.
-        if (y < area.y) k01 = std::min(k01, std::clamp(1.f - (area.y - y) / h, 0.f, 1.f));
+        // Выше полосы журнала — строка задания и полосы: строка тает,
+        // переходя верхний край, а не ложится на них. Кроме двух новых
+        // (постановка 3.3.5: не меньше двух строк) — длинные, с
+        // переносом, могут выйти выше полосы, но видны.
+        const bool keep = !n.leaving() && staying < theme::JOURNAL_LINES_MIN;
+        if (!n.leaving()) ++staying;
+        if (y < area.y && !keep)
+            k01 = std::min(k01, std::clamp(1.f - (area.y - y) / h, 0.f, 1.f));
         const u8 a = (u8)(255.f * k01);
         const f32 x = right ? area.x + area.w - w : area.x;
         yBottom -= h + gap;
