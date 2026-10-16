@@ -999,6 +999,32 @@ void testBossesAndDaylightMonsters() {
                 check(true, m);
                 check(total > 0, "твари вокруг дерева водятся");
                 check(onFloors > 0, "и внутрь ствола они тоже попадают");
+
+                // Гарнизон ушёл с участником — и встаёт снова, когда тот
+                // вернётся (проверяющий #186: прежде ячейка помечалась
+                // навсегда, и дерево оставалось пустым).
+                auto floors = [&]() {
+                    i32 n = 0;
+                    for (usize i = 0; i < pool.size(); ++i) {
+                        const ecs::Entity e = pool.entityAt((u32)i);
+                        const auto* tf = reg.get<ecs::Transform>(e);
+                        const auto* tag = pool.get(e);
+                        if (!tf || !tag || mobs::mobRegistry().get(tag->id).isBoss) continue;
+                        const f32 dx = tf->position.x - (f32)tree.center.x;
+                        const f32 dz = tf->position.z - (f32)tree.center.z;
+                        n += dx * dx + dz * dz < 10.f * 10.f && tf->position.y > (f32)ground + 3.f;
+                    }
+                    return n;
+                };
+                const glm::vec3 away = at + glm::vec3(300.f, 0.f, 0.f);
+                for (i32 i = 0; i < 8; ++i)
+                    sp.update(mgr, nextTick(reg), sim::one({ ecs::Entity{}, away }), day, SEED, 0.5f);
+                const i32 gone = floors();
+                for (i32 i = 0; i < 12; ++i)
+                    sp.update(mgr, nextTick(reg), sim::one({ ecs::Entity{}, at }), day, SEED, 0.5f);
+                const i32 back = floors();
+                std::snprintf(m, sizeof(m), "на этажах: ушёл — %d, вернулся — %d", gone, back);
+                check(gone == 0 && back > 0, m);
             }
         }
     }

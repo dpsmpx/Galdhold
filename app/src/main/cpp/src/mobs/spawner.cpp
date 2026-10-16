@@ -351,7 +351,12 @@ void Spawner::updateGarrison(world::ChunkManager& world, ecs::Registry& reg,
             top = castle.center.y + 30;
         }
 
-        if (sim::nearestParticipantDist2(who, glm::vec3(at)) > 150.f * 150.f) continue;
+        // Как у комнат подземелья: поставленный дальше круга деспавна
+        // гарнизон уходил бы раньше встречи, а ячейка оставалась
+        // помеченной навсегда (проверяющий #186).
+        if (sim::nearestParticipantDist2(who, glm::vec3(at)) >
+            GARRISON_ROOM_RADIUS * GARRISON_ROOM_RADIUS)
+            continue;
         if (!world.findChunk(at.x >> 5, at.z >> 5)) continue;
 
         const i32 ground = world.generator().surfaceHeight(at.x, at.z);
@@ -384,10 +389,12 @@ void Spawner::updateGarrison(world::ChunkManager& world, ecs::Registry& reg,
             static const u16 KIND[3] = { MOB_SKELETON, MOB_GOBLIN, MOB_BANDIT };
             const u16 id = KIND[(h >> 24) % 3u];
             const glm::vec3 pos{ (f32)wx + 0.5f, (f32)y, (f32)wz + 0.5f };
-            if (spawnMob(world, reg, id, pos,
-                         content::creatureIdentity(worldSeed, sim::mix64(((u64)h << 8) ^ k))).valid()) {
+            if (const ecs::Entity g = spawnMob(world, reg, id, pos,
+                                               content::creatureIdentity(worldSeed, sim::mix64(((u64)h << 8) ^ k)));
+                g.valid()) {
                 ++placed;
                 ++mobCount_;
+                roomOf_[entityKey(g)] = key;
             }
         }
 
@@ -940,11 +947,18 @@ void Spawner::update(world::ChunkManager& world,
             }
         }
         for (auto e : toRemove) {
-            // Гарнизон комнаты ушёл, а не пал: комната поставит его
-            // снова, когда участник вернётся.
+            // Гарнизон комнаты или постройки ушёл, а не пал: место
+            // поставит его снова, когда участник вернётся, — но только
+            // когда ушёл последний живой из него, иначе второй гарнизон
+            // встал бы поверх оставшихся.
             if (const auto it = roomOf_.find(entityKey(e)); it != roomOf_.end()) {
-                garrisonPlaced_.erase(it->second);
+                const u64 place = it->second;
                 roomOf_.erase(it);
+                const bool others = std::any_of(roomOf_.begin(), roomOf_.end(), [&](const auto& kv) {
+                    return kv.second == place &&
+                           reg.alive(ecs::Entity{ (u32)(kv.first & 0xFFFFFFFFu), (u32)(kv.first >> 32) });
+                });
+                if (!others) garrisonPlaced_.erase(place);
             }
             reg.destroy(e);
         }
