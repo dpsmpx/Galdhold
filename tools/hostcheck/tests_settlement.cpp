@@ -2651,18 +2651,27 @@ void testMigration() {
                     const auto now = people(v);
                     once = once && now == before;   // те же ключи, по одному разу
                     // Кто ушёл из голодной за эти сутки и кто остался дома.
-                    bool idleHome = false;
+                    // Очередь (migrateDay; решение автора 15 октября 2026):
+                    // пришлые, потом свои без добычи, потом добытчики; уход
+                    // вне очереди — когда дома остался кто-то из очереди
+                    // раньше ушедшего (проверяющий #184: пришлый добытчик,
+                    // ушедший раньше своих без добычи, ушёл верно).
+                    auto turnOf = [&](const settlement::Resident& res) {
+                        return res.newcomer ? 0 : feeder(res.job) ? 2 : 1;
+                    };
+                    int firstHome = 3;
                     for (const auto& res : v[i].residents)
-                        idleHome = idleHome || (res.alive && res.job != settlement::Profession::Elder &&
-                                                !feeder(res.job));
+                        if (res.alive && res.job != settlement::Profession::Elder)
+                            firstHome = std::min(firstHome, turnOf(res));
                     for (usize k = journalWas; k < v[i].journal.size(); ++k) {
                         const auto& e = v[i].journal[k];
                         if (e.type != settlement::EventType::Left) continue;
                         for (const auto& mg : v[i].leaving) {
                             if (mg.who.key != e.target) continue;
-                            if (!feeder(mg.who.job)) { ++othersLeft; continue; }
-                            ++feedersLeft;
-                            if (idleHome) ++feedersFirst;
+                            const int t = turnOf(mg.who);
+                            if (t == 1) ++othersLeft;
+                            if (t == 2) ++feedersLeft;
+                            if (firstHome < t) ++feedersFirst;
                         }
                     }
                 }
@@ -2711,9 +2720,72 @@ void testMigration() {
         check(flow, "ушло = пришло + в пути");
         check(causes, "уход — из-за голода своего поселения, приход — из-за ухода того же жителя");
         check(arrivedAlive, "пришедший — в жителях соседа, пришлым, или ушёл оттуда дальше своим уходом");
-        std::snprintf(m, sizeof(m), "в голод ушло не добывающих еду %d, добытчиков %d, из них при "
-                      "не добывающих дома — %d", othersLeft, feedersLeft, feedersFirst);
+        std::snprintf(m, sizeof(m), "в голод ушло не добывающих еду %d, добытчиков %d; вне очереди "
+                      "(пришлые, свои без добычи, добытчики) — %d", othersLeft, feedersLeft, feedersFirst);
         check(othersLeft > 0 && feedersFirst == 0, m);
+    }
+
+    // ---- 1б. Голод: пришлый — первым (решение автора 15 октября 2026) ----
+    //
+    // Деревня в голоде с одним пришлым: без своей еды от голода умирает
+    // он, а не свой; со своей едой — к соседу уходит первым тоже он
+    // (проверяющий #184, №3: правило ловилось только косвенно).
+    {
+        auto withGuest = [&](std::vector<settlement::Settlement>& v, usize i, u32 ownBread) -> u64 {
+            starve(v[i]);
+            const settlement::Resident* model = nullptr;
+            for (const auto& res : v[i].residents)
+                if (res.alive && res.job != settlement::Profession::Elder && settlement::feeds(res.job) == 0) {
+                    model = &res;
+                    break;
+                }
+            if (!model) return 0;
+            settlement::Resident guest = *model;
+            guest.key      = model->key ^ 0x6E57000000000000ull;
+            guest.newcomer = true;
+            guest.house    = settlement::NO_HOUSE;
+            guest.own.clear();
+            if (ownBread) guest.own.push_back({ items::ITEM_BREAD, ownBread });
+            v[i].residents.push_back(guest);
+            return guest.key;
+        };
+        auto firstOf = [](const settlement::Settlement& s, settlement::EventType t) -> u64 {
+            for (const auto& e : s.journal) if (e.type == t) return e.target;
+            return 0;
+        };
+        i32 deaths = 0, deathsGuest = 0, departures = 0, departuresGuest = 0;
+        for (const R& r : regions) {
+            const auto base = regionOf(gen, r.rx, r.rz, SEED);
+            for (usize i = 0; i < base.size() && (deaths < 3 || departures < 3); ++i) {
+                if (base[i].links.empty()) continue;
+                // Смерть — в одиночку, без соседей: уйти некуда.
+                if (deaths < 3) {
+                    auto v = base;
+                    const u64 guest = withGuest(v, i, 0);
+                    settlement::Settlement alone = v[i];
+                    for (i32 d = 1; d <= 40 && guest && !firstOf(alone, settlement::EventType::Starved); ++d)
+                        settlement::advance(alone, (f64)d * DAY + 1.0);
+                    if (const u64 dead = firstOf(alone, settlement::EventType::Starved)) {
+                        ++deaths;
+                        deathsGuest += dead == guest;
+                    }
+                }
+                // Уход — со своей едой у пришлого: голод его не убьёт.
+                if (departures < 3) {
+                    auto v = base;
+                    const u64 guest = withGuest(v, i, 60);
+                    for (i32 d = 1; d <= 40 && guest && !firstOf(v[i], settlement::EventType::Left); ++d)
+                        settlement::advance(ptrs(v), (f64)d * DAY + 1.0);
+                    if (const u64 left = firstOf(v[i], settlement::EventType::Left)) {
+                        ++departures;
+                        departuresGuest += left == guest;
+                    }
+                }
+            }
+        }
+        std::snprintf(m, sizeof(m), "голод с пришлым: первым умер пришлый в %d из %d, первым ушёл — в %d из %d",
+                      deathsGuest, deaths, departuresGuest, departures);
+        check(deaths > 0 && departures > 0 && deathsGuest == deaths && departuresGuest == departures, m);
     }
 
     // ---- 2. Без работы — к соседу, у которого место есть ----
