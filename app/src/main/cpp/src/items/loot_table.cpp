@@ -45,6 +45,10 @@ void LootTable::roll(std::vector<ItemStack>& out, f32 chanceModifier, u64 key) c
 LootEntry readLootEntry(data::Table& e, std::string& item, data::Errors& err) {
     LootEntry le;
     item = e.string("item", err);
+    // Поле есть, но пустое — ошибка здесь: вызывающие молчат о пустом
+    // имени, чтобы не повторять сообщение о пропущенном поле, — и запись
+    // с `item = ""` проходила молча (проверяющий #184).
+    if (e.has("item") && item.empty()) e.fail(err, "item", "пустое имя предмета");
     // Сначала — как есть, без приведения: отрицательное в u16 стало бы
     // 65535 и прошло бы проверку.
     const i64 lo = e.integer("min", 1, err);
@@ -55,6 +59,8 @@ LootEntry readLootEntry(data::Table& e, std::string& item, data::Errors& err) {
     // min, max меньше min или больше предела стопки — на max.
     if (lo < 1)
         e.fail(err, "min", "хотя бы одна штука");
+    else if (lo > 0xFFFF)
+        e.fail(err, "min", "не больше 65535");   // без max ошибка звала бы max
     else if (hi < lo || hi > 0xFFFF)
         e.fail(err, "max", "от min до 65535");
     else
