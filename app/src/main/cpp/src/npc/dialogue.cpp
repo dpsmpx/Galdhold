@@ -383,13 +383,20 @@ bool startDialogue(ecs::Registry& reg,
                     if (auto* root = active->findNode(tmpl.rootNodeId)) root->text = n.text;
         };
         // Вещь с историей у собеседника житель узнаёт раньше всего
-        // (ROADMAP 3.2.11): нож охотника — в его деревне, стартовой.
+        // (ROADMAP 3.2.11): нож охотника — житель его родной деревни,
+        // стартовой. Решает родная деревня жителя, а не та, где он стоит;
+        // пришлый, что поселился в ней позже, охотника не знал
+        // (проверяющий, 16 октября 2026).
         bool sliceStart = false;
-        if (v.exists) {
-            const i32 sx = (i32)std::floor((f32)v.center.x / (f32)world::SUPER_CHUNK_BLOCKS);
-            const i32 sz = (i32)std::floor((f32)v.center.z / (f32)world::SUPER_CHUNK_BLOCKS);
-            sliceStart = world::sliceRoleAt(sx, sz, world.generator().seed()) ==
-                         world::SliceRole::StartVillage;
+        if (const auto* tag = reg.get<NpcTag>(npcEntity); tag && tag->home) {
+            sliceStart = world::sliceRoleAt(settlement::settlementX(tag->home),
+                                            settlement::settlementZ(tag->home),
+                                            world.generator().seed()) == world::SliceRole::StartVillage;
+            if (sliceStart && tag->persistKey)
+                if (const auto* all = reg.service<settlement::Settlements>())
+                    if (const settlement::Settlement* s = all->find(tag->home))
+                        for (const settlement::Resident& r : s->residents)
+                            if (r.key == tag->persistKey && r.newcomer) sliceStart = false;
         }
         if (const u32 keepsake = keepsakeNode(reg, playerEntity, sliceStart)) {
             say(KEEPSAKE_DIALOGUE, keepsake);
