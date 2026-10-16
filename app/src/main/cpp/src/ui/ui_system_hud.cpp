@@ -104,9 +104,6 @@ void UiSystem::drawHud(player::Player& player,
     // просвечивала сквозь полупрозрачные строки недоступных рецептов.
     if (screen == Screen::Hud) drawInteractPrompt();
 
-    drawLevelUpNotification(player);
-    drawReputationNotification(player);
-
     // Координаты — своей настройкой, не частью отладочного блока: X/Y/Z
     // мира (блоки), чанк и блок внутри чанка — то, что называют, когда
     // сообщают о месте ошибки.
@@ -866,56 +863,6 @@ void UiSystem::drawStatusIcons(player::Player& player) {
     if (se.slowTime > 0.f)   icon(rgba(110, 170, 150, 220), cfg::tr("GLUE"));
     if (se.stunTime > 0.f)   icon(rgba(240, 220, 80, 220), cfg::tr("STUN"));
     if (se.poisonTime > 0.f) icon(rgba(120, 220, 80, 220), cfg::tr("POIS"));
-}
-
-// Всплывающие события — той же плашкой, что всё в интерфейсе:
-// панель темы, рамка акцента, текст ступенями темы и в dp. Фиолетовая
-// плашка уровня и коричневая репутации были единственными такими в
-// игре, а размеры в пикселях на плотном экране делали их мелкими.
-void UiSystem::drawEventBanner(const char* head, const char* line, f32 yFrac,
-                               f32 alpha01, bool accent) {
-    const u8 a = (u8)(255.f * std::clamp(alpha01, 0.f, 1.f));
-    const f32 pad = layout_.dp(theme::PANEL_PAD_DP);
-    const f32 hs = head ? theme::TEXT_TITLE : 0.f;
-    const f32 hw = head ? ui_.textWidth(head, hs) : 0.f;
-    const f32 lw = line ? ui_.textWidth(line, theme::TEXT_BODY) : 0.f;
-    const f32 gap = layout_.dp(theme::SPACE_S_DP);
-    const f32 cw = std::min((f32)screenW_ - pad * 2.f, std::max(hw, lw) + pad * 2.f);
-    const f32 ch = pad * 2.f + (head ? ui_.textHeight(hs) : 0.f) +
-                   (head && line ? gap : 0.f) +
-                   (line ? ui_.textHeight(theme::TEXT_BODY) : 0.f);
-    const f32 cx = ((f32)screenW_ - cw) * 0.5f;
-    const f32 cy = (f32)screenH_ * yFrac;
-
-    ui_.cutRect(cx, cy, cw, ch, layout_.dp(theme::CHAMFER_PANEL_DP), withAlpha(theme::Panel, (u8)((f32)theme::ALPHA_PANEL * a / 255.f)));
-    ui_.cutRectOutline(cx, cy, cw, ch, layout_.dp(theme::CHAMFER_PANEL_DP), layout_.dp(theme::STROKE_DP),
-                    withAlpha(accent ? theme::Accent : theme::Stroke, a));
-    f32 y = cy + pad;
-    if (head) {
-        ui_.text(head, cx + (cw - hw) * 0.5f, y, hs, withAlpha(theme::Accent, a));
-        y += ui_.textHeight(hs) + gap;
-    }
-    if (line)
-        ui_.text(line, cx + (cw - lw) * 0.5f, y, theme::TEXT_BODY,
-                 withAlpha(theme::TextPrimary, a));
-}
-
-void UiSystem::drawLevelUpNotification(player::Player& player) {
-    if (!player.pendingLevelUpNotification) return;
-    const float t = player.levelUpFlashTimer / 2.0f;
-    char buf[64];
-    std::snprintf(buf, sizeof(buf), cfg::tr("Level %u"), player.lastLevelGained);
-    drawEventBanner(T(StrKey::Notif_LevelUp), buf, 0.30f, t * 2.f, true);
-}
-
-void UiSystem::drawReputationNotification(player::Player& player) {
-    if (!player.reputationFlashActive) return;
-    const float t = player.reputationFlashTimer / 2.0f;
-    char buf[128];
-    std::snprintf(buf, sizeof(buf), "%s: %s",
-                  factions::factionName(player.lastRepFaction),
-                  factions::tierName(player.lastRepTier));
-    drawEventBanner(nullptr, buf, 0.45f, t * 2.f, false);
 }
 
 void UiSystem::drawHotbar(player::Player& player) {

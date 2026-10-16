@@ -203,7 +203,7 @@ void UiSystem::drawSaveLoadScreen(player::Player& player) {
 void UiSystem::tellUnopenable(const save::SlotMeta& meta) {
     notify(T(meta.state == save::SlotState::OtherVersion ? StrKey::Save_LoadOtherVersion
                                                          : StrKey::Save_LoadDamaged),
-           theme::NotifyPriority::High);
+           theme::NoticeKind::Danger);
 }
 
 // Высота карточки сохранения — от её четырёх строк: заголовок слота,

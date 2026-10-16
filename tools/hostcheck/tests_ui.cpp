@@ -2636,23 +2636,32 @@ void testHudAndButtonsDoNotOverlap() {
         // задано раскладкой — оно и проверяется вместе с остальными.
         for (u32 i = 0; i < ui::HudLayout::DEBUG_LINES; ++i)
             rects.push_back({ "служебная строка", L.debugLine(i) });
-        // Важное уведомление всплывает в той же верхней середине, что
-        // и служебные строки. В общий список его не кладём: это
-        // временная плашка поверх игры, она и должна перекрывать
-        // кнопки. А вот счётчик кадров ей закрывать нечего — доля от
-        // высоты экрана и раскладка строк считаются от разного, и на
-        // 1280x720 плашка начиналась выше, чем строки кончались.
+        // Журнал событий (3.3.5) — сбоку, под столбцом полос: ни полос,
+        // ни служебных строк он не накрывает и с экрана не уходит. В
+        // общий список его не кладём: строки временные, над зоной
+        // джойстика им и место.
         {
-            const ui::Rect nh = L.notice(0, true, L.dp(200.f));
-            for (u32 i = 0; i < ui::HudLayout::DEBUG_LINES; ++i) {
-                const ui::Rect d = L.debugLine(i);
-                if (nh.y >= d.y + d.h - 0.5f) continue;
+            const f32 rowH = L.dp(20.f);
+            const ui::Rect j = L.journal(rowH);
+            const ui::Rect col = L.hudLeftColumn();
+            auto cross = [](const ui::Rect& a, const ui::Rect& b) {
+                return a.x < b.x + b.w && b.x < a.x + a.w &&
+                       a.y < b.y + b.h && b.y < a.y + a.h;
+            };
+            bool clear = !cross(j, col);
+            for (u32 i = 0; i < ui::HudLayout::DEBUG_LINES; ++i)
+                if (cross(j, L.debugLine(i))) clear = false;
+            const bool inside = j.x >= -0.5f && j.x + j.w <= L.width() + 0.5f &&
+                                j.y + j.h <= L.height() + 0.5f;
+            const bool two = j.h >= (f32)ui::theme::JOURNAL_LINES_MIN * rowH;
+            if (!clear || !inside || !two) {
                 ++problems;
-                char msg[176];
+                char msg[200];
                 std::snprintf(msg, sizeof(msg),
-                              "%s%s: уведомление с %.0f накрывает строку %.0f..%.0f",
-                              sz.name, mode, (double)nh.y,
-                              (double)d.y, (double)(d.y + d.h));
+                              "%s%s: журнал %.0f,%.0f %.0fx%.0f — %s",
+                              sz.name, mode, (double)j.x, (double)j.y, (double)j.w, (double)j.h,
+                              !clear ? "накрывает полосы или служебные строки"
+                                     : !inside ? "уходит за экран" : "не вмещает двух строк");
                 check(false, msg);
             }
         }
@@ -2924,23 +2933,21 @@ void testHudAndButtonsDoNotOverlap() {
               "а основной кегль и правда крупнее подписи");
     }
 
-    // Низкий экран: доля от высоты и раскладка строк расходятся
-    // сильнее всего именно там. На 1280x360 при 320 dpi холст не
-    // влезает, точка упирается в нижнюю границу (Р16), и доля 0.28 от
-    // высоты кончается выше второй служебной строки — плашка
-    // уведомления села бы прямо на счётчик кадров.
+    // Низкий экран: 1280x360 при 320 dpi — столбец полос почти во всю
+    // высоту, а журналу (3.3.5) всё равно нужны две строки под ним.
     {
         const ui::HudLayout S(1280.f, 360.f,
                               ui::theme::Metrics::fromDensityDpi(320),
                               ui::SafeInsets{});
-        const ui::Rect nh = S.notice(0, true, S.dp(200.f));
+        const f32 rowH = S.dp(20.f);
+        const ui::Rect j = S.journal(rowH);
+        const ui::Rect col = S.hudLeftColumn();
         char msg[176];
         std::snprintf(msg, sizeof(msg),
-                      "на низком экране уведомление с %.0f ниже строк (кончаются на %.0f)",
-                      (double)nh.y, (double)S.debugBottom());
-        check(nh.y >= S.debugBottom() - 0.5f, msg);
-        check(360.f * ui::HudLayout::NOTICE_HIGH_Y_FRAC < S.debugBottom(),
-              "и одной доли от высоты для этого не хватило бы");
+                      "на низком экране журнал %.0f..%.0f под столбцом (кончается на %.0f) и на экране",
+                      (double)j.y, (double)(j.y + j.h), (double)(col.y + col.h));
+        check(j.y >= col.y + col.h - 0.5f && j.y + j.h <= 360.f + 0.5f &&
+              j.h >= (f32)ui::theme::JOURNAL_LINES_MIN * rowH, msg);
     }
 }
 
@@ -3083,6 +3090,14 @@ void testUiThemeObeysItsOwnRules() {
         }
         check(perfRead, "ступени оценки производительности читаются на панели (>= 3.0)");
         check(perfApart, "и все пять — разного цвета");
+
+        // Журнал событий (3.3.5): строка — текст тона события на
+        // панели HUD, порог — как у основного текста.
+        const ui::UiColor journal[] = { th::JournalInfo, th::JournalGood, th::JournalDanger };
+        bool journalRead = true;
+        for (const ui::UiColor c : journal)
+            if (wcagContrast(c, th::Panel) < 4.5) journalRead = false;
+        check(journalRead, "тона журнала читаются на панели как основной текст (>= 4.5)");
     }
 
     // Полоса ресурса должна отличаться от собственного ложа, иначе
@@ -3139,14 +3154,15 @@ void testUiThemeObeysItsOwnRules() {
         check(!tooSlow, "ни одна анимация не длиннее потолка в 250 мс");
     }
 
-    // ---- 7. Уведомления: приоритет виден в длительности ----
-    check(th::notifyDuration(th::NotifyPriority::High)
-              > th::notifyDuration(th::NotifyPriority::Normal) &&
-          th::notifyDuration(th::NotifyPriority::Normal)
-              > th::notifyDuration(th::NotifyPriority::Low),
-          "важное держится на экране дольше рядового");
-    check(th::NOTIFY_MAX_VISIBLE >= 2,
-          "очередь показывает больше одного: новое не затирает старое");
+    // ---- 7. Журнал событий (3.3.5): вид — тоном, строк не меньше двух ----
+    check(th::JOURNAL_LINES_MIN >= 2 && th::JOURNAL_LINES_MAX >= th::JOURNAL_LINES_MIN,
+          "журнал показывает не меньше двух строк");
+    check(th::noticeColor(th::NoticeKind::Danger) != th::noticeColor(th::NoticeKind::Good) &&
+          th::noticeColor(th::NoticeKind::Good) != th::noticeColor(th::NoticeKind::Info) &&
+          th::noticeColor(th::NoticeKind::Info) != th::noticeColor(th::NoticeKind::Danger),
+          "у каждого вида события свой тон");
+    check(th::JOURNAL_TIMER_S > th::ANIM_TOAST_IN_S + th::ANIM_TOAST_OUT_S,
+          "таймер журнала дольше въезда и ухода строки");
 
     // ---- 8. Выключенное состояние заметно приглушено ----
     check(th::ALPHA_DISABLED < th::ALPHA_HUD &&
@@ -3203,6 +3219,9 @@ void testUiThemeMatchesItsDocument() {
         { "#FFD478", th::AccentPressed, "AccentPressed" },
         { "#C4443C", th::Danger,        "Danger" },
         { "#4FA84A", th::Success,       "Success" },
+        { "#8DB8F2", th::JournalInfo,   "JournalInfo" },
+        { "#8FD68A", th::JournalGood,   "JournalGood" },
+        { "#F28B82", th::JournalDanger, "JournalDanger" },
         { "#D9483F", th::Hp,            "Hp" },
         { "#3D7FD9", th::Mp,            "Mp" },
         { "#5FB84A", th::Sp,            "Sp" },
@@ -4193,8 +4212,8 @@ void testFrameFloorWiring() {
         return n;
     };
     sys.noteFrameFloor(100.0);
-    check(count() == 1 && sys.notices().front().priority == ui::theme::NotifyPriority::Low,
-          "страж упростил кадр — рядовое уведомление");
+    check(count() == 1 && sys.notices().back().kind == ui::theme::NoticeKind::Info,
+          "страж упростил кадр — рядовая строка журнала");
     for (int i = 0; i < 300; ++i) sys.tickUi(1.f / 60.f);
     sys.noteFrameFloor(110.0);
     check(count() == 0, "раньше 20 с — молчит");
@@ -8769,8 +8788,8 @@ void testAutoTuneNotice() {
     sys.noteAutoTune(0, 100.0);
     check(sys.notices().empty(), "решения не было — молчит");
     sys.noteAutoTune(2, 100.0);
-    check(count(lowered) == 1 && sys.notices().front().priority == ui::theme::NotifyPriority::Low,
-          "снизила — «упрощена», рядовым коротким");
+    check(count(lowered) == 1 && sys.notices().back().kind == ui::theme::NoticeKind::Info,
+          "снизила — «упрощена», рядовой строкой журнала");
     // Гаснет — и через пять секунд снова снижение: молчит, рано.
     for (int i = 0; i < 300; ++i) sys.tickUi(1.f / 60.f);
     check(sys.notices().empty(), "уведомление гаснет само");
@@ -8787,79 +8806,116 @@ void testAutoTuneNotice() {
 }
 
 // ------------------------------------------------------------
-// Уведомления: очередь, приоритет, без спама.
+// Журнал событий (3.3.5): строка на событие, общий таймер.
 //
-// Слот был ОДИН: новое сообщение затирало предыдущее. «Предмет
-// получен» стирало «задание выполнено», и отличить важное от
-// рядового было нечем — вид, место и длительность у всех одни.
+// Прежде — очередь с приоритетом: важное крупно по центру, рядовое
+// над поясом. Решение автора 16 октября 2026: всё — в журнал сбоку,
+// вид — тоном строки; новое встаёт снизу, старое уезжает вверх;
+// таймер общий — истёк, уходит верхняя строка, и таймер заводится
+// снова для оставшихся.
 // ------------------------------------------------------------
 void testNoticesQueueAndPrioritise() {
-    group("уведомления: очередь и приоритет");
+    group("журнал событий: строки, таймер, вид");
+    namespace th = ui::theme;
 
     ui::UiSystem sys;
+    auto staying = [&]() {
+        std::vector<std::string> v;
+        for (const auto& n : sys.notices()) if (!n.leaving()) v.push_back(n.text);
+        return v;
+    };
 
-    // ---- 1. Новое не затирает старое ----
+    // ---- 1. Новое не затирает старое и встаёт снизу ----
     sys.notify("ПЕРВОЕ");
-    sys.notify("ВТОРОЕ");
-    check(sys.notices().size() == 2, "оба сообщения в очереди");
+    sys.notify("ВТОРОЕ", th::NoticeKind::Danger);
+    check(staying().size() == 2, "обе строки в журнале");
+    check(sys.notices().back().text == "ВТОРОЕ",
+          "новое — внизу, на месте нижней строки");
+    check(sys.notices().front().text == "ПЕРВОЕ", "старое — выше");
+    check(sys.notices().back().kind == th::NoticeKind::Danger,
+          "вид события запомнен — по нему тон строки");
 
-    // ---- 2. Важное впереди рядового ----
-    sys.notify("ВАЖНОЕ", ui::theme::NotifyPriority::High);
-    check(sys.notices().front().text == "ВАЖНОЕ",
-          "важное встаёт первым, даже придя последним");
-    // И порядок среди равных сохраняется.
-    check(sys.notices()[1].text == "ПЕРВОЕ",
-          "среди равных остаётся порядок прихода");
+    // ---- 2. Важное — тоже строка, а не надпись по центру ----
+    sys.notify("ВАЖНОЕ", th::NoticeKind::Good);
+    check(sys.notices().back().text == "ВАЖНОЕ" && staying().size() == 3,
+          "важное встаёт в журнал, как всё прочее");
 
-    // ---- 3. Важное держится дольше ----
-    check(ui::theme::notifyDuration(ui::theme::NotifyPriority::High) >
-          ui::theme::notifyDuration(ui::theme::NotifyPriority::Low),
-          "важное живёт дольше рядового");
-
-    // ---- 4. Повтор не множится ----
-    //
-    // Подбор десяти одинаковых предметов подряд не должен занимать
-    // весь экран.
-    const usize before = sys.notices().size();
+    // ---- 3. Повтор не множится: прежняя строка встаёт вниз ----
     for (int i = 0; i < 10; ++i) sys.notify("ПЕРВОЕ");
-    check(sys.notices().size() == before,
-          "повтор того же текста продлевает, а не множит");
+    {
+        const auto v = staying();
+        usize n = 0;
+        for (const auto& t : v) if (t == "ПЕРВОЕ") ++n;
+        check(n == 1 && v.size() == 3 && v.back() == "ПЕРВОЕ",
+              "повтор того же текста — та же строка, свежей внизу");
+    }
 
-    // ---- 5. Очередь не растёт без предела ----
-    for (int i = 0; i < 50; ++i) {
+    // ---- 4. Больше JOURNAL_LINES_MAX — старшая уходит сразу ----
+    for (int i = 0; i < 20; ++i) {
         char b[32];
         std::snprintf(b, sizeof(b), "N%d", i);
         sys.notify(b);
     }
-    check(sys.notices().size() <= 8, "очередь ограничена сверху");
+    check(staying().size() == th::JOURNAL_LINES_MAX,
+          "стоит не больше JOURNAL_LINES_MAX строк");
+    check(sys.notices().size() <= 2 * th::JOURNAL_LINES_MAX,
+          "и уходящих не копится без предела");
+    check(staying().back() == "N19", "последнее — внизу");
 
-    // ---- 6. Они гаснут ----
+    // ---- 5. Общий таймер: истёк — уходит верхняя, таймер снова ----
     ui::UiSystem s2;
-    s2.notify("КОРОТКОЕ", ui::theme::NotifyPriority::Low);
-    check(s2.notices().size() == 1, "уведомление показано");
-    s2.tickUi(ui::theme::notifyDuration(ui::theme::NotifyPriority::Low) + 0.1f);
-    check(s2.notices().empty(), "и по истечении срока исчезает");
+    auto staying2 = [&]() {
+        std::vector<std::string> v;
+        for (const auto& n : s2.notices()) if (!n.leaving()) v.push_back(n.text);
+        return v;
+    };
+    s2.notify("А");
+    s2.tickUi(1.f);
+    s2.notify("Б");
+    check(std::fabs(s2.journalTimer01() - 1.f) < 1e-4f,
+          "новое событие заводит общий таймер заново");
+    s2.tickUi(th::JOURNAL_TIMER_S * 0.5f);
+    check(staying2().size() == 2 && s2.journalTimer01() > 0.4f && s2.journalTimer01() < 0.6f,
+          "таймер утекает со временем, строки стоят");
+    s2.tickUi(th::JOURNAL_TIMER_S * 0.5f + 0.01f);
+    {
+        const auto v = staying2();
+        check(v.size() == 1 && v.front() == "Б",
+              "таймер истёк — ушла верхняя (старая) строка");
+    }
+    check(s2.journalTimer01() > 0.99f, "и таймер завёлся снова для оставшейся");
+    bool leavingUp = false;
+    for (const auto& n : s2.notices()) if (n.text == "А" && n.leaving()) leavingUp = true;
+    check(leavingUp, "ушедшая не пропадает скачком — уезжает и тает");
+    s2.tickUi(th::ANIM_TOAST_OUT_S + 0.01f);
+    bool gone = true;
+    for (const auto& n : s2.notices()) if (n.text == "А") gone = false;
+    check(gone, "и растаяв, уходит из журнала");
+    s2.tickUi(th::JOURNAL_TIMER_S + 0.01f);
+    check(staying2().empty() && s2.journalTimer01() <= 0.f,
+          "последняя строка тоже уходит; пустой журнал таймер не тратит");
+    s2.tickUi(th::ANIM_TOAST_OUT_S + 0.01f);
+    check(s2.notices().empty(), "и журнал пуст");
 
-    // ---- 7. Показывается не больше, чем условлено ----
-    check(ui::theme::NOTIFY_MAX_VISIBLE >= 2,
-          "видно больше одного: иначе очередь бессмысленна");
+    // ---- 6. Строк — не меньше двух ----
+    check(th::JOURNAL_LINES_MIN >= 2, "журнал показывает не меньше двух строк");
 
-    // ---- 8. Важное отличается не только цветом ----
-    //
-    // Место и размер — тоже признаки: по одному цвету «новый
-    // уровень» от «предмет получен» не отличить.
-    const ui::HudLayout L(2306.f, 1080.f,
-                          ui::theme::Metrics::fromDensityDpi(400),
-                          ui::SafeInsets{});
-    const ui::Rect hi = L.notice(0, true, 200.f);
-    const ui::Rect lo = L.notice(0, false, 200.f);
-    check(std::fabs(hi.y - lo.y) > 1.f, "важное и рядовое стоят в разных местах");
-    check(hi.h > lo.h, "важное крупнее");
+    // ---- 7. Место — сбоку над джойстиком, у левши — с его стороны ----
+    const ui::HudLayout L(2306.f, 1080.f, th::Metrics::fromDensityDpi(400), ui::SafeInsets{});
+    const ui::HudLayout M(2306.f, 1080.f, th::Metrics::fromDensityDpi(400), ui::SafeInsets{},
+                          true);
+    const ui::Rect jl = L.journal(L.dp(20.f));
+    const ui::Rect jm = M.journal(M.dp(20.f));
+    check(jl.x + jl.w < 2306.f * 0.5f, "журнал — в левой половине экрана");
+    check(jm.x > 2306.f * 0.5f, "у левши — в правой, с джойстиком");
+    check(jl.y > L.hudLeftColumn().y + L.hudLeftColumn().h - 0.5f,
+          "под столбцом полос, а не на нём");
 
-    // Стопка рядовых не налезает сама на себя.
-    const ui::Rect lo1 = L.notice(1, false, 200.f);
-    check(std::fabs(lo1.y - lo.y) >= lo.h - 0.01f,
-          "рядовые уведомления не налезают друг на друга");
+    // ---- 8. Крупных надписей по центру больше нет ----
+    const std::string uis = readUiSystemSource();
+    check(uis.find("drawEventBanner") == std::string::npos &&
+          uis.find("layout_.notice(") == std::string::npos,
+          "события не рисуются крупной плашкой по центру");
 }
 
 // ------------------------------------------------------------

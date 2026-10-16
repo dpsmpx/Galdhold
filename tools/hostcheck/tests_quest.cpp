@@ -1002,10 +1002,12 @@ void testReputationCanBeLost() {
 
     // ---- Игрок узнаёт о случившемся ----
     //
-    // reputationFlashActive не поднимал никто: экран смены тира был
-    // написан целиком и не показывался ни разу.
+    // Флаг смены тира не поднимал никто: экран смены тира был
+    // написан целиком и не показывался ни разу. Теперь смена — строкой
+    // журнала (3.3.5), и тир упал — строка «плохая».
     pl.update(world, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
-    check(pl.reputationFlashActive, "смена тира показывается на экране");
+    check(pl.reputationChanged, "смена тира идёт в журнал");
+    check(!pl.reputationRose, "падение тира — не в лучшую сторону");
     check(pl.lastRepFaction == factions::FactionId::Villagers,
           "и названа та фракция, у которой она произошла");
     check(pl.lastRepTier == factions::ReputationTier::Hated,

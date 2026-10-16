@@ -935,21 +935,17 @@ void Player::updateImpl(world::ChunkManager& world,
     if (auto* se = reg_->get<combat::StatusEffects>(entity_))  statuses = *se;
     if (auto* eq = reg_->get<combat::EquippedWeapon>(entity_)) equipped = *eq;
 
-    // ---- Level-up уведомление ----
+    // ---- Новый уровень: строкой журнала ----
+    justLeveledUp = false;
     if (auto* prog = reg_->get<progression::Progression>(entity_)) {
         if (prog->pendingLevelUps > 0) {
-            pendingLevelUpNotification = true;
+            justLeveledUp = true;
             lastLevelGained = prog->level;
-            levelUpFlashTimer = 2.0f;
             prog->pendingLevelUps = 0;
 
             // Phase 14: звук level-up.
             audio::events().levelUp();
         }
-    }
-    if (levelUpFlashTimer > 0.f) {
-        levelUpFlashTimer -= dt;
-        if (levelUpFlashTimer <= 0.f) pendingLevelUpNotification = false;
     }
 
     // ---- Смерть, возвращение и колодцы ----
@@ -976,12 +972,9 @@ void Player::updateImpl(world::ChunkManager& world,
         if (auto* eq = reg_->get<combat::EquippedWeapon>(entity_)) equipped = *eq;
     }
 
-    // ---- Уведомление о смене тира репутации ----
+    // ---- Смена тира репутации: строкой журнала ----
+    reputationChanged = false;
     noticeReputationChange();
-    if (reputationFlashTimer > 0.f) {
-        reputationFlashTimer -= dt;
-        if (reputationFlashTimer <= 0.f) reputationFlashActive = false;
-    }
 
     // ---- Head bob ----
     const f32 hs = glm::length(glm::vec2(controller.state().velocity.x,
@@ -1728,15 +1721,16 @@ void Player::noticeReputationChange() {
     for (u8 i = 0; i < N; ++i) {
         const auto now = rep->tier((factions::FactionId)i);
         if (now == prevRepTiers_[i]) continue;
+        const bool rose = (i8)now > (i8)prevRepTiers_[i];
         prevRepTiers_[i] = now;
 
-        // Экран показывает одну смену за раз. Если за кадр сменилось
-        // несколько — покажется последняя; такое бывает только при
-        // загрузке, и там уведомление не нужно вовсе.
-        lastRepFaction        = (factions::FactionId)i;
-        lastRepTier           = now;
-        reputationFlashActive = true;
-        reputationFlashTimer  = 2.0f;
+        // Журнал пишет одну смену за такт. Если за такт сменилось
+        // несколько — запишется последняя; такое бывает только при
+        // загрузке, и там строка не нужна вовсе.
+        lastRepFaction    = (factions::FactionId)i;
+        lastRepTier       = now;
+        reputationRose    = rose;
+        reputationChanged = true;
     }
 }
 

@@ -829,9 +829,9 @@ void testVsyncSetting() {
               "слова игроку — короткие и по делу");
         ui::UiSystem sys;
         sys.noteVsyncHighRate();
-        check(!sys.notices().empty() && sys.notices().front().text == text &&
-                  sys.notices().front().priority == ui::theme::NotifyPriority::Normal,
-              "уведомление — не рядовое: игрок должен успеть прочесть");
+        check(!sys.notices().empty() && sys.notices().back().text == text &&
+                  sys.notices().back().kind == ui::theme::NoticeKind::Info,
+              "строка журнала — рядовая: цена выбора, а не опасность");
         config::L().setLanguage(wasLanguage);
 
         const std::string mainSrc = stripComments(readSource("app/src/main/cpp/src/main.cpp"));

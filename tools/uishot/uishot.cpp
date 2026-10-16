@@ -294,6 +294,8 @@ struct Opts {
     /// HUD: уведомление автонастройки (--tune-notice 1 — «упрощена»,
     /// -1 — «улучшена»).
     int tuneNotice = 0;
+    /// Журнал событий (3.3.5): столько строк трёх видов по очереди.
+    int journal = 0;
     /// Вкладка «Графика»: тяжёлая нагрузка (--heavy 1 — разрешена,
     /// строки под кнопкой видны; 2 — выключена, открыт вопрос
     /// подтверждения, как после касания кнопки).
@@ -509,6 +511,7 @@ int main(int argc, char** argv) {
         else if (k == "--load")   o.debugLoad = (f32)std::atof(next());
         else if (k == "--tune")   o.tuneDepth = std::atoi(next());
         else if (k == "--tune-notice") o.tuneNotice = std::atoi(next());
+        else if (k == "--journal") o.journal = std::atoi(next());
         else if (k == "--heavy")  o.heavy = std::atoi(next());
         else if (k == "--nav")    o.nav = next();
         else if (k == "--keyboard") o.keyboard = std::atoi(next()) != 0;
@@ -950,6 +953,26 @@ int main(int argc, char** argv) {
         }
     }
 
+    // Журнал событий: строки трёх видов, длинная — с переносом. После
+    // кнопок: низ журнала — над ними (UiSystem::journalArea). Снимок —
+    // в покое: строки проявились, лишние ушли.
+    if (o.journal > 0) {
+        using K = ui::theme::NoticeKind;
+        const struct { config::StrKey key; const char* text; K kind; } SAMPLE[] = {
+            { config::StrKey::Notif_VillageFarmstead, nullptr, K::Info },
+            { config::StrKey::Notif_Treasure,         nullptr, K::Good },
+            { config::StrKey::Notif_Trap,             nullptr, K::Danger },
+            { config::StrKey::None, "Lost %llu gold and %llu XP — the gold waits where you fell", K::Danger },
+            { config::StrKey::Notif_Crafted,          nullptr, K::Good },
+        };
+        for (int i = 0; i < o.journal; ++i) {
+            const auto& e = SAMPLE[(usize)i % (sizeof(SAMPLE) / sizeof(SAMPLE[0]))];
+            sys.notify(e.text ? config::trf(e.text, 120ull, 340ull) : std::string(config::T(e.key)),
+                       e.kind);
+            for (int t = 0; t < 30; ++t) sys.tickUi(1.f / 60.f);
+        }
+        sys.tickUi(ui::theme::ANIM_TOAST_OUT_S + 0.01f);
+    }
     // Снимок — экран в покое, без появления (applyOpenMotion).
     sys.openMotion = false;
     // Подсказка кнопки — после паузы, с которой она и появляется в

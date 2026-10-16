@@ -258,7 +258,7 @@ static const char* EN[STR_KEY_COUNT] = {
 
     /* Debug_Open */        "Debug window",
 
-    /* Notif_LevelUp */     "LEVEL UP!",
+    /* Notif_LevelUp */     "New level",
     /* Notif_Crafted */     "Crafted!",
     /* Notif_Saved */       "Saved",
     /* Notif_Loaded */      "Loaded",
@@ -663,7 +663,7 @@ static const char* RU[STR_KEY_COUNT] = {
 
     /* Debug_Open */        "Окно отладки",
 
-    /* Notif_LevelUp */     "НОВЫЙ УРОВЕНЬ!",
+    /* Notif_LevelUp */     "Новый уровень",
     /* Notif_Crafted */     "Создано!",
     /* Notif_Saved */       "Сохранено",
     /* Notif_Loaded */      "Загружено",

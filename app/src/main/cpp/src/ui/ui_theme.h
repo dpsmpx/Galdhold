@@ -188,6 +188,14 @@ constexpr UiColor AccentPressed = rgba(0xFF, 0xD4, 0x78, 255);
 constexpr UiColor Danger        = rgba(0xC4, 0x44, 0x3C, 255);
 constexpr UiColor Success       = rgba(0x4F, 0xA8, 0x4A, 255);
 
+// -- журнал событий (3.3.5): вид события — тоном строки --
+// Красное — опасное и плохое, зелёное — хорошее, синее — рядовое
+// (постановка 3.3.5). Тона светлые: строка — текст на панели HUD, и
+// каждый проходит порог основного текста (>= 4.5).
+constexpr UiColor JournalInfo   = rgba(0x8D, 0xB8, 0xF2, 255);
+constexpr UiColor JournalGood   = rgba(0x8F, 0xD6, 0x8A, 255);
+constexpr UiColor JournalDanger = rgba(0xF2, 0x8B, 0x82, 255);
+
 // -- оценка производительности (окно отладки): пять ступеней --
 // Шкала от зелёного к красному; каждая ступень отличается и тоном, и
 // подписью рядом, так что цвет — не единственный признак.
@@ -281,19 +289,27 @@ constexpr f32 ANIM_MAX_S       = 0.25f;  ///< потолок для любой �
 constexpr f32 PANEL_IN_SCALE_FROM = 0.96f;
 
 // ============================================================
-// 8. Уведомления
+// 8. Журнал событий (3.3.5)
 // ============================================================
-enum class NotifyPriority : u8 { Low = 0, Normal, High };
+//
+// Решение автора 16 октября 2026 (DECISIONS.md, история): всё — в
+// журнал, важное (тайник, ловушка, задание) тоже; вид события — тоном
+// строки, а не крупной надписью по центру. Строка — одно событие;
+// новое встаёт снизу, старое уезжает вверх. Таймер у журнала общий:
+// новое событие заводит его заново, истёк — уходит верхняя (старая)
+// строка, и таймер заводится снова для оставшихся.
+enum class NoticeKind : u8 { Info = 0, Good, Danger };
 
-constexpr f32 NOTIFY_LOW_S    = 1.5f;
-constexpr f32 NOTIFY_NORMAL_S = 2.5f;
-constexpr f32 NOTIFY_HIGH_S   = 3.0f;
-constexpr u32 NOTIFY_MAX_VISIBLE = 2;   ///< новое не затирает, а ждёт
+constexpr f32 JOURNAL_TIMER_S   = 4.0f;
+/// Постановка 3.3.5: журнал показывает не меньше двух строк сразу.
+constexpr u32 JOURNAL_LINES_MIN = 2;
+/// Больше — старшая уходит сразу, не дожидаясь таймера.
+constexpr u32 JOURNAL_LINES_MAX = 4;
 
-constexpr f32 notifyDuration(NotifyPriority p) {
-    return p == NotifyPriority::High   ? NOTIFY_HIGH_S
-         : p == NotifyPriority::Normal ? NOTIFY_NORMAL_S
-                                       : NOTIFY_LOW_S;
+constexpr UiColor noticeColor(NoticeKind k) {
+    return k == NoticeKind::Danger ? JournalDanger
+         : k == NoticeKind::Good   ? JournalGood
+                                   : JournalInfo;
 }
 
 // ============================================================
