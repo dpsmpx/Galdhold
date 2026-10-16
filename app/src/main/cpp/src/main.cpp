@@ -1345,8 +1345,9 @@ struct Engine final : platform::App {
             auto c = std::make_unique<world::Chunk>();
             c->coord = { p.origin.x + x, 0, p.origin.z + z };
             const f64 t0 = dbg::now();
+            c->draft();   // как задача мира: черновик, генерация, слои
             world->source().generate(*c);
-            c->pack();   // как задача мира: в слои с палитрой (Chunk::pack)
+            c->pack();
             p.genMs.push_back((dbg::now() - t0) * 1000.0);
             p.chunks[(usize)p.step] = std::move(c);
         } else {

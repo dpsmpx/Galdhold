@@ -185,6 +185,10 @@ void VoxelWorld::jobGenerate(void* data) {
         std::unique_lock lk(c->voxelMutex);
         {
             dbg::Scope gen(dbg::ChunkGenMs);
+            // Черновик — до генерации, как бы источник ни писал: и
+            // Chunk::setUnlocked попадает в сырые u16, а не в палитру
+            // слоя по вокселю.
+            c->draft();
             mgr->source_->generate(*c);
         }
 

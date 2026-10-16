@@ -13,6 +13,7 @@ STRICT_FP_BEGIN
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <memory>
 #include <memory_resource>
 #include <mutex>
 #include <vector>
@@ -150,9 +151,17 @@ constexpr FaceAxes FACES[6] = {
 struct MeshVolume {
     const Chunk*          chunk = nullptr;
     const ChunkNeighbors* nb    = nullptr;
+    /// Воксели своего чанка сырыми u16: черновик или развёрнутые слои
+    /// (Chunk::voxels — палитра). Мешер читает каждый воксель с
+    /// соседями по многу раз, и разворачивать слой на каждом чтении
+    /// стоило четверть времени меша; развернуть чанк целиком — около
+    /// 30 мкс на меш.
+    const u16*            raw   = nullptr;
     i32 dimX = CHUNK_SIZE, dimY = CHUNK_SIZE_Y, dimZ = CHUNK_SIZE;
 
     u16 at(i32 x, i32 y, i32 z) const {
+        if (raw && (u32)x < (u32)CHUNK_SIZE && (u32)y < (u32)CHUNK_SIZE_Y && (u32)z < (u32)CHUNK_SIZE)
+            return raw[chunkIndex(x, y, z)];
         return sampleVoxel(*chunk, *nb, x, y, z);
     }
 };
@@ -433,6 +442,16 @@ u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
     MeshVolume vol;
     vol.chunk = &chunk;
     vol.nb    = &nb;
+    // Свой чанк — сырыми u16 (MeshVolume::raw): черновик как есть, слои
+    // — развёрнутыми в буфер потока.
+    static thread_local std::unique_ptr<u16[]> rawVoxels;
+    if (const u16* d = chunk.draftData()) {
+        vol.raw = d;
+    } else {
+        if (!rawVoxels) rawVoxels = std::make_unique<u16[]>((usize)CHUNK_VOL);
+        chunk.copyVoxels(rawVoxels.get());
+        vol.raw = rawVoxels.get();
+    }
     vol.dimX  = CHUNK_SIZE;
     vol.dimY  = CHUNK_SIZE_Y;
     vol.dimZ  = CHUNK_SIZE;

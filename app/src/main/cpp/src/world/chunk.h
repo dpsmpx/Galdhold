@@ -224,6 +224,8 @@ struct Chunk {
     using Draft = std::array<u16, CHUNK_VOL>;
     Draft& draft();
     bool hasDraft() const { return draft_ != nullptr; }
+    /// Черновик для чтения; нет его — nullptr.
+    const u16* draftData() const { return draft_ ? draft_->data() : nullptr; }
     /// Черновик — в слои, буфер черновика — в запас для следующего.
     /// Без черновика — ничего. Под voxelMutex уникально.
     void pack();

@@ -124,7 +124,8 @@ int runBench(const char* filter) {
     });
     auto scratch = std::make_unique<world::Chunk>();
     scratch->coord = { 7, 0, -3 };
-    bench("генерация чанка холмов полигона", [&] { source->generate(*scratch); },
+    // Как в задаче генерации мира: в черновик (Chunk::draft).
+    bench("генерация чанка холмов полигона", [&] { scratch->draft(); source->generate(*scratch); },
           "воксель", (double)world::CHUNK_SIZE * world::CHUNK_SIZE * world::CHUNK_SIZE_Y);
     // Задача генерации мира сжимает черновик в слои (Chunk::pack); здесь
     // — черновик из слоёв и обратно: сжатие и та развёртка, с которой
