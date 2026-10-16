@@ -430,6 +430,21 @@ void testStoryItems() {
           knifeItem.payload.weaponId == combat::WEAPON_HUNTER_KNIFE &&
           knifeItem.description && std::string(knifeItem.description).find('\n') != std::string::npos,
           "нож — оружие с историей");
+    // Всё, что изнашивается, чинится: сломанное без правила пропало бы
+    // насовсем, а нож охотника — один на мир (проверяющий, 16 октября
+    // 2026).
+    {
+        u32 unrepairable = 0;
+        std::string which;
+        for (u16 id = 1; id < items::ITEM_MAX_DEFS; ++id)
+            if (items::items().get(id).name && items::items().wears(id) &&
+                crafting::repairRuleFor(id).material == items::ITEM_NONE) {
+                ++unrepairable;
+                if (which.size() < 80) which += std::string(items::items().get(id).name) + " ";
+            }
+        std::snprintf(m, sizeof(m), "изнашиваемых без починки: %u %s", unrepairable, which.c_str());
+        check(unrepairable == 0, m);
+    }
     check(knife.style == combat::AttackStyle::Melee && knife.ambushMult == 3.f &&
           combat::weapons().get(combat::WEAPON_IRON_DAGGER).ambushMult == 1.f,
           "нож бьёт из засады втрое; обычный кинжал — нет");

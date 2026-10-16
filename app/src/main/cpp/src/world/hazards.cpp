@@ -334,10 +334,16 @@ u32 TreasureKeeper::update(world::ChunkManager& world, ecs::Registry& reg,
         for (items::TreasurePlace pl : places)
             items::treasureLoot(pl).roll(haul, 1.f, sim::subKey(rollKey, k++));
         u32 n = 0;
-        for (const auto& st : haul)
-            if (items::spawnPickup(reg, at + glm::vec3(0.f, 0.6f, 0.f), st,
-                                   glm::vec3(0.f, 2.f, 0.f)).valid())
-                ++n;
+        for (const auto& st : haul) {
+            const ecs::Entity pe = items::spawnPickup(reg, at + glm::vec3(0.f, 0.6f, 0.f), st,
+                                                      glm::vec3(0.f, 2.f, 0.f));
+            if (!pe.valid()) continue;
+            // Клад — один раз на мир: высыпанное ждёт, пока его подберут,
+            // а не истлевает за пять минут при полной сумке (фонарь
+            // смотрителя — один на мир; проверяющий, 16 октября 2026).
+            if (auto* pk = reg.get<items::ItemPickup>(pe)) pk->waits = true;
+            ++n;
+        }
         if (n == 0) return;
         markOpened(key);
         spilled += n;

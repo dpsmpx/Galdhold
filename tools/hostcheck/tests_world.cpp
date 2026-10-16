@@ -7224,9 +7224,11 @@ void testStoryItemPlaces() {
             hazards::TreasureKeeper keeper;
             const glm::vec3 inside{ (f32)t.center.x + 0.5f, (f32)t.center.y, (f32)t.center.z + 0.5f };
             const u32 spilled = keeper.update(mgr, reg, sim::one({ ecs::Entity{}, inside }), seed);
+            bool lanternWaits = false;
             std::snprintf(m, sizeof(m), "в кладе руины среза стопок %u, фонарей %u",
-                          spilled, countOf(reg, items::ITEM_KEEPER_LANTERN));
+                          spilled, countOf(reg, items::ITEM_KEEPER_LANTERN, &lanternWaits));
             check(spilled >= 4 && countOf(reg, items::ITEM_KEEPER_LANTERN) == 1, m);
+            check(lanternWaits, "фонарь ждёт, пока его подберут: второго в мире нет");
         }
     }
     {
