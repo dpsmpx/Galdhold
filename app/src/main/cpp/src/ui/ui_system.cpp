@@ -164,22 +164,6 @@ Rect UiSystem::journalArea() const {
     const f32 pad  = layout_.dp(theme::SPACE_XS_DP);
     const f32 rowH = ui_.lineStep(theme::TEXT_LABEL) + pad * 2.f;
     Rect a = layout_.journal(rowH);
-    // Под открытым меню — в поле сбоку от листа: строка «создано» или
-    // «сумка полна» не ложится на ячейки. Поле совсем узкое — журнал
-    // остаётся на своём месте: сказать важнее.
-    if (layout_.hudCompact()) {
-        const Rect sheet = layout_.menuSheet();
-        const f32 gap = layout_.dp(theme::SPACE_S_DP);
-        const f32 minW = layout_.dp(JOURNAL_MENU_MIN_W_DP);
-        if (!layout_.mirrored()) {
-            const f32 room = sheet.x - gap - a.x;
-            if (room >= minW) a.w = std::min(a.w, room);
-        } else {
-            const f32 right = a.x + a.w;
-            const f32 room = right - (sheet.x + sheet.w + gap);
-            if (room >= minW) { a.w = std::min(a.w, room); a.x = right - a.w; }
-        }
-    }
     if (!touch_) return a;
     // Над зоной джойстика стоят и кнопки своей стороны (рука, зелье,
     // рывок — раскладку игрок двигает сам): низ журнала — над самой
@@ -561,93 +545,117 @@ void UiSystem::buildFrame(player::Player& player,
     switch (screen) {
         case Screen::Hud:
             drawHud(player, world, fps);
+            drawJournal();
             drawTouchControls();
             drawHudHints();
             if (loading()) drawLoadingOverlay();
             break;
         case Screen::PauseMenu:
             drawHud(player, world, fps);
+            drawJournal();
             drawPauseMenu(player);
             break;
         case Screen::Inventory:
             drawHud(player, world, fps);
+            drawJournal();
             drawInventory(player);
             break;
         case Screen::Settings:
+            drawJournal();
             drawSettingsScreen(player);
             break;
         case Screen::SkillTree:
             drawHud(player, world, fps);
+            drawJournal();
             drawSkillTreeScreen(player);
             break;
         case Screen::Attributes:
             drawHud(player, world, fps);
+            drawJournal();
             drawAttributesScreen(player);
             break;
         case Screen::Dialogue:
             drawHud(player, world, fps);
+            drawJournal();
             drawDialogueScreen(player, world);
             break;
         case Screen::QuestLog:
             drawHud(player, world, fps);
+            drawJournal();
             drawQuestLogScreen(player);
             break;
         case Screen::Reputation:
             drawHud(player, world, fps);
+            drawJournal();
             drawReputationScreen(player);
             break;
         case Screen::SaveLoad:
             drawHud(player, world, fps);
+            drawJournal();
             drawSaveLoadScreen(player);
             break;
         case Screen::Crafting:
             drawHud(player, world, fps);
+            drawJournal();
             drawCraftingScreen(player);
             break;
         case Screen::Trade:
             drawHud(player, world, fps);
+            drawJournal();
             drawTradeScreen(player);
             break;
         case Screen::Enchant:
             drawHud(player, world, fps);
+            drawJournal();
             drawEnchantScreen(player);
             break;
         case Screen::Worlds:
+            drawJournal();
             drawWorldsScreen();
             break;
         case Screen::NewWorld:
+            drawJournal();
             drawNewWorldScreen();
             break;
         case Screen::IsoSnapshot:
+            drawJournal();
             drawIsoSnapshotScreen();
             break;
         case Screen::GenLayers:
+            drawJournal();
             drawGenLayersScreen();
             break;
         case Screen::Legal:
+            drawJournal();
             drawLegalScreen();
             break;
         case Screen::InputBinds:
+            drawJournal();
             drawInputBindsScreen();
             break;
         case Screen::Book:
             drawHud(player, world, fps);
+            drawJournal();
             drawBookScreen();
             break;
         case Screen::Debug:
             // Под окном — игра как есть, без HUD: окно его всё равно
             // закрывает, а цифры HUD мешали бы читать свои.
+            drawJournal();
             drawDebugScreen();
             break;
         case Screen::MainMenu:
+            drawJournal();
             drawMainMenu();
             break;
         case Screen::Presentation:
+            drawJournal();
             drawPresentation();
             break;
         case Screen::ButtonLayout: {
             const usize from = ui_.interactiveCount();
             drawHud(player, world, fps);
+            drawJournal();
             ui_.dropInteractives(from);
             drawButtonLayoutEditor();
             break;
@@ -658,7 +666,8 @@ void UiSystem::buildFrame(player::Player& player,
     drawScrollbars();
     applyOpenMotion();
     drawDragOverlay();
-    drawJournal();
+    // Журнал событий рисуется выше, в своём экране: сразу над HUD и под
+    // окном — окна он не перекрывает (решение автора 16 октября 2026).
     // Подтверждение — поверх всего: оно модальное.
     drawConfirm();
     // Фокус — по всем зонам кадра, вопрос тоже; рамка — поверх них.

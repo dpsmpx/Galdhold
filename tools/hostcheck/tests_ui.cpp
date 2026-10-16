@@ -8916,6 +8916,30 @@ void testNoticesQueueAndPrioritise() {
     check(uis.find("drawEventBanner") == std::string::npos &&
           uis.find("layout_.notice(") == std::string::npos,
           "события не рисуются крупной плашкой по центру");
+
+    // ---- 9. Под окнами, не поверх (решение автора 16 октября 2026) ----
+    //
+    // Журнал — слой HUD: в кадре он рисуется сразу над HUD и до окна
+    // экрана, а не после всех окон; ширина везде одна — под меню он не
+    // сужается.
+    {
+        const std::string fr = stripComments(readSource("app/src/main/cpp/src/ui/ui_system.cpp"));
+        const usize NONE = std::string::npos;
+        const usize inv  = fr.find("drawJournal();\n            drawInventory(player);");
+        const usize set  = fr.find("drawJournal();\n            drawSettingsScreen(player);");
+        const usize menu = fr.find("drawJournal();\n            drawMainMenu();");
+        const usize drag = fr.find("drawDragOverlay();");
+        const usize conf = drag == NONE ? NONE : fr.find("drawConfirm();", drag);
+        const bool notAfter = drag != NONE && conf != NONE &&
+                              fr.substr(drag, conf - drag).find("drawJournal") == NONE;
+        check(inv != NONE && set != NONE && menu != NONE && notAfter,
+              "журнал рисуется под окном экрана, а не поверх всех окон");
+        check(fr.find("menuSheet()") == NONE || fr.find("journalArea") == NONE ||
+                  fr.substr(fr.find("Rect UiSystem::journalArea"),
+                            fr.find("f32 UiSystem::journalEntryH") - fr.find("Rect UiSystem::journalArea"))
+                          .find("menuSheet") == NONE,
+              "под меню журнал не сужается — ширина везде одна");
+    }
 }
 
 // ------------------------------------------------------------
