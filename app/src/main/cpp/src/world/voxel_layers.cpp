@@ -2,6 +2,8 @@
  * @file voxel_layers.cpp
  * @brief Мир: воксели чанка по слоям — палитра слоя вместо сырых u16.
  */
+#include "../core/det_math.h"
+STRICT_FP_BEGIN
 #include "voxel_layers.h"
 #include <cstring>
 #include <memory>
