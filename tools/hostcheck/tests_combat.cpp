@@ -477,9 +477,10 @@ void testStoryItems() {
     // Один удар по одной твари в свежем мире: тот же ключ крита, без
     // Резонанса прошлых ударов, — разница только в том, заметила ли.
     struct Strike { f32 dealt = 0.f; bool ambush = false; };
-    auto strike = [&](u16 weapon, ecs::AIAgent::State state) {
+    auto strike = [&](u16 weapon, ecs::AIAgent::State state, int warm = 0) {
         Strike s;
         ecs::Registry reg;
+        for (int k = 0; k < warm; ++k) nextTick(reg);   // другой такт — другой бросок крита
         player::Player pl;
         pl.init(reg, glm::vec3(0.5f, 64.f, 0.5f));
         world::ChunkManager wd(0x51A87ULL, 1);
@@ -516,12 +517,27 @@ void testStoryItems() {
     const Strike dagger = strike(combat::WEAPON_IRON_DAGGER, ecs::AIAgent::Idle);
     std::snprintf(m, sizeof(m), "ножом: в покое −%.1f, на обходе −%.1f, в погоне −%.1f; кинжалом в покое −%.1f",
                   (double)calm.dealt, (double)patrol.dealt, (double)chase.dealt, (double)dagger.dealt);
-    // Без засады удар — простой или крит (×2 этого ножа); из засады —
-    // всегда ×3 простого.
-    const bool tripled = chase.dealt > 0.f &&
-                         (std::fabs(calm.dealt - 3.f * chase.dealt) < 0.01f ||
-                          std::fabs(calm.dealt - 1.5f * chase.dealt) < 0.01f);
-    check(tripled && calm.ambush && patrol.ambush && patrol.dealt == calm.dealt && !chase.ambush, m);
+    check(calm.ambush && patrol.ambush && patrol.dealt == calm.dealt && !chase.ambush, m);
+    // Без засады удар — простой или крит; из засады — всегда ровно втрое
+    // простого. Простой — самый слабый из ударов в погоне на восьми
+    // тактах (крит бросается по такту): так ×1,5 при крите в погоне не
+    // сойдёт за ×3 (проверяющий, 16 октября 2026).
+    {
+        f32 base = 1e9f, worst = 0.f;
+        bool flags = true;
+        f32 calmK[8];
+        for (int k = 0; k < 8; ++k) {
+            const Strike c = strike(combat::WEAPON_HUNTER_KNIFE, ecs::AIAgent::Chase, k);
+            const Strike q = strike(combat::WEAPON_HUNTER_KNIFE, ecs::AIAgent::Idle, k);
+            base = std::min(base, c.dealt);
+            calmK[k] = q.dealt;
+            flags &= q.ambush && !c.ambush;
+        }
+        for (f32 v : calmK) worst = std::max(worst, std::fabs(v - 3.f * base));
+        std::snprintf(m, sizeof(m), "простой удар −%.2f; из засады на восьми тактах отклонение от ×3 — %.3f",
+                      (double)base, (double)worst);
+        check(base > 0.f && base < 1e8f && worst < 0.01f && flags, m);
+    }
     check(dagger.dealt > 0.f && !dagger.ambush, "кинжал из засады не бьёт: это свойство ножа");
 
     // ---- Жители узнают нож ----
@@ -664,7 +680,10 @@ void testBossProfiles() {
     {
         const std::string mn = readSource("app/src/main/cpp/src/main.cpp");
         const usize at = mn.find("void wireBossWrath()");
-        const std::string body = at == std::string::npos ? std::string() : mn.substr(at, 2400);
+        // Тело — до конца функции: окно с запасом захватило бы соседнюю.
+        const usize end = at == std::string::npos ? std::string::npos : mn.find("\n    }\n", at);
+        const std::string body = at == std::string::npos || end == std::string::npos
+                                     ? std::string() : mn.substr(at, end - at);
         check(body.find("all->at(world->generator(), sx + dx, sz + dz, worldSeed)") != std::string::npos &&
                   body.find("all->find(") == std::string::npos,
               "злость считается по деревням, построенным по требованию, а не по уже построенным");

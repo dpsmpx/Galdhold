@@ -5347,6 +5347,8 @@ void testInventoryIsCompactWindow() {
                           items::INV_MAIN_OFFSET + 8,  items::INV_MAIN_OFFSET + 15,
                           items::INV_MAIN_OFFSET + 16, items::INV_MAIN_OFFSET + 26,
                           items::INV_ARMOR_OFFSET,     items::INV_ARMOR_OFFSET + 5,
+                          // Ячейка «пояс» — седьмая надетого (3.2.11).
+                          items::INV_ACC_OFFSET + items::ACC_BELT,
                           items::INV_HOTBAR_OFFSET,    items::INV_HOTBAR_OFFSET + 4,
                           items::INV_HOTBAR_OFFSET + 8 };
     const auto wasLanguage = config::L().language();
@@ -5386,7 +5388,7 @@ void testInventoryIsCompactWindow() {
             }
         }
         check(sized, "ячейки — обычного размера, не сжаты");
-        check(inside, "все 42 ячейки — в подложке");
+        check(inside, "все 43 ячейки — в подложке");
         // Плотнее: сетки не налезают друг на друга, а рядом с сумкой
         // нет полосы в ширину экрана.
         const ui::Rect eb = IL.equip.bounds(), hb = IL.belt.bounds(), bb = IL.bag.bounds();
@@ -8049,7 +8051,7 @@ void testInventoryShowsEverySlot() {
             }
         }
     }
-    check(problems == 0, "на всех экранах видны все 42 ячейки");
+    check(problems == 0, "на всех экранах видны все 43 ячейки");
 
     // ---- 2. Отрисовка обходит именно полные диапазоны ----
     const std::string src = readUiSystemSource();

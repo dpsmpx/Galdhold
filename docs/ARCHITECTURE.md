@@ -1554,8 +1554,10 @@ Idle → Windup → Active → Recovery → Idle.
   (`EquipSlot::Belt`, третья ячейка украшений) и светит, пока надет:
   поле `light` в `items.toml` — ключ блока, которым светит
   (`ItemDef::lightBlock`, `Inventory::wornLightBlock`), источник —
-  `render::LightField::wornLight` у пояса, слабее того же светильника
-  в руке (`heldLight`). Нож пропавшего охотника (`hunter_knife`) лежит
+  `render::wornLight` у пояса (игра; в движке — общий
+  `LightField::carriedLight`), слабее того же светильника в руке
+  (`heldLight`); положенный в ряд быстрых предметов, фонарь светит из
+  руки, как факел. Нож пропавшего охотника (`hunter_knife`) лежит
   на костях посреди логова среза — событием, как клад: кости
   (`PROP_BONES`) и нож ставятся, когда участник подходит на
   `REMAINS_SIGHT` блоков, один раз на мир (ключ — в списке вскрытых
