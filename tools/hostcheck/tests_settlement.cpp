@@ -2624,11 +2624,13 @@ void testMigration() {
         bool once = true, flow = true, causes = true, arrivedAlive = true;
         // В голод добытчик еды уходит, только когда других не осталось:
         // уйди он первым, дома еды станет меньше, а не ртов (migrateDay).
-        auto feeder = [](settlement::Profession p) {
-            for (const auto& o : settlement::professions().get(p).outputs)
-                if (items::items().isFood(o.itemId)) return true;
-            return false;
-        };
+        // Кормилец — чистый прирост еды (settlement::feeds): трактирщик
+        // жарит сырое — еды не прибавляется, кормильцем он не считается.
+        auto feeder = [](settlement::Profession p) { return settlement::feeds(p) > 0; };
+        check(settlement::feeds(settlement::Profession::Innkeeper) == 0 &&
+              settlement::feeds(settlement::Profession::Farmer) > 0 &&
+              settlement::feeds(settlement::Profession::Hunter) > 0,
+              "кормильцы — земледелец и охотник; трактирщик еды не прибавляет");
         i32 feedersLeft = 0, feedersFirst = 0, othersLeft = 0;
         for (const R& r : regions) {
             const auto base = regionOf(gen, r.rx, r.rz, SEED);
