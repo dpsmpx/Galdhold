@@ -346,11 +346,11 @@ void Autopilot::lay(player::Player& hero, f32 dt, PilotOutput& out) {
     // проезжая вдоль стола, видит их по одному, а не кучей.
     const glm::vec2 to{ ITEMS_STAND.x + (f32)spots_ * LAY_STEP - p.x, mid + side * LAY_REACH - p.z };
     const f32 off = glm::length(to);
-    // К месту — не дольше LAY_WAIT_S с прошлого броска: упёрся в стол или
-    // в жителя — бросает оттуда, где стоит, а не ждёт без срока
-    // (хвосты #181).
-    constexpr f32 LAY_WAIT_S = 2.f;
-    if (off > 0.2f && timer_ < LAY_WAIT_S) {
+    // Срока «не дольше 2 с к месту» нет: с ним герой, упёршись в угол
+    // дома у стола (TODO.md, «Ролик: дом у стола предметов»), бросал
+    // дальше и обходил угол, взгляд камеры уходил в дом и рывком
+    // поднимался на крышу (полный прогон 16 октября 2026).
+    if (off > 0.2f) {
         // Шаг в осях взгляда: вправо (−cos, sin), вперёд (sin, cos).
         const f32 cy = std::cos(yaw), sy = std::sin(yaw);
         const glm::vec2 m{ -to.x * cy + to.y * sy, to.x * sy + to.y * cy };
