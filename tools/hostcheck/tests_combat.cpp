@@ -412,15 +412,40 @@ void testStoryItems() {
     }
     {
         const glm::vec3 feet{ 4.f, 64.f, 4.f };
-        const render::PointLight worn = render::LightField::wornLight(world::LANTERN, feet);
+        const render::PointLight worn = render::wornLight(world::LANTERN, feet);
         const render::PointLight held = render::LightField::heldLight(world::LANTERN, feet);
         const render::PointLight torch = render::LightField::heldLight(world::TORCH, feet);
         std::snprintf(m, sizeof(m), "сила света: на поясе %.2f, в руке %.2f, факел в руке %.2f",
                       (double)worn.power, (double)held.power, (double)torch.power);
         check(worn.power > 0.f && worn.power < held.power && worn.power <= torch.power &&
               worn.pos.y > feet.y && worn.pos.y < feet.y + 1.5f, m);
-        check(render::LightField::wornLight(world::STONE, feet).power == 0.f,
+        check(render::wornLight(world::STONE, feet).power == 0.f,
               "что не светит как блок, то не светит и на поясе");
+    }
+    {
+        // Положенный в ряд быстрых предметов фонарь светит из руки, как
+        // факел (проверяющий: ряд подписан «пояс», и фонарь, положенный
+        // туда, иначе не светил бы вовсе).
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(0.5f, 64.f, 0.5f));
+        world::fires().reset();
+        std::vector<render::PointLight> lights;
+        render::gameLights(&pl, lights);
+        auto lit = [&]() {
+            u32 n = 0;
+            for (const render::PointLight& l : lights) n += l.power > 0.f;
+            return n;
+        };
+        const u32 dark = lit();
+        if (items::Inventory* inv = pl.inventory()) {
+            items::ItemStack& hand = inv->at(items::INV_HOTBAR_OFFSET + inv->activeHotbar);
+            hand.itemId = items::ITEM_KEEPER_LANTERN;
+            hand.count  = 1;
+        }
+        render::gameLights(&pl, lights);
+        const u32 held = lit();
+        check(dark == 0 && held == 1, "фонарь в руке светит, без него — темно");
     }
 
     // ---- Нож пропавшего охотника ----

@@ -164,7 +164,7 @@ struct ItemDef {
     EquipSlot  equipSlot = EquipSlot::None;
     EquipBonus equip{};
     /// Надетое светит, как этот блок (world::blocks — цвет и сила его
-    /// огня, render::LightField::wornLight); 0 — не светит. Фонарь
+    /// огня, render::wornLight); 0 — не светит. Фонарь
     /// смотрителя (ROADMAP 3.2.11).
     u16        lightBlock = 0;
 

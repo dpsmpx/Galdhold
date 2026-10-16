@@ -83,8 +83,17 @@ private:
 OutlineTarget aimOutline(const world::VoxelWorld& world, const physics::RayHit& hit,
                          const player::Player* player);
 
-/// Источники света, которые знает только игра: факел в руке и огонь —
-/// горящие пятна, горящие существа и струя из ладони.
+/// Источники света, которые знает только игра: факел или фонарь в
+/// руке, фонарь на поясе и огонь — горящие пятна, горящие существа и
+/// струя из ладони.
 void gameLights(const player::Player* player, std::vector<PointLight>& out);
+
+/// Огонь на поясе (items::ItemDef::lightBlock — фонарь смотрителя,
+/// ROADMAP 3.2.11): тот же блок, что светит, но висит у бедра и прикрыт
+/// стеклом — ниже и слабее несомого в руке. Руки при этом свободны.
+/// Числа пояса — игровые, не движка (Р1).
+PointLight wornLight(u16 block, const glm::vec3& feet);
+constexpr f32 BELT_LIGHT_HEIGHT = 0.95f;
+constexpr f32 BELT_LIGHT_DIM    = 0.75f;
 
 } // namespace render

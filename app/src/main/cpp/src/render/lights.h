@@ -112,10 +112,17 @@ public:
     /// ладонью; это единственное, чем «нести» отличается от
     /// «поставить».
     static PointLight heldLight(u16 block, const glm::vec3& feet) {
+        return carriedLight(block, feet, HAND_HEIGHT, HAND_DIM);
+    }
+
+    /// Светящий блок, который несут: горит на `height` над ступнями и
+    /// слабее вкопанного в `dim` раз. Куда и как несут — дело игры
+    /// (в руке — heldLight, на поясе — render::wornLight в игре).
+    static PointLight carriedLight(u16 block, const glm::vec3& feet, f32 height, f32 dim) {
         PointLight l = lightOfBlock(block, glm::ivec3(0));
         if (l.power <= 0.f) return l;
-        l.pos = feet + glm::vec3(0.f, HAND_HEIGHT, 0.f);
-        l.power *= HAND_DIM;
+        l.pos = feet + glm::vec3(0.f, height, 0.f);
+        l.power *= dim;
         return l;
     }
 
@@ -123,20 +130,6 @@ public:
     static constexpr f32 HAND_HEIGHT = 1.25f;
     /// Во сколько раз несомый слабее вкопанного.
     static constexpr f32 HAND_DIM    = 0.85f;
-
-    /// Огонь на поясе (items::ItemDef::lightBlock — фонарь смотрителя,
-    /// ROADMAP 3.2.11): тот же блок, что светит, но висит у бедра и
-    /// прикрыт стеклом — ниже и слабее несомого в руке. Руки при этом
-    /// свободны: в одной — оружие, в другой — щит или заклинание.
-    static PointLight wornLight(u16 block, const glm::vec3& feet) {
-        PointLight l = lightOfBlock(block, glm::ivec3(0));
-        if (l.power <= 0.f) return l;
-        l.pos = feet + glm::vec3(0.f, BELT_HEIGHT, 0.f);
-        l.power *= BELT_DIM;
-        return l;
-    }
-    static constexpr f32 BELT_HEIGHT = 0.95f;
-    static constexpr f32 BELT_DIM    = 0.75f;
 
 private:
     std::vector<PointLight> blocks_;
