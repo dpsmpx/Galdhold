@@ -7962,7 +7962,12 @@ void testConfirmSwallowsTouchesOutsideIt() {
     const usize bend = src.find("\n}\n", build);
     const std::string rb = src.substr(build, bend - build);
     check(rb.find("drawConfirm()") != NONE, "подтверждение рисуется в кадре");
-    check(rb.find("drawConfirm()") > rb.find("drawStatusToast()"),
+    // Поверх окон, переноса и журнала событий (он — слой HUD, под
+    // окнами: последний его вызов — раньше подтверждения).
+    const usize conf = rb.find("drawConfirm()");
+    const usize drag = rb.find("drawDragOverlay()");
+    const usize jour = rb.rfind("drawJournal()");
+    check(drag != NONE && jour != NONE && conf > drag && conf > jour,
           "и поверх всего остального");
 }
 
