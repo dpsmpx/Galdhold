@@ -126,11 +126,19 @@ int runBench(const char* filter) {
     scratch->coord = { 7, 0, -3 };
     bench("генерация чанка холмов полигона", [&] { source->generate(*scratch); },
           "воксель", (double)world::CHUNK_SIZE * world::CHUNK_SIZE * world::CHUNK_SIZE_Y);
+    // Задача генерации мира сжимает черновик в слои (Chunk::pack); здесь
+    // — черновик из слоёв и обратно: сжатие и та развёртка, с которой
+    // начинается следующая генерация.
+    bench("черновик чанка — в слои и обратно", [&] { scratch->draft(); scratch->pack(); },
+          "воксель", (double)world::CHUNK_SIZE * world::CHUNK_SIZE * world::CHUNK_SIZE_Y);
+    std::printf("  (воксели чанка в слоях: %.1f КБ)\n", (double)scratch->voxelBytes() / 1024.0);
 
+    // Как в мире: сгенерированный чанк сжат в слои, мешер читает их.
     auto makeChunk = [&](i32 cx, i32 cz) {
         auto c = std::make_shared<world::Chunk>();
         c->coord = { cx, 0, cz };
         source->generate(*c);
+        c->pack();
         c->generated.store(true);
         return c;
     };
