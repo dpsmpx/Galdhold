@@ -1364,8 +1364,10 @@ struct Engine final : platform::App {
             u32 opaque = 0;
             render::buildChunkVertices(*p.at(x, z), p.quads, p.verts, p.indices, opaque);
             p.meshMs.push_back((dbg::now() - t0) * 1000.0);
+            // В видеопамяти — вершины; индексы у меша до 65535 вершин —
+            // общие на все чанки (ChunkRenderer, QUAD_INDEX_PATTERN).
             p.meshBytes += (f64)(p.verts.size() * sizeof(render::VoxelVertex) +
-                                 p.indices.size() * sizeof(u32));
+                                 (p.verts.size() > 65535 ? p.indices.size() * sizeof(u32) : 0));
             ++p.meshed;
         }
         ++p.step;

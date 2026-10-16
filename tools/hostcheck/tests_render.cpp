@@ -4578,7 +4578,7 @@ void testMeshFitsPacking() {
     world::computeChunkColumns(mgr.generator(), 3, -5, cols);
     world::generateChunkVoxels(*chunk, mgr.generator(), cols.data(), 4242);
 
-    bool allFit = true, anyGeometry = false;
+    bool allFit = true, anyGeometry = false, sharedPattern = true, darkCut = true;
     {
         world::buildGreedyMesh(*chunk, nb, quads);
         u32 opaque = 0;
@@ -4592,9 +4592,23 @@ void testMeshFitsPacking() {
                 (i32)y > world::CHUNK_SIZE_Y)
                 allFit = false;
         }
+        // Общий буфер индексов (ChunkRenderer) верен, только пока у
+        // каждого квада индексы — QUAD_INDEX_PATTERN от его первой
+        // вершины; разрез выбирают порядком вершин — и он по-прежнему
+        // идёт через тёмные углы: затенение на диагонали 0–2 не меньше,
+        // чем на 1–3.
+        sharedPattern = verts.size() == idx.size() / 6 * 4;
+        for (usize q = 0; q * 6 < idx.size() && sharedPattern; ++q)
+            for (u32 k = 0; k < 6; ++k)
+                if (idx[q * 6 + k] != (u32)q * 4 + render::QUAD_INDEX_PATTERN[k]) sharedPattern = false;
+        auto aoOf = [&](usize i) { return (verts[i].packed >> 23) & 3u; };
+        for (usize b = 0; b + 3 < verts.size(); b += 4)
+            if (aoOf(b) + aoOf(b + 2) < aoOf(b + 1) + aoOf(b + 3)) darkCut = false;
     }
     check(anyGeometry, "на настоящем рельефе геометрия строится");
     check(allFit, "ни одна координата не выходит за отведённые биты");
+    check(sharedPattern, "индексы каждого квада — общий узор от его первой вершины");
+    check(darkCut, "разрез квада — порядком вершин, через тёмные углы");
 
     // Сами пределы должны оставаться достижимыми: если чанк вырастет,
     // эта проверка обязана упасть здесь, а не на устройстве.
