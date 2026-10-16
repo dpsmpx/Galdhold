@@ -372,6 +372,10 @@ void testHollowBell() {
 // Предметы с историей среза (ROADMAP 3.2.11): фонарь смотрителя висит
 // на поясе и светит, пока надет; нож пропавшего охотника бьёт не
 // заметившую тварь втрое сильнее, и жители стартовой деревни его узнают.
+namespace {
+bool spellWorldReady(world::ChunkManager& w);   // ниже, у проверок заклинаний
+} // namespace
+
 void testStoryItems() {
     group("предметы с историей: фонарь на поясе светит, нож бьёт из засады, нож узнают");
     char m[200];
@@ -474,23 +478,31 @@ void testStoryItems() {
           combat::weapons().get(combat::WEAPON_IRON_DAGGER).ambushMult == 1.f,
           "нож бьёт из засады втрое; обычный кинжал — нет");
 
-    // Один удар по одной твари в свежем мире: тот же ключ крита, без
-    // Резонанса прошлых ударов, — разница только в том, заметила ли.
+    // Один удар по одной твари со свежим реестром: тот же ключ крита,
+    // без Резонанса прошлых ударов, — разница только в том, заметила ли.
+    // Мир — построенный, а бой — в воздухе над рельефом: незагруженное
+    // движок считает твёрдым, и в пустом мире удар упирался в стену
+    // (losClear), не дойдя до твари.
+    jobs::gJobs.start(2);
+    world::ChunkManager wd(0x51A87ULL, 2);
+    const bool built = spellWorldReady(wd);
+    check(built, "мир для удара построен");
+    const f32 air = built ? (f32)wd.generator().surfaceHeight(8, 8) + 20.f : 64.f;
     struct Strike { f32 dealt = 0.f; bool ambush = false; };
     auto strike = [&](u16 weapon, ecs::AIAgent::State state, int warm = 0) {
         Strike s;
+        if (!built) return s;
         ecs::Registry reg;
         for (int k = 0; k < warm; ++k) nextTick(reg);   // другой такт — другой бросок крита
         player::Player pl;
-        pl.init(reg, glm::vec3(0.5f, 64.f, 0.5f));
-        world::ChunkManager wd(0x51A87ULL, 1);
+        pl.init(reg, glm::vec3(8.5f, air, 8.5f));
         const ecs::Entity me = pl.entity();
         auto* eq = reg.get<combat::EquippedWeapon>(me);
         if (!eq) return s;
         eq->weaponId = weapon;
         const ecs::Entity t = reg.create();
         ecs::Transform tf;
-        tf.position = glm::vec3(0.5f, 64.f, -0.8f);
+        tf.position = glm::vec3(8.5f, air, 7.2f);
         reg.add(t, tf);
         reg.add(t, ecs::Health{ 400.f, 400.f, 0.f, 0.f });
         reg.add(t, ecs::Collider{ glm::vec3(0.4f, 0.9f, 0.4f) });
@@ -539,6 +551,7 @@ void testStoryItems() {
         check(base > 0.f && base < 1e8f && worst < 0.01f && flags, m);
     }
     check(dagger.dealt > 0.f && !dagger.ambush, "кинжал из засады не бьёт: это свойство ножа");
+    jobs::gJobs.stop();
 
     // ---- Жители узнают нож ----
     {

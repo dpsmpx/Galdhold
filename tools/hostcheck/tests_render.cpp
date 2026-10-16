@@ -5349,7 +5349,7 @@ void testCreatureOutline() {
           mc.find(": render::OutlineKind::Neutral;") != NONE,
           "житель — свой, враг — враг, прочие — нейтральные");
     check(mc.find("(!hit.hit || look.entityDist < hit.distance)") != NONE &&
-          mc.find("if (beingFirst)") != NONE &&
+          mc.find("if (beingFirst && aimFrame)") != NONE &&
           mc.find("beingFirst ? physics::RayHit{} : hit") != NONE,
           "обводится существо, первое на луче, и рамки у блока за ним нет");
 }
