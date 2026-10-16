@@ -940,11 +940,13 @@ void Spawner::update(world::ChunkManager& world,
             auto* tf = reg.get<ecs::Transform>(e);
             if (!tf) continue;
 
-            // Уходит тот, кто далеко от всех участников.
-            if (sim::nearestParticipantDist2(who, tf->position) >
-                despawnRadius() * despawnRadius()) {
+            // Уходит тот, кто далеко от всех участников. Гарнизон — по
+            // своему кругу, без тумблера «Шире живой мир»: иначе тумблер
+            // решал бы, останутся ли недобитые в замке до возвращения
+            // (DECISIONS.md, Р23; проверяющий, 16 октября 2026).
+            const f32 r = roomOf_.count(entityKey(e)) ? DESPAWN_RADIUS : despawnRadius();
+            if (sim::nearestParticipantDist2(who, tf->position) > r * r)
                 toRemove.push_back(e);
-            }
         }
         for (auto e : toRemove) {
             // Гарнизон комнаты или постройки ушёл, а не пал: место
