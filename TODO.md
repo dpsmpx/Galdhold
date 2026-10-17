@@ -59,17 +59,19 @@ Git и PR (`docs/CHANGELOG.md` — к выпуску и вехам), устро�
   настройках облачного окружения переменной `DEBUG_KEYSTORE_B64`
   (keystore в base64), сессия перед сборкой разворачивает её в
   `app/debug.keystore` (шаг 1.5).
-- `М` **APK на SDK 36 не собирался** (4 октября 2026). В сессии 4
-  октября SDK 36, build-tools 36 и NDK r30 лежат в `/opt/android-sdk`,
-  AGP 8.13.2 и Gradle 8.14.3 — в `~/.gradle`, `dl.google.com` открыт
-  (в новой среде — проверить: раньше сеть его закрывала). Java
-  активностей собрана `javac` против `android.jar` 36 — без ошибок
-  (4 октября, после переименования в Galdhold). Не проверено — APK
-  собирается только по запросу автора: сборка `app/build.gradle` и
-  `polygon/android/build.gradle` (`.so` из `jniLibs` — только в
-  отладочном APK); `check_apk.py` на готовом APK — собирать через
-  `build_gradle.sh`, прямой `./gradlew :app:assembleDebug` идёт мимо
-  неё; AAB — ещё и `bundletool dump config` → `PAGE_ALIGNMENT_16K`.
+- `М` **Старые ветки сборок — удалить**: `apk-build-2768bfa`,
+  `apk-build-8eaf4ac`, `apk-build-967d8ed`, `apk-build-a5e7b7c`,
+  `apk-build-c0d23c3`. Все сборки APK теперь в одной ветке `apk-build`
+  (`CLAUDE.md`; ответ автора 17 октября 2026 — старые удалить), а
+  удалять ветки сессии не даёт её доступ к GitHub (прокси отвечает
+  403). Удалить на странице веток GitHub.
+- `М` **APK полигона и AAB на SDK 36 не собирались**. APK игры на SDK
+  36 собирается: `build_gradle.sh debug`, `check_apk.py` пройдена
+  (сборки 9–17 октября 2026; `glslc` — из NDK, `docs/PROCESS.md`,
+  «Сборки для скачивания»). Не проверено — собирается только по
+  запросу автора: `./build_gradle.sh polygon` (`.so` из `jniLibs` —
+  только в отладочном APK) и AAB — `bundletool dump config` →
+  `PAGE_ALIGNMENT_16K`.
 - `М` **Старый адрес репозитория в лицензии** — репозиторий
   переименован в `dpsmpx/Galdhold` (4 октября 2026), а
   `github.com/dpsmpx/3D_Voxel_OpenWorld_RPG` осталось в п. 1.6 лицензии
