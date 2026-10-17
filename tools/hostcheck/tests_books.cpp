@@ -488,9 +488,8 @@ void testGuideBook() {
             rig.sys.onBackPressed();
             check(rig.sys.screen == ui::Screen::PauseMenu, "«назад» — снова в паузу");
 
-            // С полки «Справка» открывает книгу сразу; значка гайда на
-            // полке паузы нет — его дверь «Справка», двух дверей к одному
-            // экрану нет (§8.5).
+            // С полки «Справка» открывает книгу сразу; прочитанные
+            // Записки — значком на полке паузы, как другие книги (§8.5).
             rig.frame();
             rig.tap([&] { return rig.sys.pauseLayout().entries[help]; });
             check(rig.sys.screen == ui::Screen::Book && rig.sys.openBookId() == books::BOOK_GUIDE,
@@ -500,7 +499,7 @@ void testGuideBook() {
             bool guideIcon = false;
             for (const auto& b : rig.sys.pauseLayout(lib ? lib->shelf : 0u).books)
                 guideIcon |= b.first == books::BOOK_GUIDE;
-            check(!guideIcon, "значка Записок на полке паузы нет — их дверь «Справка»");
+            check(guideIcon, "прочитанные Записки — значком на полке паузы");
         }
     }
 

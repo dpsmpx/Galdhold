@@ -118,9 +118,7 @@ PauseLayout UiSystem::pauseLayout(u32 shelf) const {
         y += gap * 0.5f;
     }
     // Библиотека — под разделами: значки прочитанных книг рядом, по
-    // ширине столбца. Книги-гайда на полке нет: её дверь в паузе —
-    // «Справка», а двух дверей к одному экрану нет (§8.5).
-    shelf &= ~(1u << books::BOOK_GUIDE);
+    // ширине столбца.
     if (shelf & books::LIBRARY_ALL) {
         L.libraryTitle = { x0, y, colW, labelH };
         y += labelH;
