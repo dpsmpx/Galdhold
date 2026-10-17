@@ -328,6 +328,7 @@ void testHudWasFinallyLookedAt();
 void testLogCanBeTurnedOff();
 void testHotbarCaptionNamesTheSelectedItem();
 void testCloudsAreNotOneColour();
+void testCloudMassesTwin();
 void testSkyObjectsAreCells();
 void testControlIconsReadAtAGlance();
 void testLogoIconFromVector();
@@ -716,6 +717,7 @@ int main(int argc, char** argv) {
     RUN(testLogCanBeTurnedOff);
     RUN(testHotbarCaptionNamesTheSelectedItem);
     RUN(testCloudsAreNotOneColour);
+    RUN(testCloudMassesTwin);
     RUN(testSkyObjectsAreCells);
     RUN(testControlIconsReadAtAGlance);
     RUN(testLogoIconFromVector);
