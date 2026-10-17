@@ -49,15 +49,14 @@
 # Ставятся в мир. Станки носят по одному-два, стоят они как собранный
 # инструмент.
 
-# Очаг интерьера — сложен из камня, им и разбирается; застывшая лава
-# подземелья (ROADMAP 3.2.10) колется камнем.
+# Очаг интерьера — сложен из камня, им и разбирается.
 [stone]
 name = "Stone"
 kind = "block"
 stack = 64
 value = 1
 block = "stone"
-also_from = ["prop_hearth", "basalt"]
+also_from = ["prop_hearth"]
 
 [dirt]
 name = "Dirt"
@@ -66,14 +65,43 @@ stack = 64
 value = 1
 block = "dirt"
 
-# Сухая трава выкапывается травой.
 [grass]
 name = "Grass"
 kind = "block"
 stack = 64
 value = 1
 block = "grass"
-also_from = ["dry_grass"]
+
+# Блоки, что прежде добывались чужим предметом — травой, кирпичом,
+# камнем: что добыл, то и поставишь (ROADMAP 3.5.9).
+[dry_grass]
+name = "Dry Grass"
+kind = "block"
+stack = 64
+value = 1
+block = "dry_grass"
+
+[dungeon_brick]
+name = "Dark Masonry"
+kind = "block"
+stack = 64
+value = 3
+block = "dungeon_brick"
+
+[mossy_brick]
+name = "Mossy Masonry"
+kind = "block"
+stack = 64
+value = 3
+block = "mossy_brick"
+
+# Застывшая лава подземелья (ROADMAP 3.2.10).
+[basalt]
+name = "Cooled Lava"
+kind = "block"
+stack = 64
+value = 1
+block = "basalt"
 
 [sand]
 name = "Sand"
@@ -142,14 +170,12 @@ value = 2
 block = "cactus"
 also_from = ["cactus_core"]
 
-# Кладка подземелья (ROADMAP 3.2.10) разбирается тем же кирпичом.
 [brick]
 name = "Brick"
 kind = "block"
 stack = 64
 value = 3
 block = "brick"
-also_from = ["dungeon_brick", "mossy_brick"]
 
 # Факел. Стопка большая: в пещеру их берут пачками.
 [torch]
