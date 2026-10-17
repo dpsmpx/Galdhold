@@ -120,9 +120,11 @@ struct BlockDef {
     /// видна модель. Такой блок обязан быть и прозрачным: грани
     /// соседей к нему выводятся, тени он не бросает.
     u8  isInvisible = 0;
-    BlockColor colorTop;
-    BlockColor colorSide;
-    BlockColor colorBottom;
+    /// Цвет материала — один со всех сторон: у блока нет «верха» и
+    /// «бока» другого цвета (поручение автора 17 октября 2026, ROADMAP
+    /// 3.5.8). Грани различает свет, а не краска; оттенки одного блока
+    /// по зерну мира — крапчатость (colorJitter).
+    BlockColor color;
     /// Прочность: сколько секунд блок разрушается голой рукой.
     /// Отрицательное — не разрушается вовсе (коренная порода,
     /// жидкости, воздух). Чем и насколько быстрее его берут, решает
@@ -149,10 +151,6 @@ struct BlockDef {
     /// темнела бы рядом со светлой травой.
     bool blocksLight() const { return isSolid && !isTransparent; }
 
-    /// Цвет грани по её индексу: 0..5 это +X, -X, +Y, -Y, +Z, -Z.
-    BlockColor faceColor(u8 face) const {
-        return face == 2 ? colorTop : (face == 3 ? colorBottom : colorSide);
-    }
 };
 
 /// Шаг размаха крапчатости: класс 1 — ±2 % цвета, класс 3 — ±6 %.
@@ -216,9 +214,7 @@ inline bool neighborKnown(u16 id) { return id != UNKNOWN; }
 /// помечены прозрачными, чтобы мешер не склеивал их грани, но рисуются
 /// они непрозрачными. Сквозь видно только воду и лёд.
 inline bool isSeeThrough(const BlockDef& d) {
-    return (d.colorTop    & 0xFFu) < 255u
-        || (d.colorSide   & 0xFFu) < 255u
-        || (d.colorBottom & 0xFFu) < 255u;
+    return (d.color & 0xFFu) < 255u;
 }
 
 BlockRegistry& blocks();  // синглтон

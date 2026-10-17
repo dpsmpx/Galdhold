@@ -206,6 +206,11 @@ struct Sculpt {
 };
 
 // ---- Палитра: от блоков, чтобы растения и земля были из одной игры ----
+//
+// У блока один цвет со всех сторон (ROADMAP 3.5.8); растение — модель
+// из мелких вокселей, и узор у него допустим (ответ автора 17 октября
+// 2026): светлый спил на коре и макушка кактуса светлее бока — свои
+// цвета палитры растений, а не грани блока.
 
 struct Palette {
     u32 leaf, bark, cut, grass, dry, stone, cactusTop, cactusSide;
@@ -215,14 +220,14 @@ const Palette& pal() {
     static const Palette p = [] {
         const auto& r = world::blocks();
         Palette q;
-        q.leaf       = opaque(r.get(world::LEAVES).colorTop);
-        q.bark       = opaque(r.get(world::WOOD).colorSide);
-        q.cut        = opaque(r.get(world::WOOD).colorTop);
-        q.grass      = opaque(r.get(world::GRASS).colorTop);
-        q.dry        = opaque(r.get(world::DRY_GRASS).colorTop);
-        q.stone      = opaque(r.get(world::STONE).colorSide);
-        q.cactusTop  = opaque(r.get(world::CACTUS).colorTop);
-        q.cactusSide = opaque(r.get(world::CACTUS).colorSide);
+        q.leaf       = opaque(r.get(world::LEAVES).color);
+        q.bark       = opaque(r.get(world::WOOD).color);
+        q.cut        = rgb(158, 122, 74);   // спил: светлая древесина
+        q.grass      = opaque(r.get(world::GRASS).color);
+        q.dry        = opaque(r.get(world::DRY_GRASS).color);
+        q.stone      = opaque(r.get(world::STONE).color);
+        q.cactusTop  = rgb(96, 150, 88);    // макушка: молодая зелень
+        q.cactusSide = opaque(r.get(world::CACTUS).color);
         return q;
     }();
     return p;

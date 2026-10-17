@@ -99,7 +99,7 @@ inline glm::vec4 waterSurfaceUbo() {
     for (u32 id = 1; id < reg.count(); ++id) {
         const world::BlockDef& d = reg.get((u16)id);
         if (d.liquid != world::Liquid::Water) continue;
-        const u32 c = d.faceColor(2);
+        const u32 c = d.color;
         return glm::vec4((f32)((c >> 24) & 255u), (f32)((c >> 16) & 255u),
                          (f32)((c >> 8) & 255u), (f32)(c & 255u)) * (1.f / 255.f);
     }

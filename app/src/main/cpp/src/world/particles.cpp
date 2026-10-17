@@ -220,8 +220,7 @@ void blockBreakBurst(const glm::ivec3& block, u16 blockId) {
     b.gravity = 22.f;
     // Цвет у щепок не свой: он ровно тот, что был у блока. Камень
     // серый потому, что камень серый.
-    b.color = def.colorTop;
-    b.color2 = def.colorSide;
+    b.color = def.color;
     particles().emit(b);
 }
 
@@ -239,9 +238,7 @@ void blockChipBurst(const glm::ivec3& block, u16 blockId, const glm::ivec3& face
     b.size = 0.08f;
     b.life = 0.4f;
     b.gravity = 20.f;
-    // Бок — кора у ствола, порода у руды: бьют по боку, не по кроне.
-    b.color = def.colorSide;
-    b.color2 = def.colorTop;
+    b.color = def.color;
     particles().emit(b);
 }
 
@@ -265,8 +262,7 @@ void landingBurst(const glm::vec3& feet, u16 groundBlock, f32 fallSpeed) {
     b.size = 0.10f;
     b.life = 0.45f + k * 0.35f;
     b.gravity = 12.f;
-    b.color = def.colorTop;
-    b.color2 = def.colorSide;
+    b.color = def.color;
     particles().emit(b);
 }
 

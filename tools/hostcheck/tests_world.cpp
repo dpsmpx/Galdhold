@@ -7340,14 +7340,14 @@ void testDungeonBlocks() {
 
     // ---- Светлота: кладка подземелья — не скала и не деревенский кирпич ----
     {
-        const u32 dark = lum(blocks().get(DUNGEON_BRICK).colorSide);
+        const u32 dark = lum(blocks().get(DUNGEON_BRICK).color);
         std::snprintf(m, sizeof(m), "тёмная кладка %u: темнее камня %u и кирпича %u, светлее коренной %u",
-                      dark, lum(blocks().get(STONE).colorSide), lum(blocks().get(BRICK).colorSide),
-                      lum(blocks().get(BEDROCK).colorSide));
-        check(dark + 20 < lum(blocks().get(STONE).colorSide) &&
-              dark + 20 < lum(blocks().get(BRICK).colorSide) &&
-              dark > lum(blocks().get(BEDROCK).colorSide) + 10, m);
-        check(lum(blocks().get(BASALT).colorSide) < dark,
+                      dark, lum(blocks().get(STONE).color), lum(blocks().get(BRICK).color),
+                      lum(blocks().get(BEDROCK).color));
+        check(dark + 20 < lum(blocks().get(STONE).color) &&
+              dark + 20 < lum(blocks().get(BRICK).color) &&
+              dark > lum(blocks().get(BEDROCK).color) + 10, m);
+        check(lum(blocks().get(BASALT).color) < dark,
               "застывшая лава темнее кладки — видно, что это не стена");
     }
 

@@ -57,8 +57,7 @@ void registerBlockTypes() {
     using L = Liquid;
     auto reg = [&](u16 id, const char* name,
                    bool solid, bool transparent, Liquid liquid,
-                   bool emissive, u8 light,
-                   BlockColor top, BlockColor side, BlockColor bottom,
+                   bool emissive, u8 light, BlockColor color,
                    u8 jitter = 0)
     {
         BlockDef d{};
@@ -70,18 +69,18 @@ void registerBlockTypes() {
         d.emitsLight = light > 0;
         d.hasCollision = solid;
         d.lightLevel = light;
-        d.colorTop = top;
-        d.colorSide = side;
-        d.colorBottom = bottom;
+        d.color = color;
         d.colorJitter = jitter & 3u;
         inst.registerBlock(id, d);
     };
 
-    // Один материал — один цвет. Верх, бок и низ различаются
-    // только там, где это и правда разный материал: трава на
-    // земле, спил на коре. Всё остальное различает освещённость
-    // грани, и она задана в одном месте — FACE_LIGHT в
-    // shaders/voxel.frag.
+    // Один блок — один цвет со всех сторон (поручение автора 17
+    // октября 2026, ROADMAP 3.5.8): трава зелёная и сбоку, бревно —
+    // кора и на торце. Грани различает освещённость, и она задана в
+    // одном месте — FACE_LIGHT в shaders/voxel.frag. У невидимых
+    // блоков (стволы, станки, вещи интерьера — их рисует модель) цвет
+    // — их тела: им окрашены щепки при сломе; у светящихся — огня: из
+    // него берётся цвет света (render/lights.h).
     //
     // Палитра подбиралась по трём правилам: соседние материалы
     // должны различаться по СВЕТЛОТЕ, а не только по тону (иначе
@@ -99,49 +98,47 @@ void registerBlockTypes() {
     // обязаны оставаться ровными, иначе кладка и наст начинают
     // рябить.
     //
-    //  ID          имя        тв.  прз.  жидк.    свеч. св.  верх                    бок                     низ                     крап.
-    reg(STONE,    "Stone",     true,  false, L::None, false, 0, bcolor(142,144,152),   bcolor(142,144,152),   bcolor(142,144,152));
-    reg(DIRT,     "Dirt",      true,  false, L::None, false, 0, bcolor(122, 89, 56),   bcolor(122, 89, 56),   bcolor(122, 89, 56), 2);
-    reg(GRASS,    "Grass",     true,  false, L::None, false, 0, bcolor(124,186, 84),   bcolor(122, 89, 56),   bcolor(122, 89, 56), 2);
-    reg(SAND,     "Sand",      true,  false, L::None, false, 0, bcolor(222,204,146),   bcolor(222,204,146),   bcolor(222,204,146));
-    reg(WATER,    "Water",     false, true,  L::Water,false, 0, bcolor( 58,117,188,160), bcolor( 58,117,188,160), bcolor( 58,117,188,160));
-    reg(WOOD,     "Wood",      true,  false, L::None, false, 0, bcolor(158,122, 74),   bcolor(104, 74, 44),   bcolor(158,122, 74));
-    reg(LEAVES,   "Leaves",    true,  true,  L::None, false, 0, bcolor( 84,143, 60),   bcolor( 84,143, 60),   bcolor( 84,143, 60), 3);
-    reg(SNOW,     "Snow",      true,  false, L::None, false, 0, bcolor(243,247,251),   bcolor(243,247,251),   bcolor(243,247,251));
-    reg(ICE,      "Ice",       true,  true,  L::None, false, 0, bcolor(174,217,239,205), bcolor(174,217,239,205), bcolor(174,217,239,205));
-    reg(LAVA,     "Lava",      false, true,  L::Lava, true, 15, bcolor(230,103, 34),   bcolor(230,103, 34),   bcolor(230,103, 34));
+    //  ID          имя        тв.  прз.  жидк.    свеч. св.  цвет                    крап.
+    reg(STONE,    "Stone",     true,  false, L::None, false, 0, bcolor(142,144,152));
+    reg(DIRT,     "Dirt",      true,  false, L::None, false, 0, bcolor(122, 89, 56), 2);
+    reg(GRASS,    "Grass",     true,  false, L::None, false, 0, bcolor(124,186, 84), 2);
+    reg(SAND,     "Sand",      true,  false, L::None, false, 0, bcolor(222,204,146));
+    reg(WATER,    "Water",     false, true,  L::Water,false, 0, bcolor( 58,117,188,160));
+    reg(WOOD,     "Wood",      true,  false, L::None, false, 0, bcolor(104, 74, 44));
+    reg(LEAVES,   "Leaves",    true,  true,  L::None, false, 0, bcolor( 84,143, 60), 3);
+    reg(SNOW,     "Snow",      true,  false, L::None, false, 0, bcolor(243,247,251));
+    reg(ICE,      "Ice",       true,  true,  L::None, false, 0, bcolor(174,217,239,205));
+    reg(LAVA,     "Lava",      false, true,  L::Lava, true, 15, bcolor(230,103, 34));
     // Руды: не «камень с крапинами», а свой цвет на весь блок.
     // При одном цвете на материал серая руда на серой породе
     // перестаёт быть видна вовсе — раньше её выдавала крапчатость.
-    reg(IRON_ORE, "Iron Ore",  true,  false, L::None, false, 0, bcolor(176,152,134),   bcolor(176,152,134),   bcolor(176,152,134));
-    reg(GOLD_ORE, "Gold Ore",  true,  false, L::None, false, 0, bcolor(204,174, 84),   bcolor(204,174, 84),   bcolor(204,174, 84));
-    reg(BEDROCK,  "Bedrock",   true,  false, L::None, false, 0, bcolor( 60, 60, 68),   bcolor( 60, 60, 68),   bcolor( 60, 60, 68));
+    reg(IRON_ORE, "Iron Ore",  true,  false, L::None, false, 0, bcolor(176,152,134));
+    reg(GOLD_ORE, "Gold Ore",  true,  false, L::None, false, 0, bcolor(204,174, 84));
+    reg(BEDROCK,  "Bedrock",   true,  false, L::None, false, 0, bcolor( 60, 60, 68));
 
     // Строительные материалы. Подобраны по тому же правилу, что и
     // всё остальное: соседние по месту материалы обязаны
     // различаться СВЕТЛОТОЙ. Доска стоит рядом с соломой и с
     // камнем фундамента, солома — на фоне неба и листвы.
-    reg(PLANK,    "Plank",     true,  false, L::None, false, 0, bcolor(198,164,116),   bcolor(198,164,116),   bcolor(198,164,116));
-    reg(THATCH,   "Thatch",    true,  false, L::None, false, 0, bcolor(176,134, 52),   bcolor(162,122, 46),   bcolor(162,122, 46));
+    reg(PLANK,    "Plank",     true,  false, L::None, false, 0, bcolor(198,164,116));
+    reg(THATCH,   "Thatch",    true,  false, L::None, false, 0, bcolor(176,134, 52));
     // Стекло прозрачно, но твёрдо: сквозь него видно, а войти
     // нельзя. Мешер строит грань на границе с прозрачным, поэтому
     // окно в стене не дырявит дом.
-    reg(GLASS,    "Glass",     true,  true,  L::None, false, 0, bcolor(190,218,232,110), bcolor(190,218,232,110), bcolor(190,218,232,110));
+    reg(GLASS,    "Glass",     true,  true,  L::None, false, 0, bcolor(190,218,232,110));
     // Фонарь светит. Раньше в середине деревянного дома лежала
     // лужа ЛАВЫ — она и была «факелом».
-    reg(LANTERN,  "Lantern",   true,  false, L::None, true, 13, bcolor(255,198, 96),   bcolor(236,176, 78),   bcolor(236,176, 78));
+    reg(LANTERN,  "Lantern",   true,  false, L::None, true, 13, bcolor(255,198, 96));
 
     // Кактус. Зелень холоднее и темнее травы и листвы: он стоит на
     // песке, а песок — самый светлый материал в игре, и по тому же
     // правилу светлоты кактус обязан быть заметно темнее подложки.
-    // Макушка чуть светлее бока — ровно как спил у дерева, и по
-    // той же причине: это и правда другая грань материала.
-    reg(CACTUS,   "Cactus",    true,  false, L::None, false, 0, bcolor( 96,150, 88),   bcolor( 68,118, 66),   bcolor( 68,118, 66));
+    reg(CACTUS,   "Cactus",    true,  false, L::None, false, 0, bcolor( 68,118, 66));
 
     // Тёсаный камень. Светлее и теплее дикого: обтёсанный скол
     // ловит свет иначе, и ровно по этому его и отличают от скалы
     // — а отличать надо, иначе каменная деревня не читается.
-    reg(BRICK,    "Brick",     true,  false, L::None, false, 0, bcolor(176,170,160),   bcolor(158,152,142),   bcolor(140,134,126));
+    reg(BRICK,    "Brick",     true,  false, L::None, false, 0, bcolor(158,152,142));
 
     // Факел. Не твёрдый и без столкновения: сквозь него ходят, и
     // поставленный в узком ходе он этот ход не перекрывает.
@@ -149,20 +146,19 @@ void registerBlockTypes() {
     // чтобы мешер не склеивал его грани с соседями; альфа при
     // этом полная, и рисуется он непрозрачным.
     //
-    // Верхняя грань — пламя, боковая — древко: свет берётся из
-    // цвета ВЕРХНЕЙ грани, и «цветом огня» тут светит именно
-    // огонь, а не палка.
-    reg(TORCH,    "Torch",     false, true,  L::None, true, 14, bcolor(255,186, 84),   bcolor(126, 88, 52),   bcolor(126, 88, 52));
+    // Цвет — пламени: из него берётся цвет света, и «цветом огня»
+    // тут светит именно огонь, а не палка. Древко рисует модель.
+    reg(TORCH,    "Torch",     false, true,  L::None, true, 14, bcolor(255,186, 84));
 
     // Станки. Твёрдые (об них спотыкаются и на них встают) и
     // прозрачные — как стволы: мешер выводит грани соседей, а сам
     // станок рисует его модель. Цвета — щепок при сломе: доска,
     // железо, тёмное дерево.
-    reg(WORKBENCH,    "Workbench",     true, true, L::None, false, 0, bcolor(196,152, 98), bcolor(150,108, 62), bcolor(120, 84, 48));
-    reg(ANVIL,        "Anvil",         true, true, L::None, false, 0, bcolor(118,122,132), bcolor( 84, 88, 98), bcolor(104, 74, 44));
-    reg(ALCHEMY_TABLE,"Alchemy Table", true, true, L::None, false, 0, bcolor(112, 82, 58), bcolor( 86, 60, 42), bcolor( 70, 48, 34));
+    reg(WORKBENCH,    "Workbench",     true, true, L::None, false, 0, bcolor(150,108, 62));
+    reg(ANVIL,        "Anvil",         true, true, L::None, false, 0, bcolor( 84, 88, 98));
+    reg(ALCHEMY_TABLE,"Alchemy Table", true, true, L::None, false, 0, bcolor( 86, 60, 42));
     // Алтарь зачарования: тёсаный камень и аметист.
-    reg(ENCHANT_ALTAR,"Enchant Altar", true, true, L::None, false, 0, bcolor(150, 96, 214), bcolor(120,116,128), bcolor( 96, 92,104));
+    reg(ENCHANT_ALTAR,"Enchant Altar", true, true, L::None, false, 0, bcolor(120,116,128));
 
     // Вещи интерьеров. Мебель твёрдая — об неё спотыкаются и на неё
     // встают; мелочь (мешок, ведро, книги, посуда, свеча, травы) —
@@ -171,31 +167,31 @@ void registerBlockTypes() {
     // щепок при сломе. Столкновение — здесь, а не в файле: мир по зерну
     // один, загружено содержимое или нет; каталог content/props.toml с
     // ним сверяется (PropRegistry::load).
-    reg(PROP_TABLE,    "Table",        propIsFurniture(PROP_TABLE), true, L::None, false, 0, bcolor(176,132, 84), bcolor(140,102, 62), bcolor(110, 78, 46));
-    reg(PROP_CHAIR,    "Chair",        propIsFurniture(PROP_CHAIR), true, L::None, false, 0, bcolor(168,124, 78), bcolor(132, 96, 58), bcolor(104, 74, 44));
-    reg(PROP_BENCH,    "Bench",        propIsFurniture(PROP_BENCH), true, L::None, false, 0, bcolor(160,118, 74), bcolor(126, 90, 54), bcolor(100, 70, 42));
-    reg(PROP_BED,      "Bed",          propIsFurniture(PROP_BED), true, L::None, false, 0, bcolor(196, 64, 58), bcolor(140,102, 62), bcolor(110, 78, 46));
-    reg(PROP_CHEST,    "Chest",        propIsFurniture(PROP_CHEST), true, L::None, false, 0, bcolor(150,104, 58), bcolor(120, 82, 46), bcolor( 96, 66, 38));
-    reg(PROP_SHELF,    "Shelf",        propIsFurniture(PROP_SHELF), true, L::None, false, 0, bcolor(158,116, 72), bcolor(124, 88, 52), bcolor( 98, 70, 42));
-    reg(PROP_BARREL,   "Barrel",       propIsFurniture(PROP_BARREL), true, L::None, false, 0, bcolor(150,108, 64), bcolor(120, 86, 50), bcolor( 84, 88, 98));
-    reg(PROP_CRATE,    "Crate",        propIsFurniture(PROP_CRATE), true, L::None, false, 0, bcolor(190,150, 96), bcolor(160,122, 74), bcolor(130, 98, 58));
-    reg(PROP_SACK,     "Sack",         propIsFurniture(PROP_SACK), true, L::None, false, 0, bcolor(206,186,140), bcolor(186,164,118), bcolor(160,140, 98));
-    reg(PROP_BUCKET,   "Bucket",       propIsFurniture(PROP_BUCKET), true, L::None, false, 0, bcolor(150,108, 64), bcolor(120, 86, 50), bcolor( 84, 88, 98));
-    reg(PROP_HEARTH,   "Hearth",       propIsFurniture(PROP_HEARTH), true, L::None, false, 0, bcolor(140,136,130), bcolor(118,114,108), bcolor( 96, 92, 86));
-    reg(PROP_BOOKS,    "Books",        propIsFurniture(PROP_BOOKS), true, L::None, false, 0, bcolor(150, 52, 44), bcolor( 60, 84,140), bcolor( 70,120, 60));
-    reg(PROP_DISHES,   "Dishes",       propIsFurniture(PROP_DISHES), true, L::None, false, 0, bcolor(220,214,200), bcolor(176,128, 82), bcolor(150,108, 64));
-    reg(PROP_CANDLE,   "Candle",       propIsFurniture(PROP_CANDLE), true, L::None, true,  9, bcolor(255,200,110), bcolor(236,228,206), bcolor(236,228,206));
-    reg(PROP_HERBS,    "Drying Herbs", propIsFurniture(PROP_HERBS), true, L::None, false, 0, bcolor(110,150, 70), bcolor( 90,126, 58), bcolor(150,108, 64));
-    reg(PROP_TOOL_RACK,"Tool Rack",    propIsFurniture(PROP_TOOL_RACK), true, L::None, false, 0, bcolor(150,108, 64), bcolor(120,124,134), bcolor( 96, 66, 38));
-    reg(PROP_SHEAF,    "Wheat Sheaf",  propIsFurniture(PROP_SHEAF), true, L::None, false, 0, bcolor(222,190,104), bcolor(200,166, 84), bcolor(150,120, 60));
-    reg(PROP_LOG_STACK,"Log Stack",    propIsFurniture(PROP_LOG_STACK), true, L::None, false, 0, bcolor(196,156,100), bcolor(112, 80, 50), bcolor( 96, 68, 42));
-    reg(PROP_ORE_BASKET,"Ore Basket",  propIsFurniture(PROP_ORE_BASKET), true, L::None, false, 0, bcolor(120,112,104), bcolor(170,130, 80), bcolor(130, 96, 58));
-    reg(PROP_PELTS,    "Stretched Hide", propIsFurniture(PROP_PELTS), true, L::None, false, 0, bcolor(170,128, 88), bcolor(140,102, 62), bcolor(110, 78, 46));
-    reg(PROP_GRATE,    "Prison Grate", propIsFurniture(PROP_GRATE), true, L::None, false, 0, bcolor( 96,100,110), bcolor( 78, 82, 92), bcolor( 64, 66, 74));
-    reg(PROP_CHAIN,    "Chains",       propIsFurniture(PROP_CHAIN), true, L::None, false, 0, bcolor(104,106,114), bcolor( 84, 86, 94), bcolor( 70, 72, 80));
-    reg(PROP_COBWEB,   "Cobweb",       propIsFurniture(PROP_COBWEB), true, L::None, false, 0, bcolor(222,222,226), bcolor(206,206,212), bcolor(190,190,196));
-    reg(PROP_BONES,    "Bones",        propIsFurniture(PROP_BONES), true, L::None, false, 0, bcolor(222,212,186), bcolor(196,186,160), bcolor(170,160,136));
-    reg(PROP_COFFIN,   "Coffin",       propIsFurniture(PROP_COFFIN), true, L::None, false, 0, bcolor( 98, 70, 50), bcolor( 78, 56, 40), bcolor( 62, 44, 32));
+    reg(PROP_TABLE,    "Table",        propIsFurniture(PROP_TABLE), true, L::None, false, 0, bcolor(140,102, 62));
+    reg(PROP_CHAIR,    "Chair",        propIsFurniture(PROP_CHAIR), true, L::None, false, 0, bcolor(132, 96, 58));
+    reg(PROP_BENCH,    "Bench",        propIsFurniture(PROP_BENCH), true, L::None, false, 0, bcolor(126, 90, 54));
+    reg(PROP_BED,      "Bed",          propIsFurniture(PROP_BED), true, L::None, false, 0, bcolor(140,102, 62));
+    reg(PROP_CHEST,    "Chest",        propIsFurniture(PROP_CHEST), true, L::None, false, 0, bcolor(120, 82, 46));
+    reg(PROP_SHELF,    "Shelf",        propIsFurniture(PROP_SHELF), true, L::None, false, 0, bcolor(124, 88, 52));
+    reg(PROP_BARREL,   "Barrel",       propIsFurniture(PROP_BARREL), true, L::None, false, 0, bcolor(120, 86, 50));
+    reg(PROP_CRATE,    "Crate",        propIsFurniture(PROP_CRATE), true, L::None, false, 0, bcolor(160,122, 74));
+    reg(PROP_SACK,     "Sack",         propIsFurniture(PROP_SACK), true, L::None, false, 0, bcolor(186,164,118));
+    reg(PROP_BUCKET,   "Bucket",       propIsFurniture(PROP_BUCKET), true, L::None, false, 0, bcolor(120, 86, 50));
+    reg(PROP_HEARTH,   "Hearth",       propIsFurniture(PROP_HEARTH), true, L::None, false, 0, bcolor(118,114,108));
+    reg(PROP_BOOKS,    "Books",        propIsFurniture(PROP_BOOKS), true, L::None, false, 0, bcolor( 60, 84,140));
+    reg(PROP_DISHES,   "Dishes",       propIsFurniture(PROP_DISHES), true, L::None, false, 0, bcolor(176,128, 82));
+    reg(PROP_CANDLE,   "Candle",       propIsFurniture(PROP_CANDLE), true, L::None, true,  9, bcolor(255,200,110));
+    reg(PROP_HERBS,    "Drying Herbs", propIsFurniture(PROP_HERBS), true, L::None, false, 0, bcolor( 90,126, 58));
+    reg(PROP_TOOL_RACK,"Tool Rack",    propIsFurniture(PROP_TOOL_RACK), true, L::None, false, 0, bcolor(120,124,134));
+    reg(PROP_SHEAF,    "Wheat Sheaf",  propIsFurniture(PROP_SHEAF), true, L::None, false, 0, bcolor(200,166, 84));
+    reg(PROP_LOG_STACK,"Log Stack",    propIsFurniture(PROP_LOG_STACK), true, L::None, false, 0, bcolor(112, 80, 50));
+    reg(PROP_ORE_BASKET,"Ore Basket",  propIsFurniture(PROP_ORE_BASKET), true, L::None, false, 0, bcolor(170,130, 80));
+    reg(PROP_PELTS,    "Stretched Hide", propIsFurniture(PROP_PELTS), true, L::None, false, 0, bcolor(140,102, 62));
+    reg(PROP_GRATE,    "Prison Grate", propIsFurniture(PROP_GRATE), true, L::None, false, 0, bcolor( 78, 82, 92));
+    reg(PROP_CHAIN,    "Chains",       propIsFurniture(PROP_CHAIN), true, L::None, false, 0, bcolor( 84, 86, 94));
+    reg(PROP_COBWEB,   "Cobweb",       propIsFurniture(PROP_COBWEB), true, L::None, false, 0, bcolor(206,206,212));
+    reg(PROP_BONES,    "Bones",        propIsFurniture(PROP_BONES), true, L::None, false, 0, bcolor(196,186,160));
+    reg(PROP_COFFIN,   "Coffin",       propIsFurniture(PROP_COFFIN), true, L::None, false, 0, bcolor( 78, 56, 40));
 
     // Подземелье. Кладка темнее и холоднее деревенской (BRICK): по
     // светлоте её отличают и от скалы, и от постройки наверху; в
@@ -203,25 +199,23 @@ void registerBlockTypes() {
     // породой. Мшистая — той же светлоты, зеленее, крапчатая: сырость
     // разнородна. Застывшая лава — самое тёмное в игре после коренной
     // породы, с рыжиной: видно, чем она была.
-    reg(DUNGEON_BRICK,"Dark Masonry",  true,  false, L::None, false, 0, bcolor(104,102,112),   bcolor( 90, 88, 98),   bcolor( 78, 76, 86), 1);
-    reg(MOSSY_BRICK,  "Mossy Masonry", true,  false, L::None, false, 0, bcolor( 92,112, 80),   bcolor( 86,100, 82),   bcolor( 76, 84, 72), 2);
-    reg(BASALT,       "Cooled Lava",   true,  false, L::None, false, 0, bcolor( 70, 56, 54),   bcolor( 58, 50, 50),   bcolor( 50, 44, 44), 2);
+    reg(DUNGEON_BRICK,"Dark Masonry",  true,  false, L::None, false, 0, bcolor( 90, 88, 98), 1);
+    reg(MOSSY_BRICK,  "Mossy Masonry", true,  false, L::None, false, 0, bcolor( 86,100, 82), 2);
+    reg(BASALT,       "Cooled Lava",   true,  false, L::None, false, 0, bcolor( 58, 50, 50), 2);
 
     // Щебень — между камнем и землёй и по цвету, и по светлоте:
     // осыпь под скалой обязана читаться переходом, а не пятном.
     // Крапчатый, как всё природное и разнородное.
-    reg(GRAVEL,   "Gravel",    true,  false, L::None, false, 0, bcolor(132,126,118),   bcolor(132,126,118),   bcolor(132,126,118), 2);
-    // Выгоревшая трава: соломенная зелень, бок — та же земля, что у
-    // травы. Светлее травы: сухое светлее живого.
-    reg(DRY_GRASS,"Dry Grass", true,  false, L::None, false, 0, bcolor(176,178, 94),   bcolor(122, 89, 56),   bcolor(122, 89, 56), 2);
+    reg(GRAVEL,   "Gravel",    true,  false, L::None, false, 0, bcolor(132,126,118), 2);
+    // Выгоревшая трава: соломенная зелень со всех сторон. Светлее
+    // травы: сухое светлее живого.
+    reg(DRY_GRASS,"Dry Grass", true,  false, L::None, false, 0, bcolor(176,178, 94), 2);
 
     // Стволы. Твёрдые и прозрачные: столкновение есть, а мешер к
     // ним выводит грани соседей. Невидимые — см. BlockDef::isInvisible.
-    // Верх окрашен в цвет кроны: сверху (карта, снимок мира) дерево
-    // видно кроной, а не спилом; бок — кора, и летящие при рубке
-    // щепки окрашены ею.
-    reg(TRUNK,      "Trunk",   true,  true,  L::None, false, 0, bcolor( 70,128, 58),   bcolor(104, 74, 44),   bcolor(104, 74, 44));
-    reg(CACTUS_CORE,"Cactus",  true,  true,  L::None, false, 0, bcolor( 96,150, 88),   bcolor( 68,118, 66),   bcolor( 68,118, 66));
+    // Цвет — кора: им окрашены летящие при рубке щепки.
+    reg(TRUNK,      "Trunk",   true,  true,  L::None, false, 0, bcolor(104, 74, 44));
+    reg(CACTUS_CORE,"Cactus",  true,  true,  L::None, false, 0, bcolor( 68,118, 66));
     // Факел — тоже: гранями во весь блок он был крупным оранжевым
     // кубом, а рисует его теперь модель предмета, та же, что на
     // значке (render/flora_models, world::collectBlockModels).

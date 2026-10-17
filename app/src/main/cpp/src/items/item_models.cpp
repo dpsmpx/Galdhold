@@ -114,12 +114,17 @@ VoxelModel make(i32 sx, i32 sy, i32 sz, bool flat, f32 voxel = VOXEL) {
 // ============================================================
 // Блоки: блок в миниатюре с узором своего материала
 // ============================================================
+//
+// Основа — цвет блока, один со всех сторон, как у блока в мире
+// (ROADMAP 3.5.8). Узор из мелких вокселей допустим (ответ автора 17
+// октября 2026), но он одинаков со всех сторон: «другой грани» —
+// дёрна над землёй, спила на коре — у миниатюры нет.
 VoxelModel miniBlock(u16 blockId) {
     const world::BlockDef& d = world::blocks().get(blockId);
     constexpr i32 N = 10;
     VoxelModel m = make(N, N, N, false);
     B b{ m, 0xB10C0000u + blockId };
-    const u32 top = opaque(d.colorTop), side = opaque(d.colorSide), bot = opaque(d.colorBottom);
+    const u32 base = opaque(d.color);
 
     auto surface = [&](i32 x, i32 y, i32 z) {
         return x == 0 || y == 0 || z == 0 || x == N - 1 || y == N - 1 || z == N - 1;
@@ -128,29 +133,19 @@ VoxelModel miniBlock(u16 blockId) {
     for (i32 y = 0; y < N; ++y)
         for (i32 z = 0; z < N; ++z)
             for (i32 x = 0; x < N; ++x) {
-                u32 c = y == N - 1 ? top : (y == 0 ? bot : side);
+                u32 c = base;
                 f32 amp = 0.07f;
                 const f32 r = rnd(x, y, z, b.seed);
                 switch (blockId) {
-                    case world::GRASS: {
-                        // Дёрн свисает с верха неровной бахромой.
-                        const f32 fringe = y == N - 2 ? 0.55f : (y == N - 3 ? 0.15f : 0.f);
-                        if (y < N - 1 && r < fringe) c = top;
+                    case world::GRASS:
+                        // Дёрн — пятнами светлее и темнее, со всех сторон.
                         amp = 0.09f;
                         break;
-                    }
-                    case world::WOOD: {
-                        const f32 dx = (f32)x - 4.5f, dz = (f32)z - 4.5f;
-                        const f32 rad = std::sqrt(dx * dx + dz * dz);
-                        if (y == 0 || y == N - 1) {
-                            // Спил: годовые кольца, по краю кора.
-                            c = rad > 4.2f ? side : ((i32)rad % 2 ? shade(top, 0.86f) : top);
-                        } else if ((x + z) % 3 == 0) {
-                            c = shade(side, 0.84f);   // борозды коры
-                        }
+                    case world::WOOD:
+                        // Кора бороздами — со всех сторон, и на торце тоже.
+                        if ((x + z) % 3 == 0) c = shade(base, 0.84f);
                         amp = 0.05f;
                         break;
-                    }
                     case world::LEAVES:
                         // Крона: пятнистая и с дырами по поверхности.
                         if (surface(x, y, z) && r < 0.18f) { c = 0u; break; }
@@ -158,15 +153,16 @@ VoxelModel miniBlock(u16 blockId) {
                         break;
                     case world::IRON_ORE:
                     case world::GOLD_ORE: {
-                        // Порода с вкраплениями металла гнёздами 2×2.
-                        const u32 stone = opaque(world::blocks().get(world::STONE).colorSide);
-                        const bool vein = rnd(x / 2, y / 2, z / 2, b.seed ^ 0x5EEDu) < 0.28f;
-                        c = vein ? top : stone;
-                        amp = vein ? 0.10f : 0.06f;
+                        // Металл, как блок в мире, с гнёздами породы 2×2.
+                        const u32 stone = opaque(world::blocks().get(world::STONE).color);
+                        const bool rock = rnd(x / 2, y / 2, z / 2, b.seed ^ 0x5EEDu) < 0.28f;
+                        c = rock ? stone : base;
+                        amp = rock ? 0.06f : 0.10f;
                         break;
                     }
                     case world::CACTUS:
-                        if (y < N - 1 && (x % 3 == 0 || z % 3 == 0)) c = shade(side, 0.80f);
+                        // Рёбра — по бокам и по макушке.
+                        if (x % 3 == 0 || z % 3 == 0) c = shade(base, 0.80f);
                         if (surface(x, y, z) && r < 0.05f) c = rgb(236, 228, 176);   // колючки
                         amp = 0.05f;
                         break;
@@ -174,7 +170,7 @@ VoxelModel miniBlock(u16 blockId) {
                         // Кладка: ряды по три, швы вразбежку.
                         const i32 row = y / 3;
                         const bool mortar = y % 3 == 2 || ((x + z + (row % 2) * 3) % 6 == 5);
-                        c = mortar ? rgb(196, 188, 172) : side;
+                        c = mortar ? rgb(196, 188, 172) : base;
                         amp = mortar ? 0.03f : 0.08f;
                         break;
                     }

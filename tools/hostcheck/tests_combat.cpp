@@ -2595,10 +2595,8 @@ void testHitsLeaveAMark() {
             sumR += (f32)red(q.color);
             sumG += (f32)green(q.color);
             sumB += (f32)blue(q.color);
-            // Каждый осколок — оттенок верха или бока ТОГО ЖЕ блока.
-            const i32 dTop = std::abs(red(q.color) - red(stone.colorTop));
-            const i32 dSide = std::abs(red(q.color) - red(stone.colorSide));
-            if (std::min(dTop, dSide) > 48) ++offColor;
+            // Каждый осколок — оттенок ТОГО ЖЕ блока.
+            if (std::abs(red(q.color) - red(stone.color)) > 48) ++offColor;
         }
         check(n > 0, "слом блока рождает щепки");
         check(offColor == 0, "и все они — оттенки этого самого блока");
@@ -3078,7 +3076,7 @@ void testHitsLeaveAMark() {
             std::vector<render::BoxInstance> chips;
             render::particleInstances(world::particles(), glm::vec3(0.f, 90.f, 0.f), chips);
             const world::BlockDef& st = world::blocks().get(world::STONE);
-            const i32 wantR = (i32)((st.colorTop >> 24) & 0xFFu);
+            const i32 wantR = (i32)((st.color >> 24) & 0xFFu);
             i32 sum = 0, n = 0;
             for (const render::BoxInstance& q : chips) {
                 // Обратно из порядка видеокарты: R — младший байт.

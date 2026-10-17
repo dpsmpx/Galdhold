@@ -29,9 +29,8 @@ world::BlockDef readBlock(data::Table& t, data::Errors& err) {
     const i64 light = t.integer("light", 0, err);
     if (light < 0 || light > 15) t.fail(err, "light", "свечение — от 0 до 15");
 
-    d.colorTop    = t.color("top", err);
-    d.colorSide   = t.has("side")   ? t.color("side", err)   : d.colorTop;
-    d.colorBottom = t.has("bottom") ? t.color("bottom", err) : d.colorSide;
+    // Один цвет со всех сторон — как у блоков игры (ROADMAP 3.5.8).
+    d.color = t.color("color", err);
 
     d.isSolid      = solid;
     d.hasCollision = solid;

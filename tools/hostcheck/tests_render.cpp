@@ -341,7 +341,7 @@ void testVoxelShading() {
     // реестра: совпадает с блоком, иначе верхняя грань разошлась бы с
     // боками. Своего цвета воды у шейдера движка нет (Р1).
     {
-        const u32 c = world::blocks().get(world::WATER).faceColor(2);
+        const u32 c = world::blocks().get(world::WATER).color;
         const glm::vec4 want = glm::vec4((f32)((c >> 24) & 255u), (f32)((c >> 16) & 255u),
                                          (f32)((c >> 8) & 255u), (f32)(c & 255u)) / 255.f;
         render::CameraUbo u{};
@@ -831,38 +831,94 @@ void testFaceShadingHasSingleSource() {
           f.find("skyVis") == std::string::npos,
           "второго наклона по нормали в шейдере нет");
 
-    // ---- 3. и в реестре блоков тоже нет ----
+    // ---- 3. и в цвете граней тоже нет ----
     //
-    // Один материал — один цвет. Исключения ровно два и они
-    // проверяются поимённо: у травы земляной бок, у дерева светлый
-    // спил на тёмной коре. Всё остальное обязано совпадать.
+    // Каждый блок — одного цвета со всех сторон (поручение автора 17
+    // октября 2026, ROADMAP 3.5.8): трава не коричневая сбоку, бревно
+    // не светлое на торце. Цвет у блока один (BlockDef::color), и
+    // мешер красит им все грани. Проверяется на деле: блок в пустом
+    // чанке сшит мешером, и все вершины всех шести граней — одного
+    // цвета. Грани различает только свет (FACE_LIGHT выше).
     world::blocks();
-    struct Known { u16 id; const char* name; };
-    const Known same[] = {
-        { world::STONE,    "камень"  }, { world::DIRT,   "земля"  },
-        { world::SAND,     "песок"   }, { world::SNOW,   "снег"   },
-        { world::WATER,    "вода"    }, { world::ICE,    "лёд"    },
-        { world::LAVA,     "лава"    }, { world::LEAVES, "листва" },
-        { world::IRON_ORE, "руда железа" }, { world::GOLD_ORE, "руда золота" },
-        { world::BEDROCK,  "порода"  },
-    };
-    for (const auto& k : same) {
-        const world::BlockDef& d = world::blocks().get(k.id);
-        if (d.colorTop != d.colorSide || d.colorTop != d.colorBottom) {
-            std::printf("       у «%s» грани разного цвета\n", k.name);
-            check(false, "у однородных материалов все грани одного цвета");
-            return;
+    {
+        world::ChunkNeighbors none;
+        std::vector<world::Quad> qs;
+        std::vector<render::VoxelVertex> vs;
+        std::vector<u32> ix;
+        u32 opaque = 0;
+        usize tested = 0;
+        std::string bad;
+        for (u16 id = 1; id < world::BLOCK_COUNT; ++id) {
+            const world::BlockDef& d = world::blocks().get(id);
+            // Невидимые рисует модель; у верхней грани воды байты цвета
+            // везут толщу и течение.
+            if (d.isInvisible || d.isLiquid()) continue;
+            auto one = std::make_unique<world::Chunk>();
+            one->draft()[world::chunkIndex(8, 40, 8)] = id;
+            world::buildGreedyMesh(*one, none, qs);
+            render::buildChunkVertices(*one, qs, vs, ix, opaque);
+            std::set<u32> faces;
+            bool same = !vs.empty();
+            for (const world::Quad& q : qs) faces.insert(q.v0.face);
+            for (const render::VoxelVertex& v : vs)
+                if (v.r != vs[0].r || v.g != vs[0].g || v.b != vs[0].b) same = false;
+            ++tested;
+            if (!same || faces.size() != 6) bad += std::string(" ") + (d.name ? d.name : "?");
         }
+        char msg[220];
+        std::snprintf(msg, sizeof(msg), "у каждого из %zu видимых блоков все шесть граней одного цвета%s%s",
+                      tested, bad.empty() ? "" : "; разные у:", bad.c_str());
+        check(tested >= 20 && bad.empty(), msg);
     }
-    check(true, "у однородных материалов все грани одного цвета");
 
-    const world::BlockDef& grass = world::blocks().get(world::GRASS);
-    check(grass.colorTop != grass.colorSide, "у травы макушка отличается от бока");
-    check(grass.colorSide == world::blocks().get(world::DIRT).colorSide,
-          "а бок у неё — ровно земля");
-    const world::BlockDef& wood = world::blocks().get(world::WOOD);
-    check(wood.colorTop != wood.colorSide, "у дерева спил отличается от коры");
-    check(wood.colorTop == wood.colorBottom, "оба спила одинаковы");
+    // Миниатюра блока в сумке и на земле — из мелких вокселей, узор у
+    // неё допустим (ответ автора 17 октября 2026), но он одинаков со
+    // всех сторон: средний цвет каждой из шести граней — один.
+    {
+        std::string bad;
+        usize tested = 0;
+        for (u16 item = 1; item < items::ITEM_MAX_DEFS; ++item) {
+            const items::ItemDef& def = items::items().get(item);
+            if (def.category != items::ItemCategory::Block) continue;
+            const render::VoxelModel& m = items::itemModel(item);
+            if (m.sx < 4 || m.sx != m.sy || m.sx != m.sz) continue;
+            ++tested;
+            f32 mean[6][3] = {};
+            u32 cnt[6] = {};
+            const i32 N = m.sx;
+            for (i32 a = 0; a < N; ++a)
+                for (i32 b = 0; b < N; ++b) {
+                    const glm::ivec3 at[6] = { { N - 1, a, b }, { 0, a, b }, { a, N - 1, b },
+                                               { a, 0, b },     { a, b, N - 1 }, { a, b, 0 } };
+                    for (int f = 0; f < 6; ++f) {
+                        const u32 c = m.at(at[f].x, at[f].y, at[f].z);
+                        if ((c & 0xFFu) == 0u) continue;
+                        mean[f][0] += (f32)((c >> 24) & 0xFFu);
+                        mean[f][1] += (f32)((c >> 16) & 0xFFu);
+                        mean[f][2] += (f32)((c >>  8) & 0xFFu);
+                        ++cnt[f];
+                    }
+                }
+            bool ok = true;
+            for (int ch = 0; ch < 3; ++ch) {
+                f32 lo = 1e9f, hi = 0.f;
+                for (int f = 0; f < 6; ++f) {
+                    if (!cnt[f]) continue;
+                    const f32 v = mean[f][ch] / (f32)cnt[f];
+                    lo = std::min(lo, v);
+                    hi = std::max(hi, v);
+                }
+                // Узор из пятен и швов даёт гранями разброс в несколько
+                // единиц; «другая грань» — десятки.
+                if (hi - lo > 12.f) ok = false;
+            }
+            if (!ok) bad += std::string(" ") + items::items().name(item);
+        }
+        char msg[220];
+        std::snprintf(msg, sizeof(msg), "у миниатюр %zu блоков грани одного цвета%s%s",
+                      tested, bad.empty() ? "" : "; разные у:", bad.c_str());
+        check(tested >= 10 && bad.empty(), msg);
+    }
 
     // ---- 4. материалы различимы между собой ----
     //
@@ -875,8 +931,8 @@ void testFaceShadingHasSingleSource() {
              + 0.114f * (f32)((c >>  8) & 0xFF);
     };
     auto dist = [&](u16 a, u16 b) {
-        const world::BlockColor x = world::blocks().get(a).colorTop;
-        const world::BlockColor y = world::blocks().get(b).colorTop;
+        const world::BlockColor x = world::blocks().get(a).color;
+        const world::BlockColor y = world::blocks().get(b).color;
         const f32 dr = (f32)((i32)((x >> 24) & 0xFF) - (i32)((y >> 24) & 0xFF));
         const f32 dg = (f32)((i32)((x >> 16) & 0xFF) - (i32)((y >> 16) & 0xFF));
         const f32 db = (f32)((i32)((x >>  8) & 0xFF) - (i32)((y >>  8) & 0xFF));
@@ -888,8 +944,8 @@ void testFaceShadingHasSingleSource() {
           "железная руда отличима от камня");
     check(dist(world::GOLD_ORE, world::STONE) > 30.f,
           "золотая руда отличима от камня");
-    check(std::fabs(lum(world::blocks().get(world::GRASS).colorTop) -
-                    lum(world::blocks().get(world::DIRT).colorTop)) > 20.f,
+    check(std::fabs(lum(world::blocks().get(world::GRASS).color) -
+                    lum(world::blocks().get(world::DIRT).color)) > 20.f,
           "трава отличима от земли по светлоте, а не только по тону");
 }
 
