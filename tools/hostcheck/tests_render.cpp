@@ -4014,11 +4014,13 @@ void testModelsAreVoxelsEverywhere() {
     for (u16 id = 1; id < items::ITEM_COUNT; ++id)
         if (items::items().get(id).name) ids.push_back(id);
 
-    // ---- 1. Ни одного предмета-кубика ----
+    // ---- 1. Ни одного предмета-кубика, кроме самих блоков ----
     //
-    // Блок в сумке — блок в миниатюре, и кубом ему быть положено, но
-    // кубом из вокселей с узором материала, а не одним цветным кубом.
-    // Всё остальное — не коробка вовсе.
+    // Блок, что в мире рисуется гранями, в сумке — тот же блок: куб
+    // одного цвета (ROADMAP 3.5.8; что цвет — ровно цвет блока, сверяет
+    // проверка миниатюр). Всё остальное — и блоки, что стоят в мире
+    // моделью (факел, станки), — из мелких вокселей с оттенками и не
+    // коробка вовсе.
     {
         std::string boxes, plain;
         for (u16 id : ids) {
@@ -4040,20 +4042,21 @@ void testModelsAreVoxelsEverywhere() {
             const glm::ivec3 ext = hi - lo + 1;
             const bool solidBox = n == (usize)ext.x * ext.y * ext.z;
             const items::ItemDef& d = items::items().get(id);
-            const bool block = d.category == items::ItemCategory::Block &&
-                               d.payload.blockId != world::TORCH;
+            const bool cube = d.category == items::ItemCategory::Block &&
+                              items::placedModelItem(d.payload.blockId) == items::ITEM_NONE;
             const char* name = d.name;
-            if (solidBox && !block) { boxes += " "; boxes += name; }
-            if (block && (std::min({ ext.x, ext.y, ext.z }) < 8 || colors.size() < 8)) {
+            if (solidBox != cube) { boxes += " "; boxes += name; }
+            if (cube && (std::min({ ext.x, ext.y, ext.z }) < 8 || colors.size() != 1)) {
                 plain += " "; plain += name;
             }
-            if (!block && (n < 12 || colors.size() < 4)) { plain += " "; plain += name; }
+            if (!cube && (n < 12 || colors.size() < 4)) { plain += " "; plain += name; }
         }
-        std::snprintf(m, sizeof(m), "не блоки — не коробки:%s",
-                      boxes.empty() ? " все" : boxes.c_str());
+        std::snprintf(m, sizeof(m), "коробка — только блок, и блок — коробка; не так у:%s",
+                      boxes.empty() ? " никого" : boxes.c_str());
         check(boxes.empty(), m);
-        std::snprintf(m, sizeof(m), "у каждой модели много вокселей и оттенков%s%s",
-                      plain.empty() ? "" : ", а мало у:", plain.c_str());
+        std::snprintf(m, sizeof(m),
+                      "блок — куб одного цвета, прочие модели — много вокселей и оттенков%s%s",
+                      plain.empty() ? "" : "; не так у:", plain.c_str());
         check(plain.empty(), m);
     }
 
