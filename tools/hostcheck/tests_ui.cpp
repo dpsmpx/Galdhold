@@ -4406,6 +4406,107 @@ void testHeavyLoadButton() {
     config::L().setLanguage(savedCfg.language);
 }
 
+// ------------------------------------------------------------
+// Квадраты цены настроек графики (ROADMAP 3.5.1): у каждого пункта,
+// влияющего на производительность, — квадрат слева от строки, в
+// отступе панели; пункты «Максимума» — свои, и каждый включается сам.
+// ------------------------------------------------------------
+void testGraphicsCostSquares() {
+    group("графика: квадраты цены и пункты «Максимума»");
+    const config::Settings savedCfg = config::settingsConst();
+    config::settings() = config::Settings{};
+    config::L().setLanguage(config::Language::Russian);
+    auto& g = config::settings().graphics;
+    g.heavyLoad = true;   // видны и строки под кнопкой
+
+    UiRig rig(2400, 1080, 420);
+    rig.sys.openScreen(ui::Screen::Settings);
+    rig.frame();
+    rig.tap([&] { return rig.sys.settingsTabRect((u32)ui::SettingsTab::Render); });
+    rig.frame();
+
+    // Цена — у всего, что меняет нагрузку; без неё — личное без цены и
+    // то, что само набор других.
+    using R = ui::GfxRow;
+    const R noCost[] = { R::Preset, R::AutoTune, R::Vsync, R::Brightness, R::DynamicRes,
+                         R::HeavyLoad, R::HeavyVoice };
+    bool costs = true;
+    for (u32 r = 0; r < (u32)R::Count; ++r) {
+        bool none = false;
+        for (R n : noCost) none = none || (u32)n == r;
+        costs = costs && (ui::gfxRowCost((R)r) == ui::GfxCost::None) == none;
+    }
+    check(costs, "квадрат — у каждого пункта, влияющего на производительность, и только у них");
+    check(ui::gfxRowCost(R::AntiAliasing) == ui::GfxCost::High &&
+              ui::gfxRowCost(R::Shadows) == ui::GfxCost::High &&
+              ui::gfxRowCost(R::RenderScale) == ui::GfxCost::High &&
+              ui::gfxRowCost(R::ViewDistance) == ui::GfxCost::High &&
+              ui::gfxRowCost(R::Sky) == ui::GfxCost::Low,
+          "сглаживание, тени, разрешение и дальность — красные, небо — зелёное");
+
+    // Где квадрат: слева от своей строки, в отступе панели, по её
+    // середине, ни на одну строку не налезает.
+    const ui::GraphicsTabLayout G = rig.sys.graphicsTabLayout();
+    const ui::SettingsLayout L = rig.sys.settingsLayout();
+    bool placed = true, clear = true;
+    u32 squares = 0;
+    for (u32 r = 0; r < (u32)R::Count; ++r) {
+        const ui::Rect& c = G.cost[r];
+        const ui::Rect& row = G.rows[r];
+        if (row.w <= 0.f || ui::gfxRowCost((R)r) == ui::GfxCost::None) {
+            placed = placed && c.w <= 0.f;
+            continue;
+        }
+        ++squares;
+        const f32 gap = row.x - (c.x + c.w);
+        placed = placed && c.w > 0.f && c.w == c.h && gap > 0.f && gap < L.pad * 0.5f &&
+                 c.x >= L.panel.x &&
+                 std::fabs((c.y + c.h * 0.5f) - (row.y + row.h * 0.5f)) <= 1.f;
+        for (u32 o = 0; o < (u32)R::Count; ++o)
+            if (G.rows[o].w > 0.f && rectsOverlap(c, G.rows[o])) clear = false;
+    }
+    char m[160];
+    std::snprintf(m, sizeof(m), "квадратов %u — слева от своих строк, в отступе панели", squares);
+    check(placed && squares > 10, m);
+    check(clear, "квадрат не налезает ни на одну строку");
+
+    auto reveal = [&](R row) {
+        rig.frame();
+        const ui::Rect r = rig.sys.graphicsRowRect((u32)row);
+        const ui::Rect v = rig.sys.graphicsTabLayout().view;
+        const f32 at = rig.sys.settingsScrollOffset();
+        if (r.y < v.y) rig.sys.scrollSettingsTo(at - (v.y - r.y));
+        else if (r.y + r.h > v.y + v.h) rig.sys.scrollSettingsTo(at + (r.y + r.h) - (v.y + v.h));
+        rig.frame();
+    };
+    // Пункты «Максимума» — свои: каждый включается сам и делает набор своим.
+    g.preset = config::GraphicsPreset::High;
+    config::applyPreset(g);
+    reveal(R::FloraFar);
+    rig.tap([&] { return rig.sys.graphicsRowRect((u32)R::FloraFar); });
+    check(g.floraFar && g.preset == config::GraphicsPreset::Custom,
+          "«Растительность дальше» включается касанием, набор — свой");
+    g.preset = config::GraphicsPreset::High;
+    config::applyPreset(g);
+    reveal(R::ShadowFlora);
+    rig.tap([&] { return rig.sys.graphicsRowRect((u32)R::ShadowFlora); });
+    check(g.shadowFlora && g.preset == config::GraphicsPreset::Custom,
+          "«Полные тени растений» включается касанием, набор — свой");
+    g.preset = config::GraphicsPreset::High;
+    config::applyPreset(g);
+    reveal(R::ObjectDetail);
+    rig.tap([&] { return rig.sys.graphicsRowRect((u32)R::ObjectDetail); });
+    check(g.objectDetail == config::ObjectDetail::Full, "у «Детализации» третье значение — «Полная»");
+    std::vector<std::string> sink;
+    rig.sys.setTextSink(&sink);
+    rig.frame();
+    rig.sys.setTextSink(nullptr);
+    check(onScreen(sink, config::T(config::StrKey::Gfx_Full)), "и оно подписано на экране");
+
+    config::settings() = savedCfg;
+    config::L().setLanguage(savedCfg.language);
+}
+
 void testDebugWindow() {
     group("окно отладки: вход из настроек, вкладки, касания, журнал");
     const config::Settings savedCfg = config::settingsConst();
@@ -9690,21 +9791,31 @@ void testSettingsButtonsWork() {
         check(g.preset == config::GraphicsPreset::Custom,
               "ручная правка параметра пресета делает набор своим");
 
-        // Пресет — по кругу Low, Medium, High (пресета Auto нет:
-        // замер снижает выбранный — это автонастройка), и каждый ставит
-        // свои значения.
-        g.preset = config::GraphicsPreset::High;
-        tap(row((u32)ui::GfxRow::Preset));
-        check(g.preset == config::GraphicsPreset::Low &&
-              config::matchesLevel(g, config::QualityLevel::Low),
-              "пресет Low выбирается нажатием и ставит свои значения");
-        tap(row((u32)ui::GfxRow::Preset));
+        // Пресет — по кругу Low, Medium, High, «Максимум» (пресета Auto
+        // нет: замер снижает выбранный — это автонастройка), и каждый
+        // ставит свои значения. «Максимум» — только через предупреждение
+        // (ROADMAP 3.5.1).
+        g.preset = config::GraphicsPreset::Medium;
         tap(row((u32)ui::GfxRow::Preset));
         check(g.preset == config::GraphicsPreset::High &&
-              config::matchesLevel(g, config::QualityLevel::High),
-              "за ним Medium и High");
+              config::matchesLevel(g, config::QualityLevel::High) && !sys.confirm.active,
+              "за Medium — High, без вопроса, со своими значениями");
         tap(row((u32)ui::GfxRow::Preset));
-        check(g.preset == config::GraphicsPreset::Low, "и снова Low");
+        check(sys.confirm.active && g.preset == config::GraphicsPreset::High &&
+                  sys.confirm.question == config::T(config::StrKey::Gfx_MaxConfirm),
+              "за High — сперва предупреждение: «Максимум» лишь для самых мощных устройств");
+        tap(sys.confirmButtonRect(0));
+        check(!sys.confirm.active && g.preset == config::GraphicsPreset::High,
+              "«Отмена» — High, как был");
+        tap(row((u32)ui::GfxRow::Preset));
+        tap(sys.confirmButtonRect(1));
+        check(g.preset == config::GraphicsPreset::Maximum &&
+                  config::matchesLevel(g, config::QualityLevel::Maximum),
+              "«Применить» — «Максимум» со своими значениями");
+        tap(row((u32)ui::GfxRow::Preset));
+        check(g.preset == config::GraphicsPreset::Low &&
+                  config::matchesLevel(g, config::QualityLevel::Low) && !sys.confirm.active,
+              "за «Максимумом» — снова Low, без вопроса");
 
         // Автонастройка — переключатель, личный: набор своим не делает.
         g.preset = config::GraphicsPreset::High;

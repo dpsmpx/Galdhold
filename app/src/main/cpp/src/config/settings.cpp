@@ -279,6 +279,8 @@ bool Settings::save(const std::string& path) const {
     w("anti_aliasing",        toKey(g.antiAliasing));
     w("entity_distance",      toKey(g.entityDistance));
     w("object_detail",        toKey(g.objectDetail));
+    wb("flora_far",           g.floraFar);
+    wb("shadow_flora",        g.shadowFlora);
     wi("lod_distance",        g.lodDistance);
     // Итог мини-замера первого запуска: предел ползунка дальности и
     // потолок памяти мира. Ноль — замера ещё не было.
@@ -440,6 +442,8 @@ bool Settings::load(const std::string& path) {
         else if (gfx("anti_aliasing", kv))   fromKey(kv.value, g.antiAliasing);
         else if (gfx("entity_distance", kv)) fromKey(kv.value, g.entityDistance);
         else if (gfx("object_detail", kv))   fromKey(kv.value, g.objectDetail);
+        else if (gfx("flora_far", kv))       g.floraFar = readBool(kv.value, g.floraFar);
+        else if (gfx("shadow_flora", kv))    g.shadowFlora = readBool(kv.value, g.shadowFlora);
         else if (gfx("lod_distance", kv))    g.lodDistance = readI32(kv.value, g.lodDistance);
         else if (gfx("view_distance_limit", kv))
             g.viewDistanceLimit = readI32(kv.value, g.viewDistanceLimit);

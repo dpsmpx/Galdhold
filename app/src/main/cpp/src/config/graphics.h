@@ -14,16 +14,19 @@
 
 namespace config {
 
-/// Пресет. Low/Medium/High — готовые наборы (LEVELS в graphics.cpp).
-/// Custom — ручной набор: игрок поменял параметр, который входит в
-/// пресет. Пресета Auto нет: замер не выбирает пресет, а снижает
-/// выбранный — это автонастройка (GraphicsSettings::autoTune; решение
-/// автора 3 октября 2026).
-enum class GraphicsPreset : u8 { Low = 0, Medium, High, Custom, Count };
+/// Пресет. Low/Medium/High/Maximum — готовые наборы (LEVELS в
+/// graphics.cpp). Maximum — особый режим для самых мощных устройств
+/// (ROADMAP 3.5.1): снимает часть упрощений, которые обычные пресеты
+/// держат, и выбирается только с подтверждением; автонастройка в него
+/// не поднимает — она только снижает выбранное. Custom — ручной набор:
+/// игрок поменял параметр, который входит в пресет. Пресета Auto нет:
+/// замер не выбирает пресет, а снижает выбранный — это автонастройка
+/// (GraphicsSettings::autoTune; решение автора 3 октября 2026).
+enum class GraphicsPreset : u8 { Low = 0, Medium, High, Maximum, Custom, Count };
 
-/// Уровень пресета. Совпадает с порядком Low/Medium/High в
+/// Уровень пресета. Совпадает с порядком Low/Medium/High/Maximum в
 /// GraphicsPreset.
-enum class QualityLevel : u8 { Low = 0, Medium, High, Count };
+enum class QualityLevel : u8 { Low = 0, Medium, High, Maximum, Count };
 
 enum class DynamicResolution : u8 { Off = 0, Balanced, Performance, Count };
 enum class VegetationQuality : u8 { Off = 0, Low, Medium, High, Count };
@@ -36,9 +39,9 @@ enum class AntiAliasing      : u8 { Off = 0, Fxaa, Msaa2, Msaa4, Count };
 enum class EntityDistance    : u8 { Short = 0, Normal, Long, Count };
 /// Full — без ступеней детальности: полная модель на любом расстоянии.
 /// Одна настройка для «Максимума» (ROADMAP 3.5.1) и тумблера тяжёлой
-/// нагрузки «Без упрощения вдали» (3.5.3); выбрать её в списке — с
-/// «Максимумом», до него её даёт только тяжёлая нагрузка
-/// (GraphicsSettings::objectDetailNow).
+/// нагрузки «Без упрощения вдали» (3.5.3): «Максимум» её ставит, в
+/// списке «Детализации» она — третьим значением, а тяжёлая нагрузка
+/// даёт её поверх выбранной (GraphicsSettings::objectDetailNow).
 enum class ObjectDetail      : u8 { Low = 0, High, Full, Count };
 
 /// Пределы числовых параметров.
@@ -59,6 +62,9 @@ constexpr i32 VIEW_DISTANCE_FAR_MAX = 64;
 /// Во сколько раз «Дальше предела» отодвигает тени: ближние каскады те
 /// же, растягивается последний (RenderSystem).
 constexpr f32 SHADOW_FAR_SCALE = 2.f;
+/// Во сколько раз «Растительность дальше» отодвигает край подлеска и
+/// мелочи (render::FLORA_RANGES): кусты с 64 до 96 м, трава с 40 до 60.
+constexpr f32 FLORA_FAR_SCALE = 1.5f;
 /// Полная детальность растений и камней — до этого расстояния, метров
 /// (блок — метр): дальше модель идёт ступенями проще. Ползунок «Полная
 /// детальность до» (поручение автора 14 октября 2026: при обычных
@@ -145,6 +151,14 @@ struct GraphicsSettings {
     AntiAliasing      antiAliasing   = AntiAliasing::Msaa2;
     EntityDistance    entityDistance = EntityDistance::Long;
     ObjectDetail      objectDetail   = ObjectDetail::High;
+    /// «Растительность дальше» (ROADMAP 3.5.1): подлесок и мелочь видны
+    /// в FLORA_FAR_SCALE раз дальше — снимает их обрыв вдали
+    /// (render::floraQuality). Ставит «Максимум».
+    bool              floraFar       = false;
+    /// «Полные тени растений»: карта теней — той же ступенью
+    /// детальности, что кадр, а не на ступень грубее (render::FloraBatch).
+    /// Ставит «Максимум».
+    bool              shadowFlora    = false;
 
     /// Сколько ступеней лестницы автонастройка сейчас держит снятыми;
     /// 0 — выбранная графика как есть. Помнится между запусками:
@@ -197,7 +211,8 @@ struct GraphicsSettings {
 
 enum class TuneKnob : u8 {
     AntiAliasing, Shadows, Particles, RenderScale, Vegetation, Sky,
-    EntityDistance, ObjectDetail, Ao, Lights, VegetationAnim, ViewDistance, Count
+    EntityDistance, ObjectDetail, Ao, Lights, VegetationAnim, ViewDistance,
+    FloraFar, ShadowFlora, Count
 };
 
 /// Что лестница не опускает никогда (решение автора 3 октября 2026,

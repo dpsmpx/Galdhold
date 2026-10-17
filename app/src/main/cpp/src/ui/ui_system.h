@@ -386,9 +386,9 @@ enum class GfxRow : u8 {
     // Основное
     Preset = 0, AutoTune, Fov, RenderScale, ViewDistance, Vsync, Brightness, DynamicRes,
     // Мир
-    Vegetation, VegetationAnim, Sky, Particles,
+    Vegetation, VegetationAnim, FloraFar, Sky, Particles,
     // Свет и тени
-    Ao, Lights, Shadows,
+    Ao, Lights, Shadows, ShadowFlora,
     // Изображение и объекты
     AntiAliasing, EntityDistance, ObjectDetail, LodDistance,
     // Тяжёлая нагрузка (ROADMAP 3.5.3): кнопка и строки под ней — они
@@ -400,6 +400,14 @@ constexpr u32 GFX_GROUPS = 5;
 /// Видна ли строка вкладки «Графика» при этих настройках: строки под
 /// кнопкой тяжёлой нагрузки — только при включённой.
 bool gfxRowShown(GfxRow row, const config::GraphicsSettings& g);
+
+/// Насколько строка вкладки «Графика» влияет на производительность
+/// (ROADMAP 3.5.1): квадрат у строки — зелёный (почти не влияет),
+/// оранжевый (заметно), красный (сильно). None — квадрата нет: строка
+/// цены не имеет (яркость, синхронизация, динамическое разрешение) или
+/// сама набор других (пресет, автонастройка, «позже»).
+enum class GfxCost : u8 { None = 0, Low, Noticeable, High };
+GfxCost gfxRowCost(GfxRow row);
 u32 graphicsGroupCount();
 
 /// Раскладка вкладки «Графика»: строк больше, чем у любой другой, и
@@ -408,6 +416,10 @@ u32 graphicsGroupCount();
 struct GraphicsTabLayout {
     Rect headers[GFX_GROUPS];
     Rect rows[(u32)GfxRow::Count];
+    /// Квадрат цены у строки (gfxRowCost) — слева от неё, в отступе
+    /// панели: строка не ужимается, и подписи остаются крупными. Пустой
+    /// — квадрата нет.
+    Rect cost[(u32)GfxRow::Count];
     f32  headerH  = 0.f;
     f32  contentH = 0.f;   ///< самая высокая колонка
     /// Плашка общей оценки производительности — над строками, не

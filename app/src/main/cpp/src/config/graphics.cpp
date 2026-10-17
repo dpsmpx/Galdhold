@@ -34,7 +34,7 @@ bool parse(const char* s, E& out, const char* const (&names)[N]) {
     return false;
 }
 
-const char* const PRESET_KEYS[]  = { "low", "medium", "high", "custom" };
+const char* const PRESET_KEYS[]  = { "low", "medium", "high", "maximum", "custom" };
 const char* const DYNRES_KEYS[]  = { "off", "balanced", "performance" };
 const char* const Q4_KEYS[]      = { "off", "low", "medium", "high" };
 const char* const Q3_KEYS[]      = { "low", "medium", "high" };
@@ -48,9 +48,17 @@ const char* const DETAIL_KEYS[]  = { "low", "high", "full" };
 /// сюда не входят.
 ///
 /// High — не «всё на максимум»: MSAA 4x, тени High и полная
-/// дальность остаются ручным выбором. High — это то, как игра
-/// рисовала до этого раздела, плюс сглаживание и тени среднего
-/// уровня, которые стоят на плиточном GPU умеренно.
+/// дальность остаются ручным выбором или «Максимумом». High — это то,
+/// как игра рисовала до этого раздела, плюс сглаживание и тени
+/// среднего уровня, которые стоят на плиточном GPU умеренно.
+///
+/// Maximum (ROADMAP 3.5.1) снимает упрощения, без которых картинка
+/// заметно лучше, а цена по силам только сильному GPU: ступени
+/// детальности (Full), обрыв подлеска вдали, грубые растения в карте
+/// теней, потолок дальности (до предела устройства по мини-замеру), и
+/// включает всё лучшее: MSAA 4x, тени High. Чего не трогает: воду
+/// (живая вода — только тяжёлая нагрузка, DECISIONS.md, история 13
+/// октября) и радиус жизни мира (симуляция, Р23).
 struct LevelValues {
     i32               renderScale;
     i32               viewDistance;
@@ -64,22 +72,34 @@ struct LevelValues {
     AntiAliasing      antiAliasing;
     EntityDistance    entityDistance;
     ObjectDetail      objectDetail;
+    bool              floraFar;
+    bool              shadowFlora;
 };
 
 constexpr LevelValues LEVELS[(u32)QualityLevel::Count] = {
     // Low: всё, что дорого на слабом GPU, выключено или урезано.
     { 70, 4, VegetationQuality::Low, false, SkyQuality::Low,
       ParticleQuality::Low, AoQuality::Low, LightQuality::Low, ShadowQuality::Off,
-      AntiAliasing::Off, EntityDistance::Short, ObjectDetail::Low },
+      AntiAliasing::Off, EntityDistance::Short, ObjectDetail::Low, false, false },
     // Medium
     { 85, 6, VegetationQuality::Medium, true, SkyQuality::Medium,
       ParticleQuality::Medium, AoQuality::High, LightQuality::High, ShadowQuality::Low,
-      AntiAliasing::Fxaa, EntityDistance::Normal, ObjectDetail::High },
+      AntiAliasing::Fxaa, EntityDistance::Normal, ObjectDetail::High, false, false },
     // High
     { 100, 7, VegetationQuality::High, true, SkyQuality::High,
       ParticleQuality::High, AoQuality::High, LightQuality::High, ShadowQuality::Medium,
-      AntiAliasing::Msaa2, EntityDistance::Long, ObjectDetail::High },
+      AntiAliasing::Msaa2, EntityDistance::Long, ObjectDetail::High, false, false },
+    // Maximum: дальность — до предела устройства (levelViewDistance).
+    { 100, VIEW_DISTANCE_MAX, VegetationQuality::High, true, SkyQuality::High,
+      ParticleQuality::High, AoQuality::High, LightQuality::High, ShadowQuality::High,
+      AntiAliasing::Msaa4, EntityDistance::Long, ObjectDetail::Full, true, true },
 };
+
+/// Дальность уровня на этом устройстве: не дальше предела ползунка
+/// (мини-замер первого запуска) — «Максимум» ставит сам предел.
+i32 levelViewDistance(const LevelValues& v, const GraphicsSettings& g) {
+    return std::min(v.viewDistance, g.viewDistanceMax());
+}
 
 } // namespace
 
@@ -94,9 +114,7 @@ void GraphicsSettings::clamp() {
     shadows      = clampEnum(shadows);
     antiAliasing = clampEnum(antiAliasing);
     entityDistance = clampEnum(entityDistance);
-    // Full в выборе игрока — с «Максимумом» (ROADMAP 3.5.1): до него
-    // список его не показывает, и из файла он сходит до High.
-    objectDetail = std::min(clampEnum(objectDetail), ObjectDetail::High);
+    objectDetail = clampEnum(objectDetail);
 
     // NaN сравнения не проходит и сквозь std::clamp проскакивает как
     // есть — поле с мусором из файла возвращается к умолчанию.
@@ -149,7 +167,7 @@ bool GraphicsSettings::isValid() const {
     if ((u8)shadows >= (u8)ShadowQuality::Count) return false;
     if ((u8)antiAliasing >= (u8)AntiAliasing::Count) return false;
     if ((u8)entityDistance >= (u8)EntityDistance::Count) return false;
-    if ((u8)objectDetail > (u8)ObjectDetail::High) return false;
+    if ((u8)objectDetail >= (u8)ObjectDetail::Count) return false;
     if (!(fov >= FOV_MIN && fov <= FOV_MAX)) return false;
     if (!(brightness >= BRIGHTNESS_MIN && brightness <= BRIGHTNESS_MAX)) return false;
     if (lodDistance < LOD_DISTANCE_MIN || lodDistance > LOD_DISTANCE_MAX ||
@@ -171,7 +189,7 @@ bool GraphicsSettings::isValid() const {
 void applyQualityLevel(GraphicsSettings& g, QualityLevel level) {
     const LevelValues& v = LEVELS[(u32)clampEnum(level)];
     g.renderScale    = v.renderScale;
-    g.viewDistance   = v.viewDistance;
+    g.viewDistance   = levelViewDistance(v, g);
     g.vegetation     = v.vegetation;
     g.vegetationAnim = v.vegetationAnim;
     g.sky            = v.sky;
@@ -182,6 +200,8 @@ void applyQualityLevel(GraphicsSettings& g, QualityLevel level) {
     g.antiAliasing   = v.antiAliasing;
     g.entityDistance = v.entityDistance;
     g.objectDetail   = v.objectDetail;
+    g.floraFar       = v.floraFar;
+    g.shadowFlora    = v.shadowFlora;
 }
 
 void applyPreset(GraphicsSettings& g) {
@@ -189,18 +209,20 @@ void applyPreset(GraphicsSettings& g) {
         case GraphicsPreset::Low:    applyQualityLevel(g, QualityLevel::Low);    break;
         case GraphicsPreset::Medium: applyQualityLevel(g, QualityLevel::Medium); break;
         case GraphicsPreset::High:   applyQualityLevel(g, QualityLevel::High);   break;
+        case GraphicsPreset::Maximum: applyQualityLevel(g, QualityLevel::Maximum); break;
         default: break;
     }
 }
 
 bool matchesLevel(const GraphicsSettings& g, QualityLevel level) {
     const LevelValues& v = LEVELS[(u32)clampEnum(level)];
-    return g.renderScale == v.renderScale && g.viewDistance == v.viewDistance &&
+    return g.renderScale == v.renderScale && g.viewDistance == levelViewDistance(v, g) &&
            g.vegetation == v.vegetation && g.vegetationAnim == v.vegetationAnim &&
            g.sky == v.sky && g.particles == v.particles &&
            g.ao == v.ao && g.lights == v.lights && g.shadows == v.shadows &&
            g.antiAliasing == v.antiAliasing && g.entityDistance == v.entityDistance &&
-           g.objectDetail == v.objectDetail;
+           g.objectDetail == v.objectDetail && g.floraFar == v.floraFar &&
+           g.shadowFlora == v.shadowFlora;
 }
 
 void markCustom(GraphicsSettings& g) { g.preset = GraphicsPreset::Custom; }
@@ -211,11 +233,20 @@ void markCustom(GraphicsSettings& g) { g.preset = GraphicsPreset::Custom; }
 
 namespace {
 
-/// Лестница целиком, для High со всем на максимуме. Для выбранных
-/// настроек из неё выпадают ступени, которым нечего снижать.
+/// Лестница целиком, для «Максимума». Для выбранных настроек из неё
+/// выпадают ступени, которым нечего снижать: у High первые ступени —
+/// те же, что были до «Максимума» (ROADMAP 3.5.1).
 constexpr TuneStep LADDER[] = {
+    // Сначала — то, что сверх High снял «Максимум»: глаз теряет меньше
+    // всего, а цена — заметная (подлесок вдали, полные растения в тенях
+    // и вдали).
+    { TuneKnob::FloraFar,       0 },
+    { TuneKnob::ShadowFlora,    0 },
+    { TuneKnob::ObjectDetail,   (i32)ObjectDetail::High },
     { TuneKnob::AntiAliasing,   (i32)AntiAliasing::Msaa2 },
     { TuneKnob::Shadows,        (i32)ShadowQuality::Medium },
+    // Дальше прежнего потолка ползунка дальности — дорого на любом GPU.
+    { TuneKnob::ViewDistance,   VIEW_DISTANCE_SAFE },
     { TuneKnob::Particles,      (i32)ParticleQuality::Medium },
     { TuneKnob::RenderScale,    90 },
     { TuneKnob::Vegetation,     (i32)VegetationQuality::Medium },
@@ -257,6 +288,8 @@ i32 knobValue(const GraphicsSettings& g, TuneKnob k) {
         case TuneKnob::Lights:         return (i32)g.lights;
         case TuneKnob::VegetationAnim: return g.vegetationAnim ? 1 : 0;
         case TuneKnob::ViewDistance:   return g.viewDistance;
+        case TuneKnob::FloraFar:       return g.floraFar ? 1 : 0;
+        case TuneKnob::ShadowFlora:    return g.shadowFlora ? 1 : 0;
         default:                       return 0;
     }
 }
@@ -275,6 +308,8 @@ void setKnob(GraphicsSettings& g, TuneKnob k, i32 v) {
         case TuneKnob::Lights:         g.lights         = (LightQuality)v;      break;
         case TuneKnob::VegetationAnim: g.vegetationAnim = v != 0;               break;
         case TuneKnob::ViewDistance:   g.viewDistance   = v;                    break;
+        case TuneKnob::FloraFar:       g.floraFar       = v != 0;               break;
+        case TuneKnob::ShadowFlora:    g.shadowFlora    = v != 0;               break;
         default: break;
     }
 }
@@ -315,7 +350,7 @@ const char* tuneKnobName(TuneKnob k) {
     static const char* const NAMES[] = {
         "anti_aliasing", "shadows", "particles", "render_scale", "vegetation", "sky",
         "entity_distance", "object_detail", "ambient_occlusion", "dynamic_lights",
-        "vegetation_animation", "view_distance",
+        "vegetation_animation", "view_distance", "flora_far", "shadow_flora",
     };
     static_assert(sizeof(NAMES) / sizeof(NAMES[0]) == (usize)TuneKnob::Count,
                   "имя у каждого параметра лестницы");

@@ -66,6 +66,9 @@ struct FloraQuality {
     f32  density[(u32)world::FloraClass::Count] = { 1.f, 1.f, 1.f };
     /// Множитель расстояний ступеней детальности (< 1 — грубее ближе).
     f32  lodScale = 1.f;
+    /// Карта теней — той же ступенью, что кадр («Полные тени растений»,
+    /// GraphicsSettings::shadowFlora); иначе — на ступень грубее.
+    bool shadowSameLod = false;
     /// lodScale без ступеней: первая ступень дальше любой дальности.
     /// Конечное число, а не бесконечность: сборка — с -ffast-math.
     static constexpr f32 LOD_OFF = 1e6f;
@@ -77,9 +80,12 @@ struct FloraQuality {
 /// стеной, в которую упирается игрок.
 /// `lodDistance` — где кончается полная детальность, метров
 /// (GraphicsSettings::lodDistance); по умолчанию — прежнее расстояние,
-/// ступени — как были.
+/// ступени — как были. `far` — «Растительность дальше» (подлесок и
+/// мелочь в FLORA_FAR_SCALE раз дальше), `shadowFull` — «Полные тени
+/// растений» (ROADMAP 3.5.1).
 FloraQuality floraQuality(config::VegetationQuality v, config::ObjectDetail d,
-                          i32 lodDistance = config::LOD_DISTANCE_BASE);
+                          i32 lodDistance = config::LOD_DISTANCE_BASE, bool far = false,
+                          bool shadowFull = false);
 
 /// Сборка кадра без видеокарты — отдельно, чтобы проверять.
 class FloraBatch {

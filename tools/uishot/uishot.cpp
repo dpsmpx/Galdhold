@@ -303,6 +303,9 @@ struct Opts {
     /// строки под кнопкой видны; 2 — выключена, открыт вопрос
     /// подтверждения, как после касания кнопки).
     int heavy = 0;
+    /// Вкладка «Графика»: пресет «Максимум» (ROADMAP 3.5.1): 1 — выбран,
+    /// 2 — открыто предупреждение, как после касания пресета на High.
+    int maximum = 0;
     /// Презентация: какой кадр ролика и через сколько секунд от его
     /// начала (текст уже проявился). Отрицательная доля загрузки —
     /// ролик идёт; 0..1 — мир ещё строится.
@@ -522,6 +525,7 @@ int main(int argc, char** argv) {
         else if (k == "--tune-notice") o.tuneNotice = std::atoi(next());
         else if (k == "--journal") o.journal = std::atoi(next());
         else if (k == "--heavy")  o.heavy = std::atoi(next());
+        else if (k == "--maximum") o.maximum = std::atoi(next());
         else if (k == "--nav")    o.nav = next();
         else if (k == "--keyboard") o.keyboard = std::atoi(next()) != 0;
         else if (k == "--shot")   o.presentShot = std::atoi(next());
@@ -556,6 +560,10 @@ int main(int argc, char** argv) {
     config::settings().uiScale = o.uiScale;
     config::settings().graphics.tuneDepth = std::max(0, o.tuneDepth);
     config::settings().graphics.heavyLoad = o.heavy == 1;
+    if (o.maximum == 1) {
+        config::settings().graphics.preset = config::GraphicsPreset::Maximum;
+        config::applyPreset(config::settings().graphics);
+    }
 
     ui::UiSystem sys;
     sys.setDensityDpi(o.dpi);
@@ -577,6 +585,9 @@ int main(int argc, char** argv) {
     if (o.heavy == 2)
         sys.askConfirm(config::T(config::StrKey::Gfx_HeavyConfirm),
                        config::T(config::StrKey::Gfx_HeavyAllow), [] {});
+    if (o.maximum == 2)
+        sys.askConfirm(config::T(config::StrKey::Gfx_MaxConfirm), config::T(config::StrKey::Apply),
+                       [] {});
     if (o.tuneNotice != 0) {
         sys.noteAutoTune(o.tuneNotice, 0.0);
         // Уведомление проявляется; снимок — в покое, а не на первом кадре.

@@ -14,7 +14,8 @@ namespace render {
 using world::FloraClass;
 using world::FloraInstance;
 
-FloraQuality floraQuality(config::VegetationQuality v, config::ObjectDetail d, i32 lodDistance) {
+FloraQuality floraQuality(config::VegetationQuality v, config::ObjectDetail d, i32 lodDistance,
+                          bool far, bool shadowFull) {
     using config::VegetationQuality;
     FloraQuality q;
     constexpr u32 MED = (u32)FloraClass::Medium, SMALL = (u32)FloraClass::Small;
@@ -47,6 +48,15 @@ FloraQuality floraQuality(config::VegetationQuality v, config::ObjectDetail d, i
     q.lodScale = d == config::ObjectDetail::Low  ? 0.5f * std::min(dist, 1.f)
                : d == config::ObjectDetail::Full ? FloraQuality::LOD_OFF
                                                  : dist;
+    // «Растительность дальше»: край подлеска и мелочи отодвигается, но
+    // не у выключенной растительности — нуль остаётся нулём. Деревья —
+    // и так до тумана. Порядок дальностей классов (деревья ≥ подлесок ≥
+    // мелочь) сохраняется: множитель один на оба класса.
+    if (far) {
+        q.range[MED]   *= config::FLORA_FAR_SCALE;
+        q.range[SMALL] *= config::FLORA_FAR_SCALE;
+    }
+    q.shadowSameLod = shadowFull;
     return q;
 }
 
@@ -155,8 +165,9 @@ void FloraBatch::addChunk(const glm::vec3& origin, const std::vector<FloraInstan
             if (d > visible) continue;
             const f32 ls = quality_.lodScale;
             lod = d < R.lod1 * ls ? 0u : d < R.lod2 * ls ? 1u : d < R.lod3 * ls ? 2u : 3u;
-            // Карта теней мельче экрана: ступень грубее ничего не теряет.
-            if (shadow_) lod = std::min(lod + 1u, FLORA_LODS - 1u);
+            // Карта теней мельче экрана: ступень грубее почти ничего не
+            // теряет. «Полные тени растений» — той же ступенью.
+            if (shadow_ && !quality_.shadowSameLod) lod = std::min(lod + 1u, FLORA_LODS - 1u);
             // У границы дальности мелочь вырастает из земли, а не
             // выскакивает: последние восемь блоков размер идёт от нуля.
             if (cls != FloraClass::Tree) scale *= std::clamp((visible - d) * 0.125f, 0.f, 1.f);
