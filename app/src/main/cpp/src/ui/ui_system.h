@@ -112,7 +112,8 @@ constexpr const char* LEGAL_NOTICES_FILE = "THIRD_PARTY_NOTICES.txt";
 enum class MenuGroup : u8 {
     Character,   ///< развитие персонажа: атрибуты, навыки
     World,       ///< мир вокруг: репутация у фракций
-    Game,        ///< сама игра: справка — книга-гайд (ROADMAP 3.3.5)
+    Help,        ///< помощь: справка — книга-гайд (ROADMAP 3.3.5); «Игра» —
+                 ///< уже вкладка настроек, имя другое
 };
 constexpr u32 MENU_GROUPS = 3;
 

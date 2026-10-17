@@ -14,8 +14,9 @@
 #
 #   libnative-lib.so (Android) — неурезанная библиотека той же сборки:
 #     её ищет в выходе gradle (app/build/intermediates/cxx) или берёт
-#     из VOXEL_SO — например, libnative-lib-unstripped.so.gz из релиза
-#     latest-apk, распакованную;
+#     из VOXEL_SO — например, неурезанную из выхода gradle той же
+#     сборки, что лежит в ветке apk-build (docs/PROCESS.md, «Сборки
+#     для скачивания»);
 #   Galdhold.exe (Windows) — символы DWARF той же сборки: VOXEL_DEBUG,
 #     а без него — по коммиту из строки «сборка: …» отчёта,
 #     <каталог символов>/<коммит>/Galdhold.debug (каталог —

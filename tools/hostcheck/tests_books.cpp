@@ -473,8 +473,21 @@ void testGuideBook() {
         usize help = items.size();
         for (usize k = 0; k < items.size(); ++k)
             if (items[k].label == config::StrKey::Menu_Help) help = k;
-        check(help < items.size() && items[help].group == ui::MenuGroup::Game,
-              "в паузе — «Справка» в группе «Игра»");
+        check(help < items.size() && items[help].group == ui::MenuGroup::Help,
+              "в паузе — «Справка» в группе «Помощь»");
+        {
+            // По-английски, без учёта регистра: «ИГРА» и «Игра» — одно имя.
+            const config::Language was = config::settingsConst().language;
+            config::L().setLanguage(config::Language::English);
+            auto low = [](std::string t) {
+                for (char& c : t) c = (char)std::tolower((unsigned char)c);
+                return t;
+            };
+            check(low(config::T(config::StrKey::Menu_GroupHelp)) !=
+                      low(config::T(config::StrKey::Settings_Game)),
+                  "группа паузы и вкладка настроек называются по-разному");
+            config::L().setLanguage(was);
+        }
         if (help < items.size()) {
             // Раскладка — с полкой участника, как её рисует пауза: значок
             // книги удлиняет левый столбец и сдвигает блок.
@@ -510,7 +523,7 @@ void testGuideBook() {
     }
 
     // ---- 4. Пауза с «Справкой» и полкой влезает (находка проверяющего) ----
-    // 960×540 dp: группа «Игра» — под статистикой, а не под разделами.
+    // 960×540 dp: группа «Помощь» — под статистикой, а не под разделами.
     {
         UiRig rig(1920, 1080, 320);
         rig.sys.enterGame();
@@ -523,4 +536,37 @@ void testGuideBook() {
                       (double)L.contentH, (double)L.area.h);
         check(L.columns && L.contentH <= L.area.h + 0.5f && L.block.w > 0.f, m);
     }
+}
+
+// ------------------------------------------------------------
+// Привязанное не бросается — и кнопки «Выбросить» у него нет
+// (проверяющий PR #195): прежде после подтверждения звучал бросок, а
+// вещь оставалась в сумке.
+// ------------------------------------------------------------
+void testBoundItemsHaveNoDrop() {
+    group("сумка: у привязанного нет «Выбросить»");
+    const config::Language wasLanguage = config::settingsConst().language;
+    config::L().setLanguage(config::Language::Russian);
+    UiRig rig(2400, 1080, 420);
+    auto* inv = rig.pl.inventory();
+    check(inv != nullptr, "сумка есть");
+    if (!inv) return;
+    rig.sys.openScreen(ui::Screen::Inventory);
+    auto cardSays = [&](u16 item) {
+        inv->at(0) = items::ItemStack{};
+        inv->at(0).itemId = item;
+        inv->at(0).count = 1;
+        rig.sys.selectedInvSlot = 0;
+        std::vector<std::string> sink;
+        rig.sys.setTextSink(&sink);
+        rig.frame();
+        rig.sys.setTextSink(nullptr);
+        inv->at(0) = items::ItemStack{};
+        rig.sys.selectedInvSlot = -1;
+        return onScreen(sink, config::T(config::StrKey::Inv_Drop));
+    };
+    check(items::items().get(items::ITEM_GUIDE_BOOK).bound, "Записки привязаны");
+    check(!cardSays(items::ITEM_GUIDE_BOOK), "у привязанной книги в карточке нет «Выбросить»");
+    check(cardSays(items::ITEM_IRON_INGOT), "у слитка железа — есть");
+    config::L().setLanguage(wasLanguage);
 }
