@@ -50,6 +50,10 @@ public:
     /// Непрозрачное: после ландшафта, до неба. Возвращает число вызовов.
     virtual u32 renderOpaque(vk::Context& ctx, VkDescriptorSet ds,
                              const math::Frustum& frustum) = 0;
+    /// Прозрачные модели (предмет льда): после неба, до воды — небо за
+    /// ними уже есть, а вода перед ними ложится поверх. Возвращает число
+    /// вызовов.
+    virtual u32 renderBlended(vk::Context& ctx, VkDescriptorSet ds) = 0;
     /// Полупрозрачное: после неба и воды. Возвращает число вызовов.
     virtual u32 renderTransparent(vk::Context& ctx, VkDescriptorSet ds) = 0;
     /// Тени моделей в каскад `cascade` конвейером глубины кадра.

@@ -1130,10 +1130,13 @@ int main(int argc, char** argv) {
 
     // ---- существа: те же меши частей, та же поза, тот же конвейер ----
     vk::GraphicsPipeline creaturePipe;
+    // Прозрачные модели (предмет льда) — своими конвейерами после неба,
+    // тыльные грани, затем ближние: как VoxelModelRenderer::renderBlended.
+    vk::GraphicsPipeline creatureBlendBack, creatureBlendFront;
     vk::Buffer creatureVb, creatureIb, creatureInst;
     struct CRange { u32 first = 0, count = 0; i32 vertexOffset = 0; };
     std::vector<CRange> cRanges;
-    std::vector<render::VoxelModelRenderer::Draw> cDraws;
+    std::vector<render::VoxelModelRenderer::Draw> cDraws, cBlendDraws;
     if (showcase || presentMode) {
         items::items();
         render::CreatureModels set;
@@ -1217,6 +1220,20 @@ int main(int argc, char** argv) {
         vk::PipelineDesc d = render::voxModelPipelineDesc(sceneRp, desc.layout(), DEPTH);
         d.samples = sceneSamples;
         if (!creaturePipe.create(dev, shaders, d)) { std::printf("vkcheck: конвейер существ\n"); return 1; }
+        // Прозрачные меши — из непрозрачных вызовов в свои, тем же
+        // правилом, что VoxelModelRenderer::upload; в тень не идут.
+        const auto split = std::stable_partition(cDraws.begin(), cDraws.end(),
+            [&](const render::VoxelModelRenderer::Draw& dr) { return !meshList[dr.model].translucent; });
+        cBlendDraws.assign(split, cDraws.end());
+        cDraws.erase(split, cDraws.end());
+        for (bool back : { true, false }) {
+            vk::PipelineDesc b = render::voxModelBlendPipelineDesc(sceneRp, desc.layout(), DEPTH, back);
+            b.samples = sceneSamples;
+            if (!(back ? creatureBlendBack : creatureBlendFront).create(dev, shaders, b)) {
+                std::printf("vkcheck: конвейер прозрачных моделей\n");
+                return 1;
+            }
+        }
         std::printf("vkcheck: витрина — моделей %u, мешей %zu, квадов в мешах %zu, "
                     "экземпляров %zu, вызовов %zu\n",
                     (unsigned)n, set.meshes().size(), quads, sorted.size(), cDraws.size());
@@ -1629,6 +1646,23 @@ int main(int argc, char** argv) {
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
                                     skyPipe.layout(), 0, 1, &ds0, 0, nullptr);
             vkCmdDraw(cmd, 3, 1, 0, 0);
+        }
+
+        // Прозрачные модели — после неба и до воды, как в игре.
+        if (!cBlendDraws.empty() && creatureInst.handle()) {
+            for (vk::GraphicsPipeline* p : { &creatureBlendBack, &creatureBlendFront }) {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p->handle());
+                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p->layout(),
+                                        0, 1, &set, 0, nullptr);
+                VkBuffer vbs[2] = { creatureVb.handle(), creatureInst.handle() };
+                VkDeviceSize offs[2] = { 0, 0 };
+                vkCmdBindVertexBuffers(cmd, 0, 2, vbs, offs);
+                vkCmdBindIndexBuffer(cmd, creatureIb.handle(), 0, VK_INDEX_TYPE_UINT32);
+                for (const auto& dr : cBlendDraws) {
+                    const CRange& r = cRanges[dr.model];
+                    vkCmdDrawIndexed(cmd, r.count, dr.count, r.first, r.vertexOffset, dr.firstInstance);
+                }
+            }
         }
 
         drawAll(blendPipe,  true);

@@ -97,6 +97,10 @@ inline bool read(const std::string& path, State& s) {
     for (u32 i = 0; ok && i < n; ++i) {
         render::VoxelMesh& m = s.meshes[i];
         ok = getVec(f, m.vertices) && getVec(f, m.indices) && get(f, m.boundsMin) && get(f, m.boundsMax);
+        // Прозрачность меша — по альфе его вершин, как её ставит
+        // render::meshVoxelModel: в файл она не пишется.
+        for (const render::VoxelModelVertex& v : m.vertices)
+            if ((v.colorGpu >> 24) < 0xFFu) m.translucent = true;
     }
     ok = ok && get(f, n) && n < (1u << 24);
     if (ok) s.instances.resize(n);

@@ -304,16 +304,18 @@ void RenderSystem::render(vk::Context& ctx) {
     }
     ctx.markPass(Pass::Sky);
 
-    // Полупрозрачное: вода, затем свечение — осадки, осколки, вспышки
-    // и заклинания. Всё это без записи глубины и смешиванием, поэтому
-    // идёт после неба: то, что нарисовано раньше, небо закрашивает.
-    // Свечение — после воды: капля перед водной гладью видна поверх
-    // неё, а не под ней.
+    // Полупрозрачное: прозрачные модели, вода, затем свечение —
+    // осадки, осколки, вспышки и заклинания. Всё это смешиванием,
+    // поэтому идёт после неба: то, что нарисовано раньше, небо
+    // закрашивает. Прозрачные модели (предмет льда) — до воды: глубину
+    // они пишут, и гладь перед ними ложится поверх. Свечение — после
+    // воды: капля перед водной гладью видна поверх неё, а не под ней.
     if (on(Pass::Water)) {
+        const u32 models = layer_ ? layer_->renderBlended(ctx, ds) : 0u;
         chunkRenderer_.renderBlended(ctx, voxelBlendPipeline_.handle(),
                                      voxelPipeline_.layout(), ds);
         const u32 glow = layer_ ? layer_->renderTransparent(ctx, ds) : 0u;
-        stats_.drawCalls[(u32)Pass::Water] = chunkRenderer_.lastBlendedChunks() + glow;
+        stats_.drawCalls[(u32)Pass::Water] = models + chunkRenderer_.lastBlendedChunks() + glow;
     }
     ctx.markPass(Pass::Water);
 

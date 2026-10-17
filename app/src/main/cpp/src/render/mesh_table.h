@@ -40,6 +40,8 @@ public:
     /// Нечего рисовать: номера нет или меш пуст.
     bool empty(u32 i) const { return i >= ranges_.size() || ranges_[i].indexCount == 0; }
     u32  quads(u32 i) const { return empty(i) ? 0u : ranges_[i].indexCount / 6u; }
+    /// Меш с прозрачными вокселями (VoxelMesh::translucent).
+    bool translucent(u32 i) const { return i < translucent_.size() && translucent_[i]; }
 
     /// Привязать буфер вершин (привязка 0) вместе с буфером экземпляров
     /// (привязка 1) и буфер индексов.
@@ -51,6 +53,7 @@ private:
     vk::Buffer ibo_;
     struct Range { u32 firstIndex = 0, indexCount = 0; i32 vertexOffset = 0; };
     std::vector<Range> ranges_;
+    std::vector<u8>    translucent_;
 
     /// Склеить меши в общие массивы и разметить диапазоны.
     void gather(const std::vector<VoxelMesh>& meshes, std::vector<VoxelModelVertex>& verts,

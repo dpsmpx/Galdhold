@@ -76,6 +76,7 @@ VoxelMesh meshVoxelModel(const VoxelModel& m) {
                         const u32 base = (u32)out.vertices.size();
                         const glm::vec3 corners[4] = { o, o + du, o + du + dv, o + dv };
                         const u32 gpu = packInstanceColor(c);
+                        if ((c & 0xFFu) < 0xFFu) out.translucent = true;
                         for (const glm::vec3& q : corners)
                             out.vertices.push_back({ q * vs + offset, gpu, n });
                         const u32 idx[6] = { base, base + 1, base + 2, base, base + 2, base + 3 };
@@ -141,70 +142,112 @@ void renderVoxelIcon(const VoxelModel& m, u32 size, u8* rgba, u32 strideBytes) {
                          (-v.y - centre.y) * scale + (f32)W * 0.5f);
     };
 
+    // Покрытие — отдельно от альфы: силуэт и контур — по тому, где
+    // модель есть, а не по тому, насколько она прозрачна.
     std::vector<f32> depth((usize)W * W, -1e30f);
     std::vector<u8>  big((usize)W * W * 4, 0);
+    std::vector<u8>  cover((usize)W * W, 0);
 
-    for (usize t = 0; t + 2 < mesh.indices.size(); t += 3) {
-        const VoxelModelVertex& A = mesh.vertices[mesh.indices[t]];
-        const glm::vec3 nView = toView(A.normal);
-        if (nView.z <= 1e-4f) continue;   // отвёрнута от зрителя
+    // Грани одной стороны — ближние к зрителю или тыльные — в буферы
+    // цвета, глубины и покрытия; из нескольких граней в точке — ближняя.
+    auto raster = [&](bool backFaces, std::vector<f32>& dep, std::vector<u8>& col,
+                      std::vector<u8>& cov) {
+        for (usize t = 0; t + 2 < mesh.indices.size(); t += 3) {
+            const VoxelModelVertex& A = mesh.vertices[mesh.indices[t]];
+            const glm::vec3 nView = toView(A.normal);
+            if (backFaces ? nView.z >= -1e-4f : nView.z <= 1e-4f) continue;
 
-        const glm::vec3 va = pv[mesh.indices[t]];
-        const glm::vec3 vb = pv[mesh.indices[t + 1]];
-        const glm::vec3 vc = pv[mesh.indices[t + 2]];
-        const glm::vec2 a = toPixel(va), b = toPixel(vb), c = toPixel(vc);
+            const glm::vec3 va = pv[mesh.indices[t]];
+            const glm::vec3 vb = pv[mesh.indices[t + 1]];
+            const glm::vec3 vc = pv[mesh.indices[t + 2]];
+            const glm::vec2 a = toPixel(va), b = toPixel(vb), c = toPixel(vc);
 
-        const f32 area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-        if (std::fabs(area) < 1e-8f) continue;
+            const f32 area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+            if (std::fabs(area) < 1e-8f) continue;
 
-        const f32 shade = 0.42f + 0.62f * std::max(0.f, glm::dot(nView, L));
-        const u32 g = A.colorGpu;
-        const f32 cr = (f32)( g        & 0xFFu), cg = (f32)((g >>  8) & 0xFFu);
-        const f32 cb = (f32)((g >> 16) & 0xFFu);
-        const u8 r8 = (u8)std::min(255.f, cr * shade);
-        const u8 g8 = (u8)std::min(255.f, cg * shade);
-        const u8 b8 = (u8)std::min(255.f, cb * shade);
+            const f32 shade = 0.42f + 0.62f * std::max(0.f, glm::dot(nView, L));
+            const u32 g = A.colorGpu;
+            const f32 cr = (f32)( g        & 0xFFu), cg = (f32)((g >>  8) & 0xFFu);
+            const f32 cb = (f32)((g >> 16) & 0xFFu);
+            const u8 r8 = (u8)std::min(255.f, cr * shade);
+            const u8 g8 = (u8)std::min(255.f, cg * shade);
+            const u8 b8 = (u8)std::min(255.f, cb * shade);
+            const u8 a8 = (u8)(g >> 24);
 
-        const i32 x0 = std::max(0, (i32)std::floor(std::min({ a.x, b.x, c.x })));
-        const i32 x1 = std::min((i32)W - 1, (i32)std::ceil(std::max({ a.x, b.x, c.x })));
-        const i32 y0 = std::max(0, (i32)std::floor(std::min({ a.y, b.y, c.y })));
-        const i32 y1 = std::min((i32)W - 1, (i32)std::ceil(std::max({ a.y, b.y, c.y })));
-        for (i32 y = y0; y <= y1; ++y)
-            for (i32 x = x0; x <= x1; ++x) {
-                const f32 px = (f32)x + 0.5f, py = (f32)y + 0.5f;
-                const f32 w0 = ((b.x - px) * (c.y - py) - (b.y - py) * (c.x - px)) / area;
-                const f32 w1 = ((c.x - px) * (a.y - py) - (c.y - py) * (a.x - px)) / area;
-                const f32 w2 = 1.f - w0 - w1;
-                if (w0 < 0.f || w1 < 0.f || w2 < 0.f) continue;
-                const f32 z = w0 * va.z + w1 * vb.z + w2 * vc.z;
-                const usize k = (usize)y * W + (usize)x;
-                if (z <= depth[k]) continue;
-                depth[k] = z;
-                big[k * 4 + 0] = r8;
-                big[k * 4 + 1] = g8;
-                big[k * 4 + 2] = b8;
-                big[k * 4 + 3] = 255;
-            }
+            const i32 x0 = std::max(0, (i32)std::floor(std::min({ a.x, b.x, c.x })));
+            const i32 x1 = std::min((i32)W - 1, (i32)std::ceil(std::max({ a.x, b.x, c.x })));
+            const i32 y0 = std::max(0, (i32)std::floor(std::min({ a.y, b.y, c.y })));
+            const i32 y1 = std::min((i32)W - 1, (i32)std::ceil(std::max({ a.y, b.y, c.y })));
+            for (i32 y = y0; y <= y1; ++y)
+                for (i32 x = x0; x <= x1; ++x) {
+                    const f32 px = (f32)x + 0.5f, py = (f32)y + 0.5f;
+                    const f32 w0 = ((b.x - px) * (c.y - py) - (b.y - py) * (c.x - px)) / area;
+                    const f32 w1 = ((c.x - px) * (a.y - py) - (c.y - py) * (a.x - px)) / area;
+                    const f32 w2 = 1.f - w0 - w1;
+                    if (w0 < 0.f || w1 < 0.f || w2 < 0.f) continue;
+                    const f32 z = w0 * va.z + w1 * vb.z + w2 * vc.z;
+                    const usize k = (usize)y * W + (usize)x;
+                    if (z <= dep[k]) continue;
+                    dep[k] = z;
+                    col[k * 4 + 0] = r8;
+                    col[k * 4 + 1] = g8;
+                    col[k * 4 + 2] = b8;
+                    col[k * 4 + 3] = a8;
+                    cov[k] = 1;
+                }
+        }
+    };
+    raster(false, depth, big, cover);
+
+    // Прозрачная модель (лёд) — как прозрачный блок в мире: тыльные
+    // грани не отброшены, и сквозь ближнюю видна дальняя. Ближний слой
+    // ложится поверх дальнего; у непрозрачной модели дальний не виден
+    // вовсе, и его не рисуют.
+    if (mesh.translucent) {
+        std::vector<f32> backDepth((usize)W * W, -1e30f);
+        std::vector<u8>  back((usize)W * W * 4, 0);
+        std::vector<u8>  backCover((usize)W * W, 0);
+        raster(true, backDepth, back, backCover);
+        for (usize k = 0; k < (usize)W * W; ++k) {
+            if (!backCover[k]) continue;
+            const f32 fa = cover[k] ? (f32)big[k * 4 + 3] / 255.f : 0.f;
+            const f32 ba = (f32)back[k * 4 + 3] / 255.f;
+            const f32 oa = fa + ba * (1.f - fa);
+            if (oa <= 0.f) continue;
+            for (int ch = 0; ch < 3; ++ch)
+                big[k * 4 + ch] = (u8)std::min(255.f,
+                    ((f32)big[k * 4 + ch] * fa + (f32)back[k * 4 + ch] * ba * (1.f - fa)) / oa
+                    + 0.5f);
+            big[k * 4 + 3] = (u8)std::min(255.f, oa * 255.f + 0.5f);
+            cover[k] = 1;
+        }
     }
 
     // ---- Уменьшение с усреднением ----
+    //
+    // Цвет — средний по покрытым выборкам, покрытие — их доля, альфа —
+    // покрытие на среднюю альфу вокселей. У непрозрачной модели альфа и
+    // покрытие совпадают.
     std::vector<u8> small((usize)size * size * 4, 0);
+    std::vector<u8> smallCover((usize)size * size, 0);
     for (u32 y = 0; y < size; ++y)
         for (u32 x = 0; x < size; ++x) {
-            u32 sr = 0, sg = 0, sb = 0, sa = 0;
+            u32 sr = 0, sg = 0, sb = 0, sa = 0, sc = 0;
             for (u32 dy = 0; dy < SS; ++dy)
                 for (u32 dx = 0; dx < SS; ++dx) {
-                    const usize k = ((usize)(y * SS + dy) * W + (x * SS + dx)) * 4;
-                    const u32 al = big[k + 3];
-                    sr += big[k + 0] * al; sg += big[k + 1] * al; sb += big[k + 2] * al;
-                    sa += al;
+                    const usize s = (usize)(y * SS + dy) * W + (x * SS + dx);
+                    if (!cover[s]) continue;
+                    sr += big[s * 4 + 0]; sg += big[s * 4 + 1]; sb += big[s * 4 + 2];
+                    sa += big[s * 4 + 3];
+                    ++sc;
                 }
+            if (sc == 0) continue;
             u8* o = &small[((usize)y * size + x) * 4];
-            if (sa == 0) continue;
-            o[0] = (u8)(sr / sa);
-            o[1] = (u8)(sg / sa);
-            o[2] = (u8)(sb / sa);
+            o[0] = (u8)(sr / sc);
+            o[1] = (u8)(sg / sc);
+            o[2] = (u8)(sb / sc);
             o[3] = (u8)(sa / (SS * SS));
+            smallCover[(usize)y * size + x] = (u8)(sc * 255u / (SS * SS));
         }
 
     // ---- Контур ----
@@ -218,12 +261,12 @@ void renderVoxelIcon(const VoxelModel& m, u32 size, u8* rgba, u32 strideBytes) {
             const u8* s = &small[((usize)y * size + x) * 4];
             u8* o = rgba + (usize)y * strideBytes + (usize)x * 4;
             bool edge = false;
-            if (s[3] < 250) {
+            if (smallCover[(usize)y * size + x] < 250) {
                 const i32 nx[4] = { (i32)x - 1, (i32)x + 1, (i32)x, (i32)x };
                 const i32 ny[4] = { (i32)y, (i32)y, (i32)y - 1, (i32)y + 1 };
                 for (int k = 0; k < 4 && !edge; ++k) {
                     if (nx[k] < 0 || ny[k] < 0 || nx[k] >= (i32)size || ny[k] >= (i32)size) continue;
-                    edge = small[((usize)ny[k] * size + (usize)nx[k]) * 4 + 3] >= 200;
+                    edge = smallCover[(usize)ny[k] * size + (usize)nx[k]] >= 200;
                 }
             }
             if (!edge) { std::memcpy(o, s, 4); continue; }
