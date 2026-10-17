@@ -46,7 +46,7 @@ u32 graphicsGroupCount() { return GROUP_COUNT; }
 
 GfxCost gfxRowCost(GfxRow row) {
     // Оценка — по замеру лестницы на lavapipe и уровней на телефоне
-    // (docs/GRAPHICS_SETTINGS.md, «Цена настроек»): больше всего
+    // (docs/GRAPHICS_SETTINGS.md, «Проверки»): больше всего
     // снимают сглаживание, тени, разрешение сцены; дальность умножает
     // всё, что рисуется. Уточняется развёрткой лестницы на устройствах
     // (TODO.md, К5).
