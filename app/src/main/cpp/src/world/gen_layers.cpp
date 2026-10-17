@@ -213,9 +213,9 @@ void genLayerPixel(const TerrainGenerator& gen, const GenLayerGrid& g,
         case GenLayer::Relief:
         default: {
             const BiomeDef& bd = gen.field().def(c.col.climate.biome);
-            u32 top = blocks().get(bd.surfaceBlock).colorTop;
+            u32 top = blocks().get(bd.surfaceBlock).color;
             if (c.col.climate.biome == Mountains && c.ground > TerrainGenerator::SNOW_LINE)
-                top = blocks().get(SNOW).colorTop;
+                top = blocks().get(SNOW).color;
             f32 r, gg, b;
             rgbOf(top, r, gg, b);
             // Отмывка: свет с северо-запада, как на бумажных картах.

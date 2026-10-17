@@ -14,9 +14,8 @@
 #   solid        твёрдый: стоит на пути и держит (по умолчанию true)
 #   liquid       none | water | lava (по умолчанию none)
 #   light        свечение 0..15; больше нуля — светильник
-#   top*         цвет верхней грани "#RRGGBB" или "#RRGGBBAA"
-#   side, bottom цвета боков и низа (по умолчанию как top); альфа
-#                меньше FF — сквозь блок видно
+#   color*       цвет блока "#RRGGBB" или "#RRGGBBAA" — один со всех
+#                сторон; альфа меньше FF — сквозь блок видно
 #   jitter       крапчатость 0..3
 #   hardness     секунд ломать рукой; отрицательное — не ломается
 #   footing      never | ground | built — можно ли на нём появиться
@@ -24,23 +23,21 @@
 [tile_light]
 id = 1
 name = "Light tile"
-top = "#D8D4C8"
-side = "#B8B2A4"
+color = "#D8D4C8"
 hardness = 1.0
 footing = "ground"
 
 [tile_dark]
 id = 2
 name = "Dark tile"
-top = "#6E7480"
-side = "#5A606B"
+color = "#6E7480"
 hardness = 1.0
 footing = "ground"
 
 [rock]
 id = 3
 name = "Rock"
-top = "#8A8C94"
+color = "#8A8C94"
 jitter = 1
 hardness = 3.0
 footing = "ground"
@@ -48,9 +45,7 @@ footing = "ground"
 [turf]
 id = 4
 name = "Turf"
-top = "#5FA048"
-side = "#7A5A3C"
-bottom = "#7A5A3C"
+color = "#5FA048"
 jitter = 2
 hardness = 0.6
 footing = "ground"
@@ -58,7 +53,7 @@ footing = "ground"
 [soil]
 id = 5
 name = "Soil"
-top = "#7A5A3C"
+color = "#7A5A3C"
 jitter = 2
 hardness = 0.5
 footing = "ground"
@@ -66,7 +61,7 @@ footing = "ground"
 [glass]
 id = 6
 name = "Glass"
-top = "#BFE3F2A0"
+color = "#BFE3F2A0"
 hardness = 0.3
 
 [water]
@@ -74,32 +69,32 @@ id = 7
 name = "Water"
 solid = false
 liquid = "water"
-top = "#3A78C8B0"
+color = "#3A78C8B0"
 hardness = -1.0
 
 [lamp]
 id = 8
 name = "Lamp"
 light = 14
-top = "#FFE9A8"
+color = "#FFE9A8"
 hardness = 0.5
 
 [mark_red]
 id = 9
 name = "Red mark"
-top = "#D04040"
+color = "#D04040"
 hardness = 1.0
 footing = "built"
 
 [mark_blue]
 id = 10
 name = "Blue mark"
-top = "#3F6FD8"
+color = "#3F6FD8"
 hardness = 1.0
 footing = "built"
 
 [bedrock]
 id = 11
 name = "Bedrock"
-top = "#2A2A30"
+color = "#2A2A30"
 hardness = -1.0

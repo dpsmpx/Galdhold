@@ -341,7 +341,7 @@ void testVoxelShading() {
     // реестра: совпадает с блоком, иначе верхняя грань разошлась бы с
     // боками. Своего цвета воды у шейдера движка нет (Р1).
     {
-        const u32 c = world::blocks().get(world::WATER).faceColor(2);
+        const u32 c = world::blocks().get(world::WATER).color;
         const glm::vec4 want = glm::vec4((f32)((c >> 24) & 255u), (f32)((c >> 16) & 255u),
                                          (f32)((c >> 8) & 255u), (f32)(c & 255u)) / 255.f;
         render::CameraUbo u{};
@@ -831,38 +831,73 @@ void testFaceShadingHasSingleSource() {
           f.find("skyVis") == std::string::npos,
           "второго наклона по нормали в шейдере нет");
 
-    // ---- 3. и в реестре блоков тоже нет ----
+    // ---- 3. и в цвете граней тоже нет ----
     //
-    // Один материал — один цвет. Исключения ровно два и они
-    // проверяются поимённо: у травы земляной бок, у дерева светлый
-    // спил на тёмной коре. Всё остальное обязано совпадать.
+    // Каждый блок — одного цвета со всех сторон (поручение автора 17
+    // октября 2026, ROADMAP 3.5.8): трава не коричневая сбоку, бревно
+    // не светлое на торце. Цвет у блока один (BlockDef::color), и
+    // мешер красит им все грани. Проверяется на деле: блок в пустом
+    // чанке сшит мешером, и все вершины всех шести граней — одного
+    // цвета. Грани различает только свет (FACE_LIGHT выше).
     world::blocks();
-    struct Known { u16 id; const char* name; };
-    const Known same[] = {
-        { world::STONE,    "камень"  }, { world::DIRT,   "земля"  },
-        { world::SAND,     "песок"   }, { world::SNOW,   "снег"   },
-        { world::WATER,    "вода"    }, { world::ICE,    "лёд"    },
-        { world::LAVA,     "лава"    }, { world::LEAVES, "листва" },
-        { world::IRON_ORE, "руда железа" }, { world::GOLD_ORE, "руда золота" },
-        { world::BEDROCK,  "порода"  },
-    };
-    for (const auto& k : same) {
-        const world::BlockDef& d = world::blocks().get(k.id);
-        if (d.colorTop != d.colorSide || d.colorTop != d.colorBottom) {
-            std::printf("       у «%s» грани разного цвета\n", k.name);
-            check(false, "у однородных материалов все грани одного цвета");
-            return;
+    {
+        world::ChunkNeighbors none;
+        std::vector<world::Quad> qs;
+        std::vector<render::VoxelVertex> vs;
+        std::vector<u32> ix;
+        u32 opaque = 0;
+        usize tested = 0;
+        std::string bad;
+        for (u16 id = 1; id < world::BLOCK_COUNT; ++id) {
+            const world::BlockDef& d = world::blocks().get(id);
+            // Невидимые рисует модель; у верхней грани воды байты цвета
+            // везут толщу и течение.
+            if (d.isInvisible || d.isLiquid()) continue;
+            auto one = std::make_unique<world::Chunk>();
+            one->draft()[world::chunkIndex(8, 40, 8)] = id;
+            world::buildGreedyMesh(*one, none, qs);
+            render::buildChunkVertices(*one, qs, vs, ix, opaque);
+            std::set<u32> faces;
+            bool same = !vs.empty();
+            for (const world::Quad& q : qs) faces.insert(q.v0.face);
+            for (const render::VoxelVertex& v : vs)
+                if (v.r != vs[0].r || v.g != vs[0].g || v.b != vs[0].b) same = false;
+            ++tested;
+            if (!same || faces.size() != 6) bad += std::string(" ") + (d.name ? d.name : "?");
         }
+        char msg[220];
+        std::snprintf(msg, sizeof(msg), "у каждого из %zu видимых блоков все шесть граней одного цвета%s%s",
+                      tested, bad.empty() ? "" : "; разные у:", bad.c_str());
+        check(tested >= 20 && bad.empty(), msg);
     }
-    check(true, "у однородных материалов все грани одного цвета");
 
-    const world::BlockDef& grass = world::blocks().get(world::GRASS);
-    check(grass.colorTop != grass.colorSide, "у травы макушка отличается от бока");
-    check(grass.colorSide == world::blocks().get(world::DIRT).colorSide,
-          "а бок у неё — ровно земля");
-    const world::BlockDef& wood = world::blocks().get(world::WOOD);
-    check(wood.colorTop != wood.colorSide, "у дерева спил отличается от коры");
-    check(wood.colorTop == wood.colorBottom, "оба спила одинаковы");
+    // Предмет блока в сумке и на земле — ровно тот блок, что встанет в
+    // мир (поручение автора 17 октября 2026: «предметы в инвентаре не
+    // соответствуют поставленным блокам»): каждый воксель миниатюры —
+    // цвет блока, без пятен и узоров. Свою модель вместо миниатюры имеют
+    // только блоки, которые и в мире рисует модель (факел, станки,
+    // алтарь): у них значок и мир сверяет placedBlockModel.
+    {
+        std::string bad;
+        usize tested = 0;
+        for (u16 item = 1; item < items::ITEM_MAX_DEFS; ++item) {
+            const items::ItemDef& def = items::items().get(item);
+            if (!def.name || def.category != items::ItemCategory::Block) continue;
+            const world::BlockDef& blk = world::blocks().get(def.payload.blockId);
+            if (blk.isInvisible) continue;
+            const render::VoxelModel& m = items::itemModel(item);
+            const u32 want = (blk.color & 0xFFFFFF00u) | 0xFFu;
+            bool same = m.sx > 0 && m.sx == m.sy && m.sx == m.sz &&
+                        m.solidCount() == m.cells.size();
+            for (u32 c : m.cells) same &= c == want;
+            ++tested;
+            if (!same) bad += std::string(" ") + items::items().name(item);
+        }
+        char msg[220];
+        std::snprintf(msg, sizeof(msg), "предмет каждого из %zu блоков — тот же блок: куб его цвета%s%s",
+                      tested, bad.empty() ? "" : "; не такой у:", bad.c_str());
+        check(tested >= 10 && bad.empty(), msg);
+    }
 
     // ---- 4. материалы различимы между собой ----
     //
@@ -875,8 +910,8 @@ void testFaceShadingHasSingleSource() {
              + 0.114f * (f32)((c >>  8) & 0xFF);
     };
     auto dist = [&](u16 a, u16 b) {
-        const world::BlockColor x = world::blocks().get(a).colorTop;
-        const world::BlockColor y = world::blocks().get(b).colorTop;
+        const world::BlockColor x = world::blocks().get(a).color;
+        const world::BlockColor y = world::blocks().get(b).color;
         const f32 dr = (f32)((i32)((x >> 24) & 0xFF) - (i32)((y >> 24) & 0xFF));
         const f32 dg = (f32)((i32)((x >> 16) & 0xFF) - (i32)((y >> 16) & 0xFF));
         const f32 db = (f32)((i32)((x >>  8) & 0xFF) - (i32)((y >>  8) & 0xFF));
@@ -888,8 +923,8 @@ void testFaceShadingHasSingleSource() {
           "железная руда отличима от камня");
     check(dist(world::GOLD_ORE, world::STONE) > 30.f,
           "золотая руда отличима от камня");
-    check(std::fabs(lum(world::blocks().get(world::GRASS).colorTop) -
-                    lum(world::blocks().get(world::DIRT).colorTop)) > 20.f,
+    check(std::fabs(lum(world::blocks().get(world::GRASS).color) -
+                    lum(world::blocks().get(world::DIRT).color)) > 20.f,
           "трава отличима от земли по светлоте, а не только по тону");
 }
 
@@ -3979,11 +4014,13 @@ void testModelsAreVoxelsEverywhere() {
     for (u16 id = 1; id < items::ITEM_COUNT; ++id)
         if (items::items().get(id).name) ids.push_back(id);
 
-    // ---- 1. Ни одного предмета-кубика ----
+    // ---- 1. Ни одного предмета-кубика, кроме самих блоков ----
     //
-    // Блок в сумке — блок в миниатюре, и кубом ему быть положено, но
-    // кубом из вокселей с узором материала, а не одним цветным кубом.
-    // Всё остальное — не коробка вовсе.
+    // Блок, что в мире рисуется гранями, в сумке — тот же блок: куб
+    // одного цвета (ROADMAP 3.5.8; что цвет — ровно цвет блока, сверяет
+    // проверка миниатюр). Всё остальное — и блоки, что стоят в мире
+    // моделью (факел, станки), — из мелких вокселей с оттенками и не
+    // коробка вовсе.
     {
         std::string boxes, plain;
         for (u16 id : ids) {
@@ -4005,20 +4042,21 @@ void testModelsAreVoxelsEverywhere() {
             const glm::ivec3 ext = hi - lo + 1;
             const bool solidBox = n == (usize)ext.x * ext.y * ext.z;
             const items::ItemDef& d = items::items().get(id);
-            const bool block = d.category == items::ItemCategory::Block &&
-                               d.payload.blockId != world::TORCH;
+            const bool cube = d.category == items::ItemCategory::Block &&
+                              items::placedModelItem(d.payload.blockId) == items::ITEM_NONE;
             const char* name = d.name;
-            if (solidBox && !block) { boxes += " "; boxes += name; }
-            if (block && (std::min({ ext.x, ext.y, ext.z }) < 8 || colors.size() < 8)) {
+            if (solidBox != cube) { boxes += " "; boxes += name; }
+            if (cube && (std::min({ ext.x, ext.y, ext.z }) < 8 || colors.size() != 1)) {
                 plain += " "; plain += name;
             }
-            if (!block && (n < 12 || colors.size() < 4)) { plain += " "; plain += name; }
+            if (!cube && (n < 12 || colors.size() < 4)) { plain += " "; plain += name; }
         }
-        std::snprintf(m, sizeof(m), "не блоки — не коробки:%s",
-                      boxes.empty() ? " все" : boxes.c_str());
+        std::snprintf(m, sizeof(m), "коробка — только блок, и блок — коробка; не так у:%s",
+                      boxes.empty() ? " никого" : boxes.c_str());
         check(boxes.empty(), m);
-        std::snprintf(m, sizeof(m), "у каждой модели много вокселей и оттенков%s%s",
-                      plain.empty() ? "" : ", а мало у:", plain.c_str());
+        std::snprintf(m, sizeof(m),
+                      "блок — куб одного цвета, прочие модели — много вокселей и оттенков%s%s",
+                      plain.empty() ? "" : "; не так у:", plain.c_str());
         check(plain.empty(), m);
     }
 
@@ -4618,14 +4656,168 @@ void testMeshFitsPacking() {
 
 
 // ------------------------------------------------------------
-// Облака — клетки мира, столбы в ярусы, свет ступенями.
+// Облака-массы на процессоре: двойник математики sky.frag (3.5.7).
+//
+// Шейдер на хосте не запустить по точке, а свойства масс — числами
+// проверяемые: из любого пикселя зона даёт одну и ту же массу (иначе
+// на границе выборки шов), охват неба растёт с облачностью, масса
+// рождается малой. Двойник повторяет cloudMass, massDensity и
+// cloudSlide; числа облика берёт из самого шейдера. Правка формулы в
+// шейдере — правка и здесь.
+// ------------------------------------------------------------
+namespace {
+struct CloudTwin {
+    f32 cell, zone, reach, place, wander, life, slide, full, deck, deckFrom, edge;
+
+    static f32 fr(f32 x) { return x - std::floor(x); }
+    static f32 hash21(glm::vec2 p) {
+        glm::vec2 q{ fr(p.x * 0.1031f), fr(p.y * 0.1030f) };
+        const f32 d = q.x * (q.y + 33.33f) + q.y * (q.x + 33.33f);
+        q += glm::vec2(d);
+        return fr((q.x + q.y) * q.x);
+    }
+    struct Mass { glm::vec2 c, ax; f32 ia, ib, egg; };
+    Mass mass(glm::vec2 z, f32 shift, f32 present, f32 size, f32 t) const {
+        const f32 lf = t / life + glm::dot(z, glm::vec2(0.7548777f, 0.5698403f));
+        const f32 gen = std::floor(lf), age = lf - gen;
+        const f32 h = hash21(z + gen * glm::vec2(57.f, 113.f));
+        const glm::vec4 r{ fr(h * 17.13f), fr(h * 37.71f), fr(h * 61.97f), fr(h * 89.3f) };
+        const f32 a = (0.55f + 0.45f * r.z) * size * glm::clamp((present - h) / 0.15f, 0.f, 1.f) *
+                      glm::clamp(age * 5.f, 0.f, 1.f) * glm::clamp(4.f - age * 4.f, 0.f, 1.f);
+        glm::vec2 v{ r.x * 1.6f - 0.8f, r.y * 1.6f - 0.8f };
+        v += glm::sign(v) * 0.2f;
+        Mass m;
+        m.ax = v;
+        m.ia = 1.f / std::max(a * a * glm::dot(v, v), 1e-12f);
+        m.ib = m.ia * glm::mix(3.3f, 1.23f, r.w);
+        m.egg = (r.w - 0.5f) * 0.9f / size;
+        m.c = (z + glm::vec2(0.5f) + v * (place + wander * (age - 0.5f))) * zone;
+        m.c.x += shift;
+        return m;
+    }
+    static f32 density(const Mass& m, glm::vec2 q) {
+        const glm::vec2 d = q - m.c;
+        const f32 al = glm::dot(d, m.ax), ac = glm::dot(d, glm::vec2(-m.ax.y, m.ax.x));
+        return 1.f - al * al * m.ia - ac * ac * m.ib * std::max(1.f + m.egg * al, 0.25f);
+    }
+    f32 slideOf(f32 r, f32 t) const { return (fr(r * 0.6180340f) - 0.5f) * (2.f * slide / cell) * t; }
+    /// Плотность клетки cell нижнего яруса (без полога и края), выборка
+    /// масс — по точке mid; всё в клетках облака.
+    f32 n(glm::vec2 cellPos, glm::vec2 mid, f32 amt, f32 t) const {
+        const f32 fu = std::min(amt / full, 1.f);
+        const f32 present = glm::mix(0.45f, 1.f, fu),
+                  size = glm::mix(0.75f, 1.f, fu) * reach * zone * glm::smoothstep(0.01f, 0.12f, amt);
+        const f32 zy = std::floor(mid.y / zone - 0.5f);
+        const f32 s0 = slideOf(zy, t), s1 = slideOf(zy + 1.f, t);
+        const f32 zx0 = std::floor((mid.x - s0) / zone - 0.5f), zx1 = std::floor((mid.x - s1) / zone - 0.5f);
+        const glm::vec2 q = cellPos + glm::vec2(0.5f);
+        return std::max(std::max(density(mass({ zx0, zy }, s0, present, size, t), q),
+                                 density(mass({ zx0 + 1.f, zy }, s0, present, size, t), q)),
+                        std::max(density(mass({ zx1, zy + 1.f }, s1, present, size, t), q),
+                                 density(mass({ zx1 + 1.f, zy + 1.f }, s1, present, size, t), q)));
+    }
+    f32 cover(f32 amt, f32 t) const {
+        // Полог — как в шейдере: решётка value-шума с порогом по облачности.
+        auto lattice = [](glm::vec2 m) {
+            const glm::vec2 i = glm::floor(m);
+            glm::vec2 f = m - i;
+            f = f * f * (3.f - 2.f * f);
+            const f32 a = hash21(i), b = hash21(i + glm::vec2(1, 0)), c = hash21(i + glm::vec2(0, 1)),
+                      d = hash21(i + glm::vec2(1, 1));
+            return glm::mix(glm::mix(a, b, f.x), glm::mix(c, d, f.x), f.y);
+        };
+        u32 all = 0, hit = 0;
+        for (i32 y = 0; y < 160; ++y)
+            for (i32 x = 0; x < 160; ++x) {
+                const glm::vec2 c{ (f32)(x * 2 + 1000), (f32)(y * 2 - 500) };
+                f32 v = n(c, c + glm::vec2(0.5f), amt, t);
+                if (amt > deckFrom) {
+                    const f32 thr = glm::mix(1.1f, 0.15f, glm::smoothstep(deckFrom, 1.f, amt));
+                    v = std::max(v, lattice((c + glm::vec2(0.5f)) / deck) - thr);
+                }
+                v += (hash21(c) - 0.5f) * edge;
+                ++all;
+                hit += v >= 0.f;
+            }
+        return (f32)hit / (f32)all;
+    }
+};
+} // namespace
+
+void testCloudMassesTwin() {
+    group("небо: облака-массы — без швов, охват растёт с облачностью");
+    const std::string src = stripComments(readSource("app/src/main/cpp/shaders/sky.frag"));
+    check(!src.empty(), "sky.frag прочитан");
+    if (src.empty()) return;
+    CloudTwin tw{ (f32)shaderConst(src, "CLOUD_CELL"),   (f32)shaderConst(src, "CLOUD_ZONE"),
+                  (f32)shaderConst(src, "CLOUD_REACH"),  (f32)shaderConst(src, "CLOUD_PLACE"),
+                  (f32)shaderConst(src, "CLOUD_WANDER"), (f32)shaderConst(src, "CLOUD_LIFE"),
+                  (f32)shaderConst(src, "CLOUD_SLIDE"),  (f32)shaderConst(src, "CLOUD_FULL"),
+                  (f32)shaderConst(src, "CLOUD_DECK"),   (f32)shaderConst(src, "CLOUD_DECK_FROM"),
+                  (f32)shaderConst(src, "CLOUD_EDGE") };
+    const f32 spare = (f32)shaderConst(src, "CLOUD_SPARE") * tw.zone;
+    char m[200];
+
+    // ---- 1. Шва нет: выборка по середине с любым сдвигом в пределах
+    // запаса даёт клетке ту же видимую плотность ----
+    //
+    // Видимую: вне масс плотность отрицательна, и её значение от выборки
+    // зависит, но на экране там пусто. Площадь — тысячи масс: редкий
+    // случай (масса с почти нулевым путём) на сотне не попадается.
+    u32 seams = 0, tried = 0;
+    auto seen = [](f32 v) { return std::max(v, -0.1f); };
+    for (f32 t : { 37.f, 1000.f, 5000.f })
+        for (i32 y = -300; y < 300; y += 2)
+            for (i32 x = -300; x < 300; x += 2) {
+                const glm::vec2 c{ (f32)x, (f32)y }, cc = c + glm::vec2(0.5f);
+                const f32 a = seen(tw.n(c, cc, 0.5f, t));
+                for (glm::vec2 o : { glm::vec2(1, 0), glm::vec2(0, -1), glm::vec2(0.7f, 0.7f),
+                                     glm::vec2(-0.7f, 0.7f) }) {
+                    ++tried;
+                    if (std::fabs(seen(tw.n(c, cc + o * (spare * 0.99f), 0.5f, t)) - a) > 1e-4f) ++seams;
+                }
+            }
+    std::snprintf(m, sizeof(m), "шва на границах выборки нет: расхождений %u из %u", seams, tried);
+    check(seams == 0, m);
+
+    // ---- 2. Охват растёт с облачностью ----
+    const f32 cv[] = { tw.cover(0.1f, 1000.f), tw.cover(0.4f, 1000.f), tw.cover(0.7f, 1000.f),
+                       tw.cover(1.0f, 1000.f) };
+    std::snprintf(m, sizeof(m), "под облаками при облачности 0.1 / 0.4 / 0.7 / 1.0: %.2f / %.2f / %.2f / %.2f",
+                  (double)cv[0], (double)cv[1], (double)cv[2], (double)cv[3]);
+    check(cv[0] < cv[1] && cv[1] < cv[2] && cv[2] < cv[3] && cv[0] <= 0.2f && cv[1] >= 0.15f &&
+              cv[3] >= 0.9f, m);
+
+    // ---- 3. Масса рождается малой и растёт; полосы — с разной скоростью ----
+    const glm::vec2 z{ 3.f, -2.f };
+    const f32 base = glm::dot(z, glm::vec2(0.7548777f, 0.5698403f));
+    const f32 born = (std::ceil(base) - base) * tw.life;   // миг, когда возраст — ноль
+    // Зона занята при любом хэше (порог 2), чтобы мерить только возраст.
+    const auto atBirth = tw.mass(z, 0.f, 2.f, 10.f, born + 0.01f);
+    const auto grown = tw.mass(z, 0.f, 2.f, 10.f, born + tw.life * 0.5f);
+    check(atBirth.ia > 1e3f && grown.ia < 1.f, "масса рождается малой и вырастает");
+    // Пустая зона: ни в середине несостоявшейся массы, ни в сотой доле
+    // клетки от неё плотности нет — иначе вдали, где поле гладкое по
+    // самой точке, мигали бы одиночные пиксели облака в ясном небе.
+    const auto absent = tw.mass(z, 0.f, -1.f, 10.f, born + tw.life * 0.5f);
+    check(CloudTwin::density(absent, absent.c + glm::vec2(0.01f, 0.f)) < -1.f,
+          "у пустой зоны нет точки плотности в середине массы");
+    check(std::fabs(tw.slideOf(4.f, 100.f) - tw.slideOf(5.f, 100.f)) > 0.1f,
+          "соседние полосы масс скользят с разной скоростью");
+}
+
+// ------------------------------------------------------------
+// Облака — отдельные массы из клеток мира, столбы в ярусы, свет
+// ступенями.
 //
 // Прежние облака были мягким шумом: форма без края и один тон на весь
 // полог. Теперь облако собрано из клеток мира, как и всё остальное:
-// у него ступенчатый край, плоский низ, бок и три тона граней.
+// у него ступенчатый край, плоский низ, бок и три тона граней. И это
+// отдельная масса со своим местом, формой, путём и сроком жизни, а не
+// участок одного поля, которое ветер сносит целиком (ROADMAP 3.5.7).
 // ------------------------------------------------------------
 void testCloudsAreNotOneColour() {
-    group("небо: облака — клетки мира в ярусах, свет ступенями");
+    group("небо: облака — отдельные массы из клеток мира, ярусы, свет ступенями");
 
     const std::string raw = readSource("app/src/main/cpp/shaders/sky.frag");
     check(!raw.empty(), "sky.frag прочитан");
@@ -4639,7 +4831,8 @@ void testCloudsAreNotOneColour() {
     // Точка берётся на слое облаков в МИРОВЫХ координатах, с ветром;
     // клетка — пол от неё. Пикселизация экрана дала бы ступени, которые
     // плывут при повороте и зависят от разрешения.
-    check(src.find("vec2 p = cam.cameraPos.xz + dir.xz * t - drift;") != NONE,
+    check(src.find("vec2 pBase = cam.cameraPos.xz + dir.xz * ((CLOUD_BASE - cam.cameraPos.y) * invUp) - drift;") != NONE &&
+              src.find("vec2 p = pBase + stepXZ * float(k);") != NONE,
           "точка на слое — в мировых координатах, со сносом ветром");
     check(src.find("vec2 cell = floor(p * (1.0 / CLOUD_CELL));") != NONE,
           "клетка облака — пол от мировой точки");
@@ -4652,7 +4845,7 @@ void testCloudsAreNotOneColour() {
           "ярусов два-три: объём есть, а проб луча — единицы");
     check(src.find("for (int k = 0; k < CLOUD_LAYERS; ++k)") != NONE,
           "луч пробует ровно столько ярусов, цикл постоянной длины");
-    check(src.find("thr + float(k) * CLOUD_TIER") != NONE,
+    check(src.find("step(float(k) * CLOUD_TIER, n)") != NONE,
           "ярус выше требует плотнее клетку — столбы разной высоты");
 
     // ---- 3. Свет — три тона, а не заливка ----
@@ -4675,12 +4868,78 @@ void testCloudsAreNotOneColour() {
     //
     // Клетка в пару пикселей мерцает при каждом движении; там облако
     // переходит в то же поле, но гладкое. Мерило — пиксель на слое.
-    check(src.find("dFdx(p0)") != NONE && src.find("CLOUD_FAR_PX") != NONE,
+    check(src.find("dFdx(pBase)") != NONE && src.find("CLOUD_FAR_PX") != NONE,
           "дальние клетки сглаживаются по размеру пикселя на слое");
-    // Решётка шума у середины клетки и у самой точки одна (CLOUD_MASS
-    // целое) — на этом держится то, что гладкое поле хэшей не просит.
-    const double mass = shaderConst(src, "CLOUD_MASS");
-    check(mass >= 2.0 && mass == std::floor(mass), "массив облаков — целое число клеток");
+    // Решётка полога у середины клетки и у самой точки одна (CLOUD_DECK
+    // целое) — на этом держится то, что гладкое поле хэшей не просит;
+    // массы для него — те же, что у нижнего яруса.
+    const double deck = shaderConst(src, "CLOUD_DECK");
+    check(deck >= 2.0 && deck == std::floor(deck), "решётка полога — целое число клеток");
+    check(src.find("massDensity(m0, qp)") != NONE,
+          "дальнее поле — те же массы по самой точке, без новых хэшей");
+
+    // ---- 4б. Массы — отдельные, по ключу ----
+    //
+    // Масса — своя у каждой зоны неба и у каждого поколения: ключ —
+    // зона и поколение, хэш один, общей изменяемой случайности нет
+    // (DECISIONS Р3 — для мира; небу хватает того же правила).
+    const usize cm = src.find("CloudMass cloudMass(");
+    const usize cmEnd = cm == NONE ? NONE : src.find("\n}\n", cm);
+    const std::string massFn = cm == NONE || cmEnd == NONE ? std::string() : src.substr(cm, cmEnd - cm);
+    usize massHashes = 0;
+    for (usize i = massFn.find("hash21("); i != NONE; i = massFn.find("hash21(", i + 1)) ++massHashes;
+    check(massHashes == 1 && massFn.find("hash21(z + gen * vec2(") != NONE &&
+              massFn.find("cam.wind.z * (1.0 / CLOUD_LIFE)") != NONE,
+          "масса — по ключу «зона и поколение», один хэш; возраст — по времени");
+    // Масса видна выборкой четырёх ближних зон, посчитанной один раз на
+    // пиксель по середине между ярусами, поэтому не выходит за зону от
+    // своей середины с запасом CLOUD_SPARE — по каждой оси: полуось с
+    // уширением к концу (не больше 6 % сверх неё) и место на своём пути
+    // (составляющая пути — не больше 1) вместе — не больше 1 − запас.
+    // Иначе на границе выборки шов; на деле — testCloudMassesTwin.
+    const double reach = shaderConst(src, "CLOUD_REACH"), place = shaderConst(src, "CLOUD_PLACE"),
+                 wander = shaderConst(src, "CLOUD_WANDER"), spare = shaderConst(src, "CLOUD_SPARE");
+    const double extent = reach * 1.06 + place + wander * 0.5;
+    std::snprintf(m, sizeof(m), "масса не выходит за выборку 2×2 зон: %.3f зоны при запасе %.2f",
+                  extent, spare);
+    check(reach > 0.3 && wander > 0.0 && spare > 0.0 && extent <= 1.0 - spare, m);
+    // Запас — на полшага между точками ярусов: при взгляде от 9° над
+    // горизонтом его хватает.
+    const double zone = shaderConst(src, "CLOUD_ZONE"), step = shaderConst(src, "CLOUD_STEP");
+    const double halfStep9 = step / std::tan(9.0 * 3.14159265 / 180.0) * 0.5;
+    std::snprintf(m, sizeof(m), "запас %.1f блока — на полшага ярусов от 9°: %.1f",
+                  spare * zone * cellSize, halfStep9);
+    check(spare * zone * cellSize >= halfStep9, m);
+    usize masses = 0;
+    for (usize i = src.find("cloudMass(vec2(", mainAt); i != NONE; i = src.find("cloudMass(vec2(", i + 1))
+        ++masses;
+    const usize loopAt = src.find("for (int k = 0; k < CLOUD_LAYERS; ++k)", mainAt);
+    check(masses == 4 && loopAt != NONE && src.find("cloudMass(vec2(", loopAt) == NONE,
+          "точку видят массы четырёх ближних зон — посчитанные один раз на пиксель, до ярусов");
+    // Полосы зон скользят каждая со своей скоростью — массы плывут в
+    // одну сторону, но не строем.
+    check(src.find("float sh0 = cloudSlide(zy), sh1 = cloudSlide(zy + 1.0);") != NONE &&
+              shaderConst(src, "CLOUD_SLIDE") > 0.0,
+          "у каждой полосы масс — своя скорость");
+    // Снос ветром — накопленный (Camera::driftClouds), а не «ветер ×
+    // время»: иначе смена ветра переставляла бы всё небо разом.
+    check(src.find("vec2  drift = cam.clouds.xy;") != NONE &&
+              src.find("cam.wind.xy * cam.wind.z") == NONE,
+          "облака сносит накопленный снос, а не «ветер × время»");
+    {
+        render::Camera c;
+        c.setWeather(0.5f, 0.f, 0.f, 0.f, glm::vec2(2.f, 1.f));
+        c.driftClouds(0.5f);
+        c.driftClouds(0.5f);
+        const glm::vec2 before = c.cloudDrift();
+        // Ветер сменился — облака плывут дальше от того же места.
+        c.setWeather(0.5f, 0.f, 0.f, 0.f, glm::vec2(-6.f, 3.f));
+        c.driftClouds(0.25f);
+        check(glm::distance(before, glm::vec2(2.f, 1.f)) < 1e-5f &&
+                  glm::distance(c.cloudDrift(), glm::vec2(0.5f, 1.75f)) < 1e-5f &&
+                  c.toUbo(100.f).clouds == glm::vec4(0.5f, 1.75f, 0.f, 0.f),
+              "снос копится по кадрам и при смене ветра не прыгает");
+    }
 
     // ---- 5. Ночью облако тёмное ----
     const double night = shaderConst(src, "CLOUD_NIGHT");
@@ -4689,18 +4948,26 @@ void testCloudsAreNotOneColour() {
 
     // ---- 6. Цена: хэшей на пиксель ----
     //
-    // Ярус — четыре угла решётки и хэш клетки; дальнее поле углы берёт
-    // у нижнего яруса. Замер (polygon --gpubench): третий ярус стоил 2.5 мс
-    // на полном экране lavapipe при почти неразличимой картинке.
+    // Ярус — четыре массы по хэшу и хэш клетки; дальнее поле массы берёт
+    // у нижнего яруса. Полог — четыре угла решётки один раз на пиксель и
+    // только при ненастье (ветвь по погоде). Замер (polygon --gpubench):
+    // третий ярус стоил 2.5 мс на полном экране lavapipe при почти
+    // неразличимой картинке.
     usize corners = 0, cellHashes = 0;
     for (usize i = src.find("latticeCorners(", mainAt); i != NONE; i = src.find("latticeCorners(", i + 1))
         ++corners;
     const usize cloudsAt = src.find("float cloudAmt");
     for (usize i = src.find("hash21(", cloudsAt); i != NONE; i = src.find("hash21(", i + 1))
         ++cellHashes;
-    const usize taps = (usize)(layers > 0 ? layers : 0) * (corners * 4 + cellHashes);
-    std::snprintf(m, sizeof(m), "хэшей облаков на пиксель неба: %zu", taps);
-    check(corners == 1 && cellHashes == 1 && taps <= 10, m);
+    // Хэшей мало, но масса дороже прежнего шума по счёту действий:
+    // цена неба с облаками — в 1,3–1,6 раза выше (ROADMAP 3.5.7,
+    // docs/ARCHITECTURE.md §9.2.1 — таблица gpubench).
+    const usize L = (usize)(layers > 0 ? layers : 0);
+    const usize fair = masses * massHashes + L * cellHashes;
+    const usize overcast = fair + corners * 4;
+    std::snprintf(m, sizeof(m), "хэшей облаков на пиксель неба: %zu, при ненастье %zu", fair, overcast);
+    check(corners == 1 && cellHashes == 1 && fair <= 6 && overcast <= 10 &&
+              src.find("if (cloudAmt > CLOUD_DECK_FROM)") != NONE, m);
 }
 
 

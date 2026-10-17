@@ -90,6 +90,7 @@ layout(set = 0, binding = 0) uniform CameraUbo {
     vec4 shadowBias;     // xyz — сдвиг глубины каскада
     mat4 shadowMat[3];   // мир -> карта теней каскада
     vec4 water;          // rgb — цвет верхней грани воды (sRGB), a — её прозрачность
+    vec4 clouds;         // xy — снос облаков ветром, блоков, накоплен по кадрам; zw — запас
 } cam;
 
 // Карта теней солнца (render/shadow_map.h). Объявлена всегда, читается

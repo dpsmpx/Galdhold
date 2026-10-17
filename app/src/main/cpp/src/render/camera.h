@@ -84,6 +84,10 @@ struct CameraUbo {
     /// цвета её вершин везут толщу и течение (VoxelVertex), и цвет шейдер
     /// берёт отсюда — заполняет waterSurfaceUbo из реестра блоков.
     glm::vec4 water;
+    /// Облака. xy — их снос ветром, блоков: накоплен по кадрам
+    /// (Camera::driftClouds), а не «ветер × время» — смена ветра иначе
+    /// переставляла бы всё небо разом. zw — запас.
+    glm::vec4 clouds;
 };
 
 /// Цвет и прозрачность верхней грани воды — из реестра блоков, у
@@ -95,7 +99,7 @@ inline glm::vec4 waterSurfaceUbo() {
     for (u32 id = 1; id < reg.count(); ++id) {
         const world::BlockDef& d = reg.get((u16)id);
         if (d.liquid != world::Liquid::Water) continue;
-        const u32 c = d.faceColor(2);
+        const u32 c = d.color;
         return glm::vec4((f32)((c >> 24) & 255u), (f32)((c >> 16) & 255u),
                          (f32)((c >> 8) & 255u), (f32)(c & 255u)) * (1.f / 255.f);
     }
@@ -107,10 +111,11 @@ inline glm::vec4 waterSurfaceUbo() {
 /// нагрузкой, как у GraphicsSettings по умолчанию), яркость как есть,
 /// ветер в растениях, теней нет. Нулями их оставлять нельзя: яркость 0
 /// в шейдере — деление на ноль, а уровень 0 — самое бедное небо. Здесь
-/// же — цвет воды (waterSurfaceUbo). Звать каждому, кто собирает буфер
-/// камеры сам (снимок мира, проверки).
+/// же — цвет воды (waterSurfaceUbo) и облака без сноса. Звать каждому,
+/// кто собирает буфер камеры сам (снимок мира, проверки).
 inline void defaultGraphicsUbo(CameraUbo& u) {
     u.water        = waterSurfaceUbo();
+    u.clouds       = glm::vec4(0.f);
     u.quality      = glm::vec4(2.f, 0.f, 2.f, 1.f);
     u.quality2     = glm::vec4(1.f, 0.f, 1.f, 0.f);
     u.shadowSplits = glm::vec4(0.f);
@@ -185,6 +190,15 @@ public:
         snowMix_ = snowMix; wind_ = wind;
     }
     f32 cloudCover() const { return cloud_; }
+
+    /// Снести облака ветром за кадр: снос копится, а не считается как
+    /// «ветер × время». Звать раз в кадр, после setWeather. Это
+    /// представление: на мир и на такт не влияет.
+    ///
+    /// Копится в double: во float после суток игры шаг кадра стал бы
+    /// меньше точности числа, и облака поехали бы ступенями.
+    void driftClouds(f32 dt) { cloudDrift_ += glm::dvec2(wind_) * (f64)dt; }
+    glm::vec2 cloudDrift() const { return glm::vec2(cloudDrift_); }
 
     /// Зерно мира. Из него шейдер террейна берёт крапчатость блоков:
     /// один мир пестрит всегда одинаково, разные — по-разному.
@@ -475,6 +489,8 @@ public:
         // месту источника, иначе все факелы в пещере вспыхивают в
         // такт, как гирлянда.
         defaultGraphicsUbo(u);
+        // Снос облаков — после полей по умолчанию: там он нулевой.
+        u.clouds = glm::vec4((f32)cloudDrift_.x, (f32)cloudDrift_.y, 0.f, 0.f);
 
         u.lightInfo = glm::vec4((f32)lightCount_, 0.f, 0.f, 0.f);
         for (u32 i = 0; i < MAX_GPU_LIGHTS; ++i) {
@@ -515,6 +531,7 @@ private:
     f32 near_ = 0.1f, far_ = FAR_PLANE_MIN;
     f32 cloud_ = 0.f, precip_ = 0.f, rainbow_ = 0.f, snowMix_ = 0.f;
     glm::vec2 wind_{0.f};
+    glm::dvec2 cloudDrift_{0.0};  ///< снос облаков, блоков (driftClouds)
     f32       tintSeed_ = 0.f;
     i32 debugShading_ = 0;
     bool debugCamera_ = false;

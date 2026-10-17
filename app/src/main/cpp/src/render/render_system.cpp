@@ -76,6 +76,7 @@ void RenderSystem::prepareFrame(vk::Context& ctx,
                                 f32 timeSec, f32 dt, f32 alpha)
 {
     timeSec_ = timeSec;
+    camera_.driftClouds(dt);
 
     const auto ready = world.pollMeshesReady(render::ChunkRenderer::MAX_MESH_UPLOADS_PER_FRAME);
     chunkRenderer_.uploadChunks(ctx, world, ready);

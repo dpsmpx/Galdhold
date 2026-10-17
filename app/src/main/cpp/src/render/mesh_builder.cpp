@@ -28,8 +28,8 @@ constexpr u8 WINDING[6][4] = {
 /// самого цвета: листва и лава помечены прозрачными, чтобы мешер не
 /// склеивал их грани, но рисуются они непрозрачными — гонять их через
 /// проход со смешиванием незачем.
-inline bool faceIsBlended(const world::BlockDef& def, u8 face) {
-    return (def.faceColor(face) & 0xFFu) < 255u;
+inline bool faceIsBlended(const world::BlockDef& def) {
+    return (def.color & 0xFFu) < 255u;
 }
 
 /// Выкладывает один квад: четыре вершины и шесть индексов.
@@ -37,7 +37,7 @@ void emitQuad(const world::Quad& q, const world::BlockDef& def,
               std::vector<VoxelVertex>& verts, std::vector<u32>& idx,
               bool forceOpaque = false)
 {
-    const u32 rgba = def.faceColor(q.v0.face);
+    const u32 rgba = def.color;   // один со всех сторон (ROADMAP 3.5.8)
     const u8 cr = (u8)(rgba >> 24), cg = (u8)(rgba >> 16);
     const u8 cb = (u8)(rgba >>  8);
     const bool waterTop = def.liquid == world::Liquid::Water && q.v0.face == 2 && !forceOpaque;
@@ -108,7 +108,7 @@ void buildChunkVertices(const world::Chunk& chunk,
     // остальное. Порядок в буфере и есть порядок отрисовки.
     for (const auto& q : quads) {
         const world::BlockDef& def = reg.get(q.v0.block);
-        const bool blended = faceIsBlended(def, q.v0.face);
+        const bool blended = faceIsBlended(def);
         if (blended && blendAllowed) continue;
         emitQuad(q, def, outVerts, outIndices, blended);
     }
@@ -119,7 +119,7 @@ void buildChunkVertices(const world::Chunk& chunk,
     f64 blendArea = 0.0;
     for (const auto& q : quads) {
         const world::BlockDef& def = reg.get(q.v0.block);
-        if (!faceIsBlended(def, q.v0.face)) continue;
+        if (!faceIsBlended(def)) continue;
         emitQuad(q, def, outVerts, outIndices);
         // Взвешиваем площадью: слитый greedy-квад в сотню блоков
         // должен значить больше одинокого квада на краю пруда.
