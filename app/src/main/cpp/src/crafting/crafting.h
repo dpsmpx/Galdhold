@@ -11,6 +11,7 @@
 #include "recipe.h"
 
 namespace world { class ChunkManager; }
+#include <string>
 #include <vector>
 
 namespace crafting {
