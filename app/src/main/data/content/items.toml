@@ -17,8 +17,8 @@
 #   stack               сколько в одной ячейке (по умолчанию 1)
 #   value*              базовая цена в золоте
 #   block               kind = block: какой блок ставится (ключ блока —
-#                       world::blockByKey); значок — его же грань
-#   icon                значок в атласе предметов (не у блоков)
+#                       world::blockByKey); предмет — тот же блок
+#                       в миниатюре, куб его цвета
 #   also_from           какие ещё блоки при добыче дают этот предмет
 #   weapon              kind = weapon: оружие по имени (weapons.toml)
 #   tool, tier          чем работает — pickaxe | axe | shovel — и
@@ -102,7 +102,6 @@ name = "Leaves"
 kind = "material"
 stack = 64
 value = 1
-icon = 28
 
 [snow]
 name = "Snow"
@@ -209,7 +208,6 @@ kind = "material"
 rarity = "uncommon"
 stack = 64
 value = 25
-icon = 20
 also_from = ["prop_grate"]
 
 [gold_ingot]
@@ -218,21 +216,18 @@ kind = "material"
 rarity = "rare"
 stack = 64
 value = 50
-icon = 21
 
 [leather]
 name = "Leather"
 kind = "material"
 stack = 64
 value = 8
-icon = 22
 
 [bone]
 name = "Bone"
 kind = "material"
 stack = 64
 value = 5
-icon = 23
 also_from = ["prop_bones"]
 
 [cloth]
@@ -240,7 +235,6 @@ name = "Cloth"
 kind = "material"
 stack = 64
 value = 4
-icon = 24
 
 # С хозяина подземелья, и больше ниоткуда: торговцы его не держат.
 [deep_heart]
@@ -249,14 +243,12 @@ kind = "material"
 rarity = "legendary"
 stack = 64
 value = 400
-icon = 25
 
 [stick]
 name = "Stick"
 kind = "material"
 stack = 64
 value = 1
-icon = 26
 
 # ---- Собранное (ROADMAP 3.4.14, items/gathering.h) ----
 # Волокно — с травы и папоротника, срезанных рукой или клинком; из
@@ -304,7 +296,6 @@ name = "Flint"
 kind = "material"
 stack = 64
 value = 2
-icon = 27
 also_from = ["gravel"]
 
 # ============ Инструменты ============
@@ -389,7 +380,6 @@ kind = "throwable"
 rarity = "uncommon"
 stack = 8
 value = 35
-icon = 40
 throw = "gust_seal"
 
 # Стопка большая: дротик — расходник, и бегать за десятком штук в
@@ -399,7 +389,6 @@ name = "Iron Dart"
 kind = "throwable"
 stack = 32
 value = 6
-icon = 41
 throw = "dart"
 
 # ============ Оружие ============
@@ -654,7 +643,6 @@ name = "Health Potion"
 kind = "potion"
 stack = 8
 value = 25
-icon = 30
 heal = 40.0
 
 # Повязка: бечёвка и белый цветок. Слабее зелья, но варить её не
@@ -672,7 +660,6 @@ kind = "potion"
 rarity = "uncommon"
 stack = 8
 value = 80
-icon = 31
 heal = 120.0
 
 [potion_mana_small]
@@ -680,7 +667,6 @@ name = "Mana Potion"
 kind = "potion"
 stack = 8
 value = 25
-icon = 32
 mana = 40.0
 
 [potion_mana_large]
@@ -689,7 +675,6 @@ kind = "potion"
 rarity = "uncommon"
 stack = 8
 value = 80
-icon = 33
 mana = 120.0
 
 [potion_stamina]
@@ -697,7 +682,6 @@ name = "Stamina Potion"
 kind = "potion"
 stack = 8
 value = 20
-icon = 34
 stamina = 100.0
 
 # Эликсиры не восстанавливают ничего, а поднимают атрибут на время.
@@ -707,7 +691,6 @@ kind = "potion"
 rarity = "rare"
 stack = 8
 value = 120
-icon = 35
 buff = "strength"
 buff_amount = 5
 duration = 60.0
@@ -718,7 +701,6 @@ kind = "potion"
 rarity = "rare"
 stack = 8
 value = 120
-icon = 36
 buff = "agility"
 buff_amount = 5
 duration = 60.0
@@ -729,7 +711,6 @@ kind = "potion"
 rarity = "rare"
 stack = 8
 value = 120
-icon = 37
 buff = "intelligence"
 buff_amount = 5
 duration = 60.0
@@ -740,7 +721,6 @@ kind = "potion"
 rarity = "rare"
 stack = 8
 value = 120
-icon = 38
 buff = "endurance"
 buff_amount = 5
 duration = 60.0
@@ -756,7 +736,6 @@ name = "Elixir of Oblivion"
 kind = "potion"
 rarity = "legendary"
 value = 600
-icon = 39
 forgets_attributes = true
 
 # ============ Еда ============
@@ -766,7 +745,6 @@ name = "Bread"
 kind = "food"
 stack = 16
 value = 5
-icon = 40
 heal = 15.0
 stamina = 10.0
 
@@ -775,7 +753,6 @@ name = "Raw Meat"
 kind = "food"
 stack = 16
 value = 4
-icon = 41
 heal = 5.0
 stamina = 5.0
 
@@ -784,7 +761,6 @@ name = "Cooked Meat"
 kind = "food"
 stack = 16
 value = 10
-icon = 42
 heal = 25.0
 stamina = 20.0
 
@@ -793,7 +769,6 @@ name = "Apple"
 kind = "food"
 stack = 16
 value = 3
-icon = 43
 heal = 8.0
 stamina = 5.0
 
@@ -843,4 +818,3 @@ name = "Gold"
 kind = "currency"
 stack = 9999
 value = 1
-icon = 50
