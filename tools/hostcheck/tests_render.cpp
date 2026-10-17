@@ -871,52 +871,31 @@ void testFaceShadingHasSingleSource() {
         check(tested >= 20 && bad.empty(), msg);
     }
 
-    // Миниатюра блока в сумке и на земле — из мелких вокселей, узор у
-    // неё допустим (ответ автора 17 октября 2026), но он одинаков со
-    // всех сторон: средний цвет каждой из шести граней — один.
+    // Предмет блока в сумке и на земле — ровно тот блок, что встанет в
+    // мир (поручение автора 17 октября 2026: «предметы в инвентаре не
+    // соответствуют поставленным блокам»): каждый воксель миниатюры —
+    // цвет блока, без пятен и узоров. Свою модель вместо миниатюры имеют
+    // только блоки, которые и в мире рисует модель (факел, станки,
+    // алтарь): у них значок и мир сверяет placedBlockModel.
     {
         std::string bad;
         usize tested = 0;
         for (u16 item = 1; item < items::ITEM_MAX_DEFS; ++item) {
             const items::ItemDef& def = items::items().get(item);
-            if (def.category != items::ItemCategory::Block) continue;
+            if (!def.name || def.category != items::ItemCategory::Block) continue;
+            const world::BlockDef& blk = world::blocks().get(def.payload.blockId);
+            if (blk.isInvisible) continue;
             const render::VoxelModel& m = items::itemModel(item);
-            if (m.sx < 4 || m.sx != m.sy || m.sx != m.sz) continue;
+            const u32 want = (blk.color & 0xFFFFFF00u) | 0xFFu;
+            bool same = m.sx > 0 && m.sx == m.sy && m.sx == m.sz &&
+                        m.solidCount() == m.cells.size();
+            for (u32 c : m.cells) same &= c == want;
             ++tested;
-            f32 mean[6][3] = {};
-            u32 cnt[6] = {};
-            const i32 N = m.sx;
-            for (i32 a = 0; a < N; ++a)
-                for (i32 b = 0; b < N; ++b) {
-                    const glm::ivec3 at[6] = { { N - 1, a, b }, { 0, a, b }, { a, N - 1, b },
-                                               { a, 0, b },     { a, b, N - 1 }, { a, b, 0 } };
-                    for (int f = 0; f < 6; ++f) {
-                        const u32 c = m.at(at[f].x, at[f].y, at[f].z);
-                        if ((c & 0xFFu) == 0u) continue;
-                        mean[f][0] += (f32)((c >> 24) & 0xFFu);
-                        mean[f][1] += (f32)((c >> 16) & 0xFFu);
-                        mean[f][2] += (f32)((c >>  8) & 0xFFu);
-                        ++cnt[f];
-                    }
-                }
-            bool ok = true;
-            for (int ch = 0; ch < 3; ++ch) {
-                f32 lo = 1e9f, hi = 0.f;
-                for (int f = 0; f < 6; ++f) {
-                    if (!cnt[f]) continue;
-                    const f32 v = mean[f][ch] / (f32)cnt[f];
-                    lo = std::min(lo, v);
-                    hi = std::max(hi, v);
-                }
-                // Узор из пятен и швов даёт гранями разброс в несколько
-                // единиц; «другая грань» — десятки.
-                if (hi - lo > 12.f) ok = false;
-            }
-            if (!ok) bad += std::string(" ") + items::items().name(item);
+            if (!same) bad += std::string(" ") + items::items().name(item);
         }
         char msg[220];
-        std::snprintf(msg, sizeof(msg), "у миниатюр %zu блоков грани одного цвета%s%s",
-                      tested, bad.empty() ? "" : "; разные у:", bad.c_str());
+        std::snprintf(msg, sizeof(msg), "предмет каждого из %zu блоков — тот же блок: куб его цвета%s%s",
+                      tested, bad.empty() ? "" : "; не такой у:", bad.c_str());
         check(tested >= 10 && bad.empty(), msg);
     }
 

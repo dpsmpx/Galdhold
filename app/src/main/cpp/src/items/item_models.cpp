@@ -112,84 +112,23 @@ VoxelModel make(i32 sx, i32 sy, i32 sz, bool flat, f32 voxel = VOXEL) {
 }
 
 // ============================================================
-// Блоки: блок в миниатюре с узором своего материала
+// Блоки: тот же блок, что стоит в мире, — в миниатюре
 // ============================================================
 //
-// Основа — цвет блока, один со всех сторон, как у блока в мире
-// (ROADMAP 3.5.8). Узор из мелких вокселей допустим (ответ автора 17
-// октября 2026), но он одинаков со всех сторон: «другой грани» —
-// дёрна над землёй, спила на коре — у миниатюры нет.
+// Предмет блока в сумке и на земле — ровно тот блок, что поставят в
+// мир: один цвет со всех сторон, без пятен и узоров (поручение автора
+// 17 октября 2026: «предметы в инвентаре не соответствуют поставленным
+// блокам»; ROADMAP 3.5.8). Узор допустим только у того, что и в мире
+// собрано из мелких вокселей, — факел, станки, вещи интерьера; у них
+// значок и модель в мире одни (placedBlockModel). Крапчатость в мире —
+// оттенок целого блока по месту, а не пятна по нему: у одного блока
+// оттенок один.
 VoxelModel miniBlock(u16 blockId) {
     const world::BlockDef& d = world::blocks().get(blockId);
     constexpr i32 N = 10;
     VoxelModel m = make(N, N, N, false);
     B b{ m, 0xB10C0000u + blockId };
-    const u32 base = opaque(d.color);
-
-    auto surface = [&](i32 x, i32 y, i32 z) {
-        return x == 0 || y == 0 || z == 0 || x == N - 1 || y == N - 1 || z == N - 1;
-    };
-
-    for (i32 y = 0; y < N; ++y)
-        for (i32 z = 0; z < N; ++z)
-            for (i32 x = 0; x < N; ++x) {
-                u32 c = base;
-                f32 amp = 0.07f;
-                const f32 r = rnd(x, y, z, b.seed);
-                switch (blockId) {
-                    case world::GRASS:
-                        // Дёрн — пятнами светлее и темнее, со всех сторон.
-                        amp = 0.09f;
-                        break;
-                    case world::WOOD:
-                        // Кора бороздами — со всех сторон, и на торце тоже.
-                        if ((x + z) % 3 == 0) c = shade(base, 0.84f);
-                        amp = 0.05f;
-                        break;
-                    case world::LEAVES:
-                        // Крона: пятнистая и с дырами по поверхности.
-                        if (surface(x, y, z) && r < 0.18f) { c = 0u; break; }
-                        amp = 0.16f;
-                        break;
-                    case world::IRON_ORE:
-                    case world::GOLD_ORE: {
-                        // Металл, как блок в мире, с гнёздами породы 2×2.
-                        const u32 stone = opaque(world::blocks().get(world::STONE).color);
-                        const bool rock = rnd(x / 2, y / 2, z / 2, b.seed ^ 0x5EEDu) < 0.28f;
-                        c = rock ? stone : base;
-                        amp = rock ? 0.06f : 0.10f;
-                        break;
-                    }
-                    case world::CACTUS:
-                        // Рёбра — по бокам и по макушке.
-                        if (x % 3 == 0 || z % 3 == 0) c = shade(base, 0.80f);
-                        if (surface(x, y, z) && r < 0.05f) c = rgb(236, 228, 176);   // колючки
-                        amp = 0.05f;
-                        break;
-                    case world::BRICK: {
-                        // Кладка: ряды по три, швы вразбежку.
-                        const i32 row = y / 3;
-                        const bool mortar = y % 3 == 2 || ((x + z + (row % 2) * 3) % 6 == 5);
-                        c = mortar ? rgb(196, 188, 172) : base;
-                        amp = mortar ? 0.03f : 0.08f;
-                        break;
-                    }
-                    case world::ICE:
-                        if ((x + 2 * y + z) % 7 == 0) c = shade(c, 1.12f);
-                        amp = 0.04f;
-                        break;
-                    case world::SNOW:
-                        amp = 0.03f;
-                        break;
-                    case world::DIRT:
-                    case world::SAND:
-                        if (r < 0.05f) c = shade(c, 0.78f);   // камешки
-                        break;
-                    default:
-                        break;
-                }
-                if (c) b.put(x, y, z, c, amp);
-            }
+    b.box(0, 0, 0, N - 1, N - 1, N - 1, opaque(d.color));
     return m;
 }
 
