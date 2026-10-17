@@ -476,10 +476,16 @@ void testGuideBook() {
         check(help < items.size() && items[help].group == ui::MenuGroup::Game,
               "в паузе — «Справка» в группе «Игра»");
         if (help < items.size()) {
+            // Раскладка — с полкой участника, как её рисует пауза: значок
+            // книги удлиняет левый столбец и сдвигает блок.
+            const auto helpRect = [&] {
+                const auto* l = rig.reg.get<books::Library>(rig.pl.entity());
+                return rig.sys.pauseLayout(l ? l->shelf : 0u).entries[help];
+            };
             rig.sys.enterGame();
             rig.sys.openScreen(ui::Screen::PauseMenu);
             rig.frame();
-            rig.tap([&] { return rig.sys.pauseLayout().entries[help]; });
+            rig.tap(helpRect);
             check(rig.sys.screen == ui::Screen::Book && rig.sys.openBookId() == books::BOOK_GUIDE,
                   "«Справка» открывает Записки путника");
             check(rig.pl.inventory()->countOf(items::ITEM_GUIDE_BOOK) == 0 &&
@@ -491,7 +497,7 @@ void testGuideBook() {
             // С полки «Справка» открывает книгу сразу; прочитанные
             // Записки — значком на полке паузы, как другие книги (§8.5).
             rig.frame();
-            rig.tap([&] { return rig.sys.pauseLayout().entries[help]; });
+            rig.tap(helpRect);
             check(rig.sys.screen == ui::Screen::Book && rig.sys.openBookId() == books::BOOK_GUIDE,
                   "с полки «Справка» открывает Записки сразу");
             rig.sys.onBackPressed();
