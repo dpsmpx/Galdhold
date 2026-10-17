@@ -147,6 +147,7 @@ void testSettingsFitAndDoSomething();
 void testDialogueReadsAsAConversation();
 void testQuestLogAnswersWhatToDoNow();
 void testNoticesQueueAndPrioritise();
+void testWindowStatusLine();
 void testAttributeSteppersArePressable();
 void testCraftTradeEnchantShareOneLook();
 void testEntityFacingHasNoSidewaysMotion();
@@ -531,6 +532,7 @@ int main(int argc, char** argv) {
     RUN(testDialogueReadsAsAConversation);
     RUN(testQuestLogAnswersWhatToDoNow);
     RUN(testNoticesQueueAndPrioritise);
+    RUN(testWindowStatusLine);
     RUN(testAttributeSteppersArePressable);
     RUN(testCraftTradeEnchantShareOneLook);
     RUN(testEntityFacingHasNoSidewaysMotion);

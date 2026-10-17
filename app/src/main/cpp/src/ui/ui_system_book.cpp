@@ -223,6 +223,8 @@ void UiSystem::drawBookScreen() {
         const f32 ts = ui_.fitScale(openBook_.title, t.w, theme::TEXT_TITLE);
         ui_.text(openBook_.title, t.x, t.y + (t.h - ui_.textHeight(ts)) * 0.5f, ts,
                  theme::TextPrimary);
+        // Строка состояния окна — правее названия (drawWindowStatus).
+        titleTextRight_ = t.x + ui_.textWidth(openBook_.title, ts);
     }
 
     // ---- Переплёт и страницы ----

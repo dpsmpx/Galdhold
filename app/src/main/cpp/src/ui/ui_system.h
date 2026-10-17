@@ -549,6 +549,11 @@ public:
     /// Подложка экрана меню в последнем кадре: во всю область или по
     /// содержимому (drawMenuBackdrop).
     Rect menuSheetRect() const { return menuSheet_; }
+    /// Где строка состояния окна легла в последнем кадре (пусто — не
+    /// рисовалась): для проверок раскладки.
+    Rect windowStatusRect() const { return windowStatusRect_; }
+    /// Что в строке заголовка этого кадра занято не-кнопками.
+    const std::vector<Rect>& titleRowTaken() const { return titleRowTaken_; }
     std::vector<bool> interactiveClipped() const { return ui_.interactiveClipped(); }
     std::vector<bool> interactiveCovers() const { return ui_.interactiveCovers(); }
     /// Пикселей экрана на пиксель шрифта при ступени — как нарисует
@@ -1812,6 +1817,11 @@ private:
     /// Журнал событий (3.3.5): слой HUD — над миром и HUD, под окнами
     /// экранов (решение автора 16 октября 2026): окна он не перекрывает.
     void drawJournal();
+    /// Строка состояния окна (поручение автора 16 октября 2026): журнал
+    /// под окном не виден, и последнее его событие окно показывает само —
+    /// в строке заголовка, между заголовком и кнопками справа; в главном
+    /// меню — в ряду версии. Тон — по виду события, как в журнале.
+    void drawWindowStatus();
     /// Служебная строка HUD: частота кадров, координаты.
     void drawDebugLine(u32 line, const char* text, f32 scale, UiColor c);
     /// Кнопка закрытия одного вида на всю игру.
@@ -2055,6 +2065,19 @@ private:
     void applyOpenMotion();
     /// Подложка экрана меню, нарисованная в этом кадре (пусто — без неё).
     Rect menuSheet_{};
+    /// Правый край текста заголовка окна в этом кадре (drawMenuBackdrop);
+    /// < 0 — заголовка не было.
+    f32  titleTextRight_ = -1.f;
+    Rect windowStatusRect_{};
+    /// Не-кнопки в строке заголовка этого кадра (золото сумки, очки
+    /// навыков и характеристик): строка состояния их обходит, как кнопки.
+    std::vector<Rect> titleRowTaken_;
+    void takeTitleRow(const Rect& r) { titleRowTaken_.push_back(r); }
+    /// Место строки состояния у окна без строки заголовка (разговор —
+    /// ряд имени собеседника); пусто — строка заголовка или ряд версии.
+    Rect statusBand_{};
+    /// Строка состояния уже этого — не рисуется: тесно.
+    static constexpr f32 WINDOW_STATUS_MIN_W_DP = 96.f;
     /// Фокус: для какого экрана он выставлен; сменился экран (или
     /// открылся вопрос) — фокус заново, с главного места.
     Screen focusScreen_ = Screen::Hud;

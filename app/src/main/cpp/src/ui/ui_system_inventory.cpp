@@ -111,10 +111,12 @@ void UiSystem::drawInventory(player::Player& player) {
         const f32 room = sort.x - gap - (titleEnd + gap);
         const f32 gs = ui_.fitScale(gold, room, theme::TEXT_BODY);
         const f32 tw = ui_.textWidth(gold, gs);
-        if (tw <= room)
+        if (tw <= room) {
             ui_.text(gold, sort.x - gap - tw,
                      title.y + (title.h - ui_.textHeight(gs)) * 0.5f,
                      gs, theme::Accent);
+            takeTitleRow({ sort.x - gap - tw, title.y, tw, title.h });
+        }
     }
 
     // Содержимое едет целиком: сумка, экипировка и пояс — один

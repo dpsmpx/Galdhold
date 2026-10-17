@@ -8946,18 +8946,118 @@ void testNoticesQueueAndPrioritise() {
         const usize NONE = std::string::npos;
         const usize inv  = fr.find("drawJournal();\n            drawInventory(player);");
         const usize set  = fr.find("drawJournal();\n            drawSettingsScreen(player);");
-        const usize menu = fr.find("drawJournal();\n            drawMainMenu();");
+        const usize mm   = fr.find("case Screen::MainMenu:");
+        const usize mmEnd = mm == NONE ? NONE : fr.find("break;", mm);
+        const bool menu = mm != NONE && mmEnd != NONE &&
+                          fr.substr(mm, mmEnd - mm).find("drawJournal") == NONE;
         const usize drag = fr.find("drawDragOverlay();");
         const usize conf = drag == NONE ? NONE : fr.find("drawConfirm();", drag);
         const bool notAfter = drag != NONE && conf != NONE &&
                               fr.substr(drag, conf - drag).find("drawJournal") == NONE;
-        check(inv != NONE && set != NONE && menu != NONE && notAfter,
-              "журнал рисуется под окном экрана, а не поверх всех окон");
+        check(inv != NONE && set != NONE && menu && notAfter,
+              "журнал рисуется под окном экрана, а не поверх всех окон; в главном меню — "
+              "строка состояния вместо него");
         check(fr.find("menuSheet()") == NONE || fr.find("journalArea") == NONE ||
                   fr.substr(fr.find("Rect UiSystem::journalArea"),
                             fr.find("f32 UiSystem::journalEntryH") - fr.find("Rect UiSystem::journalArea"))
                           .find("menuSheet") == NONE,
               "под меню журнал не сужается — ширина везде одна");
+    }
+}
+
+// ------------------------------------------------------------
+// Строка состояния окна (поручение автора 16 октября 2026).
+//
+// Журнал событий рисуется под окнами и их не перекрывает — значит, то,
+// что сказано при открытом окне (путь выгруженного мира, «сохранено»,
+// отказ торговца), под окном не видно. Окно показывает последнее
+// событие само: в строке заголовка, не задевая её кнопок.
+// ------------------------------------------------------------
+void testWindowStatusLine() {
+    group("строка состояния окна: событие видно и при открытом окне");
+
+    // Сколько раз текст события попал на экран: журнал под окном — раз,
+    // строка состояния — ещё раз.
+    auto seenTimes = [](UiRig& rig, const char* part) {
+        std::vector<std::string> seen;
+        rig.sys.setTextSink(&seen);
+        rig.frame();
+        rig.sys.setTextSink(nullptr);
+        int n = 0;
+        for (const auto& t : seen) if (t.find(part) != std::string::npos) ++n;
+        return n;
+    };
+    const char* PATH = "Мир выгружен: /storage/Galdhold/export/world.gdh";
+
+    for (const bool desktop : { false, true }) {
+        UiRig rig(desktop ? 1920 : 2400, 1080, desktop ? 96 : 420, desktop);
+        const char* mode = desktop ? " (компьютер)" : " (телефон)";
+        char m[192];
+
+        // ---- Миры: строка в строке заголовка, кнопок не задевает ----
+        rig.sys.screen = ui::Screen::Worlds;
+        rig.sys.notify(PATH, ui::theme::NoticeKind::Good);
+        const int times = seenTimes(rig, "Мир выгружен");
+        const ui::Rect st = rig.sys.windowStatusRect();
+        const ui::Rect title = rig.sys.layout().menuTitle();
+        std::snprintf(m, sizeof(m), "%s: строка в строке заголовка, текст — и в ней (на экране %d раза)",
+                      mode, times);
+        check(st.w > 0.f && st.y >= title.y - 0.5f && st.y + st.h <= title.y + title.h + 0.5f &&
+                  times >= 2, m);
+        std::snprintf(m, sizeof(m), "%s: «Новый мир» и «Закрыть» не задеты", mode);
+        check(!rectsOverlap(st, rig.sys.worldsNewButton()) &&
+                  !rectsOverlap(st, rig.sys.layout().closeButton()), m);
+
+        // ---- На HUD строки нет: там виден сам журнал ----
+        rig.sys.screen = ui::Screen::Hud;
+        rig.frame();
+        std::snprintf(m, sizeof(m), "%s: на HUD строки состояния нет", mode);
+        check(rig.sys.windowStatusRect().w == 0.f, m);
+    }
+
+    // ---- Сумка и древо: золото и очки в строке заголовка не задеты ----
+    for (const ui::Screen scr : { ui::Screen::Inventory, ui::Screen::SkillTree }) {
+        UiRig rig(2400, 1080, 420);
+        rig.sys.screen = scr;
+        rig.sys.notify(PATH, ui::theme::NoticeKind::Danger);
+        rig.frame();
+        const ui::Rect st = rig.sys.windowStatusRect();
+        bool clear = !rectsOverlap(st, rig.sys.layout().closeButton());
+        for (const ui::Rect& r : rig.sys.titleRowTaken()) clear = clear && !rectsOverlap(st, r);
+        check(st.w > 0.f && clear && !rig.sys.titleRowTaken().empty(),
+              scr == ui::Screen::Inventory
+                  ? "сумка: строка встаёт и золото в строке заголовка не задевает"
+                  : "древо: строка встаёт и очки навыков не задевает");
+    }
+
+    // ---- Длинное событие: не больше трёх строк, в строке заголовка ----
+    {
+        UiRig rig(2400, 1080, 420);
+        rig.sys.screen = ui::Screen::Inventory;
+        std::string longText = PATH;
+        for (int k = 0; k < 6; ++k) longText += " — и ещё длинный хвост пути без конца";
+        rig.sys.notify(longText, ui::theme::NoticeKind::Info);
+        rig.frame();
+        const ui::Rect st = rig.sys.windowStatusRect();
+        const ui::Rect title = rig.sys.layout().menuTitle();
+        check(st.w > 0.f && st.y >= title.y - 0.5f && st.y + st.h <= title.y + title.h + 0.5f,
+              "длинное событие не выходит из строки заголовка (хвост — «..»)");
+    }
+
+    // ---- Главное меню: в ряду версии, левее неё ----
+    {
+        UiRig rig(2400, 1080, 420);
+        rig.sys.atMainMenu = true;
+        rig.sys.gameVersion = "2026.10.17.1";
+        rig.sys.screen = ui::Screen::MainMenu;
+        rig.sys.notify("Прошлый мир не открылся", ui::theme::NoticeKind::Danger);
+        rig.frame();
+        const ui::Rect st = rig.sys.windowStatusRect();
+        const ui::MainMenuLayout L = rig.sys.mainMenuLayout();
+        check(st.w > 0.f && st.y >= L.version.y - 0.5f &&
+                  st.y + st.h <= L.version.y + L.version.h + 0.5f &&
+                  st.x + st.w < L.version.x + L.version.w,
+              "главное меню: строка в ряду версии и левее неё");
     }
 }
 

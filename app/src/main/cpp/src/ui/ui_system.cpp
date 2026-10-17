@@ -535,6 +535,9 @@ void UiSystem::buildFrame(player::Player& player,
     }
     motionScrimFrom_ = motionFrom_ = motionContentFrom_ = MOTION_NONE;
     menuSheet_ = Rect{};
+    titleTextRight_ = -1.f;
+    titleRowTaken_.clear();
+    statusBand_ = Rect{};
 
     // Обновляем кэш ресурсов
     {
@@ -663,7 +666,9 @@ void UiSystem::buildFrame(player::Player& player,
             drawDebugScreen();
             break;
         case Screen::MainMenu:
-            drawJournal();
+            // Журнала здесь нет: полоса меню полупрозрачна, и он
+            // просвечивал бы рядом со строкой состояния в ряду версии
+            // (drawWindowStatus) — одно и то же дважды.
             drawMainMenu();
             break;
         case Screen::Presentation:
@@ -680,6 +685,8 @@ void UiSystem::buildFrame(player::Player& player,
         }
     }
 
+    // Строка состояния — часть окна: проявляется вместе с ним.
+    drawWindowStatus();
     // Полосы прокрутки — поверх списков, но под тем, что выше экрана.
     drawScrollbars();
     applyOpenMotion();
@@ -1535,6 +1542,101 @@ void UiSystem::drawJournal() {
         const f32 bx = right ? area.x + area.w - bw : area.x;
         ui_.rect(bx, area.y + area.h + pad * 0.5f, bw, bh,
                  hudTint(withAlpha(theme::TextSecondary, 200)));
+    }
+}
+
+// ============================================================
+// Строка состояния окна
+// ============================================================
+//
+// Журнал событий рисуется под окнами (решение автора 16 октября 2026),
+// и то, что сказано при открытом окне — путь выгруженного мира,
+// «сохранено», отказ торговца, цена синхронизации в настройках, — под
+// окном не видно. Окно показывает последнее событие само: в строке
+// заголовка, где между заголовком и кнопками справа свободно; в
+// главном меню — в ряду версии, над миром.
+void UiSystem::drawWindowStatus() {
+    windowStatusRect_ = Rect{};
+    if (screen == Screen::Hud || screen == Screen::ButtonLayout ||
+        screen == Screen::Presentation || notices_.empty())
+        return;
+    // Последнее событие журнала. Уходит — тает вместе со строкой журнала,
+    // а не пропадает раньше неё.
+    const Notice& n = notices_.back();
+
+    const f32 gap = layout_.dp(theme::SPACE_L_DP);
+    Rect band{};
+    if (statusBand_.w > 0.f) {
+        // Окно без строки заголовка отдало место само (разговор).
+        band = statusBand_;
+    } else if (titleTextRight_ >= 0.f) {
+        // Кнопки строки заголовка («новый мир», «сортировать», закрыть)
+        // и отмеченные не-кнопки (takeTitleRow) — строка до первой из
+        // них правее заголовка. Что заходит на место строки слева — то
+        // лежит прямо за заголовком, и строке там места нет.
+        const Rect t = layout_.menuTitle();
+        const f32 x0 = titleTextRight_ + gap;
+        f32 x1 = t.x + t.w;
+        auto obstacle = [&](const Rect& r) {
+            if (r.w <= 0.f || r.h <= 0.f || r.x + r.w <= x0) return;
+            if (r.y >= t.y + t.h || r.y + r.h <= t.y) return;
+            x1 = std::min(x1, r.x < x0 ? x0 : r.x - gap);
+        };
+        for (const Rect& r : ui_.interactiveRects()) obstacle(r);
+        for (const Rect& r : titleRowTaken_) obstacle(r);
+        band = { x0, t.y, x1 - x0, t.h };
+    } else if (screen == Screen::MainMenu) {
+        const MainMenuLayout L = mainMenuLayout();
+        band = L.version;
+        if (!gameVersion.empty() && band.w > 0.f) {
+            const f32 vs = ui_.fitScale(gameVersion, band.w, theme::TEXT_CAPTION);
+            band.w -= ui_.textWidth(gameVersion, vs) + gap;
+        }
+    }
+    if (band.w < layout_.dp(WINDOW_STATUS_MIN_W_DP) || band.h <= 0.f) return;
+
+    // Строкой подписи; не помещается — до трёх строк, тесно и так —
+    // мельче; всё равно длиннее — последняя строка с «..».
+    const f32 pad  = layout_.dp(theme::SPACE_XS_DP);
+    const f32 mark = layout_.dp(JOURNAL_MARK_DP);
+    const f32 textW = band.w - pad * 3.f - mark;
+    auto rowsFit = [&](f32 sc) {
+        return std::max(1, (i32)((band.h - pad * 2.f) / ui_.lineStep(sc)));
+    };
+    f32 scale = theme::TEXT_LABEL;
+    auto lines = ui_.wrappedLines(n.text, textW, scale);
+    if ((i32)lines.size() > std::min(3, rowsFit(scale))) {
+        scale = theme::TEXT_CAPTION;
+        lines = ui_.wrappedLines(n.text, textW, scale);
+    }
+    const usize maxRows = (usize)std::min(3, rowsFit(scale));
+    if (lines.size() > maxRows) {
+        // Хвост — в «..» последней строки: полностью событие — в
+        // журнале, когда окно закроют.
+        std::string last = lines[maxRows - 1];
+        for (usize k = maxRows; k < lines.size(); ++k) last += " " + lines[k];
+        lines.resize(maxRows);
+        lines.back() = fitText(last, textW, scale);
+    }
+    if (lines.empty()) return;
+
+    f32 lineW = 0.f;
+    for (const auto& l : lines) lineW = std::max(lineW, ui_.textWidth(l, scale));
+    const f32 step = ui_.lineStep(scale);
+    const f32 h = std::min(band.h, (f32)lines.size() * step + pad * 2.f);
+    const Rect r{ band.x, band.y + (band.h - h) * 0.5f, lineW + pad * 3.f + mark, h };
+    windowStatusRect_ = r;
+
+    f32 k01 = std::clamp(n.age / theme::ANIM_TOAST_IN_S, 0.f, 1.f);
+    if (n.leaving()) k01 = std::min(k01, 1.f - std::clamp(n.out / theme::ANIM_TOAST_OUT_S, 0.f, 1.f));
+    const u8 a = (u8)(255.f * k01);
+    const UiColor tone = theme::noticeColor(n.kind);
+    ui_.rect(r.x, r.y, r.w, r.h, withAlpha(theme::Panel, (u8)(a * theme::ALPHA_PANEL / 255)));
+    ui_.rect(r.x, r.y, mark, r.h, withAlpha(tone, a));
+    f32 ty = r.y + pad + (step - ui_.textHeight(scale)) * 0.5f;
+    for (const auto& l : lines) {
+        ui_.text(l, r.x + mark + pad * 2.f, ty, scale, withAlpha(tone, a));
+        ty += step;
     }
 }
 
