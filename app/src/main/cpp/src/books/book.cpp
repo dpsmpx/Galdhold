@@ -25,6 +25,7 @@ namespace {
 struct BookKey { BookId id; const char* key; };
 constexpr BookKey KEYS[] = {
     { BOOK_RECIPES, "recipes" },
+    { BOOK_GUIDE,   "guide" },
 };
 
 constexpr std::string_view ICON_OPEN = "[item:";
@@ -251,6 +252,22 @@ bool owns(ecs::Registry& reg, ecs::Entity who, BookId b) {
     const u16 item = bookRegistry().get(b).item;
     const items::Inventory* inv = reg.get<items::Inventory>(who);
     return item != items::ITEM_NONE && inv && inv->countOf(item) > 0;
+}
+
+void shelve(ecs::Registry& reg, ecs::Entity who, BookId b) {
+    if (b == BOOK_NONE || b >= BOOK_COUNT) return;
+    if (!reg.get<Library>(who)) reg.add(who, Library{});
+    if (Library* lib = reg.get<Library>(who)) lib->add(b);
+    const u16 item = bookRegistry().get(b).item;
+    if (items::Inventory* inv = reg.get<items::Inventory>(who); inv && item != items::ITEM_NONE)
+        inv->removeItem(item, (u16)inv->countOf(item));
+}
+
+void giveGuide(ecs::Registry& reg, ecs::Entity who) {
+    const u16 item = bookRegistry().get(BOOK_GUIDE).item;
+    items::Inventory* inv = reg.get<items::Inventory>(who);
+    if (!inv || item == items::ITEM_NONE || owns(reg, who, BOOK_GUIDE)) return;
+    inv->addItem(item, 1);
 }
 
 } // namespace books

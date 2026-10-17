@@ -32,3 +32,106 @@ text = [
     "By hand you make what needs no table. A [item:workbench] workbench, an [item:anvil] anvil and an [item:alchemy_table] alchemy table open their own recipes when you look at one up close and press interact.",
     "Some things also need a level, a tool or a skill: the page says which. The crafting window shows only what you can make right now — the rest is here.",
 ]
+
+# Записки путника — книга-гайд, она же справка (ROADMAP 3.3.5, решение
+# автора 17 октября 2026): в сумке нового мира, кнопкой «Справка» — из
+# паузы. Сначала — с чего начать и кто ты в мире, дальше — по механикам.
+# Пишется по коду: книга не обещает того, чего в игре нет.
+[guide]
+title = "Traveller's Notes"
+item = "guide_book"
+
+[[guide.chapter]]
+title = "The road begins here"
+text = [
+    "You are a traveller at the edge of the settled lands. Behind you lie the villages and their roads; ahead the land grows wild, and under its hills sleep old ruins, lairs and dungeons.",
+    "Further still lies the Black Forest, where the Blight spreads. What waits there, the road will show.",
+    "These notes tell how to live on the road. Once read, the book leaves your bag and stays on the shelf of the pause menu; the Help button there opens it any time.",
+]
+
+[[guide.chapter]]
+title = "First steps"
+text = [
+    "You start with empty hands. Next to you stands a marker: a post with a torch looks toward the nearest village; where there is no village near, a small field well is dug instead.",
+    "Hold the break button on a tree or a bush: branches come off by hand and give a [item:stick] stick, sometimes [item:leaves] leaves. Gravel crumbles into [item:flint] flint.",
+    "Open the bag and its crafting button: sticks, flint and leaves make a [item:flint_hatchet] hatchet and a [item:flint_pickaxe] pickaxe. The hatchet fells trunks into [item:wood] wood, the pickaxe breaks [item:stone] stone.",
+    "Stone and sticks make a [item:stone_pickaxe] stone pickaxe. Only it breaks [item:iron_ore] iron ore, and ore turns into [item:iron_ingot] ingots at an anvil with a forge.",
+]
+
+[[guide.chapter]]
+title = "Controls"
+text = [
+    "The stick on the left moves you; the buttons on the right attack, jump, break and place blocks, use the item in hand and interact. Above them are the camera, the bag and the pause menu.",
+    "Look at a villager, a workbench or a plant and press interact: to talk, to work at a station, to pick berries. Holding a button shows its name.",
+    "The belt is the lower row of the bag: what lies there is at hand. Guard and dash appear on the screen when you learn them.",
+    "On a computer, keys and mouse buttons are set in the settings, on the Keys and buttons screen.",
+]
+
+[[guide.chapter]]
+title = "Health, stamina and death"
+text = [
+    "Three bars: health, mana and stamina. Running and fighting tire you, and blocked blows cost stamina; under water you also have breath, and it runs out.",
+    "Food heals: [item:bread] bread, an [item:apple] apple, [item:berry_red] berries, cooked meat. A [item:potion_health_small] potion heals at once.",
+    "Touch a well, in a village or in the field, and death returns you there; until then it returns you to where you began. You come back with full bars.",
+    "Death costs half the [item:gold_coin] gold you carry: it stays where you fell, as a pouch to pick up. A pouch from an earlier death is lost. You also lose a fifth of the experience gained on this level, but never the level itself.",
+]
+
+[[guide.chapter]]
+title = "Gathering and tools"
+text = [
+    "Each block wants its tool: a pickaxe for stone and ore, an axe for wood, a shovel for earth and sand. A better tool works faster: flint, then stone, then iron.",
+    "Tools wear out with every block and break. Repair them in the crafting window with what they were made of: flint, stone, iron. [item:basalt] Cooled lava counts as stone.",
+    "A bush is cut with an axe or a short blade like the [item:iron_dagger] dagger. Berries, flowers and grass for [item:fiber] fibre are picked by hand, with interact.",
+]
+
+[[guide.chapter]]
+title = "Crafting"
+text = [
+    "The crafting window shows only what you can make right now. Some things are made by hand; others need a [item:workbench] workbench, an [item:anvil] anvil with a forge or an [item:alchemy_table] alchemy table: look at one and press interact.",
+    "Stations stand in villages, and you can make your own. What is made of what is written in the [item:recipe_book] Book of Recipes: any village elder sells it.",
+]
+
+[[guide.chapter]]
+title = "Villages and trade"
+text = [
+    "A village lives around its well: an elder, a smith, a trader, a healer, guards and their neighbours. Talk to them with interact.",
+    "Prices follow the village stores: what is scarce is dear, what is plentiful is cheap. Help a village, and it thinks better of you: prices and rewards follow its regard.",
+    "The guards of the first village have work for a newcomer. Listen to them: a weapon and a lesson of defence start there.",
+]
+
+[[guide.chapter]]
+title = "Tasks and the story"
+text = [
+    "Villagers ask for help: bring something, deal with beasts, reach a place. The current task is shown on the screen; tap it to open the journal.",
+    "The main story leads along the road from the first village, chapter after chapter. Each chapter names its goal; some teach you something new.",
+]
+
+[[guide.chapter]]
+title = "Combat and Resonance"
+text = [
+    "Strike with the attack button. Hold the guard to take blows on your weapon; raise it right as a blow comes, and you parry: the attacker is stunned. Under guard you walk slowly. No guard covers your back.",
+    "Hits in a row build Resonance: five steps, and each makes you stronger and quicker. Three seconds without a hit, and it fades.",
+    "At full Resonance the Finisher is ready: a great blow shaped by the weapon in hand — a sweep of the sword, a crash of the axe, a long thrust of the spear.",
+    "The dash is learned on the road: a short burst that carries you out of harm's way.",
+]
+
+[[guide.chapter]]
+title = "Growing stronger"
+text = [
+    "Experience brings levels, and levels bring points. In the pause menu spend them on attributes — strength, agility, intelligence, endurance — and on the skill tree.",
+    "The Wisdom branch of the skills teaches spells: a learned spell puts a rune in your belt, like [item:rune_ice_needles] Ice Needles or [item:rune_flame] Flame. Cast it like a weapon; it costs mana.",
+    "At an enchanting altar the weapon in your hand takes on an enchantment.",
+]
+
+[[guide.chapter]]
+title = "Day, night and weather"
+text = [
+    "At night other creatures come out of the dark: skeletons and goblins. A [item:torch] torch lights the way and can be set on the ground or a wall.",
+    "Rain, snow and storms pass over the land; water puts out fire.",
+]
+
+[[guide.chapter]]
+title = "Saving"
+text = [
+    "The world saves itself from time to time and when you leave to the main menu. The disk button in the pause menu opens the save slots.",
+]

@@ -75,6 +75,7 @@
 #include "ui/logo_icon.h"
 #include "render/iso_save.h"
 
+#include "books/book.h"
 #include "player/player.h"
 #include "player/player_command.h"
 #include "player/screen_action.h"
@@ -1812,6 +1813,10 @@ struct Engine final : platform::App {
         const u64 seed = !seedText.empty() ? world::seedFromText(seedText.c_str())
                                            : world::randomWorldSeed();
         makeWorld(seed);
+        // Новый мир — с Записками путника в сумке: книга-гайд, она же
+        // справка (ROADMAP 3.3.5). Загрузка сюда не заходит: у
+        // сохранённого мира сумка своя.
+        if (player) books::giveGuide(registry, player->entity());
 
         if (!name.empty())
             std::snprintf(worldName, sizeof(worldName), "%s", name.c_str());

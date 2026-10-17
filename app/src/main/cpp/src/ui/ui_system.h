@@ -112,8 +112,9 @@ constexpr const char* LEGAL_NOTICES_FILE = "THIRD_PARTY_NOTICES.txt";
 enum class MenuGroup : u8 {
     Character,   ///< развитие персонажа: атрибуты, навыки
     World,       ///< мир вокруг: репутация у фракций
+    Game,        ///< сама игра: справка — книга-гайд (ROADMAP 3.3.5)
 };
-constexpr u32 MENU_GROUPS = 2;
+constexpr u32 MENU_GROUPS = 3;
 
 struct MenuEntry {
     config::StrKey label;
@@ -1623,6 +1624,9 @@ public:
     /// открытии: язык и реестры могли смениться. Открытая книга
     /// шелестит страницами (ROADMAP 3.3.8).
     void openBook(books::BookId id);
+    /// Справка: книга-гайд из паузы (ROADMAP 3.3.5) — на полку
+    /// участника (books::shelve) и открыть.
+    void openGuide(player::Player& player);
     books::BookId openBookId() const { return openBook_.id; }
     /// Разворот, на котором открыта книга, и сколько их — по раскладке
     /// последнего кадра книги.

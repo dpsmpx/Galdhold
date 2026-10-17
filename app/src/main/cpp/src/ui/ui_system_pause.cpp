@@ -42,6 +42,8 @@ const std::vector<MenuEntry>& menuEntries() {
         { config::StrKey::Menu_Attributes, Screen::Attributes, MenuGroup::Character },
         { config::StrKey::Menu_Skills,     Screen::SkillTree,  MenuGroup::Character },
         { config::StrKey::Menu_Reputation, Screen::Reputation, MenuGroup::World },
+        // Справка — книга-гайд: открывается экраном книги (openGuide).
+        { config::StrKey::Menu_Help,       Screen::Book,       MenuGroup::Game },
     };
     return items;
 }
@@ -53,6 +55,7 @@ config::StrKey groupTitleKey(MenuGroup g) {
     switch (g) {
         case MenuGroup::Character: return config::StrKey::Menu_GroupCharacter;
         case MenuGroup::World:     return config::StrKey::Menu_GroupWorld;
+        case MenuGroup::Game:      return config::StrKey::Menu_GroupGame;
     }
     return config::StrKey::None;
 }
@@ -261,8 +264,13 @@ void UiSystem::drawPauseMenu(player::Player& player) {
         const Rect r = shift(L.entries[i]);
         if (!visible(r)) continue;
         const Screen target = items[i].target;
+        // Справка — та же книга-гайд, что в сумке и на полке: открыть её
+        // и, если она ещё в сумке, переложить на полку.
         const bool pressed = drawButton(r, T(items[i].label), ButtonTone::Normal, true,
-                                        [this, target]() { openScreen(target); });
+                                        [this, target, &player]() {
+                                            if (target == Screen::Book) openGuide(player);
+                                            else openScreen(target);
+                                        });
         const i32 badge = badgeFor(target);
         if (badge > 0) {
             char b[16];

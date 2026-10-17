@@ -73,6 +73,11 @@ void UiSystem::openBook(books::BookId id) {
     audio::events().turnPage();
 }
 
+void UiSystem::openGuide(player::Player& player) {
+    if (auto* reg = player.registryHandle()) books::shelve(*reg, player.entity(), books::BOOK_GUIDE);
+    openBook(books::BOOK_GUIDE);
+}
+
 void UiSystem::turnBookPage(i32 d) {
     const i32 last = (i32)bookSpreadCount() - 1;
     bookSpread_ = (u32)std::clamp((i32)bookSpread_ + d, 0, std::max(0, last));

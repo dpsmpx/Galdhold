@@ -765,6 +765,36 @@ VoxelModel recipeBook() {
     return m;
 }
 
+/// Записки путника: тонкая дорожная тетрадь в синей ткани, с ремешком
+/// вокруг — её носят в сумке, а не держат на полке. Знак — стрелка
+/// дороги вперёд: книга о том, с чего начать путь.
+VoxelModel guideBook() {
+    VoxelModel m = make(9, 3, 12, true);
+    m.iconYaw = 0.35f;
+    m.iconPitch = 1.0f;
+    B b{ m, 0x6D1Du };
+    const u32 cloth = rgb(56, 78, 112), spine = rgb(40, 56, 84);
+    const u32 paper = rgb(232, 222, 196), strap = rgb(104, 70, 44), brass = rgb(196, 150, 70);
+    // Обложка — нижняя и верхняя, корешок слева; страниц меньше, чем у
+    // книги рецептов.
+    b.box(0, 0, 0, 8, 0, 11, cloth, 0.05f);
+    b.box(0, 2, 0, 8, 2, 11, cloth, 0.05f);
+    b.box(0, 1, 0, 0, 1, 11, spine, 0.04f);
+    b.box(1, 1, 1, 8, 1, 10, paper, 0.03f);
+    for (i32 z = 1; z <= 10; z += 2) b.put(8, 1, z, shade(paper, 0.88f));
+    // Ремешок поперёк тетради.
+    for (i32 y = 0; y <= 2; ++y) b.put(8, y, 9, strap);
+    b.box(0, 2, 9, 8, 2, 9, strap);
+    // Знак: стрелка вверх на столбе — дорога дальше.
+    static const char* MARK[7] = {
+        "..#..", ".###.", "#.#.#", "..#..", "..#..", "..#..", ".###.",
+    };
+    for (i32 row = 0; row < 7; ++row)
+        for (i32 col = 0; col < 5; ++col)
+            if (MARK[row][col] == '#') b.put(2 + col, 2, 1 + row, brass);
+    return m;
+}
+
 // ============================================================
 // Метательное
 // ============================================================
@@ -1393,6 +1423,7 @@ bool buildModel(u16 id, VoxelModel& out) {
         case ITEM_BANDAGE:           out = bandageRoll();      return true;
 
         case ITEM_RECIPE_BOOK:       out = recipeBook();       return true;
+        case ITEM_GUIDE_BOOK:        out = guideBook();        return true;
 
         case ITEM_GOLD_COIN:         out = coins();            return true;
         default:
