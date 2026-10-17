@@ -874,9 +874,11 @@ void testFaceShadingHasSingleSource() {
     // Предмет блока в сумке и на земле — ровно тот блок, что встанет в
     // мир (поручение автора 17 октября 2026: «предметы в инвентаре не
     // соответствуют поставленным блокам»): каждый воксель миниатюры —
-    // цвет блока, без пятен и узоров. Свою модель вместо миниатюры имеют
-    // только блоки, которые и в мире рисует модель (факел, станки,
-    // алтарь): у них значок и мир сверяет placedBlockModel.
+    // цвет блока, без пятен и узоров, вместе с альфой — прозрачный блок
+    // и предметом просвечивает (ROADMAP 3.5.9). Свою модель вместо
+    // миниатюры имеют только блоки, которые и в мире рисует модель
+    // (факел, станки, алтарь): у них значок и мир сверяет
+    // placedBlockModel.
     {
         std::string bad;
         usize tested = 0;
@@ -886,15 +888,16 @@ void testFaceShadingHasSingleSource() {
             const world::BlockDef& blk = world::blocks().get(def.payload.blockId);
             if (blk.isInvisible) continue;
             const render::VoxelModel& m = items::itemModel(item);
-            const u32 want = (blk.color & 0xFFFFFF00u) | 0xFFu;
             bool same = m.sx > 0 && m.sx == m.sy && m.sx == m.sz &&
-                        m.solidCount() == m.cells.size();
-            for (u32 c : m.cells) same &= c == want;
+                        m.solidCount() == m.cells.size() &&
+                        render::meshVoxelModel(m).translucent == world::isSeeThrough(blk);
+            for (u32 c : m.cells) same &= c == blk.color;
             ++tested;
             if (!same) bad += std::string(" ") + items::items().name(item);
         }
         char msg[220];
-        std::snprintf(msg, sizeof(msg), "предмет каждого из %zu блоков — тот же блок: куб его цвета%s%s",
+        std::snprintf(msg, sizeof(msg),
+                      "предмет каждого из %zu блоков — тот же блок: куб его цвета и прозрачности%s%s",
                       tested, bad.empty() ? "" : "; не такой у:", bad.c_str());
         check(tested >= 10 && bad.empty(), msg);
     }
@@ -3743,6 +3746,99 @@ void testEveryPassSetsViewport() {
         if (src.find("vkCmdSetViewport") != std::string::npos) ++copies;
     }
     check(copies == 0, "своих копий vkCmdSetViewport у проходов не осталось");
+}
+
+// ------------------------------------------------------------
+// Предмет прозрачного блока просвечивает (ROADMAP 3.5.9).
+//
+// Лёд в сумке и на земле был непрозрачным кубом: модель строилась без
+// альфы, значок рисовался без неё, конвейер моделей — без смешивания.
+// Ответ автора 17 октября 2026: «Просвечивают, как в мире». Прозрачный
+// блок в мире рисуется без отбрасывания тыльных граней — сквозь ближние
+// видны дальние; так же теперь и предмет.
+// ------------------------------------------------------------
+void testSeeThroughBlockItems() {
+    group("предметы: прозрачный блок просвечивает и предметом");
+    const usize NONE = std::string::npos;
+
+    // ---- 1. Меш знает, что он прозрачный ----
+    auto cube = [](u32 rgba) {
+        render::VoxelModel m;
+        m.resize(10, 10, 10);
+        for (u32& c : m.cells) c = rgba;
+        return m;
+    };
+    const render::VoxelModel glassy = cube(0x80C0E06Eu), solid = cube(0x80C0E0FFu);
+    check(render::meshVoxelModel(glassy).translucent && !render::meshVoxelModel(solid).translucent,
+          "меш с альфой вокселей меньше единицы — прозрачный, без неё — нет");
+
+    // ---- 2. Значок просвечивает двумя слоями, контур — только по краю ----
+    constexpr u32 S = 32;
+    std::vector<u8> a(S * S * 4), b(S * S * 4);
+    render::renderVoxelIcon(glassy, S, a.data(), S * 4);
+    render::renderVoxelIcon(solid, S, b.data(), S * 4);
+    const usize mid = ((usize)(S / 2) * S + S / 2) * 4;
+    const f32 one = 110.f / 255.f;
+    const f32 two = 255.f * (1.f - (1.f - one) * (1.f - one));   // ближний слой над дальним
+    char m[200];
+    std::snprintf(m, sizeof(m), "значок прозрачного куба просвечивает двумя слоями: альфа %u при %.0f, "
+                  "у непрозрачного — %u", (unsigned)a[mid + 3], two, (unsigned)b[mid + 3]);
+    check(std::fabs((f32)a[mid + 3] - two) <= 3.f && b[mid + 3] == 255, m);
+    // Тёмная кайма — по силуэту: внутри прозрачного куба её нет. Иначе
+    // каждая его точка (альфа меньше единицы) считалась бы краем.
+    bool inner = true;
+    for (u32 y = S / 2 - 4; y <= S / 2 + 4; ++y)
+        for (u32 x = S / 2 - 4; x <= S / 2 + 4; ++x) {
+            const usize k = ((usize)y * S + x) * 4;
+            if (a[k + 3] == 0 || a[k] + a[k + 1] + a[k + 2] < 200) inner = false;
+        }
+    check(inner, "кайма значка — по силуэту, а не по прозрачности: внутри куба её нет");
+
+    // Лёд — так же: значок его предмета просвечивает.
+    {
+        const world::BlockDef& ice = world::blocks().get(world::ICE);
+        const render::VoxelModel& md = items::itemModel(items::ITEM_ICE);
+        std::vector<u8> px(S * S * 4);
+        render::renderVoxelIcon(md, S, px.data(), S * 4);
+        check(world::isSeeThrough(ice) && px[mid + 3] > 0 && px[mid + 3] < 255,
+              "значок льда просвечивает, как лёд в мире");
+    }
+
+    // ---- 3. На земле — свои конвейеры: тыльные грани, затем ближние ----
+    const vk::PipelineDesc base = render::voxModelPipelineDesc(VK_NULL_HANDLE, VK_NULL_HANDLE,
+                                                               VK_FORMAT_D32_SFLOAT);
+    const vk::PipelineDesc back = render::voxModelBlendPipelineDesc(VK_NULL_HANDLE, VK_NULL_HANDLE,
+                                                                    VK_FORMAT_D32_SFLOAT, true);
+    const vk::PipelineDesc front = render::voxModelBlendPipelineDesc(VK_NULL_HANDLE, VK_NULL_HANDLE,
+                                                                     VK_FORMAT_D32_SFLOAT, false);
+    check(back.blend && front.blend && back.depthWrite && front.depthWrite &&
+          back.cullMode == VK_CULL_MODE_FRONT_BIT && front.cullMode == VK_CULL_MODE_BACK_BIT &&
+          !std::strcmp(back.vertName, base.vertName) && !std::strcmp(back.fragName, base.fragName) &&
+          back.attrCount == base.attrCount && back.bindingCount == base.bindingCount,
+          "прозрачная модель — те же шейдеры и вершины, со смешиванием: тыльные грани, затем ближние");
+
+    // ---- 4. Порядок и разбор вызовов ----
+    const std::string rs = readSource("app/src/main/cpp/src/render/render_system.cpp");
+    const usize sky = rs.find("skybox_.render(ctx, ds)"), mdl = rs.find("layer_->renderBlended(ctx, ds)"),
+                water = rs.find("chunkRenderer_.renderBlended(");
+    check(sky != NONE && mdl != NONE && water != NONE && sky < mdl && mdl < water,
+          "прозрачные модели — после неба и до воды");
+    const std::string vr = readSource("app/src/main/cpp/src/render/voxel_model_renderer.cpp");
+    const usize up = vr.find("void VoxelModelRenderer::upload(");
+    const usize sh = vr.find("void VoxelModelRenderer::renderShadow(");
+    const std::string shadow = sh == NONE ? std::string() : vr.substr(sh, vr.find("\n}\n", sh) - sh);
+    check(up != NONE && vr.find("meshes_.translucent(d.model)", up) != NONE &&
+          shadow.find("draws_") != NONE && shadow.find("blendDraws_") == NONE,
+          "прозрачные меши — в свои вызовы; тени не бросают, как прозрачный блок");
+    const std::string el = readSource("app/src/main/cpp/src/render/entity_layer.cpp");
+    const std::string ir = readSource("app/src/main/cpp/src/render/item_renderer.cpp");
+    check(el.find("item_.modelRenderer().blendBackPipeline()") != NONE &&
+          el.find("item_.modelRenderer().blendFrontPipeline()") != NONE &&
+          ir.find("models_.init(ctx, mgr, descLayout, false, true)") != NONE,
+          "предметы на земле собирают конвейеры прозрачных и пересобирают их под MSAA");
+    const std::string vk = readSource("tools/vkcheck/vkcheck.cpp");
+    check(vk.find("render::voxModelBlendPipelineDesc(") != NONE,
+          "vkcheck собирает и рисует прозрачные модели теми же конвейерами, со слоем проверки");
 }
 
 // ------------------------------------------------------------
