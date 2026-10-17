@@ -1220,9 +1220,11 @@ int main(int argc, char** argv) {
         vk::PipelineDesc d = render::voxModelPipelineDesc(sceneRp, desc.layout(), DEPTH);
         d.samples = sceneSamples;
         if (!creaturePipe.create(dev, shaders, d)) { std::printf("vkcheck: конвейер существ\n"); return 1; }
-        // Прозрачные меши — из непрозрачных вызовов в свои, тем же
-        // правилом, что VoxelModelRenderer::upload; в тень не идут.
-        const auto split = std::stable_partition(cDraws.begin(), cDraws.end(),
+        // Прозрачные меши — из непрозрачных вызовов в свои, как в
+        // VoxelModelRenderer::upload; в тень не идут. В игре прозрачные
+        // меши бывают только у предметов на земле (ItemRenderer), здесь
+        // правило — для любого меша витрины: лёд в руке не держат.
+        const auto split = std::partition(cDraws.begin(), cDraws.end(),
             [&](const render::VoxelModelRenderer::Draw& dr) { return !meshList[dr.model].translucent; });
         cBlendDraws.assign(split, cDraws.end());
         cDraws.erase(split, cDraws.end());

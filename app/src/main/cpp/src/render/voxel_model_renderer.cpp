@@ -133,13 +133,17 @@ void VoxelModelRenderer::upload(vk::Context& ctx) {
     batch(pending_, sorted_, draws_);
     instanceCount_ = (u32)sorted_.size();
     // Прозрачные модели — в свои вызовы, после неба (renderBlended).
-    // Без их конвейеров они остаются среди непрозрачных.
+    // Без их конвейеров они остаются среди непрозрачных. partition, а
+    // не stable_partition: порядок вызовов не важен (вызов — модель), а
+    // устойчивому нужен временный буфер на каждый кадр.
     blendDraws_.clear();
+    blendInstanceCount_ = 0;
     if (blendBack_.valid() && blendFront_.valid()) {
-        const auto split = std::stable_partition(draws_.begin(), draws_.end(),
+        const auto split = std::partition(draws_.begin(), draws_.end(),
             [&](const Draw& d) { return !meshes_.translucent(d.model); });
         blendDraws_.assign(split, draws_.end());
         draws_.erase(split, draws_.end());
+        for (const Draw& d : blendDraws_) blendInstanceCount_ += d.count;
     }
     outlinePending_.erase(std::remove_if(outlinePending_.begin(), outlinePending_.end(),
                                          [&](const auto& p) { return meshes_.empty(p.first); }),
@@ -156,6 +160,7 @@ void VoxelModelRenderer::upload(vk::Context& ctx) {
         outlineCount_ = 0;
         draws_.clear();
         blendDraws_.clear();
+        blendInstanceCount_ = 0;
         outlineDraws_.clear();
     }
 }

@@ -108,8 +108,8 @@ u32 EntityLayer::renderShadow(VkCommandBuffer cmd, VkPipeline pipe, VkPipelineLa
     mob_.modelRenderer().renderShadow(cmd, pipe, layout, ds, cascade);
     npc_.modelRenderer().renderShadow(cmd, pipe, layout, ds, cascade);
     item_.modelRenderer().renderShadow(cmd, pipe, layout, ds, cascade);
-    return mob_.modelRenderer().instanceCount() + npc_.modelRenderer().instanceCount() +
-           item_.modelRenderer().instanceCount();
+    return mob_.modelRenderer().shadowInstanceCount() + npc_.modelRenderer().shadowInstanceCount() +
+           item_.modelRenderer().shadowInstanceCount();
 }
 
 void EntityLayer::scenePipelines(std::vector<vk::GraphicsPipeline*>& out) {
