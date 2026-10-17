@@ -56,6 +56,21 @@ i32 findRecipeTool(const CraftContext& ctx, const Recipe& r) {
     return best;
 }
 
+u32 ingredientCount(const Inventory& inv, u16 itemId) {
+    u32 n = inv.countOf(itemId);
+    for (u16 id = 1; id < ITEM_COUNT; ++id)
+        if (items::items().get(id).craftAs == itemId) n += inv.countOf(id);
+    return n;
+}
+
+u16 takeIngredient(Inventory& inv, u16 itemId, u16 count) {
+    u16 taken = inv.removeItem(itemId, count);
+    for (u16 id = 1; id < ITEM_COUNT && taken < count; ++id)
+        if (items::items().get(id).craftAs == itemId)
+            taken = (u16)(taken + inv.removeItem(id, (u16)(count - taken)));
+    return taken;
+}
+
 CraftStatus canCraft(const CraftContext& ctx, const Recipe& r) {
     if (!ctx.inventory) return CraftStatus::InventoryFull;
 
@@ -79,9 +94,9 @@ CraftStatus canCraft(const CraftContext& ctx, const Recipe& r) {
         return CraftStatus::MissingStation;
     }
 
-    // Ингредиенты
+    // Ингредиенты — вместе с равными им (застывшая лава за камень).
     for (const auto& in : r.inputs) {
-        if (ctx.inventory->countOf(in.itemId) < in.count) {
+        if (ingredientCount(*ctx.inventory, in.itemId) < in.count) {
             return CraftStatus::MissingIngredients;
         }
     }
@@ -106,12 +121,12 @@ CraftStatus craft(const CraftContext& ctx, const Recipe& r) {
     // ---- Списать ингредиенты ----
     // Сначала проверяем ещё раз (защита от гонки — на всякий случай).
     for (const auto& in : r.inputs) {
-        if (ctx.inventory->countOf(in.itemId) < in.count) {
+        if (ingredientCount(*ctx.inventory, in.itemId) < in.count) {
             return CraftStatus::MissingIngredients;
         }
     }
     for (const auto& in : r.inputs) {
-        u16 removed = ctx.inventory->removeItem(in.itemId, in.count);
+        u16 removed = takeIngredient(*ctx.inventory, in.itemId, in.count);
         if (removed < in.count) {
             // Это не должно произойти после проверки — но если да,
             // возвращаем как есть, остаток «теряется». В реальной игре —

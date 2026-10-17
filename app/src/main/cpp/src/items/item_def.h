@@ -117,6 +117,12 @@ struct ItemDef {
         u16 effectId;      // для Potion / Food
     } payload{};
 
+    /// За какой предмет он идёт в рецептах (`craft_as` в items.toml):
+    /// застывшая лава — за камень, кладка подземелья — за кирпич
+    /// (ROADMAP 3.5.9, ответ автора). ITEM_NONE — только за себя.
+    /// Цепочек нет: тот, за кого идут, сам ни за кого не идёт.
+    u16 craftAs = 0;
+
     /// Для Potion / Food — эффекты
     f32 restoreHealth  = 0.f;
     f32 restoreMana    = 0.f;

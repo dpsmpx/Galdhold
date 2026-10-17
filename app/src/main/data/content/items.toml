@@ -20,6 +20,8 @@
 #                       world::blockByKey); предмет — тот же блок
 #                       в миниатюре, куб его цвета
 #   also_from           какие ещё блоки при добыче дают этот предмет
+#   craft_as            за какой предмет он идёт в рецептах — наравне с
+#                       ним (застывшая лава — за камень); цепочек нет
 #   weapon              kind = weapon: оружие по имени (weapons.toml)
 #   tool, tier          чем работает — pickaxe | axe | shovel — и
 #                       ступень: 1 кремень, 2 камень, 3 железо
@@ -81,12 +83,15 @@ stack = 64
 value = 1
 block = "dry_grass"
 
+# Кладка и застывшая лава в рецептах идут наравне с кирпичом и камнем
+# (ответ автора 17 октября 2026); торговцы их не покупают.
 [dungeon_brick]
 name = "Dark Masonry"
 kind = "block"
 stack = 64
 value = 3
 block = "dungeon_brick"
+craft_as = "brick"
 
 [mossy_brick]
 name = "Mossy Masonry"
@@ -94,6 +99,7 @@ kind = "block"
 stack = 64
 value = 3
 block = "mossy_brick"
+craft_as = "brick"
 
 # Застывшая лава подземелья (ROADMAP 3.2.10).
 [basalt]
@@ -102,6 +108,7 @@ kind = "block"
 stack = 64
 value = 1
 block = "basalt"
+craft_as = "stone"
 
 [sand]
 name = "Sand"

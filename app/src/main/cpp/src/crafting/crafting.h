@@ -57,6 +57,15 @@ struct CraftContext {
 /// берегут, тешут кремнём.
 i32 findRecipeTool(const CraftContext& ctx, const Recipe& r);
 
+/// Сколько в сумке того, что идёт за ингредиент `itemId`: сам предмет и
+/// то, что рецепты принимают наравне с ним (items::ItemDef::craftAs:
+/// застывшая лава — за камень). Так считают и проверка, и экран.
+u32 ingredientCount(const items::Inventory& inv, u16 itemId);
+
+/// Списать `count` за ингредиент `itemId`: сперва сам предмет, потом
+/// равные ему по порядку номеров. Возвращает, сколько списано.
+u16 takeIngredient(items::Inventory& inv, u16 itemId, u16 count);
+
 /// Проверить, можно ли крафтить рецепт в данном контексте.
 CraftStatus canCraft(const CraftContext& ctx, const Recipe& r);
 

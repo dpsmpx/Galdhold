@@ -219,12 +219,13 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
     // сколько нужно, приходилось угадывать (docs/audits/UI_UX_AUDIT_V1.md,
     // И23). Теперь оба названы словами; не влезает — переносится.
     const Rect act = layout_.primaryAction();
-    auto materialLine = [&](f32 px, f32& py, u16 itemId, u32 need) {
+    // have — сколько есть: у ингредиента рецепта — вместе с равными ему
+    // (crafting::ingredientCount), у материала починки — сам предмет.
+    auto materialLine = [&](f32 px, f32& py, u16 itemId, u32 need, u32 have) {
         // Ниже кнопки действия материалы не пишем: она стоит на своём
         // месте у низа панели, и список, доехав до неё, уходил бы под
         // неё.
         if (py + ui_.textHeight(theme::TEXT_LABEL) > act.y) return;
-        const u32 have = inv->countOf(itemId);
         char line[160];
         std::snprintf(line, sizeof(line), cfg::tr("%s: need %u, have %u"),
                       items::items().name(itemId), (unsigned)need, (unsigned)have);
@@ -290,7 +291,7 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
             ui_.text(T(StrKey::Craft_Ingredients), px, py, theme::TEXT_LABEL,
                      theme::TextSecondary);
             py += ui_.textHeight(theme::TEXT_LABEL) + layout_.dp(theme::SPACE_M_DP);
-            materialLine(px, py, o.material, o.cost);
+            materialLine(px, py, o.material, o.cost, inv->countOf(o.material));
 
             const i32 slot = o.slot;
             if (o.status == crafting::CraftStatus::Ok) {
@@ -357,7 +358,8 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
             py += ui_.textHeight(theme::TEXT_LABEL)
                 + layout_.dp(theme::SPACE_M_DP);
 
-            for (const auto& in : r.inputs) materialLine(px, py, in.itemId, in.count);
+            for (const auto& in : r.inputs)
+                materialLine(px, py, in.itemId, in.count, crafting::ingredientCount(*inv, in.itemId));
 
             // Главное действие экрана — главной кнопкой; нельзя —
             // выключенной, с причиной вместо подписи.
