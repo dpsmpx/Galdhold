@@ -644,6 +644,14 @@ void UiSystem::drawItemDetails(player::Player& player, const Rect& cell, const R
             lines.push_back({ line, theme::TEXT_LABEL, theme::TextPrimary });
         }
     }
+    // Идёт в рецептах и починке за другой предмет (ROADMAP 3.5.9):
+    // «В рецептах идёт за камень» — так игрок узнаёт, зачем ему лава.
+    if (def.craftAs != items::ITEM_NONE) {
+        char line[128];
+        std::snprintf(line, sizeof(line), cfg::tr("Counts as %s in recipes"),
+                      cfg::lowercase(items::items().name(def.craftAs)).c_str());
+        lines.push_back({ line, theme::TEXT_LABEL, theme::TextSecondary });
+    }
     // История предмета — строками, как записана (предметы с историей,
     // ROADMAP 3.2.10): длинная строка растянула бы карточку на весь экран.
     if (def.description && def.description[0]) {

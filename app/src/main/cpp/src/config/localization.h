@@ -346,6 +346,11 @@ const char* tr(const char* englishText);
 /// Перевести и подставить. Буфер общий с format(), двойной.
 const char* trf(const char* englishText, ...);
 
+/// Строчными буквами — латиница и кириллица (UTF-8): имя предмета
+/// внутри фразы («идёт за камень»), а не с заглавной, как в заголовке.
+/// Прочее остаётся как есть.
+std::string lowercase(const std::string& s);
+
 /// Удобная короткая форма.
 inline const char* T(StrKey k) { return Localization::instance().get(k); }
 

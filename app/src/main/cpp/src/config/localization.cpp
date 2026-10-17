@@ -945,6 +945,25 @@ const char* tr(const char* englishText) {
     return Localization::instance().translate(englishText);
 }
 
+std::string lowercase(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (usize i = 0; i < s.size(); ++i) {
+        const u8 c = (u8)s[i];
+        if (c >= 'A' && c <= 'Z') { out += (char)(c + 32); continue; }
+        // Кириллица: А–П (D0 90–9F) → а–п (D0 B0–BF), Р–Я (D0 A0–AF) →
+        // р–я (D1 80–8F), Ё (D0 81) → ё (D1 91).
+        if (c == 0xD0 && i + 1 < s.size()) {
+            const u8 d = (u8)s[i + 1];
+            if (d >= 0x90 && d <= 0x9F) { out += (char)0xD0; out += (char)(d + 0x20); ++i; continue; }
+            if (d >= 0xA0 && d <= 0xAF) { out += (char)0xD1; out += (char)(d - 0x20); ++i; continue; }
+            if (d == 0x81)              { out += (char)0xD1; out += (char)0x91;       ++i; continue; }
+        }
+        out += (char)c;
+    }
+    return out;
+}
+
 const char* trf(const char* englishText, ...) {
     const char* tmpl = tr(englishText);
 

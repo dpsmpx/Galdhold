@@ -5269,7 +5269,29 @@ void testDurabilityAndRepair() {
             check(inv.countOf(items::ITEM_STONE) == 0 && inv.countOf(items::ITEM_BASALT) == 3 &&
                   inv.countOf(items::ITEM_STONE_PICKAXE) == 1,
                   "сперва ушёл сам камень, потом лава — ровно три куска");
+            // Чем сделано, тем и чинят: каменная кирка чинится лавой.
+            const i32 at = inv.findItem(items::ITEM_STONE_PICKAXE);
+            if (at >= 0) inv.at((u32)at).wear = inv.at((u32)at).def().maxDurability / 2;
+            const u16 cost = at >= 0 ? crafting::repairCost(items::ITEM_STONE_PICKAXE,
+                                                            inv.at((u32)at).wear) : 0;
+            check(at >= 0 && cost > 0 && crafting::repair(ctx, at) == crafting::CraftStatus::Ok &&
+                  inv.at((u32)at).wear == 0 && inv.countOf(items::ITEM_BASALT) == 3u - cost,
+                  "каменная кирка чинится застывшей лавой — по цене починки");
         }
+        check(crafting::ingredientCount(inv, items::ITEM_NONE) == 0,
+              "у пустого номера равных нет — сумка в счёт не идёт");
+        // Подпись называет и замену, имя в ней — строчными.
+        check(config::lowercase("Cooled Lava") == "cooled lava" &&
+              config::lowercase("Застывшая Лава, Ёж") == "застывшая лава, ёж",
+              "строчными — и латиница, и кириллица с ё");
+        const std::string stoneLabel = crafting::ingredientLabel(items::ITEM_STONE);
+        const std::string brickLabel = crafting::ingredientLabel(items::ITEM_BRICK);
+        check(stoneLabel.find(R.name(items::ITEM_STONE)) == 0 &&
+              stoneLabel.find(config::lowercase(R.name(items::ITEM_BASALT))) != std::string::npos &&
+              brickLabel.find(config::lowercase(R.name(items::ITEM_DUNGEON_BRICK))) != std::string::npos &&
+              brickLabel.find(config::lowercase(R.name(items::ITEM_MOSSY_BRICK))) != std::string::npos &&
+              crafting::ingredientLabel(items::ITEM_WOOD) == R.name(items::ITEM_WOOD),
+              "подпись ингредиента: «камень (или застывшая лава)», у дерева — просто имя");
         // Торговцы их не покупают: наравне — только в рецептах.
         bool traded = false;
         for (u32 p = 0; p < (u32)settlement::Profession::Count; ++p) {
