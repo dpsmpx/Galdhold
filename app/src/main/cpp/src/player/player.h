@@ -9,6 +9,7 @@
 #include "../physics/raycast.h"
 #include "../world/chunk_manager.h"
 #include "../world/features.h"
+#include "../world/start_marker.h"
 #include "../combat/components.h"
 #include "../combat/weapon.h"
 #include "../combat/resonance.h"
@@ -94,6 +95,10 @@ constexpr f32 WELL_TOUCH_DIST = 4.f;
 /// То же для полевого колодца у точки появления: он в три блока, на
 /// блок уже с каждой стороны, и подойти к нему надо на блок ближе.
 constexpr f32 FIELD_WELL_TOUCH_DIST = WELL_TOUCH_DIST - 1.f;
+
+/// Через сколько секунд мира говорить подсказку у знака начала пути:
+/// первые мгновения заняты появлением мира, и слово в них теряется.
+constexpr f32 START_HINT_DELAY_S = 3.f;
 
 /// ---- Прицел от третьего лица ----
 ///
@@ -448,6 +453,11 @@ public:
     /// ровно то, за чем в этом проекте следят.
     bool pendingParryHint = false;
 
+    /// Подсказка у знака начала пути (world::startHintFor): поднимается
+    /// один раз за жизнь объекта — мир создаётся с новым игроком, — а
+    /// журнал её показывает и сбрасывает (main.cpp).
+    world::StartHint pendingStartHint = world::StartHint::None;
+
     /// Руна, которую только что положил в сумку выученный навык
     /// (0 — никакой). Без слова об этом заклинание выучено, а чем
     /// его колдовать — непонятно.
@@ -567,6 +577,11 @@ private:
     /// в формате сохранения он бы занял навсегда.
     bool parryHintShown_ = false;
 
+    /// Подсказку у знака показывали; в сейв не идёт, как и подсказка
+    /// про парирование. Ждём START_HINT_DELAY_S секунд мира.
+    bool startHintShown_ = false;
+    f32  startHintWait_  = START_HINT_DELAY_S;
+
     /// Здоровье на прошлом кадре. Иначе «сколько с меня сняли» не
     /// узнать: одним числом ecs::Health хранит только остаток.
     ///
@@ -635,6 +650,10 @@ private:
 
     /// Запомнить колодец под ногами как точку возвращения.
     void noticeWell(world::ChunkManager& world);
+
+    /// Заметить, что стоим у знака начала пути, а точка возвращения —
+    /// ещё он (ROADMAP 3.2.4, шаг 3).
+    void noticeStartMarker();
 
     /// Заметить, что вошли в логово (или вышли из него).
     void noticeLair(world::ChunkManager& world);

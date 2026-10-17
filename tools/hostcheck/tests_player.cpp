@@ -1537,6 +1537,26 @@ void testFieldWellIsRespawnPoint() {
     check(!bound, "из точки появления колодец не тронут");
     check(glm::length(rp->point - spawn) < 0.01f, "и возвращает пока точка появления");
 
+    // Подсказка у знака (3.2.4, шаг 3): не в первые секунды мира и ровно
+    // один раз — колодец ещё не тронут, поэтому «подойди».
+    {
+        u32 said = 0;
+        bool early = false;
+        world::StartHint what = world::StartHint::None;
+        const int delayTicks = (int)(player::START_HINT_DELAY_S * 60.f);
+        for (int i = 0; i < delayTicks + 120; ++i) {
+            pl.controller.setPosition(spawn);
+            pl.update(world, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+            if (pl.pendingStartHint == world::StartHint::None) continue;
+            ++said;
+            what  = pl.pendingStartHint;
+            early = early || i + 60 < delayTicks;   // 60 тактов прошли выше
+            pl.pendingStartHint = world::StartHint::None;
+        }
+        check(said == 1 && what == world::StartHint::TouchWell && !early,
+              "у нетронутого колодца — подсказка «подойди», не сразу и один раз");
+    }
+
     for (int i = 0; i < 60 && !bound; ++i) {
         pl.controller.setPosition(mk.respawn);
         pl.update(world, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);

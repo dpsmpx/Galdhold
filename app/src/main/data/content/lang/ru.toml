@@ -575,6 +575,10 @@
     Вы научились парировать: поднимите защиту в тот миг, когда \
     приходит удар."""
 "Resonance peaked: a finisher is ready." = "Резонанс на пике: готово добивание."
+"Until you find a well, death brings you back here." = """\
+    Пока не найдёте колодец, смерть будет возвращать сюда."""
+"Touch the well: death will bring you back to it." = """\
+    Подойдите к колодцу — смерть будет возвращать к нему."""
 "Dash learned: burst aside out of harm's way." = """\
     Вы научились рывку: уйдите из-под удара."""
 "You stood your ground with bare hands. Take this blade, and keep it between you and the teeth." = """\

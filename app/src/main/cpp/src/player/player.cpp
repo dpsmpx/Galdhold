@@ -977,6 +977,8 @@ void Player::updateImpl(world::ChunkManager& world,
     newRespawnPoint = false;
     wellTimer_ += dt;
     if (wellTimer_ >= 0.5f) { wellTimer_ = 0.f; noticeWell(world); }
+    if (startHintWait_ > 0.f) startHintWait_ -= dt;
+    else if (!startHintShown_ && !dead) noticeStartMarker();
 
     enteredLair = false;
     enteredVillage = false;
@@ -1440,6 +1442,17 @@ void Player::resyncReputationBaseline() {
     for (u8 i = 0; i < (u8)factions::FactionId::Count; ++i)
         prevRepTiers_[i] = rep->tier((factions::FactionId)i);
     repTiersKnown_ = true;
+}
+
+void Player::noticeStartMarker() {
+    if (!reg_) return;
+    const auto* sm = reg_->service<world::StartMarker>();
+    const auto* rp = reg_->get<ecs::Respawn>(entity_);
+    if (!sm || !rp) return;
+    const world::StartHint h = world::startHintFor(*sm, rp->point, controller.state().position);
+    if (h == world::StartHint::None) return;
+    startHintShown_  = true;
+    pendingStartHint = h;
 }
 
 void Player::noticeWell(world::ChunkManager& world) {

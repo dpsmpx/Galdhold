@@ -8759,3 +8759,48 @@ void testStartMarker() {
         check(total > 0 && toward == total, m);
     }
 }
+
+// ------------------------------------------------------------
+// Подсказка у знака начала пути (ROADMAP 3.2.4, шаг 3): у межи —
+// «вернёт сюда», у нетронутого полевого колодца — «подойди»; нашёл
+// колодец деревни, тронул полевой или ушёл от знака — молчит.
+// ------------------------------------------------------------
+void testStartHint() {
+    group("знак начала пути: подсказка у знака");
+
+    world::StartMarker cairn;
+    cairn.kind = world::StartMarkerKind::Cairn;
+    cairn.at   = { 10, 40, -6 };
+    const glm::vec3 start{ 13.5f, 40.f, -2.5f };   // по диагонали — 3 и 4 блока
+    check(world::startHintFor(cairn, start, start) == world::StartHint::ReturnHere,
+          "у межи, точка возвращения — начало пути: «вернёт сюда»");
+    check(world::startHintFor(cairn, start, start + glm::vec3(20.f, 0.f, 0.f)) ==
+              world::StartHint::None,
+          "ушёл от межи — молчит");
+    const glm::vec3 villageWell{ 70.5f, 41.f, 40.5f };
+    check(world::startHintFor(cairn, villageWell, start) == world::StartHint::None,
+          "колодец деревни найден — молчит и у межи");
+
+    world::StartMarker well;
+    well.kind    = world::StartMarkerKind::FieldWell;
+    well.at      = { 0, 40, 0 };
+    well.respawn = { 0.5f, 40.f, 2.5f };
+    const glm::vec3 wellStart{ 0.5f, 40.f, 4.5f };
+    check(world::startHintFor(well, wellStart, wellStart) == world::StartHint::TouchWell,
+          "полевой колодец не тронут: «подойди»");
+    check(world::startHintFor(well, well.respawn, wellStart) == world::StartHint::None,
+          "тронут — точка возвращения у кольца, молчит");
+    check(world::startHintFor(world::StartMarker{}, start, start) == world::StartHint::None,
+          "знака нет — нечего и говорить");
+
+    // Журнал говорит её словами, у обеих — перевод.
+    const std::string src = readSource("app/src/main/cpp/src/main.cpp");
+    const std::string ru  = readSource("app/src/main/data/content/lang/ru.toml");
+    const char* lines[] = { "Until you find a well, death brings you back here.",
+                            "Touch the well: death will bring you back to it." };
+    bool said = src.find("pendingStartHint") != std::string::npos;
+    for (const char* l : lines)
+        said = said && src.find(std::string("cfg::tr(\"") + l + "\")") != std::string::npos &&
+               ru.find(std::string("\"") + l + "\" = ") != std::string::npos;
+    check(said, "журнал показывает подсказку, у обеих строк есть перевод");
+}

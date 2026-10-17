@@ -256,6 +256,7 @@ void testVillageStreetsFollowTerrain();
 void testVillagePadFitsTheLand();
 void testSitePadsFitTheLand();
 void testStartMarker();
+void testStartHint();
 void testBuildingPlan();
 void testStructurePlans();
 void testHouseShapesByRole();
@@ -573,6 +574,7 @@ int main(int argc, char** argv) {
     RUN(testVillagePadFitsTheLand);
     RUN(testSitePadsFitTheLand);
     RUN(testStartMarker);
+    RUN(testStartHint);
     RUN(testSettlementTime);
     RUN(testSettlementEvents);
     RUN(testSettlementsAreIndependent);
