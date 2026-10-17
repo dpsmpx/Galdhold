@@ -4618,14 +4618,17 @@ void testMeshFitsPacking() {
 
 
 // ------------------------------------------------------------
-// Облака — клетки мира, столбы в ярусы, свет ступенями.
+// Облака — отдельные массы из клеток мира, столбы в ярусы, свет
+// ступенями.
 //
 // Прежние облака были мягким шумом: форма без края и один тон на весь
 // полог. Теперь облако собрано из клеток мира, как и всё остальное:
-// у него ступенчатый край, плоский низ, бок и три тона граней.
+// у него ступенчатый край, плоский низ, бок и три тона граней. И это
+// отдельная масса со своим местом, формой, путём и сроком жизни, а не
+// участок одного поля, которое ветер сносит целиком (ROADMAP 3.5.7).
 // ------------------------------------------------------------
 void testCloudsAreNotOneColour() {
-    group("небо: облака — клетки мира в ярусах, свет ступенями");
+    group("небо: облака — отдельные массы из клеток мира, ярусы, свет ступенями");
 
     const std::string raw = readSource("app/src/main/cpp/shaders/sky.frag");
     check(!raw.empty(), "sky.frag прочитан");
@@ -4652,7 +4655,7 @@ void testCloudsAreNotOneColour() {
           "ярусов два-три: объём есть, а проб луча — единицы");
     check(src.find("for (int k = 0; k < CLOUD_LAYERS; ++k)") != NONE,
           "луч пробует ровно столько ярусов, цикл постоянной длины");
-    check(src.find("thr + float(k) * CLOUD_TIER") != NONE,
+    check(src.find("step(float(k) * CLOUD_TIER, n)") != NONE,
           "ярус выше требует плотнее клетку — столбы разной высоты");
 
     // ---- 3. Свет — три тона, а не заливка ----
@@ -4677,10 +4680,57 @@ void testCloudsAreNotOneColour() {
     // переходит в то же поле, но гладкое. Мерило — пиксель на слое.
     check(src.find("dFdx(p0)") != NONE && src.find("CLOUD_FAR_PX") != NONE,
           "дальние клетки сглаживаются по размеру пикселя на слое");
-    // Решётка шума у середины клетки и у самой точки одна (CLOUD_MASS
-    // целое) — на этом держится то, что гладкое поле хэшей не просит.
-    const double mass = shaderConst(src, "CLOUD_MASS");
-    check(mass >= 2.0 && mass == std::floor(mass), "массив облаков — целое число клеток");
+    // Решётка полога у середины клетки и у самой точки одна (CLOUD_DECK
+    // целое) — на этом держится то, что гладкое поле хэшей не просит;
+    // массы для него — те же, что у нижнего яруса.
+    const double deck = shaderConst(src, "CLOUD_DECK");
+    check(deck >= 2.0 && deck == std::floor(deck), "решётка полога — целое число клеток");
+    check(src.find("massDensity(m0, qp)") != NONE,
+          "дальнее поле — те же массы по самой точке, без новых хэшей");
+
+    // ---- 4б. Массы — отдельные, по ключу ----
+    //
+    // Масса — своя у каждой зоны неба и у каждого поколения: ключ —
+    // зона и поколение, хэш один, общей изменяемой случайности нет
+    // (DECISIONS Р3 — для мира; небу хватает того же правила).
+    const usize cm = src.find("CloudMass cloudMass(");
+    const usize cmEnd = cm == NONE ? NONE : src.find("\n}\n", cm);
+    const std::string massFn = cm == NONE || cmEnd == NONE ? std::string() : src.substr(cm, cmEnd - cm);
+    usize massHashes = 0;
+    for (usize i = massFn.find("hash21("); i != NONE; i = massFn.find("hash21(", i + 1)) ++massHashes;
+    check(massHashes == 1 && massFn.find("hash21(z + gen * vec2(") != NONE &&
+              massFn.find("cam.wind.z * (1.0 / CLOUD_LIFE)") != NONE,
+          "масса — по ключу «зона и поколение», один хэш; возраст — по времени");
+    // Масса видна выборкой четырёх ближних зон, поэтому не выходит за
+    // зону от своей середины: полуось со вторым комом, своё место и
+    // полпути вместе — не больше зоны. Иначе на границе выборки шов.
+    const double reach = shaderConst(src, "CLOUD_REACH"), place = shaderConst(src, "CLOUD_PLACE"),
+                 wander = shaderConst(src, "CLOUD_WANDER");
+    const double extent = reach * 1.15 + place + wander * std::sqrt(2.0) * 0.5;
+    std::snprintf(m, sizeof(m), "масса не выходит за выборку 2×2 зон: %.3f зоны из 1", extent);
+    check(reach > 0.3 && wander > 0.0 && extent <= 1.0, m);
+    usize masses = 0;
+    for (usize i = src.find("cloudMass(z", mainAt); i != NONE; i = src.find("cloudMass(z", i + 1)) ++masses;
+    check(masses == 4, "точку облака видят массы четырёх ближних зон");
+    // Снос ветром — накопленный (Camera::driftClouds), а не «ветер ×
+    // время»: иначе смена ветра переставляла бы всё небо разом.
+    check(src.find("vec2  drift = cam.clouds.xy;") != NONE &&
+              src.find("cam.wind.xy * cam.wind.z") == NONE,
+          "облака сносит накопленный снос, а не «ветер × время»");
+    {
+        render::Camera c;
+        c.setWeather(0.5f, 0.f, 0.f, 0.f, glm::vec2(2.f, 1.f));
+        c.driftClouds(0.5f);
+        c.driftClouds(0.5f);
+        const glm::vec2 before = c.cloudDrift();
+        // Ветер сменился — облака плывут дальше от того же места.
+        c.setWeather(0.5f, 0.f, 0.f, 0.f, glm::vec2(-6.f, 3.f));
+        c.driftClouds(0.25f);
+        check(glm::distance(before, glm::vec2(2.f, 1.f)) < 1e-5f &&
+                  glm::distance(c.cloudDrift(), glm::vec2(0.5f, 1.75f)) < 1e-5f &&
+                  c.toUbo(100.f).clouds == glm::vec4(0.5f, 1.75f, 0.f, 0.f),
+              "снос копится по кадрам и при смене ветра не прыгает");
+    }
 
     // ---- 5. Ночью облако тёмное ----
     const double night = shaderConst(src, "CLOUD_NIGHT");
@@ -4689,18 +4739,23 @@ void testCloudsAreNotOneColour() {
 
     // ---- 6. Цена: хэшей на пиксель ----
     //
-    // Ярус — четыре угла решётки и хэш клетки; дальнее поле углы берёт
-    // у нижнего яруса. Замер (polygon --gpubench): третий ярус стоил 2.5 мс
-    // на полном экране lavapipe при почти неразличимой картинке.
+    // Ярус — четыре массы по хэшу и хэш клетки; дальнее поле массы берёт
+    // у нижнего яруса. Полог — четыре угла решётки один раз на пиксель и
+    // только при ненастье (ветвь по погоде). Замер (polygon --gpubench):
+    // третий ярус стоил 2.5 мс на полном экране lavapipe при почти
+    // неразличимой картинке.
     usize corners = 0, cellHashes = 0;
     for (usize i = src.find("latticeCorners(", mainAt); i != NONE; i = src.find("latticeCorners(", i + 1))
         ++corners;
     const usize cloudsAt = src.find("float cloudAmt");
     for (usize i = src.find("hash21(", cloudsAt); i != NONE; i = src.find("hash21(", i + 1))
         ++cellHashes;
-    const usize taps = (usize)(layers > 0 ? layers : 0) * (corners * 4 + cellHashes);
-    std::snprintf(m, sizeof(m), "хэшей облаков на пиксель неба: %zu", taps);
-    check(corners == 1 && cellHashes == 1 && taps <= 10, m);
+    const usize L = (usize)(layers > 0 ? layers : 0);
+    const usize fair = L * (masses * massHashes + cellHashes);
+    const usize overcast = fair + corners * 4;
+    std::snprintf(m, sizeof(m), "хэшей облаков на пиксель неба: %zu, при ненастье %zu", fair, overcast);
+    check(corners == 1 && cellHashes == 1 && fair <= 10 && overcast <= 14 &&
+              src.find("if (cloudAmt > CLOUD_DECK_FROM)") != NONE, m);
 }
 
 

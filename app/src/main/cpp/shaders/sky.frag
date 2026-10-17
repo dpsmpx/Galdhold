@@ -37,6 +37,7 @@ layout(set = 0, binding = 0) uniform CameraUbo {
     vec4 shadowBias;     // xyz — сдвиг глубины каскада
     mat4 shadowMat[3];   // мир -> карта теней каскада
     vec4 water;          // rgb — цвет верхней грани воды (sRGB), a — её прозрачность
+    vec4 clouds;         // xy — снос облаков ветром, блоков, накоплен по кадрам; zw — запас
 } cam;
 
 layout(location = 0) out vec4 outColor;
@@ -74,12 +75,25 @@ const float MOON_HALO   = 8.6;
 const float STAR_GRID   = 200.0;   // клеток на радиан у горизонта
 const float STAR_CHANCE = 0.0010;  // доля клеток со звездой у горизонта
 
-// ---- Облака: клетки мира, столбы высотой в ярусы ----
+// ---- Облака: отдельные массы из клеток мира, столбы в ярусы ----
 const float CLOUD_BASE   = 165.0;  // низ облаков, мировая высота
 const float CLOUD_STEP   = 9.0;    // ярус, блоков
 const int   CLOUD_LAYERS = 2;      // ярусов = проб луча
 const float CLOUD_CELL   = 12.0;   // клетка облака по горизонтали, блоков
-const float CLOUD_MASS   = 6.0;    // массив облаков, в клетках; целое
+// Масса: в каждой зоне неба — своя, со своим местом, формой, путём и
+// сроком жизни (ROADMAP 3.5.7). Масса не выходит за пределы, где её
+// видит выборка 2×2 ближних зон: наибольшая полуось со вторым комом
+// (CLOUD_REACH · 1.15), своё место (CLOUD_PLACE) и полпути
+// (CLOUD_WANDER · √2 / 2) вместе — не больше зоны.
+const float CLOUD_ZONE   = 10.0;   // зона массы, клеток
+const float CLOUD_REACH  = 0.58;   // наибольшая полуось массы, доля зоны
+const float CLOUD_PLACE  = 0.18;   // своё место массы в зоне, доля зоны
+const float CLOUD_WANDER = 0.20;   // свой путь массы за жизнь, доля зоны
+const float CLOUD_LIFE   = 420.0;  // жизнь массы, с: родилась, выросла, растаяла
+const float CLOUD_FULL   = 0.55;   // облачность, при которой массы — в полную силу
+// Полог при ненастье: сплошной слой с просветами — прежнее поле шума.
+const float CLOUD_DECK   = 6.0;    // решётка шума полога, в клетках; целое
+const float CLOUD_DECK_FROM = 0.40;// облачность, с которой проступает полог
 const float CLOUD_EDGE   = 0.10;   // доля хэша клетки: неровность края
 const float CLOUD_TIER   = 0.07;   // плотность сверх порога на ярус вверх
 const float CLOUD_FAR_PX = 2.5;    // клетка меньше стольких пикселей — ступени сглаживаются
@@ -131,6 +145,66 @@ vec4 latticeCorners(vec2 i) {
 float latticeLerp(vec4 c, vec2 f) {
     f = f * f * (3.0 - 2.0 * f);
     return mix(mix(c.x, c.y, f.x), mix(c.z, c.w, f.x), f.y);
+}
+
+// ---- Масса облаков ----
+//
+// Облако — отдельная масса, а не участок общего поля: у каждой своё
+// место, размер, вытянутость, второй ком и свой путь. Всё — по ключу:
+// зона неба и поколение массы. Общей изменяемой случайности нет, и
+// одно и то же небо в один и тот же миг видно одинаково.
+//
+// Масса живёт CLOUD_LIFE секунд: рождается малой, растёт, плывёт своим
+// путём и тает, а в её зоне родится следующая — с новым ключом.
+// Сроки у зон разнесены, поэтому небо не меняется разом. Общий снос
+// ветром — у всех масс один (cam.clouds), свой путь — у каждой свой:
+// плывут они в одну сторону, но не строем.
+struct CloudMass {
+    vec2  c;      // середина, в клетках облака
+    vec2  ax;     // ось: масса вытянута вдоль своего пути
+    float ia;     // 1 / полуось вдоль²
+    float ib;     // 1 / полуось поперёк²
+    float lobe;   // где второй ком: вперёд или назад по оси, в клетках
+};
+
+// Масса зоны z (в зонах) при облачности amt. Один хэш на массу:
+// остальные числа — его дробные доли.
+CloudMass cloudMass(vec2 z, float amt) {
+    // Возраст: свой сдвиг срока у каждой зоны — по золотому сечению,
+    // без хэша.
+    float life = cam.wind.z * (1.0 / CLOUD_LIFE) + fract(dot(z, vec2(0.7548777, 0.5698403)));
+    float gen = floor(life), age = life - gen;
+    float h = hash21(z + gen * vec2(57.0, 113.0));
+    vec4  r = fract(h * vec4(17.13, 37.71, 61.97, 89.3));
+    vec2  s = fract(h * vec2(113.1, 151.7));
+    // Облачность решает, сколько зон занято и как велики массы: в ясную
+    // погоду — редкие и мельче, к CLOUD_FULL — в каждой зоне и в полную
+    // силу. Масса не возникает щелчком: растёт с облачностью.
+    float k = min(amt * (1.0 / CLOUD_FULL), 1.0);
+    float present = clamp((mix(0.35, 1.0, k) - h) * (1.0 / 0.15), 0.0, 1.0);
+    float grow = smoothstep(0.0, 0.2, age) * (1.0 - smoothstep(0.75, 1.0, age));
+    vec2  v = r.xy * 2.0 - 1.0;                       // свой путь за жизнь
+    CloudMass m;
+    m.ax = v * inversesqrt(max(dot(v, v), 1e-4));
+    float a = (0.55 + 0.45 * r.z) * (CLOUD_REACH * CLOUD_ZONE) * present * grow * mix(0.7, 1.0, k);
+    float b = a * (0.5 + 0.35 * r.w);
+    m.ia = 1.0 / max(a * a, 1e-4);
+    m.ib = 1.0 / max(b * b, 1e-4);
+    m.lobe = (r.w < 0.5 ? 0.55 : -0.55) * a;
+    m.c = (z + 0.5 + (s * 2.0 - 1.0) * CLOUD_PLACE + v * (CLOUD_WANDER * (age - 0.5))) * CLOUD_ZONE;
+    return m;
+}
+
+// Плотность массы в точке q (клетки облака): 1 в сердцевине, 0 на
+// краю, меньше нуля — вне её. Эллипс вдоль пути и второй ком, мельче,
+// на той же оси — форма у каждой своя.
+float massDensity(CloudMass m, vec2 q) {
+    vec2  d  = q - m.c;
+    float al = dot(d, m.ax), ac = dot(d, vec2(-m.ax.y, m.ax.x));
+    float body = 1.0 - (al * al * m.ia + ac * ac * m.ib);
+    float al2 = al - m.lobe;
+    float lobe = 1.0 - (al2 * al2 * m.ia * (1.0 / 0.36) + ac * ac * m.ib * (1.0 / 0.5625));
+    return max(body, 0.9 * lobe);
 }
 
 // Касательная плоскость к небу в точке солнца: луч в её осях и
@@ -331,17 +405,19 @@ void main() {
     }
 
     // ============================================================
-    // Облака — клетки мира
+    // Облака — отдельные массы
     // ============================================================
     //
-    // Облачный слой — столбы над сеткой мира в CLOUD_CELL блоков, от
-    // мировой высоты CLOUD_BASE вверх. Плотность — одна на клетку,
-    // и чем плотнее клетка, тем выше её столб (CLOUD_TIER на ярус):
-    // массивы с плоским низом и ступенчатым верхом. Край ступенчатый
-    // потому, что клетка целиком решает по плотности в своей
-    // середине, а не потому, что шум рваный. Ветер двигает сетку
-    // вместе с облаками — форма плывёт, а не переливается сквозь
-    // неподвижные клетки.
+    // Облака — отдельные массы (cloudMass) из клеток мира CLOUD_CELL
+    // блоков, от мировой высоты CLOUD_BASE вверх. Плотность — одна на
+    // клетку, по её середине: край массы ступенчатый, а не рваный. Чем
+    // плотнее клетка, тем выше её столб (CLOUD_TIER на ярус): плоский
+    // низ и ступенчатый верх. Точку клетки видят массы четырёх ближних
+    // зон — дальше масса не дотягивается (CLOUD_REACH).
+    //
+    // При ненастье проступает полог (CLOUD_DECK_FROM): сплошной слой с
+    // просветами — поле шума на решётке, в нижнем ярусе. Ветвь по
+    // uniform: в ясную и переменную погоду полог не считается.
     //
     // Объёма без марша по лучу: луч пробует столбы на CLOUD_LAYERS
     // высотах. Первый ярус снизу, где столб есть, — то, что видно:
@@ -352,14 +428,18 @@ void main() {
     // Ветвь — по uniform: при ясной погоде облаков не считается вовсе.
     float cloudAmt = cam.weather.x;
     if (skyQ >= 1 && cloudAmt > 0.01) {
-        // Чем облачнее, тем ниже порог: от редких кучевых до сплошного
-        // полога со ступенчатым низом.
-        float thr   = mix(0.86, 0.20, cloudAmt);
         float invUp = 1.0 / max(dir.y, 0.015);
-        vec2  drift = cam.wind.xy * cam.wind.z;
+        // Снос ветром — накопленный по кадрам (Camera::driftClouds), а
+        // не «ветер × время»: иначе смена ветра переставляла бы всё небо.
+        vec2  drift = cam.clouds.xy;
+        // Полог: с CLOUD_DECK_FROM порог опускается от «нигде» (выше
+        // любого шума с краем — полог не проступает щелчком, когда
+        // облачность переходит черту) до «почти везде».
+        float deckK = smoothstep(CLOUD_DECK_FROM, 1.0, cloudAmt);
+        float deckThr = mix(1.1, 0.15, deckK);
 
         float layer = 0.0;     // ярус, где луч вошёл в облако, с единицы; 0 — мимо
-        float nHit = 0.0, nFar = 0.0;
+        float nHit = 0.0, nFar = -1.0;
         vec2  dcHit = vec2(0.0), p0 = vec2(0.0), prev = vec2(0.0);
         // Ярусов — сколько позволяет качество: второй — только на
         // высоком, он и есть половина цены облаков.
@@ -369,20 +449,36 @@ void main() {
             float t = (CLOUD_BASE + float(k) * CLOUD_STEP - cam.cameraPos.y) * invUp;
             vec2 p = cam.cameraPos.xz + dir.xz * t - drift;
             vec2 cell = floor(p * (1.0 / CLOUD_CELL));
-            // Плотность в середине клетки. Квадрат решётки шума для
-            // середины и для самой точки один и тот же (CLOUD_MASS —
-            // целое), поэтому нижний ярус заодно даёт гладкую плотность
-            // для дальнего поля — без второго набора хэшей.
-            vec2 m = (cell + 0.5) * (1.0 / CLOUD_MASS);
-            vec2 i = floor(m);
-            vec4 corners = latticeCorners(i);
-            float n = latticeLerp(corners, m - i) * (1.0 - CLOUD_EDGE) + hash21(cell) * CLOUD_EDGE;
+            vec2 q = cell + 0.5;
+            // Массы четырёх ближних зон — по середине клетки.
+            vec2 z = floor(q * (1.0 / CLOUD_ZONE) - 0.5);
+            CloudMass m0 = cloudMass(z, cloudAmt);
+            CloudMass m1 = cloudMass(z + vec2(1.0, 0.0), cloudAmt);
+            CloudMass m2 = cloudMass(z + vec2(0.0, 1.0), cloudAmt);
+            CloudMass m3 = cloudMass(z + vec2(1.0, 1.0), cloudAmt);
+            float n = max(max(massDensity(m0, q), massDensity(m1, q)),
+                          max(massDensity(m2, q), massDensity(m3, q)));
             if (k == 0) {
                 p0 = p;
-                vec2 f = clamp(p * (1.0 / (CLOUD_CELL * CLOUD_MASS)) - i, 0.0, 1.0);
-                nFar = latticeLerp(corners, f) * (1.0 - CLOUD_EDGE) + 0.5 * CLOUD_EDGE;
+                // Дальнее поле — те же массы по самой точке, без ступени.
+                vec2 qp = p * (1.0 / CLOUD_CELL);
+                nFar = max(max(massDensity(m0, qp), massDensity(m1, qp)),
+                           max(massDensity(m2, qp), massDensity(m3, qp)));
+                if (cloudAmt > CLOUD_DECK_FROM) {
+                    // Полог — в нижнем ярусе. Квадрат решётки у середины
+                    // клетки и у самой точки один (CLOUD_DECK — целое):
+                    // гладкое поле берёт те же углы.
+                    vec2 dm = q * (1.0 / CLOUD_DECK);
+                    vec2 di = floor(dm);
+                    vec4 corners = latticeCorners(di);
+                    n = max(n, latticeLerp(corners, dm - di) - deckThr);
+                    vec2 f = clamp(qp * (1.0 / CLOUD_DECK) - di, 0.0, 1.0);
+                    nFar = max(nFar, latticeLerp(corners, f) - deckThr);
+                }
             }
-            float hit = step(thr + float(k) * CLOUD_TIER, n) * step(layer, 0.5);
+            // Неровный край — долей хэша клетки, в обе стороны от порога.
+            n += (hash21(cell) - 0.5) * CLOUD_EDGE;
+            float hit = step(float(k) * CLOUD_TIER, n) * step(layer, 0.5);
             layer = mix(layer, float(k + 1), hit);
             nHit  = mix(nHit, n, hit);
             dcHit = mix(dcHit, abs(cell - prev), hit);
@@ -396,7 +492,7 @@ void main() {
         float tone = layer < 1.5 ? CLOUD_UNDER
                    : mix(CLOUD_SHADE, CLOUD_LIT, step(0.0, dot(nrm, cam.sunDir.xz)));
         // Плотное ядро темнее — ступенью, а не градиентом.
-        tone *= 1.0 - CLOUD_CORE * step(thr + 2.5 * CLOUD_TIER, nHit);
+        tone *= 1.0 - CLOUD_CORE * step(2.5 * CLOUD_TIER, nHit);
 
         // Вдали клетка сжимается до пары пикселей, и её ступени
         // начинают мерцать при каждом движении. Там — то же поле,
@@ -406,7 +502,7 @@ void main() {
         vec2 dx = dFdx(p0), dy = dFdy(p0);
         float foot = sqrt(abs(dx.x * dy.y - dx.y * dy.x));   // блоков на пиксель
         float far = smoothstep(CLOUD_CELL / (2.0 * CLOUD_FAR_PX), CLOUD_CELL / CLOUD_FAR_PX, foot);
-        cover = mix(cover, smoothstep(thr - 0.10, thr + 0.10, nFar), far);
+        cover = mix(cover, smoothstep(-0.10, 0.10, nFar), far);
         tone  = mix(tone, 0.5 * (CLOUD_UNDER + CLOUD_SHADE), far);
 
         // Цвет: белое, тронутое солнцем, — к ненастью серое. Светит

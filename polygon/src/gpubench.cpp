@@ -308,6 +308,8 @@ int runGpuBench(int argc, char** argv) {
             // ключами — цена неба от них зависит.
             c.weather   = glm::vec4(cloud, rain, 0.f, 0.f);
             c.wind      = glm::vec4(2.f, 1.f, 30.f, 0.f);
+            // Снос облаков — тот, что ветер накопил бы за эти 30 с.
+            c.clouds    = glm::vec4(60.f, 30.f, 0.f, 0.f);
         }
         // Настройки графики — как у render::defaultGraphicsUbo: небо и
         // углы полные, вода без живой воды, яркость без сдвига, теней нет.
