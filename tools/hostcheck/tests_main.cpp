@@ -317,6 +317,7 @@ void testInventoryInvariants();
 void testTrade();
 void testBooks();
 void testBookScreens();
+void testGuideBook();
 void testDialogueOpensScreens();
 void testAttacksAnnounceThemselves();
 void testWeaponsSwingDifferently();
@@ -706,6 +707,7 @@ int main(int argc, char** argv) {
     RUN(testTrade);
     RUN(testBooks);
     RUN(testBookScreens);
+    RUN(testGuideBook);
     RUN(testDialogueOpensScreens);
 
     RUN(testAttacksAnnounceThemselves);

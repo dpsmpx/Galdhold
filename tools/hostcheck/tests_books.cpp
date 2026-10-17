@@ -375,3 +375,103 @@ void testBookScreens() {
               "значок книги в ремесле открывает книгу рецептов");
     }
 }
+
+// ------------------------------------------------------------
+// Записки путника — книга-гайд, она же справка (ROADMAP 3.3.5,
+// решение автора 17 октября 2026): в сумке нового мира, кнопкой
+// «Справка» — из паузы; одна книга — один текст в одном месте.
+// ------------------------------------------------------------
+void testGuideBook() {
+    group("книги: Записки путника — гайд нового мира, он же справка");
+
+    // ---- 1. Книга из файла: предмет, главы, перевод ----
+    const books::BookDef& def = books::bookRegistry().get(books::BOOK_GUIDE);
+    check(def.item == items::ITEM_GUIDE_BOOK &&
+              books::bookRegistry().byItem(items::ITEM_GUIDE_BOOK) == books::BOOK_GUIDE &&
+              items::items().get(items::ITEM_GUIDE_BOOK).category == items::ItemCategory::Book &&
+              def.generator == books::Generator::None,
+          "Записки путника — книга из файла со своим предметом");
+    bool full = def.chapters.size() >= 10;
+    for (const books::Chapter& c : def.chapters) full = full && !c.title.empty() && !c.blocks.empty();
+    check(full, "глав не меньше десяти, у каждой — заголовок и текст");
+    {
+        RussianForTest ru;
+        const books::Book b = books::compose(books::BOOK_GUIDE);
+        // Латиница — только в разметке значков: всё, что читает игрок,
+        // переведено.
+        auto latin = [](const std::string& s) {
+            for (const books::Run& r : books::parseRuns(s)) {
+                if (r.icon) continue;
+                for (char ch : r.text)
+                    if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')) return true;
+            }
+            return false;
+        };
+        std::string left;
+        if (latin(b.title)) left = b.title;
+        usize icons = 0;
+        for (const books::Chapter& c : b.chapters) {
+            if (latin(c.title) && left.empty()) left = c.title;
+            for (const books::Block& k : c.blocks) {
+                if (latin(k.text) && left.empty()) left = k.text;
+                for (const books::Run& r : books::parseRuns(k.text)) icons += r.icon ? 1u : 0u;
+            }
+        }
+        char m[200];
+        std::snprintf(m, sizeof(m), "по-русски — без английских слов%s%.80s",
+                      left.empty() ? "" : "; осталось: ", left.c_str());
+        check(left.empty(), m);
+        check(icons >= 20, "значки предметов стоят прямо в тексте");
+    }
+
+    // ---- 2. В сумке нового мира — один раз ----
+    {
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+        books::giveGuide(reg, pl.entity());
+        books::giveGuide(reg, pl.entity());
+        check(pl.inventory()->countOf(items::ITEM_GUIDE_BOOK) == 1,
+              "новый мир — Записки путника в сумке, одни");
+        books::shelve(reg, pl.entity(), books::BOOK_GUIDE);
+        books::giveGuide(reg, pl.entity());
+        check(pl.inventory()->countOf(items::ITEM_GUIDE_BOOK) == 0 &&
+                  reg.get<books::Library>(pl.entity())->has(books::BOOK_GUIDE),
+              "на полке — из сумки ушла, и второй не кладётся");
+    }
+    // Выдаёт создание мира, а не загрузка: у сохранённого мира сумка своя.
+    {
+        const std::string src = readSource("app/src/main/cpp/src/main.cpp");
+        const usize at = src.find("void createWorld(");
+        const std::string body = at == std::string::npos ? std::string()
+                               : src.substr(at, src.find("\n    }\n", at) - at);
+        const usize made = body.find("makeWorld(seed);"), given = body.find("books::giveGuide(");
+        check(made != std::string::npos && given != std::string::npos && made < given,
+              "Записки кладёт в сумку создание мира — после makeWorld");
+    }
+
+    // ---- 3. «Справка» в паузе: открыть и переложить на полку ----
+    {
+        UiRig rig(2400, 1080, 420);
+        rig.pl.inventory()->addItem(items::ITEM_GUIDE_BOOK, 1);
+        const auto& items = ui::menuEntries();
+        usize help = items.size();
+        for (usize k = 0; k < items.size(); ++k)
+            if (items[k].label == config::StrKey::Menu_Help) help = k;
+        check(help < items.size() && items[help].group == ui::MenuGroup::Game,
+              "в паузе — «Справка» в группе «Игра»");
+        if (help < items.size()) {
+            rig.sys.enterGame();
+            rig.sys.openScreen(ui::Screen::PauseMenu);
+            rig.frame();
+            rig.tap([&] { return rig.sys.pauseLayout().entries[help]; });
+            check(rig.sys.screen == ui::Screen::Book && rig.sys.openBookId() == books::BOOK_GUIDE,
+                  "«Справка» открывает Записки путника");
+            check(rig.pl.inventory()->countOf(items::ITEM_GUIDE_BOOK) == 0 &&
+                      rig.reg.get<books::Library>(rig.pl.entity())->has(books::BOOK_GUIDE),
+                  "и перекладывает их из сумки на полку");
+            rig.sys.onBackPressed();
+            check(rig.sys.screen == ui::Screen::PauseMenu, "«назад» — снова в паузу");
+        }
+    }
+}

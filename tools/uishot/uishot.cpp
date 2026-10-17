@@ -248,6 +248,9 @@ struct Opts {
     bool villagerShop = false;    ///< --villager: прилавок селянина из его личного запаса (3.2.9)
     /// Разворот открытой книги (--screen book), с нуля.
     i32  spread = 0;
+    /// --book recipes|guide: какая книга открыта на экране книги и
+    /// стоит на полке паузы с --shelf (по умолчанию — книга рецептов).
+    books::BookId book = books::BOOK_RECIPES;
     /// Станок рядом — для экрана ремесла (0 — на ходу).
     int  station = 0;
     /// Житель под прицелом: подсказка «Говорить» с этим именем.
@@ -494,6 +497,12 @@ int main(int argc, char** argv) {
         else if (k == "--shelf")  o.shelf = true;
         else if (k == "--villager") o.villagerShop = true;
         else if (k == "--spread") o.spread = std::atoi(next());
+        else if (k == "--book") {
+            const std::string v = next();
+            if      (v == "recipes") o.book = books::BOOK_RECIPES;
+            else if (v == "guide")   o.book = books::BOOK_GUIDE;
+            else { std::printf("uishot: неизвестная книга «%s»\n", v.c_str()); return 1; }
+        }
         else if (k == "--station") o.station = std::atoi(next());
         else if (k == "--talk")   o.talk = next();
         else if (k == "--scroll") o.scroll = (f32)std::atof(next());
@@ -791,11 +800,11 @@ int main(int argc, char** argv) {
     if (!o.talk.empty()) sys.lookTalk = o.talk;
     if (o.shelf) {
         if (!reg.get<books::Library>(pl.entity())) reg.add(pl.entity(), books::Library{});
-        reg.get<books::Library>(pl.entity())->add(books::BOOK_RECIPES);
+        reg.get<books::Library>(pl.entity())->add(o.book);
     }
     // Книга — открыта на заданном развороте: раскладка страниц — по
     // первому кадру, поэтому листают после него (см. ниже).
-    if (o.screen == ui::Screen::Book) sys.openBook(books::BOOK_RECIPES);
+    if (o.screen == ui::Screen::Book) sys.openBook(o.book);
     // На экране ремесла выбрана первая строка: подробности справа
     // пустыми не снимешь.
     if (o.screen == ui::Screen::Crafting) sys.selectedRecipeIdx = 0;
