@@ -350,9 +350,9 @@ Git и PR (`docs/CHANGELOG.md` — к выпуску и вехам), устро�
 - `М` **`latest-apk` в комментариях — устарело** (проверяющий PR #196,
   17 октября 2026; было до правки). Релиз `latest-apk` не обновляется
   с 3 октября, сборки APK — в ветке `apk-build` (`CLAUDE.md`), а
-  комментарии называют релиз: `polygon/run.sh:26`,
-  `tools/hostcheck/tests_sim.cpp:243`, `tools/symbolize.sh:18`,
-  `app/src/main/cpp/CMakeLists.txt:40`. Поправить на `apk-build`.
+  комментарии называют релиз: `polygon/run.sh`,
+  `tools/hostcheck/tests_sim.cpp`, `tools/symbolize.sh`,
+  `app/src/main/cpp/CMakeLists.txt`. Поправить на `apk-build`.
 - `М` **«Выбросить» у привязанных предметов** (проверяющий PR #195,
   17 октября 2026; было до 3.3.5). Книги и руны навыков не бросаются
   (`items::dropItemFromSlot` отказывает по `ItemDef::bound`,
