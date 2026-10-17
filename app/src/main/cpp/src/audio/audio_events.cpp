@@ -289,6 +289,28 @@ void AudioEvents::spill(const glm::vec3& worldPos) {
     say3D(SOUND_SPILL, worldPos, 0.85f);
 }
 
+void AudioEvents::finisher(u8 form, const glm::vec3& worldPos) {
+    if (!engine_) return;
+    const u32 id = (u32)SOUND_FINISHER_BURST + form;
+    // Добивание — самый сильный удар в игре: громче всего прочего.
+    say3D(id <= (u32)SOUND_FINISHER_FLURRY ? (SoundId)id : SOUND_FINISHER_BURST, worldPos, 1.0f);
+}
+
+void AudioEvents::resonanceAwaken(const glm::vec3& worldPos) {
+    if (!engine_) return;
+    say3D(SOUND_RESONANCE_AWAKEN, worldPos, 1.0f);
+}
+
+void AudioEvents::resonanceStep() {
+    if (!engine_) return;
+    say(SOUND_RESONANCE_STEP, 0.45f);
+}
+
+void AudioEvents::resonanceReady() {
+    if (!engine_) return;
+    say(SOUND_RESONANCE_READY, 0.8f);
+}
+
 void AudioEvents::say(SoundId id, f32 gain) {
     last_ = id;
     engine_->play(id, gain);

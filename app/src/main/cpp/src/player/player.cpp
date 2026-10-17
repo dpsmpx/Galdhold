@@ -33,6 +33,14 @@
 #include <algorithm>
 #include <vector>
 
+// Звук финишера — по номеру формы: порядок звуков тот же, что у форм.
+static_assert((u32)audio::SOUND_FINISHER_SWEEP - (u32)audio::SOUND_FINISHER_BURST ==
+                      (u32)combat::FinisherForm::Sweep &&
+                  (u32)audio::SOUND_FINISHER_FLURRY - (u32)audio::SOUND_FINISHER_BURST ==
+                      (u32)combat::FinisherForm::Flurry &&
+                  (u32)combat::FinisherForm::Burst == 0u,
+              "звуки финишера — в порядке combat::FinisherForm");
+
 namespace player {
 
 // ============================================================
@@ -803,8 +811,8 @@ void Player::updateImpl(world::ChunkManager& world,
                 // годится: его двигает кадр, а не такт.
                 const combat::WeaponDef& wdef =
                     combat::weapons().get(equipped.weaponId);
-                const combat::FinisherDef& fd =
-                    combat::finisherDef(combat::finisherFormOf(wdef));
+                const combat::FinisherForm form = combat::finisherFormOf(wdef);
+                const combat::FinisherDef& fd = combat::finisherDef(form);
                 glm::vec3 fwd{ lookDir_.x, 0.f, lookDir_.z };
                 fwd = glm::length(fwd) > 1e-4f ? glm::normalize(fwd) : glm::vec3(0.f, 0.f, 1.f);
                 const glm::vec3 center = combat::finisherCenter(fd, attackOrigin, fwd);
@@ -876,6 +884,39 @@ void Player::updateImpl(world::ChunkManager& world,
                         world::blocks().isSolid(under))
                         world::blockBreakBurst(cell, under);
                 }
+                // Искры формы (раздел 22) — по её раскладке: вдоль полосы
+                // выпада, веером по дуге, иначе — во все стороны из места
+                // удара. Числа — content/finishers.toml.
+                if (fd.sparks > 0) {
+                    world::Burst b;
+                    b.size = 0.08f; b.life = 0.55f; b.gravity = 5.f;
+                    b.color = fd.color; b.color2 = fd.color2;
+                    b.speed = fd.sparkSpeed;
+                    if (fd.width > 0.f || fd.arc < 360.f) {
+                        const f32 half = fd.width > 0.f ? 0.f : fd.arc * 0.5f * 0.01745329252f;
+                        const glm::vec3 side{ fwd.z, 0.f, -fwd.x };
+                        constexpr u32 POINTS = 4;
+                        for (u32 i = 0; i < POINTS; ++i) {
+                            const f32 k = ((f32)i + 0.5f) / (f32)POINTS;
+                            const f32 a = -half + 2.f * half * k;
+                            const glm::vec3 dir = fwd * std::cos(a) + side * std::sin(a);
+                            b.origin = fd.width > 0.f ? attackOrigin + fwd * (fd.reach * k)
+                                                      : attackOrigin + dir * (fd.reach * 0.7f);
+                            b.dir = fd.width > 0.f ? fwd : dir;
+                            b.spread = 0.35f;
+                            b.count = std::max(1u, fd.sparks / POINTS);
+                            world::particles().emit(b);
+                        }
+                    } else {
+                        b.origin = center;
+                        b.dir = glm::vec3(0.f, 1.f, 0.f);
+                        b.spread = 1.f;
+                        b.count = fd.sparks;
+                        world::particles().emit(b);
+                    }
+                }
+                // Свой звук у каждой формы — из места удара (раздел 21).
+                audio::events().finisher((u8)form, center);
                 lastAction.hitCount = (i32)hits.size();
                 // Добивание — самый сильный удар в игре, и кадр
                 // обязан это сказать; сила — по форме.
@@ -934,18 +975,30 @@ void Player::updateImpl(world::ChunkManager& world,
     // представление (takeAwakening, takeFresh).
     if (auto* abNow = reg_->get<progression::Abilities>(entity_)) {
         if (const auto* rs = reg_->get<combat::ResonanceState>(entity_)) {
+            bool woke = false;
             if (rs->stack >= 1 && abNow->awaken()) {
-                // Всплеск: свет, звук и толчок — мир отозвался на удар.
-                // Свой звук и вид — в задаче «Резонанс» (С5); до неё —
-                // звук отбитого удара, самый звонкий из боевых.
+                // Всплеск: свет, свой звук и толчок — мир отозвался на
+                // удар (ROADMAP 3.4.1, раздел 21).
                 const glm::vec3 at = controller.state().position + glm::vec3(0.f, 1.2f, 0.f);
                 combat::spawnHitFx(*reg_, at, RESONANCE_AWAKENING_COLOR, 0.9f, 4.5f, 0.6f);
-                audio::events().parry(at);
+                audio::events().resonanceAwaken(at);
                 cameraShake_ += 0.3f;
+                woke = true;
             }
             const bool full = rs->finisherReady;
             if (full && !finisherFullSeen_ && abNow->has(progression::ABILITY_GUARD))
                 abNow->grant(progression::ABILITY_FINISHER);
+            // Шкала слышна: ступень — тихий звон, полная при знакомом
+            // финишере — два звона вверх. До первого проявления она
+            // молчит, на такте проявления говорит всплеск.
+            const u8 stack = (u8)std::max(0, rs->stack);
+            if (abNow->resonanceAwoken && !woke) {
+                if (full && !finisherFullSeen_ && abNow->has(progression::ABILITY_FINISHER))
+                    audio::events().resonanceReady();
+                else if (stack > resonanceStackSeen_)
+                    audio::events().resonanceStep();
+            }
+            resonanceStackSeen_ = stack;
             finisherFullSeen_ = full;
         }
     }

@@ -299,6 +299,7 @@ void testEveryPassSetsViewport();
 void testEveryUiCallbackIsWired();
 void testEveryAudioEventIsFired();
 void testInteractionSoundBank();
+void testResonanceSoundBank();
 void testInteractionsSoundTheirOwn();
 void testGaitPhaseFollowsDistance();
 void testPlayerHasModel();
@@ -692,6 +693,7 @@ int main(int argc, char** argv) {
     RUN(testEveryUiCallbackIsWired);
     RUN(testEveryAudioEventIsFired);
     RUN(testInteractionSoundBank);
+    RUN(testResonanceSoundBank);
     RUN(testInteractionsSoundTheirOwn);
     RUN(testGaitPhaseFollowsDistance);
     RUN(testPlayerHasModel);

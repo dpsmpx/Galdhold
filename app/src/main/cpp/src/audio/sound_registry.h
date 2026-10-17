@@ -49,6 +49,15 @@ constexpr f32 INTERACTION_SOUNDS_BUDGET_S = 12.f;
 /// миллисекундах — tools/bench.
 constexpr f32 INTERACTION_SYNTH_BUDGET_S = 90.f;
 
+/// Синтезировать звук Резонанса (ROADMAP 3.4.1) — тем же кодом, каким
+/// его делает init; как synthInteraction. false — `id` не из них.
+bool synthResonance(SoundId id, u32 sampleRate, Sound& out, u64* work = nullptr);
+
+/// Бюджеты звуков Резонанса — те же смыслы, что у взаимодействий:
+/// секунды звука все вместе и секунды отсчётов их слоёв при запуске.
+constexpr f32 RESONANCE_SOUNDS_BUDGET_S = 8.f;
+constexpr f32 RESONANCE_SYNTH_BUDGET_S  = 80.f;
+
 /// Отдать звуки игры движку: банк (audio::setSoundBank) готовится
 /// реестром при AudioEngine::init. Звать на старте.
 void registerSoundBank();

@@ -91,6 +91,19 @@ enum SoundId : u16 {
     SOUND_TRADE,            ///< сделка: отсчитанные монеты
     SOUND_SPILL,            ///< тайник высыпал добычу
 
+    // ---- Резонанс (ROADMAP 3.4.1, разделы 10, 21) ----
+    // Отклик мира на удар: у всех — общий звенящий хвост (ECHO), у
+    // каждой формы финишера — своё действие поверх. Формы — в порядке
+    // combat::FinisherForm (static_assert на стороне игрока).
+    SOUND_FINISHER_BURST,   ///< всплеск вокруг: нарастающий шум и звон стекла
+    SOUND_FINISHER_SWEEP,   ///< разрез меча: свист дуги и звон лезвия
+    SOUND_FINISHER_SMASH,   ///< топор в землю: треск камня и ком земли
+    SOUND_FINISHER_LANCE,   ///< выпад копья: взлёт тона и резкий удар
+    SOUND_FINISHER_FLURRY,  ///< тычки кинжала: три быстрых удара вверх
+    SOUND_RESONANCE_AWAKEN, ///< первое проявление: восходящий тон и аккорд
+    SOUND_RESONANCE_STEP,   ///< шкала поднялась на ступень: тихий звон
+    SOUND_RESONANCE_READY,  ///< шкала полна, финишер готов: два звона вверх
+
     // --- Музыка (ТЗ 7: 3-4 трека с плавными переходами) ---
     /// Шум дождя: зацикленный, громкость идёт за силой осадков.
     SOUND_RAIN,
@@ -143,6 +156,9 @@ constexpr u32 MUSIC_VILLAGE_COUNT =
 /// Звуки взаимодействий идут подряд: первый и последний.
 constexpr SoundId INTERACTION_SOUND_FIRST = SOUND_CRAFT_HAND;
 constexpr SoundId INTERACTION_SOUND_LAST  = SOUND_SPILL;
+/// Звуки Резонанса (ROADMAP 3.4.1) — подряд, synthResonance.
+constexpr SoundId RESONANCE_SOUND_FIRST = SOUND_FINISHER_BURST;
+constexpr SoundId RESONANCE_SOUND_LAST  = SOUND_RESONANCE_READY;
 
 /// Частота синтеза музыки.
 ///

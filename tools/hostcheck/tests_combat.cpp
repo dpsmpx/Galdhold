@@ -3736,6 +3736,23 @@ void testFinisherFormsByWeapon() {
         for (u32 f = 0; f < (u32)FinisherForm::Count; ++f)
             all = all && combat::finisherDef((FinisherForm)f).reach > 0.f;
         check(all, "у каждой формы — своя зона");
+        // Цвет формы — свой и не цвет всплеска первого проявления:
+        // по вспышке видно, чем ударили (3.4.1, раздел 22).
+        bool distinct = true, sparked = true;
+        for (u32 a = 0; a < (u32)FinisherForm::Count; ++a) {
+            const combat::FinisherDef& da = combat::finisherDef((FinisherForm)a);
+            distinct = distinct && da.color != player::RESONANCE_AWAKENING_COLOR;
+            sparked = sparked && da.sparks > 0 && da.sparks <= 64 && da.sparkSpeed > 0.f;
+            for (u32 b = a + 1; b < (u32)FinisherForm::Count; ++b) {
+                const u32 ca = da.color, cb = combat::finisherDef((FinisherForm)b).color;
+                i32 diff = 0;
+                for (int sh = 8; sh <= 24; sh += 8)
+                    diff += std::abs((i32)((ca >> sh) & 0xFFu) - (i32)((cb >> sh) & 0xFFu));
+                distinct = distinct && diff >= 60;
+            }
+        }
+        check(distinct, "цвета форм различимы между собой и с всплеском первого проявления");
+        check(sparked, "у каждой формы — свои искры, в пределе пула");
     }
 
     // ---- 3. Зоны: кого задевает каждая форма ----
@@ -3820,7 +3837,9 @@ void testFinisherFormsByWeapon() {
                 }
             // Удар финишера оружием `weapon`: герой в (4.5, 4.5) лицом к
             // +z, твари — в точках `spots` (смещения от героя); какие
-            // задеты.
+            // задеты. Что прозвучало и сколько искр — в heard и sparks.
+            audio::SoundId heard = audio::SOUND_COUNT;
+            u32 sparks = 0;
             auto strike = [&](u16 weapon, std::initializer_list<glm::vec2> spots) {
                 std::vector<bool> hurt;
                 ecs::Registry reg;
@@ -3840,7 +3859,13 @@ void testFinisherFormsByWeapon() {
                                                   pl.controller.state().position + glm::vec3(s.x, 0.f, s.y), 0));
                 for (int i = 0; i < 12 && !rs->finisherReady; ++i) rs->onHit(false);
                 player::PlayerInput fin; fin.finisherInput = true;
+                audio::AudioEngine snd;   // без init(): поток не нужен
+                audio::events().setEngine(&snd);
+                world::particles().reset();
                 pl.update(world, fin, 1.f / 60.f, 0.f, 0.f);
+                heard = audio::events().lastSound();
+                sparks = world::particles().liveCount();
+                audio::events().setEngine(nullptr);
                 for (ecs::Entity e : beasts) {
                     const auto* hp = e.valid() ? reg.get<ecs::Health>(e) : nullptr;
                     hurt.push_back(hp && hp->current < hp->max);
@@ -3848,7 +3873,17 @@ void testFinisherFormsByWeapon() {
                 return hurt;
             };
             const auto spear = strike(combat::WEAPON_IRON_SPEAR, { { 0.f, 7.f }, { 3.f, 1.f } });
+            const audio::SoundId spearSound = heard;
+            const u32 spearSparks = sparks;
             const auto fist  = strike(combat::WEAPON_NONE, { { 0.f, -1.5f }, { 0.f, 4.f } });
+            // Свой звук и искры формы (ROADMAP 3.4.1, разделы 21, 22).
+            std::snprintf(m, sizeof(m), "звук формы: копьё — выпад (%u), кулак — тычки (%u); искр "
+                          "копья %u, кулака %u",
+                          (u32)spearSound, (u32)heard, spearSparks, sparks);
+            check(spearSound == audio::SOUND_FINISHER_LANCE && heard == audio::SOUND_FINISHER_FLURRY &&
+                      spearSparks >= combat::finisherDef(FinisherForm::Lance).sparks / 2 &&
+                      sparks >= combat::finisherDef(FinisherForm::Flurry).sparks / 2,
+                  m);
             std::snprintf(m, sizeof(m), "копьё: в 7 блоках впереди задет — %d, в 3 сбоку — %d; кулак: "
                           "сзади вплотную — %d, в 4 впереди — %d",
                           spear.size() > 0 && spear[0], spear.size() > 1 && spear[1],

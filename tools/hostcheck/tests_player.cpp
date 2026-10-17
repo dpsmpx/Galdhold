@@ -5410,12 +5410,26 @@ void testAbilitiesAreEarned() {
         step({}, 30);
 
         // ---- 3. Резонанс: всплеск в первом бою, финишер — на пике ----
+        // Шкала слышна (3.4.1, раздел 21): у всплеска, ступени и полной
+        // шкалы — свои звуки, а не звук отбитого удара.
+        audio::AudioEngine snd;   // без init(): поток не нужен
+        audio::events().setEngine(&snd);
         rs->onHit(false);
         rs->onHit(false);
         step({}, 1);
         check(ab->resonanceAwoken && ab->takeAwakening() && !ab->takeAwakening(),
               "первая ступень Резонанса — всплеск, один раз");
+        check(audio::events().lastSound() == audio::SOUND_RESONANCE_AWAKEN,
+              "у всплеска — свой звук, не звук отбитого удара");
         check(!ab->has(progression::ABILITY_FINISHER), "после двух ударов финишера ещё нет");
+        {
+            const i32 was = rs->stack;
+            for (int i = 0; i < 8 && rs->stack == was; ++i) rs->onHit(false);
+            step({}, 1);
+            check(rs->stack > was && !rs->finisherReady &&
+                      audio::events().lastSound() == audio::SOUND_RESONANCE_STEP,
+                  "новая ступень шкалы — тихий звон");
+        }
         player::PlayerInput fin; fin.finisherInput = true;
         for (int i = 0; i < 12 && !rs->finisherReady; ++i) rs->onHit(false);
         check(rs->finisherReady, "шкала полна");
@@ -5423,6 +5437,9 @@ void testAbilitiesAreEarned() {
         check(ab->has(progression::ABILITY_FINISHER) &&
               (ab->takeFresh() & progression::ABILITY_FINISHER),
               "шкала впервые полна — финишер получен");
+        check(audio::events().lastSound() == audio::SOUND_RESONANCE_READY,
+              "полная шкала — два звона: финишер готов");
+        audio::events().setEngine(nullptr);
 
         // Финишер тратит Резонанс самого участника: шкала пуста, второе
         // нажатие ничего не делает. И пробивает защиту — по делу, а не

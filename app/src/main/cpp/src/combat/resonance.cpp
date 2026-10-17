@@ -39,7 +39,7 @@ void ResonanceState::onHit(bool wasCritical, f32 gainMult) {
     value = std::min(maxValue, value + gain);
     timeSinceHit = 0.f;
     ++comboCounter;
-    recentHitFlash = 0.15f;
+    recentHitFlash = RESONANCE_HIT_FLASH_S;
 
     const f32 perStack = RESONANCE_MAX / (f32)RESONANCE_MAX_STACKS;
     i32 newStack = (i32)(value / perStack);
@@ -149,6 +149,12 @@ bool loadFinishers(const platform::Assets& assets, data::Errors& err) {
         d.shake  = t.number("shake", 0.f, err);
         d.ground = t.boolean("ground", false, err);
         d.color  = t.color("color", err);
+        d.sparks     = (u32)std::max<i64>(0, t.integer("sparks", 0, err));
+        d.color2     = t.has("color2") ? t.color("color2", err) : 0u;
+        d.sparkSpeed = t.number("spark_speed", 6.f, err);
+        if (d.sparks > 64) t.fail(err, "sparks", "искр — не больше 64: пул частиц общий");
+        if (!(d.sparkSpeed > 0.f && d.sparkSpeed <= 20.f))
+            t.fail(err, "spark_speed", "скорость искр — больше 0 и не больше 20");
         if (!(d.reach > 0.f && d.reach <= 12.f)) t.fail(err, "reach", "дальность — больше 0 и не больше 12");
         if (!(d.ahead >= 0.f && d.ahead <= d.reach)) t.fail(err, "ahead", "от 0 до reach");
         if (!(d.arc >= 30.f && d.arc <= 360.f)) t.fail(err, "arc", "сектор — от 30 до 360 градусов");

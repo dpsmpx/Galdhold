@@ -15,6 +15,8 @@ namespace combat {
 struct WeaponDef;
 
 constexpr i32 RESONANCE_MAX_STACKS  = 5;
+/// Сколько секунд шкала вспыхивает после удара, поднявшего её (HUD).
+constexpr f32 RESONANCE_HIT_FLASH_S = 0.15f;
 constexpr f32 RESONANCE_MAX         = 100.f;
 constexpr f32 RESONANCE_PER_HIT     = 12.f;
 constexpr f32 RESONANCE_PER_CRIT    = 20.f;
@@ -102,6 +104,12 @@ struct FinisherDef {
     f32  shake  = 0.f;     ///< толчок камеры
     bool ground = false;   ///< бьёт в землю: комья из-под места удара
     u32  color  = 0xFFFFFFFFu;
+    /// Искры формы (ROADMAP 3.4.1, раздел 22) — горсть воксельных частиц
+    /// по раскладке формы (world::particles): сколько, второй цвет (0 —
+    /// только color) и скорость разлёта, блоков/с.
+    u32  sparks     = 0;
+    u32  color2     = 0;
+    f32  sparkSpeed = 6.f;
 };
 
 /// Форма финишера оружия: по стилю (не ближний бой — всплеск) и форме
