@@ -112,6 +112,7 @@ struct CameraUbo {
     glm::vec4 shadowBias;
     glm::mat4 shadowMat[3];
     glm::vec4 water;
+    glm::vec4 clouds;
 };
 
 u32 findMem(VkPhysicalDevice phys, u32 bits, VkMemoryPropertyFlags want) {

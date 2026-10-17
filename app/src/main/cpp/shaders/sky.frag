@@ -81,14 +81,20 @@ const float CLOUD_STEP   = 9.0;    // ярус, блоков
 const int   CLOUD_LAYERS = 2;      // ярусов = проб луча
 const float CLOUD_CELL   = 12.0;   // клетка облака по горизонтали, блоков
 // Масса: в каждой зоне неба — своя, со своим местом, формой, путём и
-// сроком жизни (ROADMAP 3.5.7). Масса не выходит за пределы, где её
-// видит выборка 2×2 ближних зон: наибольшая полуось со вторым комом
-// (CLOUD_REACH · 1.15), своё место (CLOUD_PLACE) и полпути
-// (CLOUD_WANDER · √2 / 2) вместе — не больше зоны.
-const float CLOUD_ZONE   = 10.0;   // зона массы, клеток
-const float CLOUD_REACH  = 0.58;   // наибольшая полуось массы, доля зоны
-const float CLOUD_PLACE  = 0.18;   // своё место массы в зоне, доля зоны
-const float CLOUD_WANDER = 0.20;   // свой путь массы за жизнь, доля зоны
+// сроком жизни (ROADMAP 3.5.7). Массы четырёх ближних зон считаются
+// один раз на пиксель — по середине между точками ярусов — и служат
+// всем ярусам. Поэтому масса не выходит за зону от своей середины с
+// запасом CLOUD_SPARE: наибольшая полуось (CLOUD_REACH; поперёк масса
+// уже, и уширение к концу её не перерастает) и место на своём пути
+// (до √2 · (CLOUD_PLACE + CLOUD_WANDER / 2)) вместе — не больше
+// 1 − CLOUD_SPARE. Запас —
+// на полшага между ярусами: при взгляде выше ~9° над горизонтом его
+// хватает, ниже облака уже в дымке и гладком дальнем поле.
+const float CLOUD_ZONE   = 12.0;   // зона массы, клеток
+const float CLOUD_REACH  = 0.52;   // наибольшая полуось массы, доля зоны
+const float CLOUD_PLACE  = 0.12;   // своё место массы в зоне, доля зоны
+const float CLOUD_WANDER = 0.15;   // свой путь массы за жизнь, доля зоны
+const float CLOUD_SPARE  = 0.20;   // запас на сдвиг точек ярусов, доля зоны
 const float CLOUD_LIFE   = 420.0;  // жизнь массы, с: родилась, выросла, растаяла
 const float CLOUD_FULL   = 0.55;   // облачность, при которой массы — в полную силу
 // Полог при ненастье: сплошной слой с просветами — прежнее поле шума.
@@ -161,50 +167,45 @@ float latticeLerp(vec4 c, vec2 f) {
 // плывут они в одну сторону, но не строем.
 struct CloudMass {
     vec2  c;      // середина, в клетках облака
-    vec2  ax;     // ось: масса вытянута вдоль своего пути
-    float ia;     // 1 / полуось вдоль²
-    float ib;     // 1 / полуось поперёк²
-    float lobe;   // где второй ком: вперёд или назад по оси, в клетках
+    vec2  ax;     // ось: масса вытянута вдоль своего пути; длина — не единица
+    float ia;     // 1 / (полуось вдоль · |ax|)²
+    float ib;     // 1 / (полуось поперёк · |ax|)²
+    float egg;    // на сколько масса шире к одному концу: своя форма у каждой
 };
 
-// Масса зоны z (в зонах) при облачности amt. Один хэш на массу:
-// остальные числа — его дробные доли.
-CloudMass cloudMass(vec2 z, float amt) {
-    // Возраст: свой сдвиг срока у каждой зоны — по золотому сечению,
-    // без хэша.
-    float life = cam.wind.z * (1.0 / CLOUD_LIFE) + fract(dot(z, vec2(0.7548777, 0.5698403)));
+// Масса зоны z (в зонах). Один хэш на массу: остальные числа — его
+// дробные доли. life — время в сроках жизни со своим сдвигом зоны;
+// present — порог занятости зоны и size — полуось в клетках при полной
+// силе: от облачности, одни на пиксель.
+CloudMass cloudMass(vec2 z, float life, float present, float size) {
     float gen = floor(life), age = life - gen;
     float h = hash21(z + gen * vec2(57.0, 113.0));
     vec4  r = fract(h * vec4(17.13, 37.71, 61.97, 89.3));
-    vec2  s = fract(h * vec2(113.1, 151.7));
-    // Облачность решает, сколько зон занято и как велики массы: в ясную
-    // погоду — редкие и мельче, к CLOUD_FULL — в каждой зоне и в полную
-    // силу. Масса не возникает щелчком: растёт с облачностью.
-    float k = min(amt * (1.0 / CLOUD_FULL), 1.0);
-    float present = clamp((mix(0.35, 1.0, k) - h) * (1.0 / 0.15), 0.0, 1.0);
-    float grow = smoothstep(0.0, 0.2, age) * (1.0 - smoothstep(0.75, 1.0, age));
+    // Масса не возникает щелчком — ни с облачностью, ни с возрастом:
+    // растёт и тает.
+    float a = (0.55 + 0.45 * r.z) * size
+            * clamp((present - h) * (1.0 / 0.15), 0.0, 1.0)
+            * clamp(age * 5.0, 0.0, 1.0) * clamp(4.0 - age * 4.0, 0.0, 1.0);
     vec2  v = r.xy * 2.0 - 1.0;                       // свой путь за жизнь
     CloudMass m;
-    m.ax = v * inversesqrt(max(dot(v, v), 1e-4));
-    float a = (0.55 + 0.45 * r.z) * (CLOUD_REACH * CLOUD_ZONE) * present * grow * mix(0.7, 1.0, k);
-    float b = a * (0.5 + 0.35 * r.w);
-    m.ia = 1.0 / max(a * a, 1e-4);
-    m.ib = 1.0 / max(b * b, 1e-4);
-    m.lobe = (r.w < 0.5 ? 0.55 : -0.55) * a;
-    m.c = (z + 0.5 + (s * 2.0 - 1.0) * CLOUD_PLACE + v * (CLOUD_WANDER * (age - 0.5))) * CLOUD_ZONE;
+    // Ось — сам путь, без нормировки: его длина уходит в полуоси.
+    m.ax  = v;
+    m.ia  = 1.0 / max(a * a * max(dot(v, v), 1e-3), 1e-4);
+    m.ib  = m.ia * mix(4.0, 1.4, r.w);                 // поперёк — в 0.5..0.85 раза уже
+    // Уширение к концу — в долях полной полуоси: без корня на массу.
+    m.egg = (r.w - 0.5) * 0.9 / size;
+    // Своё место в зоне — на своём же пути: масса входит в зону с одной
+    // стороны и уходит в другую.
+    m.c = (z + 0.5 + v * (CLOUD_PLACE + CLOUD_WANDER * (age - 0.5))) * CLOUD_ZONE;
     return m;
 }
 
 // Плотность массы в точке q (клетки облака): 1 в сердцевине, 0 на
-// краю, меньше нуля — вне её. Эллипс вдоль пути и второй ком, мельче,
-// на той же оси — форма у каждой своя.
+// краю, меньше нуля — вне её. Эллипс вдоль пути, к одному концу шире.
 float massDensity(CloudMass m, vec2 q) {
     vec2  d  = q - m.c;
     float al = dot(d, m.ax), ac = dot(d, vec2(-m.ax.y, m.ax.x));
-    float body = 1.0 - (al * al * m.ia + ac * ac * m.ib);
-    float al2 = al - m.lobe;
-    float lobe = 1.0 - (al2 * al2 * m.ia * (1.0 / 0.36) + ac * ac * m.ib * (1.0 / 0.5625));
-    return max(body, 0.9 * lobe);
+    return 1.0 - al * al * m.ia - ac * ac * m.ib * (1.0 + m.egg * al);
 }
 
 // Касательная плоскость к небу в точке солнца: луч в её осях и
@@ -440,30 +441,59 @@ void main() {
 
         float layer = 0.0;     // ярус, где луч вошёл в облако, с единицы; 0 — мимо
         float nHit = 0.0, nFar = -1.0;
-        vec2  dcHit = vec2(0.0), p0 = vec2(0.0), prev = vec2(0.0);
+        vec2  dcHit = vec2(0.0), prev = vec2(0.0);
         // Ярусов — сколько позволяет качество: второй — только на
         // высоком, он и есть половина цены облаков.
         int layers = skyQ >= 2 ? CLOUD_LAYERS : 1;
+        // Точка нижнего яруса на слое и сдвиг точки на ярус вверх.
+        vec2 pBase = cam.cameraPos.xz + dir.xz * ((CLOUD_BASE - cam.cameraPos.y) * invUp) - drift;
+        vec2 stepXZ = dir.xz * (CLOUD_STEP * invUp);
+        // Вдали клетка сжимается до пары пикселей, и её ступени
+        // начинают мерцать при каждом движении. Там — то же поле,
+        // но плавно: форма массивов та же, без мелкой ступени.
+        // Мерило — площадь пикселя на слое облаков: у горизонта
+        // клетка сплющена, и по одной оси она ещё крупная. Считается
+        // до ветвей: производные — только в общем для всех потоке.
+        vec2 dx = dFdx(pBase), dy = dFdy(pBase);
+        float foot = sqrt(abs(dx.x * dy.y - dx.y * dy.x));   // блоков на пиксель
+        float far = smoothstep(CLOUD_CELL / (2.0 * CLOUD_FAR_PX), CLOUD_CELL / CLOUD_FAR_PX, foot);
+        // Массы четырёх ближних зон — один раз на пиксель, по середине
+        // между точками нижнего и верхнего яруса: масса втрое дороже
+        // прежнего шума, и считать её на каждом ярусе заново значило
+        // учетверить цену неба (замер polygon --gpubench).
+        vec2 mid = (pBase + stepXZ * (0.5 * float(layers - 1))) * (1.0 / CLOUD_CELL);
+        vec2 z = floor(mid * (1.0 / CLOUD_ZONE) - 0.5);
+        // Облачность решает, сколько зон занято и как велики массы: в ясную
+        // погоду — редкие и мельче, к CLOUD_FULL — в каждой зоне и в полную
+        // силу.
+        float full = min(cloudAmt * (1.0 / CLOUD_FULL), 1.0);
+        float present = mix(0.35, 1.0, full);
+        float size = mix(0.7, 1.0, full) * (CLOUD_REACH * CLOUD_ZONE);
+        // Возраст массы: свой сдвиг срока у каждой зоны — по золотому
+        // сечению, без хэша. Сдвиг линейный, без fract: у соседней зоны
+        // он ровно на свою долю больше, и зона получает одно и то же
+        // поколение из любого пикселя — иначе на границах выборки шов.
+        const vec2 PHASE = vec2(0.7548777, 0.5698403);
+        float life = cam.wind.z * (1.0 / CLOUD_LIFE) + dot(z, PHASE);
+        CloudMass m0 = cloudMass(z, life, present, size);
+        CloudMass m1 = cloudMass(z + vec2(1.0, 0.0), life + PHASE.x, present, size);
+        CloudMass m2 = cloudMass(z + vec2(0.0, 1.0), life + PHASE.y, present, size);
+        CloudMass m3 = cloudMass(z + vec2(1.0, 1.0), life + PHASE.x + PHASE.y, present, size);
         for (int k = 0; k < CLOUD_LAYERS; ++k) {
             if (k >= layers) break;
-            float t = (CLOUD_BASE + float(k) * CLOUD_STEP - cam.cameraPos.y) * invUp;
-            vec2 p = cam.cameraPos.xz + dir.xz * t - drift;
+            vec2 p = pBase + stepXZ * float(k);
             vec2 cell = floor(p * (1.0 / CLOUD_CELL));
             vec2 q = cell + 0.5;
-            // Массы четырёх ближних зон — по середине клетки.
-            vec2 z = floor(q * (1.0 / CLOUD_ZONE) - 0.5);
-            CloudMass m0 = cloudMass(z, cloudAmt);
-            CloudMass m1 = cloudMass(z + vec2(1.0, 0.0), cloudAmt);
-            CloudMass m2 = cloudMass(z + vec2(0.0, 1.0), cloudAmt);
-            CloudMass m3 = cloudMass(z + vec2(1.0, 1.0), cloudAmt);
             float n = max(max(massDensity(m0, q), massDensity(m1, q)),
                           max(massDensity(m2, q), massDensity(m3, q)));
             if (k == 0) {
-                p0 = p;
-                // Дальнее поле — те же массы по самой точке, без ступени.
+                // Дальнее поле — те же массы по самой точке, без ступени;
+                // только там, где оно видно: у горизонта. Соседние
+                // пиксели идут одной ветвью.
                 vec2 qp = p * (1.0 / CLOUD_CELL);
-                nFar = max(max(massDensity(m0, qp), massDensity(m1, qp)),
-                           max(massDensity(m2, qp), massDensity(m3, qp)));
+                if (far > 0.0)
+                    nFar = max(max(massDensity(m0, qp), massDensity(m1, qp)),
+                               max(massDensity(m2, qp), massDensity(m3, qp)));
                 if (cloudAmt > CLOUD_DECK_FROM) {
                     // Полог — в нижнем ярусе. Квадрат решётки у середины
                     // клетки и у самой точки один (CLOUD_DECK — целое):
@@ -494,14 +524,7 @@ void main() {
         // Плотное ядро темнее — ступенью, а не градиентом.
         tone *= 1.0 - CLOUD_CORE * step(2.5 * CLOUD_TIER, nHit);
 
-        // Вдали клетка сжимается до пары пикселей, и её ступени
-        // начинают мерцать при каждом движении. Там — то же поле,
-        // но плавно: форма массивов та же, без мелкой ступени.
-        // Мерило — площадь пикселя на слое облаков: у горизонта
-        // клетка сплющена, и по одной оси она ещё крупная.
-        vec2 dx = dFdx(p0), dy = dFdy(p0);
-        float foot = sqrt(abs(dx.x * dy.y - dx.y * dy.x));   // блоков на пиксель
-        float far = smoothstep(CLOUD_CELL / (2.0 * CLOUD_FAR_PX), CLOUD_CELL / CLOUD_FAR_PX, foot);
+        // Вдали — гладкое поле вместо ступеней (far — выше).
         cover = mix(cover, smoothstep(-0.10, 0.10, nFar), far);
         tone  = mix(tone, 0.5 * (CLOUD_UNDER + CLOUD_SHADE), far);
 
