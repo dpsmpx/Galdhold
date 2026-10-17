@@ -863,6 +863,10 @@ constexpr Body BLADE     { { 1.f, 2.756f, 5.404f, 0.f }, { 1.f, 0.45f, 0.25f, 0.
 // бруска — она мала и лежит на других.
 constexpr Body COIN      { { 1.f, 1.73f, 2.33f, 3.91f }, { 1.f, 0.55f, 0.45f, 0.22f },
                            { 16.f, 20.f, 26.f, 34.f }, 0.3f, 0.9f };
+// Монета в горке: те же моды, но соседние глушат её касанием — звон
+// втрое короче.
+constexpr Body COIN_PILED { { 1.f, 1.73f, 2.33f, 3.91f }, { 1.f, 0.55f, 0.45f, 0.22f },
+                            { 48.f, 60.f, 78.f, 100.f }, 0.3f, 0.9f };
 // Склянка — тонкостенный сосуд: 1 : 2.32 : 4.25 : 6.63, звон долгий,
 // стука почти нет.
 constexpr Body GLASS     { { 1.f, 2.32f, 4.25f, 6.63f }, { 1.f, 0.35f, 0.18f, 0.08f },
@@ -873,6 +877,11 @@ constexpr Body WOOD      { { 1.f, 2.57f, 4.2f, 6.1f }, { 1.f, 0.5f, 0.28f, 0.12f
 // Кремень по кремню: твёрдо, сухо, коротко.
 constexpr Body FLINT     { { 1.f, 1.93f, 3.1f, 4.6f }, { 1.f, 0.6f, 0.4f, 0.2f },
                            { 55.f, 70.f, 90.f, 120.f }, 0.9f, 0.75f };
+
+/// Сколько отсчётов насчитали слои синтеза — цена запуска
+/// (INTERACTION_SYNTH_BUDGET_S). Синтез идёт на одном потоке, при
+/// запуске.
+u64 gSynthWork = 0;
 
 void beginSound(Sound& s, u32 sr, f32 dur) {
     const u32 n = (u32)((f32)sr * dur);
@@ -913,6 +922,9 @@ void addStrike(Sound& s, f32 t0, const Body& b, f32 base, f32 amp, u32 seed) {
         sn[m] = std::sin(w);
         k[m] = std::exp(-b.decay[m] / sr);
     }
+    u32 voices = 1;   // стук
+    for (int m = 0; m < 4; ++m) voices += im[m] != 0.f ? 1u : 0u;
+    gSynthWork += (u64)n * voices;
     const f32 knockK = std::exp(-180.f / sr);
     f32 knock = b.knock;
     Rng r(seed);
@@ -955,6 +967,7 @@ void addNoise(Sound& s, f32 t0, const NoiseShape& sh, f32 amp, u32 seed) {
     Band band{ sh.hi, sh.lo };
     f32 hold = 0.f;
     i32 left = 0;
+    gSynthWork += n;
     // Последние миллисекунды — на нет: оборванный шум щёлкает.
     const u32 tail = std::min(n, (u32)(0.008f * sr));
     for (u32 i = 0; i < n; ++i) {
@@ -976,6 +989,7 @@ void addThump(Sound& s, f32 t0, f32 freq, f32 decay, f32 amp) {
     const u32 start = frameAt(s, t0);
     const f32 sr = (f32)s.sampleRate;
     const u32 n = std::min(s.frames - start, (u32)(6.9f / decay * sr));
+    gSynthWork += n;
     for (u32 i = 0; i < n; ++i) {
         const f32 t = (f32)i / sr;
         const f32 env = (1.f - expoDecay(t, 600.f)) * expoDecay(t, decay);
@@ -989,6 +1003,7 @@ void addBubble(Sound& s, f32 t0, f32 f0, f32 amp) {
     const u32 start = frameAt(s, t0);
     const f32 sr = (f32)s.sampleRate;
     const u32 n = std::min(s.frames - start, (u32)(0.07f * sr));
+    gSynthWork += n;
     f32 ph = 0.f;
     for (u32 i = 0; i < n; ++i) {
         const f32 t = (f32)i / sr;
@@ -1005,6 +1020,7 @@ void addSawStroke(Sound& s, f32 t0, f32 dur, f32 teethHz, f32 amp, u32 seed) {
     const u32 start = frameAt(s, t0);
     const f32 sr = (f32)s.sampleRate;
     const u32 n = std::min(s.frames - start, (u32)(dur * sr));
+    gSynthWork += n;
     Rng r(seed);
     Band band{ 0.55f, 0.06f };
     for (u32 i = 0; i < n; ++i) {
@@ -1024,6 +1040,7 @@ void addHoneStroke(Sound& s, f32 t0, f32 dur, f32 amp, u32 seed) {
     const u32 start = frameAt(s, t0);
     const f32 sr = (f32)s.sampleRate;
     const u32 n = std::min(s.frames - start, (u32)(dur * sr));
+    gSynthWork += (u64)n * 3u;   // шум и две моды лезвия
     Rng r(seed);
     Band band{ 0.95f, 0.40f };
     // Две моды лезвия: резонатор второго порядка на каждую.
@@ -1054,6 +1071,7 @@ void addGulp(Sound& s, f32 t0, f32 amp) {
     const f32 sr = (f32)s.sampleRate;
     const f32 dur = 0.14f;
     const u32 n = std::min(s.frames - start, (u32)(dur * sr));
+    gSynthWork += n;
     f32 ph = 0.f;
     for (u32 i = 0; i < n; ++i) {
         const f32 t = (f32)i / sr;
@@ -1070,6 +1088,7 @@ void addPageSwish(Sound& s, f32 t0, f32 dur, f32 amp, u32 seed) {
     const u32 start = frameAt(s, t0);
     const f32 sr = (f32)s.sampleRate;
     const u32 n = std::min(s.frames - start, (u32)(dur * sr));
+    gSynthWork += n;
     Rng r(seed);
     Band band{ 0.3f, 0.12f };
     f32 crack = 0.f;
@@ -1219,8 +1238,8 @@ void genTrade(Sound& s, u32 sr) {
     const f32 amp[5] = { 0.90f, 0.70f, 0.80f, 0.60f, 0.85f };
     for (int k = 0; k < 5; ++k) {
         addStrike(s, at[k], COIN, jitter(r, 2700.f, 3300.f), amp[k], r.next());
-        addStrike(s, at[k] + 0.012f, COIN, jitter(r, 2400.f, 3600.f), amp[k] * 0.25f, r.next());
-        addStrike(s, at[k] + 0.027f, COIN, jitter(r, 2400.f, 3600.f), amp[k] * 0.20f, r.next());
+        addStrike(s, at[k] + 0.012f, COIN_PILED, jitter(r, 2400.f, 3600.f), amp[k] * 0.25f, r.next());
+        addStrike(s, at[k] + 0.027f, COIN_PILED, jitter(r, 2400.f, 3600.f), amp[k] * 0.20f, r.next());
     }
     finishSound(s, 0.60f);
 }
@@ -1245,21 +1264,25 @@ void genSpill(Sound& s, u32 sr) {
 
 } // namespace
 
-bool synthInteraction(SoundId id, u32 sampleRate, Sound& out) {
+bool synthInteraction(SoundId id, u32 sampleRate, Sound& out, u64* work) {
+    gSynthWork = 0;
+    bool made = true;
     switch (id) {
-        case SOUND_CRAFT_HAND:      genCraftHand(out, sampleRate);      return true;
-        case SOUND_CRAFT_WORKBENCH: genCraftWorkbench(out, sampleRate); return true;
-        case SOUND_CRAFT_ANVIL:     genCraftAnvil(out, sampleRate);     return true;
-        case SOUND_CRAFT_ALCHEMY:   genCraftAlchemy(out, sampleRate);   return true;
-        case SOUND_REPAIR:          genRepair(out, sampleRate);         return true;
-        case SOUND_EAT:             genEat(out, sampleRate);            return true;
-        case SOUND_DRINK:           genDrink(out, sampleRate);          return true;
-        case SOUND_GATHER:          genGather(out, sampleRate);         return true;
-        case SOUND_PAGE:            genPage(out, sampleRate);           return true;
-        case SOUND_TRADE:           genTrade(out, sampleRate);          return true;
-        case SOUND_SPILL:           genSpill(out, sampleRate);          return true;
-        default:                    return false;
+        case SOUND_CRAFT_HAND:      genCraftHand(out, sampleRate);      break;
+        case SOUND_CRAFT_WORKBENCH: genCraftWorkbench(out, sampleRate); break;
+        case SOUND_CRAFT_ANVIL:     genCraftAnvil(out, sampleRate);     break;
+        case SOUND_CRAFT_ALCHEMY:   genCraftAlchemy(out, sampleRate);   break;
+        case SOUND_REPAIR:          genRepair(out, sampleRate);         break;
+        case SOUND_EAT:             genEat(out, sampleRate);            break;
+        case SOUND_DRINK:           genDrink(out, sampleRate);          break;
+        case SOUND_GATHER:          genGather(out, sampleRate);         break;
+        case SOUND_PAGE:            genPage(out, sampleRate);           break;
+        case SOUND_TRADE:           genTrade(out, sampleRate);          break;
+        case SOUND_SPILL:           genSpill(out, sampleRate);          break;
+        default:                    made = false;                       break;
     }
+    if (work) *work = gSynthWork;
+    return made;
 }
 
 // ============================================================

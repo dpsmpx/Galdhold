@@ -238,7 +238,8 @@ void updatePickups(world::ChunkManager& world,
                                                          : (u64)p->stack.count;
                 if (amount == 0) { toRemove.push_back(e); continue; }
                 wal->receive(amount);
-                audio::events().pickupItem();
+                // Монеты — в кошелёк: звенят монетой, а не предметом.
+                audio::events().pickupCoin();
                 if (picked) picked->push_back({ ITEM_GOLD_COIN, (u32)std::min<u64>(amount, 0xFFFFFFFFu),
                                                 playerEntity });
                 toRemove.push_back(e);

@@ -443,11 +443,8 @@ void UiSystem::showOutcome(player::Player& actor, const player::ScreenOutcome& o
         } else if (r == items::UseResult::NoEffect) {
             notify(cfg::tr("No effect"));
         } else if (r == items::UseResult::Consumed) {
-            // Съеденное и выпитое слышно: своё у еды и у зелья
-            // (ROADMAP 3.3.8). Брошенное звучит броском.
-            const items::ItemCategory c = items::items().get(o.itemId).category;
-            if (c == items::ItemCategory::Food)        audio::events().eat();
-            else if (c == items::ItemCategory::Potion) audio::events().drink();
+            // Звук съеденного и выпитого — у самого применения
+            // (Player::useItem): кнопка «Предмет» идёт мимо экрана.
             sayConsumed(o.itemId);
         } else if (r == items::UseResult::Broken) {
             audio::events().uiError();

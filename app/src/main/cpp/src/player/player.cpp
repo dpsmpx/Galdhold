@@ -227,7 +227,18 @@ items::UseResult Player::useItem(world::ChunkManager& world, u32 slotIndex) {
         }
     }
 
+    // Что в ячейке — до применения: съеденное из неё уходит.
+    const u16 itemId = inv && slotIndex < items::INV_TOTAL_SLOTS
+        ? inv->at(slotIndex).itemId : (u16)items::ITEM_NONE;
     auto res = items::useItemFromSlot(*reg_, entity_, slotIndex);
+
+    // Съеденное и выпитое слышно — каким путём ни применено: из сумки,
+    // с пояса, кнопкой «Предмет» (ROADMAP 3.3.8).
+    if (res == items::UseResult::Consumed) {
+        const items::ItemCategory c = items::items().get(itemId).category;
+        if (c == items::ItemCategory::Food)        audio::events().eat();
+        else if (c == items::ItemCategory::Potion) audio::events().drink();
+    }
 
     if (auto* eq = reg_->get<combat::EquippedWeapon>(entity_)) equipped = *eq;
     return res;
