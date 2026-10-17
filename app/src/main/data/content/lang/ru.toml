@@ -622,6 +622,8 @@
 "Tool: %s or better" = "Инструмент: %s или лучше"
 "Durability %u / %u" = "Прочность %u / %u"
 "%s: need %u, have %u" = "%s: нужно %u, есть %u"
+"%s (or %s)" = "%s (или %s)"
+"Counts as %s in recipes" = "В рецептах идёт за %s"
 "Durability: %u" = "Прочность: %u"
 "Repair: %s" = "Починить: %s"
 "Repair" = "Починить"

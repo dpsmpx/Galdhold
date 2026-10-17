@@ -5239,6 +5239,72 @@ void testDurabilityAndRepair() {
         }
     }
 
+    // Рецепты наравне (ROADMAP 3.5.9, ответ автора): застывшая лава
+    // идёт за камень, кладка подземелья — за кирпич. Сперва тратится
+    // сам камень, потом лава.
+    {
+        const items::ItemRegistry& R = items::items();
+        check(R.get(items::ITEM_BASALT).craftAs == items::ITEM_STONE &&
+              R.get(items::ITEM_DUNGEON_BRICK).craftAs == items::ITEM_BRICK &&
+              R.get(items::ITEM_MOSSY_BRICK).craftAs == items::ITEM_BRICK &&
+              R.get(items::ITEM_DRY_GRASS).craftAs == items::ITEM_NONE &&
+              R.get(items::ITEM_STONE).craftAs == items::ITEM_NONE,
+              "застывшая лава в рецептах — за камень, кладка — за кирпич, прочие — за себя");
+        items::Inventory inv;
+        crafting::CraftContext ctx{};
+        ctx.inventory = &inv;
+        const crafting::Recipe* pick = nullptr;
+        for (const auto* r : crafting::recipes().findByOutput(items::ITEM_STONE_PICKAXE)) pick = r;
+        check(pick != nullptr, "рецепт каменной кирки на месте");
+        if (pick) {
+            inv.addItem(items::ITEM_STICK, 2);
+            inv.addItem(items::ITEM_BASALT, 2);
+            check(crafting::canCraft(ctx, *pick) == crafting::CraftStatus::MissingIngredients,
+                  "двух кусков лавы на кирку мало — счёт честный");
+            inv.addItem(items::ITEM_STONE, 1);
+            inv.addItem(items::ITEM_BASALT, 3);
+            check(crafting::ingredientCount(inv, items::ITEM_STONE) == 6 &&
+                  crafting::craft(ctx, *pick) == crafting::CraftStatus::Ok,
+                  "каменная кирка — из камня с застывшей лавой");
+            check(inv.countOf(items::ITEM_STONE) == 0 && inv.countOf(items::ITEM_BASALT) == 3 &&
+                  inv.countOf(items::ITEM_STONE_PICKAXE) == 1,
+                  "сперва ушёл сам камень, потом лава — ровно три куска");
+            // Чем сделано, тем и чинят: каменная кирка чинится лавой.
+            const i32 at = inv.findItem(items::ITEM_STONE_PICKAXE);
+            if (at >= 0) inv.at((u32)at).wear = inv.at((u32)at).def().maxDurability / 2;
+            const u16 cost = at >= 0 ? crafting::repairCost(items::ITEM_STONE_PICKAXE,
+                                                            inv.at((u32)at).wear) : 0;
+            check(at >= 0 && cost > 0 && crafting::repair(ctx, at) == crafting::CraftStatus::Ok &&
+                  inv.at((u32)at).wear == 0 && inv.countOf(items::ITEM_BASALT) == 3u - cost,
+                  "каменная кирка чинится застывшей лавой — по цене починки");
+        }
+        check(crafting::ingredientCount(inv, items::ITEM_NONE) == 0,
+              "у пустого номера равных нет — сумка в счёт не идёт");
+        // Подпись называет и замену, имя в ней — строчными.
+        check(config::lowercase("Cooled Lava") == "cooled lava" &&
+              config::lowercase("Застывшая Лава, Ёж") == "застывшая лава, ёж",
+              "строчными — и латиница, и кириллица с ё");
+        const std::string stoneLabel = crafting::ingredientLabel(items::ITEM_STONE);
+        const std::string brickLabel = crafting::ingredientLabel(items::ITEM_BRICK);
+        check(stoneLabel.find(R.name(items::ITEM_STONE)) == 0 &&
+              stoneLabel.find(config::lowercase(R.name(items::ITEM_BASALT))) != std::string::npos &&
+              brickLabel.find(config::lowercase(R.name(items::ITEM_DUNGEON_BRICK))) != std::string::npos &&
+              brickLabel.find(config::lowercase(R.name(items::ITEM_MOSSY_BRICK))) != std::string::npos &&
+              crafting::ingredientLabel(items::ITEM_WOOD) == R.name(items::ITEM_WOOD),
+              "подпись ингредиента: «камень (или застывшая лава)», у дерева — просто имя");
+        // Торговцы их не покупают: наравне — только в рецептах.
+        bool traded = false;
+        for (u32 p = 0; p < (u32)settlement::Profession::Count; ++p) {
+            const settlement::ProfessionDef& d = settlement::professions().get((settlement::Profession)p);
+            for (u16 id : { items::ITEM_BASALT, items::ITEM_DUNGEON_BRICK, items::ITEM_MOSSY_BRICK }) {
+                traded = traded || std::find(d.deals.begin(), d.deals.end(), id) != d.deals.end() ||
+                         std::find(d.buys.begin(), d.buys.end(), id) != d.buys.end();
+                for (const auto& w : d.wares) traded = traded || w.itemId == id;
+            }
+        }
+        check(!traded, "кладку и застывшую лаву торговцы не покупают и не продают");
+    }
+
     // Трофей поношен.
     {
         bool worn = false;

@@ -265,6 +265,17 @@ bool ItemRegistry::load(const platform::Assets& assets, data::Errors& err) {
         // карточка предмета, и переводит словарь целиком.
         r.stories_[KEYS[at].id] = t.string("story", "", err);
         r.defs_[KEYS[at].id].description = r.stories_[KEYS[at].id].c_str();
+        // В рецептах — наравне с другим предметом (ROADMAP 3.5.9).
+        if (t.has("craft_as")) {
+            const std::string as = t.string("craft_as", err);
+            const u16 to = itemByKey(as);
+            if (to == ITEM_NONE)
+                t.fail(err, "craft_as", "«" + as + "» — такого предмета нет");
+            else if (to == KEYS[at].id)
+                t.fail(err, "craft_as", "предмет идёт за самого себя и так");
+            else
+                r.defs_[KEYS[at].id].craftAs = to;
+        }
         // Блоки без своего предмета: щебень рассыпается кремнём,
         // ствол рубится древесиной.
         for (const std::string& b : t.strings("also_from", err)) {
@@ -283,6 +294,14 @@ bool ItemRegistry::load(const platform::Assets& assets, data::Errors& err) {
     for (usize i = 0; i < KEY_COUNT; ++i)
         if (!described[i])
             err.add(doc.name() + ": предмет [" + KEYS[i].key + "] не описан");
+    // Цепочек нет: иначе «за что идёт» пришлось бы искать вглубь, и
+    // круг из двух предметов шёл бы сам за себя.
+    for (usize i = 0; i < KEY_COUNT; ++i) {
+        const u16 to = r.defs_[KEYS[i].id].craftAs;
+        if (to != ITEM_NONE && r.defs_[to].craftAs != ITEM_NONE)
+            err.add(doc.name() + ": [" + KEYS[i].key + "] craft_as: «" + itemKey(to) +
+                    "» сам идёт за другой предмет — цепочек нет");
+    }
 
     const bool ok = err.count() == before;
     LOGI("ItemRegistry: из %s — %zu предметов%s", doc.name().c_str(), KEY_COUNT,

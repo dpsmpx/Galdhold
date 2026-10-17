@@ -219,15 +219,18 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
     // сколько нужно, приходилось угадывать (docs/audits/UI_UX_AUDIT_V1.md,
     // И23). Теперь оба названы словами; не влезает — переносится.
     const Rect act = layout_.primaryAction();
+    // Есть — вместе с тем, что идёт за материал наравне с ним
+    // (crafting::ingredientCount), и подпись называет и его: «Камень
+    // (или застывшая лава)» — иначе лава в счёте была бы загадкой.
     auto materialLine = [&](f32 px, f32& py, u16 itemId, u32 need) {
         // Ниже кнопки действия материалы не пишем: она стоит на своём
         // месте у низа панели, и список, доехав до неё, уходил бы под
         // неё.
         if (py + ui_.textHeight(theme::TEXT_LABEL) > act.y) return;
-        const u32 have = inv->countOf(itemId);
+        const u32 have = crafting::ingredientCount(*inv, itemId);
         char line[160];
         std::snprintf(line, sizeof(line), cfg::tr("%s: need %u, have %u"),
-                      items::items().name(itemId), (unsigned)need, (unsigned)have);
+                      crafting::ingredientLabel(itemId).c_str(), (unsigned)need, (unsigned)have);
         const f32 smallS = ui_.textHeight(theme::TEXT_LABEL) * 1.4f;
         itemIcon(ui_, itemId, px + layout_.dp(theme::SPACE_S_DP),
                      py - (smallS - ui_.textHeight(theme::TEXT_LABEL)) * 0.5f,

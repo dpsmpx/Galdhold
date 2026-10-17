@@ -1820,6 +1820,26 @@ void testContentFiles() {
         check(block && taken && missing,
               "названы чужой блок, занятый блок и забытый предмет");
 
+        // За кого предмет идёт в рецептах: такого нет, сам за себя,
+        // цепочка — ошибки.
+        mem.text = "[stone]\nname = \"Stone\"\nkind = \"block\"\nvalue = 1\nblock = \"stone\"\n"
+                   "craft_as = \"no_such_item\"\n"
+                   "[dirt]\nname = \"Dirt\"\nkind = \"block\"\nvalue = 1\nblock = \"dirt\"\n"
+                   "craft_as = \"dirt\"\n"
+                   "[sand]\nname = \"Sand\"\nkind = \"block\"\nvalue = 1\nblock = \"sand\"\n"
+                   "craft_as = \"snow\"\n"
+                   "[snow]\nname = \"Snow\"\nkind = \"block\"\nvalue = 1\nblock = \"snow\"\n"
+                   "craft_as = \"ice\"\n";
+        data::Errors as;
+        check(!items::ItemRegistry::load(mem, as), "файл с ошибками craft_as не проходит");
+        bool unknown = false, self = false, chain = false;
+        for (const std::string& e : as.list()) {
+            if (e.find("no_such_item") != std::string::npos) unknown = true;
+            if (e.find("за самого себя") != std::string::npos) self = true;
+            if (e.find("цепочек нет") != std::string::npos) chain = true;
+        }
+        check(unknown && self && chain, "craft_as: названы чужой предмет, сам за себя и цепочка");
+
         const platform::DirAssets gameData({ "app/src/main/data" });
         data::Errors again;
         check(items::ItemRegistry::load(gameData, again), "настоящий файл предметов читается снова");
@@ -1883,6 +1903,17 @@ void testContentFiles() {
             if (e.find("[recipe 1.inputs] wood") != std::string::npos) zero = true;
         }
         check(item && zero, "названы чужой предмет и пустое количество — с номером рецепта");
+
+        // Основа и то, что идёт за неё наравне (craft_as), — не в одном
+        // рецепте: счёт у них общий.
+        mem.text = "[[recipe]]\nname = \"Y\"\ninputs = { stone = 1, basalt = 1 }\n"
+                   "output = \"stick\"\n";
+        data::Errors same;
+        check(!crafting::RecipeRegistry::load(mem, same), "рецепт с основой и её заменой не проходит");
+        bool one = false;
+        for (const std::string& e : same.list())
+            if (e.find("это один вход") != std::string::npos) one = true;
+        check(one, "назван вход, что идёт за другой вход того же рецепта");
 
         mem.text = "[dragon]\ndrops = [ { item = \"bone\" } ]\n"
                    "[wolf]\ndrops = [ { item = \"bone\", chance = 1.5 } ]\n";

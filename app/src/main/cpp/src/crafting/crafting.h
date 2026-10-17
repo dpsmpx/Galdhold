@@ -11,6 +11,7 @@
 #include "recipe.h"
 
 namespace world { class ChunkManager; }
+#include <string>
 #include <vector>
 
 namespace crafting {
@@ -56,6 +57,20 @@ struct CraftContext {
 /// руке, -2 — нигде. Из подходящих берётся самый простой: железо
 /// берегут, тешут кремнём.
 i32 findRecipeTool(const CraftContext& ctx, const Recipe& r);
+
+/// Сколько в сумке того, что идёт за ингредиент `itemId`: сам предмет и
+/// то, что рецепты принимают наравне с ним (items::ItemDef::craftAs:
+/// застывшая лава — за камень). Так считают и проверка, и экран.
+u32 ingredientCount(const items::Inventory& inv, u16 itemId);
+
+/// Списать `count` за ингредиент `itemId`: сперва сам предмет, потом
+/// равные ему по порядку номеров. Возвращает, сколько списано. Так же
+/// считает и списывает материал починка: чем сделано, тем и чинят.
+u16 takeIngredient(items::Inventory& inv, u16 itemId, u16 count);
+
+/// Подпись ингредиента: имя, а если рецепты принимают наравне с ним
+/// другое — и его: «Камень (или застывшая лава)». Переведена.
+std::string ingredientLabel(u16 itemId);
 
 /// Проверить, можно ли крафтить рецепт в данном контексте.
 CraftStatus canCraft(const CraftContext& ctx, const Recipe& r);

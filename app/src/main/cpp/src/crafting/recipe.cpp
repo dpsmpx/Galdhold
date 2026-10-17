@@ -49,6 +49,18 @@ Recipe readRecipe(data::Table& t, std::string& name, data::Errors& err) {
         r.inputs.push_back({ item(k, "inputs"), (u16)n });
     }
     if (in.valid() && r.inputs.empty()) t.fail(err, "inputs", "рецепт из ничего");
+    // Основа и то, что идёт за неё наравне (craft_as), — не в одном
+    // рецепте: счёт у них общий, и второй вход списывался бы за счёт
+    // первого. Наравне с основой вход и так принимает равное ей.
+    auto group = [](u16 id) {
+        const u16 as = id == ITEM_NONE ? ITEM_NONE : items::items().get(id).craftAs;
+        return as != ITEM_NONE ? as : id;
+    };
+    for (usize a = 0; a < r.inputs.size(); ++a)
+        for (usize b = a + 1; b < r.inputs.size(); ++b)
+            if (r.inputs[a].itemId != ITEM_NONE && group(r.inputs[a].itemId) == group(r.inputs[b].itemId))
+                t.fail(err, "inputs", std::string("«") + itemKey(r.inputs[a].itemId) + "» и «" +
+                       itemKey(r.inputs[b].itemId) + "» идут друг за друга — это один вход");
 
     r.output.itemId = item(t.string("output", err), "output");
     r.output.count  = (u16)t.integer("count", 1, err);

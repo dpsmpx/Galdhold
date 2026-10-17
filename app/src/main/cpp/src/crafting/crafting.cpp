@@ -13,6 +13,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <string>
 #include <vector>
 
 namespace crafting {
@@ -56,6 +58,39 @@ i32 findRecipeTool(const CraftContext& ctx, const Recipe& r) {
     return best;
 }
 
+u32 ingredientCount(const Inventory& inv, u16 itemId) {
+    // У пустого номера равных нет: иначе им был бы всякий предмет, что
+    // ни за кого не идёт (craftAs — тоже пустой).
+    if (itemId == ITEM_NONE) return 0;
+    u32 n = inv.countOf(itemId);
+    for (u16 id = 1; id < ITEM_COUNT; ++id)
+        if (items::items().get(id).craftAs == itemId) n += inv.countOf(id);
+    return n;
+}
+
+u16 takeIngredient(Inventory& inv, u16 itemId, u16 count) {
+    if (itemId == ITEM_NONE) return 0;
+    u16 taken = inv.removeItem(itemId, count);
+    for (u16 id = 1; id < ITEM_COUNT && taken < count; ++id)
+        if (items::items().get(id).craftAs == itemId)
+            taken = (u16)(taken + inv.removeItem(id, (u16)(count - taken)));
+    return taken;
+}
+
+std::string ingredientLabel(u16 itemId) {
+    std::string label = items::items().name(itemId);
+    std::string also;
+    for (u16 id = 1; id < ITEM_COUNT && itemId != ITEM_NONE; ++id) {
+        if (items::items().get(id).craftAs != itemId) continue;
+        if (!also.empty()) also += ", ";
+        also += config::lowercase(items::items().name(id));
+    }
+    if (also.empty()) return label;
+    char buf[192];
+    std::snprintf(buf, sizeof(buf), config::tr("%s (or %s)"), label.c_str(), also.c_str());
+    return buf;
+}
+
 CraftStatus canCraft(const CraftContext& ctx, const Recipe& r) {
     if (!ctx.inventory) return CraftStatus::InventoryFull;
 
@@ -79,9 +114,9 @@ CraftStatus canCraft(const CraftContext& ctx, const Recipe& r) {
         return CraftStatus::MissingStation;
     }
 
-    // Ингредиенты
+    // Ингредиенты — вместе с равными им (застывшая лава за камень).
     for (const auto& in : r.inputs) {
-        if (ctx.inventory->countOf(in.itemId) < in.count) {
+        if (ingredientCount(*ctx.inventory, in.itemId) < in.count) {
             return CraftStatus::MissingIngredients;
         }
     }
@@ -106,12 +141,12 @@ CraftStatus craft(const CraftContext& ctx, const Recipe& r) {
     // ---- Списать ингредиенты ----
     // Сначала проверяем ещё раз (защита от гонки — на всякий случай).
     for (const auto& in : r.inputs) {
-        if (ctx.inventory->countOf(in.itemId) < in.count) {
+        if (ingredientCount(*ctx.inventory, in.itemId) < in.count) {
             return CraftStatus::MissingIngredients;
         }
     }
     for (const auto& in : r.inputs) {
-        u16 removed = ctx.inventory->removeItem(in.itemId, in.count);
+        u16 removed = takeIngredient(*ctx.inventory, in.itemId, in.count);
         if (removed < in.count) {
             // Это не должно произойти после проверки — но если да,
             // возвращаем как есть, остаток «теряется». В реальной игре —
@@ -230,7 +265,7 @@ RepairOption repairOptionFor(const CraftContext& ctx, i32 slot,
     o.cost     = repairCost(itemId, wear);
     if (rule.station != StationType::None && ctx.nearbyStation != rule.station)
         o.status = CraftStatus::MissingStation;
-    else if (!ctx.inventory || ctx.inventory->countOf(rule.material) < o.cost)
+    else if (!ctx.inventory || ingredientCount(*ctx.inventory, rule.material) < o.cost)
         o.status = CraftStatus::MissingIngredients;
     else
         o.status = CraftStatus::Ok;
@@ -277,7 +312,7 @@ CraftStatus repair(const CraftContext& ctx, i32 slot) {
     const RepairOption o = repairOptionFor(ctx, slot, itemId, *wear);
     if (o.status != CraftStatus::Ok) return o.status;
 
-    ctx.inventory->removeItem(o.material, o.cost);
+    takeIngredient(*ctx.inventory, o.material, o.cost);
     *wear = 0;
     LOGI("Repair: itemId=%u за %u x itemId=%u",
          (unsigned)itemId, (unsigned)o.cost, (unsigned)o.material);
