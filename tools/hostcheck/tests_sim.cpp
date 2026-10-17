@@ -1759,9 +1759,25 @@ void testContentFiles() {
               "наковальня — блок по ключу, добыча даёт её же");
         check(R.blockToItem(world::GRAVEL) == items::ITEM_FLINT &&
               R.blockToItem(world::TRUNK) == items::ITEM_WOOD &&
-              R.blockToItem(world::DRY_GRASS) == items::ITEM_GRASS &&
               R.blockToItem(world::CACTUS_CORE) == items::ITEM_CACTUS,
               "блоки без своего предмета дают чужой (also_from)");
+        // Что добыл, то и поставишь (ROADMAP 3.5.9): блок, что виден
+        // гранями, если и даёт предмет-блок, то себя самого. Чужой
+        // предмет-блок — только у невидимых, их рисует модель (ствол,
+        // сердцевина кактуса, вещи интерьера).
+        std::string other;
+        for (u32 b = 1; b < world::blocks().count(); ++b) {
+            const world::BlockDef& def = world::blocks().get((u16)b);
+            const u16 it = R.blockToItem((u16)b);
+            if (def.isInvisible || it == items::ITEM_NONE) continue;
+            const items::ItemDef& d = R.get(it);
+            if (d.category == items::ItemCategory::Block && d.payload.blockId != b) {
+                other += " ";
+                other += world::blockKey((u16)b);
+            }
+        }
+        check(other.empty(), ("видимый блок добывается собой, а не чужим блоком" +
+                              (other.empty() ? std::string() : "; не так у:" + other)).c_str());
         const auto& ring = R.get(items::ITEM_GOLD_RING);
         check(ring.equipSlot == items::EquipSlot::Ring && ring.equip.crit == 0.05f &&
               ring.equip.maxHealth == 15.f && ring.maxDurability == 0,

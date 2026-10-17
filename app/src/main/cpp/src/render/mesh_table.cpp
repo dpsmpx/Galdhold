@@ -16,7 +16,9 @@ void MeshTable::gather(const std::vector<VoxelMesh>& meshes,
 {
     ranges_.clear();
     ranges_.reserve(meshes.size());
+    translucent_.clear();
     for (const VoxelMesh& m : meshes) {
+        translucent_.push_back(m.translucent ? 1u : 0u);
         Range r;
         r.firstIndex   = (u32)idx.size();
         r.indexCount   = (u32)m.indices.size();
@@ -54,6 +56,7 @@ void MeshTable::destroy() {
     vbo_.destroy();
     ibo_.destroy();
     ranges_.clear();
+    translucent_.clear();
 }
 
 void MeshTable::bind(VkCommandBuffer cmd, VkBuffer instances) const {

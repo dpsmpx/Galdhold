@@ -101,7 +101,8 @@ std::vector<VoxelMesh> ItemRenderer::buildModels() {
 
 bool ItemRenderer::init(vk::Context& ctx, const platform::Assets* mgr, VkDescriptorSetLayout descLayout) {
     // Модели всех предметов — один раз, одним буфером.
-    if (!models_.init(ctx, mgr, descLayout)) return false;
+    // Предмет прозрачного блока (лёд) просвечивает, как блок в мире.
+    if (!models_.init(ctx, mgr, descLayout, false, true)) return false;
     if (!models_.setModels(ctx, buildModels())) return false;
 
     LOGI("ItemRenderer готов");
@@ -123,8 +124,8 @@ void ItemRenderer::rebuild(ecs::Registry& reg, f32 timeSec, f32 alpha) {
         const u16 id = p->stack.itemId;
         if (id >= modelHeight_.size()) continue;
 
-        // Перед тем как истлеть, предмет мигает. Модели рисуются без
-        // смешивания, так что мигание — это кадры, в которые его нет.
+        // Перед тем как истлеть, предмет мигает — кадрами, в которые
+        // его нет: модель не гаснет плавно, она есть или её нет.
         if (p->lifeRemaining < 5.f && std::sin(p->blinkTimer * 3.14159f) < 0.f) continue;
 
         const ModelPose pose = pickupPose(*p, at, modelHeight_[id], timeSec);

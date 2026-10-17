@@ -212,6 +212,7 @@ void testContinueLastWorldAndFilePicker();
 void testFallsTrapsAndAmbushes();
 void testSoftLandings();
 void testItemVoxelModels();
+void testSeeThroughBlockItems();
 void testModelsAreVoxelsEverywhere();
 void testSecretTreasureAndItsQuest();
 void testStoryChainRunsInOrder();
@@ -616,6 +617,7 @@ int main(int argc, char** argv) {
     RUN(testFallsTrapsAndAmbushes);
     RUN(testSoftLandings);
     RUN(testItemVoxelModels);
+    RUN(testSeeThroughBlockItems);
     RUN(testModelsAreVoxelsEverywhere);
     RUN(testSecretTreasureAndItsQuest);
     RUN(testStoryChainRunsInOrder);

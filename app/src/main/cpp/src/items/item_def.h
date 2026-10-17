@@ -232,6 +232,12 @@ enum ItemId : u16 {
     ITEM_FLOWER_YELLOW = 30,
     ITEM_FLOWER_WHITE  = 31,
     ITEM_FLOWER_VIOLET = 32,
+    /// Блоки, что прежде добывались чужим предметом (травой, кирпичом,
+    /// камнем): что добыл, то и поставишь (ROADMAP 3.5.9).
+    ITEM_DRY_GRASS     = 33,
+    ITEM_DUNGEON_BRICK = 34,
+    ITEM_MOSSY_BRICK   = 35,
+    ITEM_BASALT        = 36,
 
     // --- Инструменты ---
     //

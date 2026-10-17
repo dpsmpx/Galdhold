@@ -25,6 +25,7 @@ public:
     void destroy() override;
     void prepare(vk::Context& ctx, const render::SceneLayerFrame& frame) override;
     u32  renderOpaque(vk::Context& ctx, VkDescriptorSet ds, const math::Frustum& frustum) override;
+    u32  renderBlended(vk::Context&, VkDescriptorSet) override { return 0; }
     u32  renderTransparent(vk::Context&, VkDescriptorSet) override { return 0; }
     u32  renderShadow(VkCommandBuffer cmd, VkPipeline pipe, VkPipelineLayout layout,
                       VkDescriptorSet ds, u32 cascade) override;

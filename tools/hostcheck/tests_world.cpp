@@ -7360,9 +7360,10 @@ void testDungeonBlocks() {
     // ---- Добыча: не из воздуха и не в воздух ----
     {
         const items::ItemRegistry& ir = items::items();
-        check(ir.blockToItem(DUNGEON_BRICK) == items::ITEM_BRICK &&
-              ir.blockToItem(MOSSY_BRICK) == items::ITEM_BRICK, "кладка разбирается кирпичом");
-        check(ir.blockToItem(BASALT) == items::ITEM_STONE, "застывшая лава колется камнем");
+        check(ir.blockToItem(DUNGEON_BRICK) == items::ITEM_DUNGEON_BRICK &&
+              ir.blockToItem(MOSSY_BRICK) == items::ITEM_MOSSY_BRICK,
+              "кладка разбирается своей кладкой — что добыл, то и поставишь");
+        check(ir.blockToItem(BASALT) == items::ITEM_BASALT, "застывшая лава колется ею же");
         check(ir.blockToItem(PROP_GRATE) == items::ITEM_IRON_INGOT, "решётка — железным слитком");
         check(ir.blockToItem(PROP_BONES) == items::ITEM_BONE, "кости — костью");
         check(ir.blockToItem(PROP_COFFIN) == items::ITEM_WOOD, "гроб — деревом");

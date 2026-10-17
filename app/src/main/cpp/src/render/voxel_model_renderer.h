@@ -92,6 +92,23 @@ inline vk::PipelineDesc voxModelPipelineDesc(VkRenderPass rp, VkDescriptorSetLay
     return d;
 }
 
+/// Модели с прозрачными вокселями — как прозрачный блок в мире
+/// (ROADMAP 3.5.9): со смешиванием, и сквозь ближние грани видны
+/// дальние. Два прохода: тыльные грани (`backFaces`), затем ближние
+/// поверх них. Оба пишут глубину: вода и прозрачные блоки, нарисованные
+/// позже, ложатся на модель только там, где они ближе, — а то
+/// полупрозрачное, что за моделью, сквозь неё не видно (за ней видны
+/// непрозрачное и небо). Цена записи глубины — эта; без неё вода за
+/// моделью ложилась бы поверх неё, и модель тонула бы в любой глади.
+inline vk::PipelineDesc voxModelBlendPipelineDesc(VkRenderPass rp, VkDescriptorSetLayout layout,
+                                                  VkFormat depth, bool backFaces)
+{
+    vk::PipelineDesc d = voxModelPipelineDesc(rp, layout, depth);
+    d.blend    = true;
+    d.cullMode = backFaces ? VK_CULL_MODE_FRONT_BIT : VK_CULL_MODE_BACK_BIT;
+    return d;
+}
+
 /// Обводка модели: «вывернутая оболочка» — те же меши, раздутые по
 /// нормали на несколько пикселей экрана, рисуются задними гранями
 /// ровным цветом поверх глубины модели, и снаружи силуэта остаётся
@@ -138,9 +155,11 @@ struct DrawRange {
 class VoxelModelRenderer {
 public:
     /// `outline` — собрать и конвейер обводки (markOutline): он нужен
-    /// только тому, чьи модели обводят.
+    /// только тому, чьи модели обводят. `blended` — собрать конвейеры
+    /// прозрачных моделей (renderBlended): без них прозрачная модель
+    /// рисуется непрозрачной.
     bool init(vk::Context& ctx, const platform::Assets* mgr, VkDescriptorSetLayout descLayout,
-              bool outline = false);
+              bool outline = false, bool blended = false);
     void destroy();
 
     /// Загрузить меши. Номер модели — индекс в массиве.
@@ -163,7 +182,14 @@ public:
     const std::vector<std::pair<u32, VoxelModelInstance>>& pending() const { return pending_; }
 
     void upload(vk::Context& ctx);
+    /// Непрозрачные модели — после ландшафта, до неба.
     void render(vk::Context& ctx, VkDescriptorSet set);
+    /// Прозрачные модели — после неба, до воды (SceneLayer::renderBlended):
+    /// за ними уже есть небо, а вода перед ними ложится поверх.
+    void renderBlended(vk::Context& ctx, VkDescriptorSet set);
+    /// Сколько вызовов у прозрачных моделей этого кадра: по два на
+    /// модель — тыльные грани и ближние.
+    u32 blendedDrawCount() const { return 2u * (u32)blendDraws_.size(); }
     /// Обводка — после всех моделей прохода: её задние грани прячет
     /// глубина самой модели, и виден только контур.
     void renderOutline(vk::Context& ctx, VkDescriptorSet set);
@@ -176,6 +202,8 @@ public:
                       VkDescriptorSet set, u32 cascade) const;
 
     u32 instanceCount() const { return instanceCount_; }
+    /// Экземпляры, что бросают тень: прозрачные — нет (renderShadow).
+    u32 shadowInstanceCount() const { return instanceCount_ - blendInstanceCount_; }
     u32 drawCount() const { return (u32)draws_.size(); }
 
     /// Разложить экземпляры по моделям: одна запись — один вызов
@@ -188,17 +216,24 @@ public:
     /// Конвейер — для пересборки под проход сцены (MSAA).
     vk::GraphicsPipeline& pipeline() { return pipeline_; }
     vk::GraphicsPipeline& outlinePipeline() { return outlinePipeline_; }
+    vk::GraphicsPipeline& blendBackPipeline() { return blendBack_; }
+    vk::GraphicsPipeline& blendFrontPipeline() { return blendFront_; }
 private:
     VkDevice             dev_ = VK_NULL_HANDLE;
     vk::ShaderCache      shaders_;
     vk::GraphicsPipeline pipeline_;
     vk::GraphicsPipeline outlinePipeline_;
+    vk::GraphicsPipeline blendBack_;
+    vk::GraphicsPipeline blendFront_;
     MeshTable            meshes_;
     InstanceRing         instances_;
 
     std::vector<std::pair<u32, VoxelModelInstance>> pending_;
     std::vector<VoxelModelInstance> sorted_;
     std::vector<Draw> draws_;
+    /// Прозрачные модели: те же экземпляры, свои вызовы; в тень не идут.
+    std::vector<Draw> blendDraws_;
+    u32 blendInstanceCount_ = 0;
     u32 instanceCount_ = 0;
     /// Обводка: свои экземпляры и вызовы — в том же буфере, за
     /// обычными; в тень не идут.

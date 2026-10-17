@@ -40,6 +40,7 @@ public:
     void prepare(vk::Context& ctx, const SceneLayerFrame& frame) override;
     u32 renderOpaque(vk::Context& ctx, VkDescriptorSet ds,
                      const math::Frustum& frustum) override;
+    u32 renderBlended(vk::Context& ctx, VkDescriptorSet ds) override;
     u32 renderTransparent(vk::Context& ctx, VkDescriptorSet ds) override;
     u32 renderShadow(VkCommandBuffer cmd, VkPipeline pipe, VkPipelineLayout layout,
                      VkDescriptorSet ds, u32 cascade) override;

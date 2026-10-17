@@ -35,7 +35,7 @@ bool uploadStatic(vk::Context& ctx, vk::Buffer& dst, vk::BufferUsage usage,
 } // namespace
 
 bool VoxelModelRenderer::init(vk::Context& ctx, const platform::Assets* mgr,
-                              VkDescriptorSetLayout descLayout, bool outline)
+                              VkDescriptorSetLayout descLayout, bool outline, bool blended)
 {
     dev_ = ctx.device();
     instances_.init(dev_, ctx.physicalDevice());
@@ -49,6 +49,17 @@ bool VoxelModelRenderer::init(vk::Context& ctx, const platform::Assets* mgr,
                                  voxOutlinePipelineDesc(ctx.renderPass(), descLayout,
                                                         ctx.depthFormat())))
         LOGW("VoxelModelRenderer: конвейер обводки не собран");
+    // Прозрачные — тоже: не собрались — модели рисуются непрозрачными.
+    if (blended &&
+        (!blendBack_.create(dev_, shaders_, voxModelBlendPipelineDesc(ctx.renderPass(), descLayout,
+                                                                      ctx.depthFormat(), true)) ||
+         !blendFront_.create(dev_, shaders_, voxModelBlendPipelineDesc(ctx.renderPass(), descLayout,
+                                                                       ctx.depthFormat(), false))))
+    {
+        blendBack_.destroy();
+        blendFront_.destroy();
+        LOGW("VoxelModelRenderer: конвейеры прозрачных моделей не собраны");
+    }
 
     pending_.reserve(256);
     sorted_.reserve(256);
@@ -121,6 +132,19 @@ void VoxelModelRenderer::upload(vk::Context& ctx) {
                    pending_.end());
     batch(pending_, sorted_, draws_);
     instanceCount_ = (u32)sorted_.size();
+    // Прозрачные модели — в свои вызовы, после неба (renderBlended).
+    // Без их конвейеров они остаются среди непрозрачных. partition, а
+    // не stable_partition: порядок вызовов не важен (вызов — модель), а
+    // устойчивому нужен временный буфер на каждый кадр.
+    blendDraws_.clear();
+    blendInstanceCount_ = 0;
+    if (blendBack_.valid() && blendFront_.valid()) {
+        const auto split = std::partition(draws_.begin(), draws_.end(),
+            [&](const Draw& d) { return !meshes_.translucent(d.model); });
+        blendDraws_.assign(split, draws_.end());
+        draws_.erase(split, draws_.end());
+        for (const Draw& d : blendDraws_) blendInstanceCount_ += d.count;
+    }
     outlinePending_.erase(std::remove_if(outlinePending_.begin(), outlinePending_.end(),
                                          [&](const auto& p) { return meshes_.empty(p.first); }),
                           outlinePending_.end());
@@ -135,6 +159,8 @@ void VoxelModelRenderer::upload(vk::Context& ctx) {
         instanceCount_ = 0;
         outlineCount_ = 0;
         draws_.clear();
+        blendDraws_.clear();
+        blendInstanceCount_ = 0;
         outlineDraws_.clear();
     }
 }
@@ -150,6 +176,22 @@ void VoxelModelRenderer::render(vk::Context& ctx, VkDescriptorSet set) {
                             pipeline_.layout(), 0, 1, &set, 0, nullptr);
     meshes_.bind(cmd, instances_.handle());
     for (const Draw& d : draws_) meshes_.draw(cmd, d.model, d.count, d.firstInstance);
+}
+
+void VoxelModelRenderer::renderBlended(vk::Context& ctx, VkDescriptorSet set) {
+    if (blendDraws_.empty() || !instances_.handle() || !blendBack_.valid() ||
+        !blendFront_.valid() || !meshes_.valid())
+        return;
+    VkCommandBuffer cmd = ctx.currentCmd();
+    ctx.setFullViewport(cmd);
+    // Сперва тыльные грани, потом ближние поверх них.
+    for (vk::GraphicsPipeline* p : { &blendBack_, &blendFront_ }) {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p->handle());
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                p->layout(), 0, 1, &set, 0, nullptr);
+        meshes_.bind(cmd, instances_.handle());
+        for (const Draw& d : blendDraws_) meshes_.draw(cmd, d.model, d.count, d.firstInstance);
+    }
 }
 
 void VoxelModelRenderer::renderOutline(vk::Context& ctx, VkDescriptorSet set) {
@@ -183,6 +225,8 @@ void VoxelModelRenderer::destroy() {
     meshes_.destroy();
     instances_.destroy();
     outlinePipeline_.destroy();
+    blendBack_.destroy();
+    blendFront_.destroy();
     pipeline_.destroy();
     shaders_.destroyAll();
     dev_ = VK_NULL_HANDLE;

@@ -86,6 +86,12 @@ u32 EntityLayer::renderOpaque(vk::Context& ctx, VkDescriptorSet ds,
     return npc_.drawCount() + mob_.drawCount() + proj_.modelDrawCount() + item_.drawCount();
 }
 
+u32 EntityLayer::renderBlended(vk::Context& ctx, VkDescriptorSet ds) {
+    // Прозрачные модели — только у предметов на земле (лёд).
+    item_.renderBlended(ctx, ds);
+    return item_.blendedDrawCount();
+}
+
 u32 EntityLayer::renderTransparent(vk::Context& ctx, VkDescriptorSet ds) {
     // Свечение: осадки, осколки, вспышки и заклинания.
     proj_.renderTransparent(ctx, ds);
@@ -102,8 +108,8 @@ u32 EntityLayer::renderShadow(VkCommandBuffer cmd, VkPipeline pipe, VkPipelineLa
     mob_.modelRenderer().renderShadow(cmd, pipe, layout, ds, cascade);
     npc_.modelRenderer().renderShadow(cmd, pipe, layout, ds, cascade);
     item_.modelRenderer().renderShadow(cmd, pipe, layout, ds, cascade);
-    return mob_.modelRenderer().instanceCount() + npc_.modelRenderer().instanceCount() +
-           item_.modelRenderer().instanceCount();
+    return mob_.modelRenderer().shadowInstanceCount() + npc_.modelRenderer().shadowInstanceCount() +
+           item_.modelRenderer().shadowInstanceCount();
 }
 
 void EntityLayer::scenePipelines(std::vector<vk::GraphicsPipeline*>& out) {
@@ -112,6 +118,8 @@ void EntityLayer::scenePipelines(std::vector<vk::GraphicsPipeline*>& out) {
     out.push_back(&mob_.modelRenderer().outlinePipeline());
     out.push_back(&npc_.modelRenderer().outlinePipeline());
     out.push_back(&item_.modelRenderer().pipeline());
+    out.push_back(&item_.modelRenderer().blendBackPipeline());
+    out.push_back(&item_.modelRenderer().blendFrontPipeline());
     out.push_back(&proj_.glowPipeline());
     out.push_back(&proj_.modelRenderer().pipeline());
 }

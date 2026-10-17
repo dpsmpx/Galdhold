@@ -79,9 +79,12 @@ public:
     /// layout'ах, а совместимость ломается от любого расхождения —
     /// например от push-константы, которой у чанков теперь есть.
     void render(vk::Context& ctx, VkDescriptorSet set);
+    /// Прозрачные предметы (лёд) — после неба, до воды.
+    void renderBlended(vk::Context& ctx, VkDescriptorSet set) { models_.renderBlended(ctx, set); }
 
     u32 instanceCount() const { return models_.instanceCount(); }
     u32 drawCount() const { return models_.drawCount(); }
+    u32 blendedDrawCount() const { return models_.blendedDrawCount(); }
     /// Что будет нарисовано этим кадром — до upload.
     const ModelInstances& frame() const { return models_.pending(); }
 
