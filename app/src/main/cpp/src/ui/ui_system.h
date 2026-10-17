@@ -552,6 +552,8 @@ public:
     /// Где строка состояния окна легла в последнем кадре (пусто — не
     /// рисовалась): для проверок раскладки.
     Rect windowStatusRect() const { return windowStatusRect_; }
+    /// Что в строке заголовка этого кадра занято не-кнопками.
+    const std::vector<Rect>& titleRowTaken() const { return titleRowTaken_; }
     std::vector<bool> interactiveClipped() const { return ui_.interactiveClipped(); }
     std::vector<bool> interactiveCovers() const { return ui_.interactiveCovers(); }
     /// Пикселей экрана на пиксель шрифта при ступени — как нарисует
@@ -2071,6 +2073,9 @@ private:
     /// навыков и характеристик): строка состояния их обходит, как кнопки.
     std::vector<Rect> titleRowTaken_;
     void takeTitleRow(const Rect& r) { titleRowTaken_.push_back(r); }
+    /// Место строки состояния у окна без строки заголовка (разговор —
+    /// ряд имени собеседника); пусто — строка заголовка или ряд версии.
+    Rect statusBand_{};
     /// Строка состояния уже этого — не рисуется: тесно.
     static constexpr f32 WINDOW_STATUS_MIN_W_DP = 96.f;
     /// Фокус: для какого экрана он выставлен; сменился экран (или

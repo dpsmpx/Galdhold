@@ -537,6 +537,7 @@ void UiSystem::buildFrame(player::Player& player,
     menuSheet_ = Rect{};
     titleTextRight_ = -1.f;
     titleRowTaken_.clear();
+    statusBand_ = Rect{};
 
     // Обновляем кэш ресурсов
     {
@@ -665,7 +666,9 @@ void UiSystem::buildFrame(player::Player& player,
             drawDebugScreen();
             break;
         case Screen::MainMenu:
-            drawJournal();
+            // Журнала здесь нет: полоса меню полупрозрачна, и он
+            // просвечивал бы рядом со строкой состояния в ряду версии
+            // (drawWindowStatus) — одно и то же дважды.
             drawMainMenu();
             break;
         case Screen::Presentation:
@@ -1555,25 +1558,29 @@ void UiSystem::drawJournal() {
 void UiSystem::drawWindowStatus() {
     windowStatusRect_ = Rect{};
     if (screen == Screen::Hud || screen == Screen::ButtonLayout ||
-        screen == Screen::Presentation)
+        screen == Screen::Presentation || notices_.empty())
         return;
-    const Notice* n = nullptr;
-    for (auto it = notices_.rbegin(); it != notices_.rend(); ++it)
-        if (!it->leaving()) { n = &*it; break; }
-    if (!n) return;
+    // Последнее событие журнала. Уходит — тает вместе со строкой журнала,
+    // а не пропадает раньше неё.
+    const Notice& n = notices_.back();
 
     const f32 gap = layout_.dp(theme::SPACE_L_DP);
     Rect band{};
-    if (titleTextRight_ >= 0.f) {
+    if (statusBand_.w > 0.f) {
+        // Окно без строки заголовка отдало место само (разговор).
+        band = statusBand_;
+    } else if (titleTextRight_ >= 0.f) {
         // Кнопки строки заголовка («новый мир», «сортировать», закрыть)
-        // — те, что стоят в ней правее заголовка; строка — до первой.
+        // и отмеченные не-кнопки (takeTitleRow) — строка до первой из
+        // них правее заголовка. Что заходит на место строки слева — то
+        // лежит прямо за заголовком, и строке там места нет.
         const Rect t = layout_.menuTitle();
         const f32 x0 = titleTextRight_ + gap;
         f32 x1 = t.x + t.w;
         auto obstacle = [&](const Rect& r) {
-            if (r.w <= 0.f || r.h <= 0.f || r.x < x0) return;
+            if (r.w <= 0.f || r.h <= 0.f || r.x + r.w <= x0) return;
             if (r.y >= t.y + t.h || r.y + r.h <= t.y) return;
-            x1 = std::min(x1, r.x - gap);
+            x1 = std::min(x1, r.x < x0 ? x0 : r.x - gap);
         };
         for (const Rect& r : ui_.interactiveRects()) obstacle(r);
         for (const Rect& r : titleRowTaken_) obstacle(r);
@@ -1588,31 +1595,42 @@ void UiSystem::drawWindowStatus() {
     }
     if (band.w < layout_.dp(WINDOW_STATUS_MIN_W_DP) || band.h <= 0.f) return;
 
-    // Строкой подписи; не помещается — в две, тесно и так — мельче.
+    // Строкой подписи; не помещается — до трёх строк, тесно и так —
+    // мельче; всё равно длиннее — последняя строка с «..».
     const f32 pad  = layout_.dp(theme::SPACE_XS_DP);
     const f32 mark = layout_.dp(JOURNAL_MARK_DP);
     const f32 textW = band.w - pad * 3.f - mark;
-    f32 scale = theme::TEXT_LABEL;
-    auto lines = ui_.wrappedLines(n->text, textW, scale);
-    auto fits = [&](usize count, f32 sc) {
-        return count <= 2 && (f32)count * ui_.lineStep(sc) + pad * 2.f <= band.h;
+    auto rowsFit = [&](f32 sc) {
+        return std::max(1, (i32)((band.h - pad * 2.f) / ui_.lineStep(sc)));
     };
-    if (!fits(lines.size(), scale)) {
+    f32 scale = theme::TEXT_LABEL;
+    auto lines = ui_.wrappedLines(n.text, textW, scale);
+    if ((i32)lines.size() > std::min(3, rowsFit(scale))) {
         scale = theme::TEXT_CAPTION;
-        lines = ui_.wrappedLines(n->text, textW, scale);
+        lines = ui_.wrappedLines(n.text, textW, scale);
     }
-    if (lines.size() > 2) lines.resize(2);   // остальное — в журнале под окном
+    const usize maxRows = (usize)std::min(3, rowsFit(scale));
+    if (lines.size() > maxRows) {
+        // Хвост — в «..» последней строки: полностью событие — в
+        // журнале, когда окно закроют.
+        std::string last = lines[maxRows - 1];
+        for (usize k = maxRows; k < lines.size(); ++k) last += " " + lines[k];
+        lines.resize(maxRows);
+        lines.back() = fitText(last, textW, scale);
+    }
     if (lines.empty()) return;
 
     f32 lineW = 0.f;
     for (const auto& l : lines) lineW = std::max(lineW, ui_.textWidth(l, scale));
     const f32 step = ui_.lineStep(scale);
-    const f32 h = (f32)lines.size() * step + pad * 2.f;
+    const f32 h = std::min(band.h, (f32)lines.size() * step + pad * 2.f);
     const Rect r{ band.x, band.y + (band.h - h) * 0.5f, lineW + pad * 3.f + mark, h };
     windowStatusRect_ = r;
 
-    const u8 a = (u8)(255.f * std::clamp(n->age / theme::ANIM_TOAST_IN_S, 0.f, 1.f));
-    const UiColor tone = theme::noticeColor(n->kind);
+    f32 k01 = std::clamp(n.age / theme::ANIM_TOAST_IN_S, 0.f, 1.f);
+    if (n.leaving()) k01 = std::min(k01, 1.f - std::clamp(n.out / theme::ANIM_TOAST_OUT_S, 0.f, 1.f));
+    const u8 a = (u8)(255.f * k01);
+    const UiColor tone = theme::noticeColor(n.kind);
     ui_.rect(r.x, r.y, r.w, r.h, withAlpha(theme::Panel, (u8)(a * theme::ALPHA_PANEL / 255)));
     ui_.rect(r.x, r.y, mark, r.h, withAlpha(tone, a));
     f32 ty = r.y + pad + (step - ui_.textHeight(scale)) * 0.5f;

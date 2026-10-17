@@ -91,8 +91,18 @@ void UiSystem::drawDialogueScreen(player::Player& player,
     ui_.cutRectOutline(panel.x, panel.y, panel.w, panel.h, layout_.dp(theme::CHAMFER_PANEL_DP),
                     layout_.dp(theme::STROKE_SELECTED_DP), theme::Accent);
 
-    if (speaker)
+    if (speaker) {
         ui_.text(speaker, D.textX, D.nameY, theme::TEXT_LABEL, theme::Accent);
+        // Строка заголовка у разговора нет — строка состояния окна
+        // встаёт в ряд имени, правее него (drawWindowStatus): новый
+        // уровень за сданное задание виден, пока идёт разговор.
+        const f32 gap = layout_.dp(theme::SPACE_L_DP);
+        const f32 x0 = D.textX + ui_.textWidth(speaker, theme::TEXT_LABEL) + gap;
+        const f32 pad = layout_.dp(theme::SPACE_XS_DP);
+        const f32 rowH = ui_.lineStep(theme::TEXT_LABEL) + pad * 2.f;
+        statusBand_ = { x0, D.nameY - pad, panel.x + panel.w - layout_.dp(theme::PANEL_PAD_DP) - x0,
+                        rowH };
+    }
 
     // ---- Реплика ----
     //
