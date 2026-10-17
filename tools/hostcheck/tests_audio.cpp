@@ -372,7 +372,9 @@ void testInteractionSoundBank() {
     audio::SoundRegistry::instance().init(48000);
     char m[200];
 
-    struct Prof { f32 dur, peak, rms, bright, tailRms; };
+    /// ring — сколько секунд после последнего сильного удара (выше
+    /// половины пика) огибающая спадает вдесятеро: звон тела.
+    struct Prof { f32 dur, peak, rms, bright, ring; };
     std::vector<Prof> prof;
     f32 total = 0.f;
     u64 work = 0;
@@ -384,16 +386,14 @@ void testInteractionSoundBank() {
         work += w;
         Prof p{ 0.f, 0.f, 0.f, 0.f, 0.f };
         bool finite = true;
-        f64 sum = 0.0, tail = 0.0;
+        f64 sum = 0.0;
         i32 crossings = 0;
         f32 prev = 0.f;
-        const u32 tailFrom = s.frames - s.frames * 3 / 10;
         for (u32 i = 0; i < s.frames; ++i) {
             const f32 v = s.samples[i];
             finite &= std::isfinite(v);
             p.peak = std::max(p.peak, std::fabs(v));
             sum += (f64)v * (f64)v;
-            if (i >= tailFrom) tail += (f64)v * (f64)v;
             if ((v >= 0.f) != (prev >= 0.f)) ++crossings;
             prev = v;
         }
@@ -401,7 +401,21 @@ void testInteractionSoundBank() {
             p.dur = s.duration();
             p.rms = (f32)std::sqrt(sum / (f64)s.frames);
             p.bright = (f32)crossings / (f32)s.frames;
-            p.tailRms = (f32)std::sqrt(tail / (f64)std::max(1u, s.frames - tailFrom));
+            // Звон: от последнего сильного удара окнами по 10 мс, пока
+            // пик окна не упадёт вдесятеро от пика первого окна.
+            u32 last = 0;
+            for (u32 i = 0; i < s.frames; ++i)
+                if (std::fabs(s.samples[i]) > 0.5f * p.peak) last = i;
+            const u32 W = s.sampleRate / 100;
+            auto windowPeak = [&](u32 from) {
+                f32 mx = 0.f;
+                for (u32 i = from; i < from + W && i < s.frames; ++i) mx = std::max(mx, std::fabs(s.samples[i]));
+                return mx;
+            };
+            const f32 ref = windowPeak(last);
+            u32 j = last;
+            while (j + W < s.frames && windowPeak(j) >= ref * 0.1f) j += W;
+            p.ring = (f32)(j - last) / (f32)s.sampleRate;
         }
         const bool ok = made && s.valid() && finite && p.peak > 0.2f && p.peak <= 1.f &&
                         p.rms > 0.01f && p.dur >= 0.2f;
@@ -444,8 +458,10 @@ void testInteractionSoundBank() {
 
     // То, из чего звук выведен, в нём и слышно.
     auto P = [&](audio::SoundId id) { return prof[(u32)id - audio::INTERACTION_SOUND_FIRST]; };
-    check(P(audio::SOUND_CRAFT_ANVIL).tailRms > 2.f * P(audio::SOUND_CRAFT_WORKBENCH).tailRms,
-          "сталь звенит долго, дерево глохнет: хвост наковальни громче хвоста верстака");
+    std::snprintf(m, sizeof(m), "сталь звенит, дерево глохнет: после последнего удара "
+                  "наковальня стихает вдесятеро за %.2f с, киянка — за %.2f с",
+                  (double)P(audio::SOUND_CRAFT_ANVIL).ring, (double)P(audio::SOUND_CRAFT_WORKBENCH).ring);
+    check(P(audio::SOUND_CRAFT_ANVIL).ring > 3.f * P(audio::SOUND_CRAFT_WORKBENCH).ring, m);
     check(P(audio::SOUND_PAGE).bright > 2.f * P(audio::SOUND_DRINK).bright &&
               P(audio::SOUND_REPAIR).bright > P(audio::SOUND_EAT).bright,
           "шелест бумаги и брусок по стали — ярче глотка и жевания");
