@@ -73,11 +73,34 @@ public:
     /// ---- Мир ----
     void blockBreak(u16 blockId, const glm::vec3& worldPos);
     void blockPlace(u16 blockId, const glm::vec3& worldPos);
-    void craft();
-    void enchant();
+
+    /// ---- Взаимодействия (ROADMAP 3.3.8) ----
+    ///
+    /// Звучит из того места мира, где идёт дело: у станка, алтаря,
+    /// торговца, растения, тайника. Своё — еду, питьё, книгу в руках —
+    /// игрок слышит без места.
+    ///
+    /// Работа — по станку, который её делает: WORKBENCH, ANVIL,
+    /// ALCHEMY_TABLE; любой другой блок (AIR) — руками, без станка.
+    void craft(u16 stationBlock, const glm::vec3& worldPos);
+    void repair(const glm::vec3& worldPos);
+    void enchant(const glm::vec3& worldPos);
+    void eat();
+    void drink();
+    void gather(const glm::vec3& worldPos);
+    void turnPage();
+    void trade(const glm::vec3& worldPos);
+    void spill(const glm::vec3& worldPos);
+
+    /// Последний заказанный звук — им проверки узнают, что прозвучало.
+    SoundId lastSound() const { return last_; }
 
 private:
+    void say(SoundId id, f32 gain);
+    void say3D(SoundId id, const glm::vec3& worldPos, f32 gain);
+
     AudioEngine* engine_ = nullptr;
+    SoundId last_ = SOUND_NONE;
 
     /// Голос дождя. Живёт, пока идёт дождь, и гаснет вместе с ним.
     VoiceHandle rainVoice_{};

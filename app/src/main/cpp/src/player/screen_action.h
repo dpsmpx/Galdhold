@@ -19,6 +19,7 @@
 #include "../ecs/registry.h"
 #include "../ecs/stable_id.h"
 #include <array>
+#include <glm/glm.hpp>
 
 namespace world { class ChunkManager; }
 
@@ -65,6 +66,12 @@ struct ScreenOutcome {
     u16  itemId = 0;              ///< что было в ячейке до действия
     bool dialogueGoesOn = true;   ///< разговор продолжается
     i32  spent = 0;               ///< вложено очков характеристик
+    /// Где идёт дело — оттуда и звук (ROADMAP 3.3.8): станок, алтарь,
+    /// торговец; без них — сам участник.
+    glm::vec3 at{ 0.f };
+    /// Ремесло: блок станка, которым сделано (WORKBENCH, ANVIL,
+    /// ALCHEMY_TABLE); AIR — руками.
+    u16  station = 0;
 };
 
 /// Мир, в котором исполняется действие.

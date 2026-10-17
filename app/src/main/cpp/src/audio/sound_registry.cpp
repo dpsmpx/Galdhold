@@ -828,7 +828,462 @@ void genCombatMusic(Sound& s, u32 sr) {
     }
 }
 
+// ============================================================
+// Звуки взаимодействий (ROADMAP 3.3.8).
+// ============================================================
+//
+// Каждый выведен из того, что происходит в мире игры, а не подобран
+// «как где-то»: чем по чему бьют, из чего вещь, в каком ритме идёт
+// работа (слово автора 16 октября 2026; CLAUDE.md, «Оригинальность»).
+//
+// Ударенное тело звучит своими частотами — модами. Сколько их и как
+// они соотносятся, решает форма тела, а не нотный ряд: у стального
+// бруска наковальни, у монеты, у склянки и у доски ряды разные, и по
+// ряду ухо узнаёт, по чему ударили. Тембр — из чисел формы, без
+// записей.
+
+/// Ударенное тело: частоты мод — доли основной, их громкость и
+/// затухание, и доля шумового «стука» самого касания.
+struct Body {
+    f32 ratio[4];
+    f32 gain[4];     ///< 0 — моды нет
+    f32 decay[4];    ///< затухание, 1/с
+    f32 knock;       ///< доля стука касания
+    f32 knockLP;     ///< его яркость, 0..1
+};
+
+// Стальной брусок наковальни — свободная балка: моды 1 : 2.76 : 5.40 :
+// 8.93, гаснут медленно — сталь звенит.
+constexpr Body STEEL_BAR { { 1.f, 2.756f, 5.404f, 8.933f }, { 1.f, 0.55f, 0.32f, 0.16f },
+                           { 5.5f, 7.f, 10.f, 15.f }, 0.45f, 0.85f };
+// Лезвие — та же балка, тонкая и короткая: выше, глуше и короче.
+constexpr Body BLADE     { { 1.f, 2.756f, 5.404f, 0.f }, { 1.f, 0.45f, 0.25f, 0.f },
+                           { 14.f, 18.f, 26.f, 1.f }, 0.25f, 0.9f };
+// Монета — круглая пластинка: 1 : 1.73 : 2.33 : 3.91, глохнет быстрее
+// бруска — она мала и лежит на других.
+constexpr Body COIN      { { 1.f, 1.73f, 2.33f, 3.91f }, { 1.f, 0.55f, 0.45f, 0.22f },
+                           { 16.f, 20.f, 26.f, 34.f }, 0.3f, 0.9f };
+// Монета в горке: те же моды, но соседние глушат её касанием — звон
+// втрое короче.
+constexpr Body COIN_PILED { { 1.f, 1.73f, 2.33f, 3.91f }, { 1.f, 0.55f, 0.45f, 0.22f },
+                            { 48.f, 60.f, 78.f, 100.f }, 0.3f, 0.9f };
+// Склянка — тонкостенный сосуд: 1 : 2.32 : 4.25 : 6.63, звон долгий,
+// стука почти нет.
+constexpr Body GLASS     { { 1.f, 2.32f, 4.25f, 6.63f }, { 1.f, 0.35f, 0.18f, 0.08f },
+                           { 7.f, 9.f, 13.f, 18.f }, 0.08f, 0.95f };
+// Дерево гасит свои моды почти сразу: слышен глухой стук, а не звон.
+constexpr Body WOOD      { { 1.f, 2.57f, 4.2f, 6.1f }, { 1.f, 0.5f, 0.28f, 0.12f },
+                           { 30.f, 42.f, 58.f, 75.f }, 0.85f, 0.35f };
+// Кремень по кремню: твёрдо, сухо, коротко.
+constexpr Body FLINT     { { 1.f, 1.93f, 3.1f, 4.6f }, { 1.f, 0.6f, 0.4f, 0.2f },
+                           { 55.f, 70.f, 90.f, 120.f }, 0.9f, 0.75f };
+
+/// Сколько отсчётов насчитали слои синтеза — цена запуска
+/// (INTERACTION_SYNTH_BUDGET_S). Синтез идёт на одном потоке, при
+/// запуске.
+u64 gSynthWork = 0;
+
+void beginSound(Sound& s, u32 sr, f32 dur) {
+    const u32 n = (u32)((f32)sr * dur);
+    s.samples.assign(n, 0.f);
+    s.frames = n;
+    s.sampleRate = sr;
+}
+
+/// Отсчёт начала события, или frames — если оно за концом звука.
+u32 frameAt(const Sound& s, f32 t0) {
+    const u32 i = (u32)(t0 * (f32)s.sampleRate);
+    return i < s.frames ? i : s.frames;
+}
+
+/// Удар по телу `b` с основной частотой `base`.
+///
+/// Моды — вращающимися векторами, а не синусом на каждый отсчёт:
+/// поворот — четыре умножения, и на старте это заметно.
+void addStrike(Sound& s, f32 t0, const Body& b, f32 base, f32 amp, u32 seed) {
+    const u32 start = frameAt(s, t0);
+    if (start >= s.frames) return;
+    const f32 sr = (f32)s.sampleRate;
+    f32 slow = b.decay[0];
+    for (int m = 1; m < 4; ++m)
+        if (b.gain[m] > 0.f) slow = std::min(slow, b.decay[m]);
+    // Тело звучит, пока самая долгая мода не стихнет до тысячной.
+    const u32 n = std::min(s.frames - start, (u32)(6.9f / slow * sr));
+
+    f32 re[4], im[4], c[4], sn[4], k[4];
+    for (int m = 0; m < 4; ++m) {
+        const f32 w = 6.2831853f * base * b.ratio[m] / sr;
+        // Выше половины частоты потока моды нет: она вернулась бы
+        // ложным тоном снизу.
+        const bool audible = b.gain[m] > 0.f && w < 3.1f;
+        re[m] = 0.f;
+        im[m] = audible ? b.gain[m] : 0.f;
+        c[m] = std::cos(w);
+        sn[m] = std::sin(w);
+        k[m] = std::exp(-b.decay[m] / sr);
+    }
+    u32 voices = 1;   // стук
+    for (int m = 0; m < 4; ++m) voices += im[m] != 0.f ? 1u : 0u;
+    gSynthWork += (u64)n * voices;
+    const f32 knockK = std::exp(-180.f / sr);
+    f32 knock = b.knock;
+    Rng r(seed);
+    f32 lp = 0.f;
+    for (u32 i = 0; i < n; ++i) {
+        f32 v = 0.f;
+        for (int m = 0; m < 4; ++m) {
+            v += re[m];
+            const f32 nr = (re[m] * c[m] - im[m] * sn[m]) * k[m];
+            im[m] = (re[m] * sn[m] + im[m] * c[m]) * k[m];
+            re[m] = nr;
+        }
+        lp += b.knockLP * (r.noise() - lp);
+        v += lp * knock;
+        knock *= knockK;
+        s.samples[start + i] += v * amp;
+    }
+}
+
+/// Шум в полосе: верхнее сглаживание срезает верх, нижнее — низ, их
+/// разность — полоса между. hi и lo — 0..1, как у genNoiseBurst.
+struct Band {
+    f32 hi, lo;
+    f32 a = 0.f, b = 0.f;
+    f32 step(f32 x) { a += hi * (x - a); b += lo * (x - b); return a - b; }
+};
+
+/// Шум с огибающей: нарастает за `attack` с, дальше гаснет с
+/// `decay` 1/с. grain — дробность, как у шага: 0 — ровное шипение,
+/// 1 — крупинки.
+struct NoiseShape {
+    f32 dur, hi, lo, attack, decay, grain;
+};
+
+void addNoise(Sound& s, f32 t0, const NoiseShape& sh, f32 amp, u32 seed) {
+    const u32 start = frameAt(s, t0);
+    const f32 sr = (f32)s.sampleRate;
+    const u32 n = std::min(s.frames - start, (u32)(sh.dur * sr));
+    Rng r(seed);
+    Band band{ sh.hi, sh.lo };
+    f32 hold = 0.f;
+    i32 left = 0;
+    gSynthWork += n;
+    // Последние миллисекунды — на нет: оборванный шум щёлкает.
+    const u32 tail = std::min(n, (u32)(0.008f * sr));
+    for (u32 i = 0; i < n; ++i) {
+        const f32 t = (f32)i / sr;
+        f32 raw = r.noise();
+        if (sh.grain > 0.f) {
+            if (left <= 0) { left = 1 + (i32)(r.next() % 6u); hold = raw; }
+            --left;
+            raw = glm_mix(raw, hold, sh.grain);
+        }
+        f32 env = t < sh.attack ? t / sh.attack : expoDecay(t - sh.attack, sh.decay);
+        if (n - i < tail) env *= (f32)(n - i) / (f32)tail;
+        s.samples[start + i] += band.step(raw) * env * amp;
+    }
+}
+
+/// Низкий толчок: удар мягкого о мягкое, челюсть, лёгшая страница.
+void addThump(Sound& s, f32 t0, f32 freq, f32 decay, f32 amp) {
+    const u32 start = frameAt(s, t0);
+    const f32 sr = (f32)s.sampleRate;
+    const u32 n = std::min(s.frames - start, (u32)(6.9f / decay * sr));
+    gSynthWork += n;
+    for (u32 i = 0; i < n; ++i) {
+        const f32 t = (f32)i / sr;
+        const f32 env = (1.f - expoDecay(t, 600.f)) * expoDecay(t, decay);
+        s.samples[start + i] += std::sin(6.2831853f * freq * t) * env * amp;
+    }
+}
+
+/// Пузырь в жидкости: звучит сам пузырь — чем мельче, тем выше, — и,
+/// отрываясь, поднимает частоту.
+void addBubble(Sound& s, f32 t0, f32 f0, f32 amp) {
+    const u32 start = frameAt(s, t0);
+    const f32 sr = (f32)s.sampleRate;
+    const u32 n = std::min(s.frames - start, (u32)(0.07f * sr));
+    gSynthWork += n;
+    f32 ph = 0.f;
+    for (u32 i = 0; i < n; ++i) {
+        const f32 t = (f32)i / sr;
+        ph += 6.2831853f * f0 * (1.f + 5.f * t) / sr;
+        const f32 env = (1.f - expoDecay(t, 900.f)) * expoDecay(t, 55.f);
+        s.samples[start + i] += std::sin(ph) * env * amp;
+    }
+}
+
+/// Проход пилы: зубья цепляют волокно часто и ровно, и шум идёт
+/// пачками с их частотой; на середине хода пила идёт быстрее всего —
+/// там и громче.
+void addSawStroke(Sound& s, f32 t0, f32 dur, f32 teethHz, f32 amp, u32 seed) {
+    const u32 start = frameAt(s, t0);
+    const f32 sr = (f32)s.sampleRate;
+    const u32 n = std::min(s.frames - start, (u32)(dur * sr));
+    gSynthWork += n;
+    Rng r(seed);
+    Band band{ 0.55f, 0.06f };
+    for (u32 i = 0; i < n; ++i) {
+        const f32 t = (f32)i / sr;
+        const f32 tt = t / dur;
+        f32 teeth = std::fabs(std::sin(3.14159265f * teethHz * t));
+        teeth *= teeth;
+        teeth *= teeth;
+        const f32 env = std::sin(3.14159265f * tt);
+        s.samples[start + i] += band.step(r.noise()) * (0.35f + 0.65f * teeth) * env * amp;
+    }
+}
+
+/// Проход бруска по лезвию: тонкий шорох, а лезвие под ним поёт
+/// своими частотами — шум будит его моды.
+void addHoneStroke(Sound& s, f32 t0, f32 dur, f32 amp, u32 seed) {
+    const u32 start = frameAt(s, t0);
+    const f32 sr = (f32)s.sampleRate;
+    const u32 n = std::min(s.frames - start, (u32)(dur * sr));
+    gSynthWork += (u64)n * 3u;   // шум и две моды лезвия
+    Rng r(seed);
+    Band band{ 0.95f, 0.40f };
+    // Две моды лезвия: резонатор второго порядка на каждую.
+    const f32 freq[2] = { 3100.f, 5200.f };
+    const f32 R = 0.9985f;
+    f32 cw[2], y1[2] = { 0.f, 0.f }, y2[2] = { 0.f, 0.f };
+    for (int m = 0; m < 2; ++m) cw[m] = 2.f * R * std::cos(6.2831853f * freq[m] / sr);
+    for (u32 i = 0; i < n; ++i) {
+        const f32 tt = (f32)i / (f32)n;
+        const f32 env = std::sin(3.14159265f * tt);
+        const f32 x = band.step(r.noise());
+        f32 ring = 0.f;
+        for (int m = 0; m < 2; ++m) {
+            const f32 y = cw[m] * y1[m] - R * R * y2[m] + (1.f - R) * x;
+            y2[m] = y1[m];
+            y1[m] = y;
+            ring += y;
+        }
+        s.samples[start + i] += (x * 0.45f + ring * 3.f) * env * amp;
+    }
+}
+
+/// Глоток: горло толкает жидкость — тон, скользящий вниз, с
+/// призвуком октавой выше. Не ниже четырёхсот герц в начале: динамик
+/// телефона ниже трёхсот почти не звучит, и глоток пропал бы.
+void addGulp(Sound& s, f32 t0, f32 amp) {
+    const u32 start = frameAt(s, t0);
+    const f32 sr = (f32)s.sampleRate;
+    const f32 dur = 0.14f;
+    const u32 n = std::min(s.frames - start, (u32)(dur * sr));
+    gSynthWork += n;
+    f32 ph = 0.f;
+    for (u32 i = 0; i < n; ++i) {
+        const f32 t = (f32)i / sr;
+        ph += 6.2831853f * (420.f - 160.f * t / dur) / sr;
+        const f32 env = std::min(1.f, t / 0.02f) * expoDecay(t, 16.f) *
+                        std::min(1.f, (dur - t) / 0.01f);
+        s.samples[start + i] += (std::sin(ph) + 0.35f * std::sin(2.f * ph)) * env * amp;
+    }
+}
+
+/// Шелест страницы: широкая полоса, светлеющая к середине оборота и
+/// гаснущая к концу, и сухой треск бумаги поверх.
+void addPageSwish(Sound& s, f32 t0, f32 dur, f32 amp, u32 seed) {
+    const u32 start = frameAt(s, t0);
+    const f32 sr = (f32)s.sampleRate;
+    const u32 n = std::min(s.frames - start, (u32)(dur * sr));
+    gSynthWork += n;
+    Rng r(seed);
+    Band band{ 0.3f, 0.12f };
+    f32 crack = 0.f;
+    for (u32 i = 0; i < n; ++i) {
+        const f32 tt = (f32)i / (f32)n;
+        const f32 bell = std::sin(3.14159265f * tt);
+        band.hi = 0.25f + 0.5f * bell;
+        // Треск: редкие острые щелчки, гаснущие за доли миллисекунды.
+        if (r.next() % 1000u < 4u) crack = r.noise() * 0.9f;
+        crack *= 0.82f;
+        s.samples[start + i] += (band.step(r.noise()) + crack * 0.4f) *
+                                bell * std::sqrt(bell) * amp;
+    }
+}
+
+/// Конец звука: последние миллисекунды на нет — у звенящего тела хвост
+/// мог не успеть стихнуть, — и пик к `peak`. Громкость звуков друг
+/// относительно друга задаётся пиком, а не суммой слоёв.
+void finishSound(Sound& s, f32 peak) {
+    const u32 tail = std::min(s.frames, (u32)(0.02f * (f32)s.sampleRate));
+    for (u32 i = 0; i < tail; ++i)
+        s.samples[s.frames - 1 - i] *= (f32)i / (f32)tail;
+    f32 maxAmp = 0.f;
+    for (f32 v : s.samples) maxAmp = std::max(maxAmp, std::fabs(v));
+    if (maxAmp > 0.f)
+        for (f32& v : s.samples) v *= peak / maxAmp;
+}
+
+/// Случайное в [a, b) — для разброса ударов.
+f32 jitter(Rng& r, f32 a, f32 b) {
+    return a + (b - a) * ((f32)(r.next() % 1000u) / 1000.f);
+}
+
+// Работа руками в поле: кремень бьют о кремень — три сухих удара в
+// рваном ритме, — и обвязывают готовое.
+void genCraftHand(Sound& s, u32 sr) {
+    beginSound(s, sr, 0.75f);
+    addStrike(s, 0.00f, FLINT, 1250.f, 1.00f, 0x3801u);
+    addStrike(s, 0.17f, FLINT, 1380.f, 0.75f, 0x3802u);
+    addStrike(s, 0.35f, FLINT, 1190.f, 0.90f, 0x3803u);
+    addNoise(s, 0.46f, { 0.26f, 0.42f, 0.05f, 0.04f, 9.f, 0.6f }, 0.35f, 0x3804u);
+    finishSound(s, 0.75f);
+}
+
+// Верстак: два хода пилы — от себя с нажимом, на себя легче, — горсть
+// опилок и два удара киянкой, сажающие деталь.
+void genCraftWorkbench(Sound& s, u32 sr) {
+    beginSound(s, sr, 1.05f);
+    addSawStroke(s, 0.00f, 0.24f, 118.f, 1.00f, 0x3811u);
+    addSawStroke(s, 0.27f, 0.22f, 104.f, 0.70f, 0x3812u);
+    addNoise(s, 0.47f, { 0.12f, 0.70f, 0.20f, 0.005f, 25.f, 0.85f }, 0.25f, 0x3813u);
+    addStrike(s, 0.60f, WOOD, 205.f, 1.00f, 0x3814u);
+    addStrike(s, 0.80f, WOOD, 218.f, 0.65f, 0x3815u);
+    finishSound(s, 0.80f);
+}
+
+// Наковальня с горном: мех раздувает горн, потом молот — два тяжёлых
+// удара по заготовке на стали и лёгкий по рогу: рог тоньше — звенит
+// выше и тише.
+void genCraftAnvil(Sound& s, u32 sr) {
+    beginSound(s, sr, 1.50f);
+    addNoise(s, 0.00f, { 0.26f, 0.10f, 0.008f, 0.16f, 4.f, 0.f }, 0.50f, 0x3821u);
+    addStrike(s, 0.28f, STEEL_BAR, 1040.f, 1.00f, 0x3822u);
+    addStrike(s, 0.55f, STEEL_BAR, 1030.f, 0.90f, 0x3823u);
+    addStrike(s, 0.76f, STEEL_BAR, 1360.f, 0.50f, 0x3824u);
+    finishSound(s, 0.85f);
+}
+
+// Алхимический стол: варево тихо кипит — пузыри разной величины, — и
+// склянки дважды касаются друг друга.
+void genCraftAlchemy(Sound& s, u32 sr) {
+    beginSound(s, sr, 1.30f);
+    addNoise(s, 0.00f, { 0.85f, 0.09f, 0.01f, 0.10f, 1.5f, 0.f }, 0.18f, 0x3831u);
+    Rng r(0x3832u);
+    for (int k = 0; k < 11; ++k)
+        addBubble(s, 0.03f + 0.07f * (f32)k + jitter(r, 0.f, 0.04f),
+                  jitter(r, 480.f, 1100.f), jitter(r, 0.35f, 0.6f));
+    addStrike(s, 0.22f, GLASS, 1880.f, 0.45f, 0x3833u);
+    addStrike(s, 0.58f, GLASS, 2420.f, 0.30f, 0x3834u);
+    finishSound(s, 0.70f);
+}
+
+// Починка: три прохода бруска по лезвию и лёгкий стук — проверить,
+// звенит ли оно ровно.
+void genRepair(Sound& s, u32 sr) {
+    beginSound(s, sr, 1.00f);
+    addHoneStroke(s, 0.00f, 0.16f, 1.00f, 0x3841u);
+    addHoneStroke(s, 0.21f, 0.16f, 0.90f, 0x3842u);
+    addHoneStroke(s, 0.42f, 0.18f, 0.95f, 0x3843u);
+    addStrike(s, 0.70f, BLADE, 1750.f, 0.70f, 0x3844u);
+    finishSound(s, 0.70f);
+}
+
+// Еда: хрусткий укус и три жевка — глуше и тише с каждым.
+void genEat(Sound& s, u32 sr) {
+    beginSound(s, sr, 0.66f);
+    addNoise(s, 0.00f, { 0.09f, 0.55f, 0.06f, 0.003f, 32.f, 0.8f }, 1.00f, 0x3851u);
+    addThump(s, 0.00f, 130.f, 40.f, 0.30f);
+    const f32 at[3] = { 0.21f, 0.37f, 0.52f };
+    const f32 amp[3] = { 0.55f, 0.45f, 0.38f };
+    for (int k = 0; k < 3; ++k) {
+        addNoise(s, at[k], { 0.08f, 0.26f, 0.03f, 0.008f, 30.f, 0.7f }, amp[k],
+                 0x3852u + (u32)k);
+        addThump(s, at[k], 110.f, 45.f, 0.30f * amp[k]);
+    }
+    finishSound(s, 0.60f);
+}
+
+// Зелье: два глотка, и после каждого в склянку входит воздух —
+// пузырём.
+void genDrink(Sound& s, u32 sr) {
+    beginSound(s, sr, 0.70f);
+    const f32 at[2] = { 0.04f, 0.34f };
+    for (int k = 0; k < 2; ++k) {
+        addGulp(s, at[k], 1.f);
+        addNoise(s, at[k], { 0.10f, 0.20f, 0.03f, 0.01f, 25.f, 0.3f }, 0.25f,
+                 0x3861u + (u32)k);
+        addBubble(s, at[k] + 0.15f, 620.f, 0.30f);
+        addBubble(s, at[k] + 0.19f, 820.f, 0.22f);
+    }
+    finishSound(s, 0.60f);
+}
+
+// Сорвать растение: шорох листьев в горсти и надлом стебля.
+void genGather(Sound& s, u32 sr) {
+    beginSound(s, sr, 0.34f);
+    addNoise(s, 0.00f, { 0.22f, 0.62f, 0.12f, 0.03f, 16.f, 0.75f }, 0.70f, 0x3871u);
+    addNoise(s, 0.09f, { 0.012f, 0.97f, 0.55f, 0.0005f, 400.f, 0.f }, 1.00f, 0x3872u);
+    addStrike(s, 0.09f, WOOD, 820.f, 0.35f, 0x3873u);
+    finishSound(s, 0.55f);
+}
+
+// Страница: оборот листа и мягкий хлопок, с каким он ложится.
+void genPage(Sound& s, u32 sr) {
+    beginSound(s, sr, 0.32f);
+    addPageSwish(s, 0.00f, 0.26f, 1.f, 0x3881u);
+    addThump(s, 0.24f, 140.f, 45.f, 0.25f);
+    finishSound(s, 0.35f);
+}
+
+// Сделка: монеты отсчитывают одну за другой, и каждая, ложась на
+// горку, задевает соседние.
+void genTrade(Sound& s, u32 sr) {
+    beginSound(s, sr, 0.90f);
+    Rng r(0x3891u);
+    const f32 at[5] = { 0.00f, 0.10f, 0.19f, 0.31f, 0.45f };
+    const f32 amp[5] = { 0.90f, 0.70f, 0.80f, 0.60f, 0.85f };
+    for (int k = 0; k < 5; ++k) {
+        addStrike(s, at[k], COIN, jitter(r, 2700.f, 3300.f), amp[k], r.next());
+        addStrike(s, at[k] + 0.012f, COIN_PILED, jitter(r, 2400.f, 3600.f), amp[k] * 0.25f, r.next());
+        addStrike(s, at[k] + 0.027f, COIN_PILED, jitter(r, 2400.f, 3600.f), amp[k] * 0.20f, r.next());
+    }
+    finishSound(s, 0.60f);
+}
+
+// Тайник: падает крышка, и высыпается добыча — монеты, деревяшки,
+// камни, всё чаще и тише.
+void genSpill(Sound& s, u32 sr) {
+    beginSound(s, sr, 0.90f);
+    addStrike(s, 0.00f, WOOD, 92.f, 1.00f, 0x38A1u);
+    Rng r(0x38A2u);
+    for (int k = 0; k < 10; ++k) {
+        const f32 t = 0.07f + 0.45f * (1.f - std::exp(-0.3f * (f32)k));
+        const f32 amp = 0.7f * (1.f - 0.06f * (f32)k);
+        switch (k % 3) {
+            case 0:  addStrike(s, t, COIN, jitter(r, 2000.f, 2600.f), amp, r.next()); break;
+            case 1:  addStrike(s, t, WOOD, jitter(r, 280.f, 460.f), amp, r.next()); break;
+            default: addStrike(s, t, FLINT, jitter(r, 900.f, 1200.f), amp, r.next()); break;
+        }
+    }
+    finishSound(s, 0.70f);
+}
+
 } // namespace
+
+bool synthInteraction(SoundId id, u32 sampleRate, Sound& out, u64* work) {
+    gSynthWork = 0;
+    bool made = true;
+    switch (id) {
+        case SOUND_CRAFT_HAND:      genCraftHand(out, sampleRate);      break;
+        case SOUND_CRAFT_WORKBENCH: genCraftWorkbench(out, sampleRate); break;
+        case SOUND_CRAFT_ANVIL:     genCraftAnvil(out, sampleRate);     break;
+        case SOUND_CRAFT_ALCHEMY:   genCraftAlchemy(out, sampleRate);   break;
+        case SOUND_REPAIR:          genRepair(out, sampleRate);         break;
+        case SOUND_EAT:             genEat(out, sampleRate);            break;
+        case SOUND_DRINK:           genDrink(out, sampleRate);          break;
+        case SOUND_GATHER:          genGather(out, sampleRate);         break;
+        case SOUND_PAGE:            genPage(out, sampleRate);           break;
+        case SOUND_TRADE:           genTrade(out, sampleRate);          break;
+        case SOUND_SPILL:           genSpill(out, sampleRate);          break;
+        default:                    made = false;                       break;
+    }
+    if (work) *work = gSynthWork;
+    return made;
+}
 
 // ============================================================
 // SoundRegistry
@@ -967,10 +1422,11 @@ void SoundRegistry::init(u32 sampleRate) {
     // ---- World ----
     genClick(sounds_[SOUND_BLOCK_BREAK], sampleRate, 0.14f, 0.55f, 0.55f);
     genClick(sounds_[SOUND_BLOCK_PLACE], sampleRate, 0.08f, 0.45f, 0.50f);
-    genSweepTone(sounds_[SOUND_DOOR_OPEN], sampleRate, 0.30f, 400.f, 700.f, 0.28f, 10.f);
-    genSweepTone(sounds_[SOUND_DOOR_CLOSE], sampleRate, 0.25f, 600.f, 300.f, 0.30f, 12.f);
-    genTwoToneBlip(sounds_[SOUND_CRAFT], sampleRate, 0.20f, 700.f, 900.f, 0.35f);
     genSweepTone(sounds_[SOUND_ENCHANT], sampleRate, 0.60f, 300.f, 1200.f, 0.32f, 6.f);
+
+    // ---- Взаимодействия (ROADMAP 3.3.8) ----
+    for (u32 id = INTERACTION_SOUND_FIRST; id <= INTERACTION_SOUND_LAST; ++id)
+        synthInteraction((SoundId)id, sampleRate, sounds_[id]);
 
     // --- Музыка (ТЗ 7) ---
     // Музыка синтезируется на своей частоте, вчетверо ниже потока:

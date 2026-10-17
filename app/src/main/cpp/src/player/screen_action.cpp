@@ -26,7 +26,7 @@ namespace {
 
 /// Кузнец работает как переносная мастерская: у него открываются
 /// рецепты наковальни, даже если своей наковальни рядом нет.
-bool smithNearby(ecs::Registry& reg, const glm::vec3& at) {
+bool smithNearby(ecs::Registry& reg, const glm::vec3& at, glm::vec3* where) {
     // С кузнецом заговаривают взглядом с досягаемости до его тела
     // (Player::INTERACT_REACH); от ступней до его середины — с
     // полублоком запаса, как у станка.
@@ -39,7 +39,10 @@ bool smithNearby(ecs::Registry& reg, const glm::vec3& at) {
         if (!tf) continue;
         glm::vec3 d = tf->position - at;
         d.y = 0.f;
-        if (glm::dot(d, d) <= REACH * REACH) return true;
+        if (glm::dot(d, d) > REACH * REACH) continue;
+        // Наковальня кузнеца — он сам: звук работы — от него.
+        if (where) *where = tf->position + glm::vec3(0.f, 1.f, 0.f);
+        return true;
     }
     return false;
 }
@@ -48,7 +51,7 @@ bool smithNearby(ecs::Registry& reg, const glm::vec3& at) {
 /// он открыт, но верить на слово нельзя: действие исполняется такт
 /// спустя, и за этот такт можно отойти.
 crafting::StationType stationAt(ActionScene s, const glm::vec3& at,
-                                crafting::StationType claimed) {
+                                crafting::StationType claimed, glm::vec3* where) {
     // Станок открывают взглядом с досягаемости (Player::INTERACT_REACH,
     // по лучу от прицела); от ступней по горизонтали он не дальше её с
     // полублоком запаса.
@@ -57,11 +60,11 @@ crafting::StationType stationAt(ActionScene s, const glm::vec3& at,
     // стоять и другой, ближе (верстак бок о бок с наковальней), —
     // сверяется именно заявленный, а не ближайший.
     if (claimed != crafting::StationType::None &&
-        crafting::detectNearbyStation(s.world, at, reach, claimed) == claimed)
+        crafting::detectNearbyStation(s.world, at, reach, claimed, where) == claimed)
         return claimed;
-    if (claimed == crafting::StationType::Anvil && smithNearby(s.reg, at))
+    if (claimed == crafting::StationType::Anvil && smithNearby(s.reg, at, where))
         return crafting::StationType::Anvil;
-    return crafting::detectNearbyStation(s.world, at, reach);
+    return crafting::detectNearbyStation(s.world, at, reach, crafting::StationType::None, where);
 }
 
 /// Перенос пальцем: положить сколько влезет, остальное снять с
@@ -96,6 +99,8 @@ ScreenOutcome perform(ActionScene s, Player& actor, const ScreenAction& a) {
     o.kind = a.kind;
     items::Inventory* inv = actor.inventory();
     const glm::vec3 pos = actor.controller.state().position;
+    // Своё дело звучит у самого участника — на высоте рук.
+    o.at = pos + glm::vec3(0.f, 1.f, 0.f);
     auto itemIn = [inv](u32 slot) -> u16 {
         return (inv && slot < items::INV_TOTAL_SLOTS) ? inv->at(slot).itemId
                                                       : (u16)items::ITEM_NONE;
@@ -149,21 +154,37 @@ ScreenOutcome perform(ActionScene s, Player& actor, const ScreenAction& a) {
         ctx.skillTree = actor.skillTree();
         const auto* prog = actor.progression();
         ctx.playerLevel = prog ? prog->level : 1;
-        ctx.nearbyStation = stationAt(s, pos, (crafting::StationType)a.item);
+        glm::vec3 stationPos = o.at;
+        ctx.nearbyStation = stationAt(s, pos, (crafting::StationType)a.item, &stationPos);
         ctx.craftTierBonus = actor.derived().craftTierBonus;
         ctx.hand = s.reg.get<combat::EquippedWeapon>(actor.entity());
+        // Какой станок делает работу: у рецепта — свой, у починки — по
+        // правилу вещи. Звучит работа того станка, а не любого рядом:
+        // кремнёвый нож у верстака всё равно бьют кремнём (ROADMAP 3.3.8).
+        crafting::StationType need;
+        if (a.kind == ScreenActionKind::Craft) {
+            need = crafting::recipes().get((u16)a.recipe).station;
+        } else {
+            const u16 item = a.dst == crafting::REPAIR_HAND
+                ? (ctx.hand ? items::items().itemForWeapon(ctx.hand->weaponId)
+                            : (u16)items::ITEM_NONE)
+                : itemIn((u32)a.dst);
+            need = crafting::repairRuleFor(item).station;
+        }
         const crafting::CraftStatus st = a.kind == ScreenActionKind::Craft
             ? crafting::craft(ctx, crafting::recipes().get((u16)a.recipe))
             : crafting::repair(ctx, a.dst);
         if (ctx.hand) actor.equipped = *ctx.hand;
         o.result = (i32)st;
+        o.station = crafting::stationBlock(need);
+        if (need != crafting::StationType::None && need == ctx.nearbyStation) o.at = stationPos;
         break;
     }
 
     case ScreenActionKind::Enchant:
         // Как у станка: за такт от нажатия можно отойти от алтаря;
         // открывают его взглядом с досягаемости.
-        o.result = world::altarNearby(s.world, pos, Player::INTERACT_REACH + 0.5f)
+        o.result = world::altarNearby(s.world, pos, Player::INTERACT_REACH + 0.5f, &o.at)
             ? (i32)world::applyEnchantment(s.reg, actor.entity(), (u16)a.recipe)
             : (i32)world::EnchantResult::NoAltar;
         break;
@@ -176,6 +197,9 @@ ScreenOutcome perform(ActionScene s, Player& actor, const ScreenAction& a) {
             o.result = (i32)trade::TradeResult::NotAllowed;
             break;
         }
+        // Монеты отсчитывают у прилавка — у торговца.
+        if (const auto* tf = s.reg.get<ecs::Transform>(trader))
+            o.at = tf->position + glm::vec3(0.f, 1.f, 0.f);
         o.result = (i32)(a.kind == ScreenActionKind::TradeBuy
             ? trade::buy(s.reg, actor.entity(), trader, a.item, a.count)
             : trade::sell(s.reg, actor.entity(), trader, a.item, a.count));

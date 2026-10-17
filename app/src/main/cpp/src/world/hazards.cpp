@@ -347,7 +347,8 @@ u32 TreasureKeeper::update(world::ChunkManager& world, ecs::Registry& reg,
         if (n == 0) return;
         markOpened(key);
         spilled += n;
-        audio::events().uiClick();
+        // Высыпанное слышно оттуда, где лежал клад (ROADMAP 3.3.8).
+        audio::events().spill(at);
         if (found) found->push_back({ by.entity, n });
     };
 

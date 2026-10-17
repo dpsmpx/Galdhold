@@ -313,10 +313,13 @@ void testEveryAudioEventIsFired() {
     // заголовке как работающий звук, а на устройстве его просто нет.
     // Так молчали попадание стрелы, попадание заклинания, замах моба
     // и закрытие окна: четыре события из тридцати одного.
-    const std::string hdr =
+    const std::string full =
         readSource("app/src/main/cpp/src/audio/audio_events.h");
-    check(!hdr.empty(), "заголовок звуковых событий прочитан");
-    if (hdr.empty()) return;
+    check(!full.empty(), "заголовок звуковых событий прочитан");
+    if (full.empty()) return;
+    // События — открытая часть класса; закрытая — его собственная
+    // кухня (say, say3D), её снаружи не зовут.
+    const std::string hdr = full.substr(0, full.find("private:"));
 
     // Имена методов: строки вида `    void имя(` внутри class.
     std::vector<std::string> names;
@@ -353,6 +356,319 @@ void testEveryAudioEventIsFired() {
     check(silent == 0, "ни одно не осталось без вызова");
     if (silent) std::printf("       первое без вызова: %s (всего %zu)\n",
                             firstBad.c_str(), silent);
+}
+
+// ------------------------------------------------------------
+// Звуки взаимодействий (ROADMAP 3.3.8): банк.
+//
+// Каждый складывается без ошибок, звучит, а не молчит, не совпадает с
+// другим и вместе с остальными укладывается в бюджеты: памяти — в
+// секундах звука, запуска — в отсчётах всех наложенных слоёв (время
+// синтеза растёт с ними, а часы под санитайзером мерили бы
+// санитайзер).
+// ------------------------------------------------------------
+void testInteractionSoundBank() {
+    group("звук: у взаимодействий свои звуки, в бюджете запуска");
+    audio::SoundRegistry::instance().init(48000);
+    char m[200];
+
+    /// ring — сколько секунд после последнего сильного удара (выше
+    /// половины пика) огибающая спадает вдесятеро: звон тела.
+    struct Prof { f32 dur, peak, rms, bright, ring; };
+    std::vector<Prof> prof;
+    f32 total = 0.f;
+    u64 work = 0;
+    bool allOk = true, sameAsBank = true;
+    for (u32 id = audio::INTERACTION_SOUND_FIRST; id <= audio::INTERACTION_SOUND_LAST; ++id) {
+        audio::Sound s;
+        u64 w = 0;
+        const bool made = audio::synthInteraction((audio::SoundId)id, 48000, s, &w);
+        work += w;
+        Prof p{ 0.f, 0.f, 0.f, 0.f, 0.f };
+        bool finite = true;
+        f64 sum = 0.0;
+        i32 crossings = 0;
+        f32 prev = 0.f;
+        for (u32 i = 0; i < s.frames; ++i) {
+            const f32 v = s.samples[i];
+            finite &= std::isfinite(v);
+            p.peak = std::max(p.peak, std::fabs(v));
+            sum += (f64)v * (f64)v;
+            if ((v >= 0.f) != (prev >= 0.f)) ++crossings;
+            prev = v;
+        }
+        if (s.frames > 0) {
+            p.dur = s.duration();
+            p.rms = (f32)std::sqrt(sum / (f64)s.frames);
+            p.bright = (f32)crossings / (f32)s.frames;
+            // Звон: от последнего сильного удара окнами по 10 мс, пока
+            // пик окна не упадёт вдесятеро от пика первого окна.
+            u32 last = 0;
+            for (u32 i = 0; i < s.frames; ++i)
+                if (std::fabs(s.samples[i]) > 0.5f * p.peak) last = i;
+            const u32 W = s.sampleRate / 100;
+            auto windowPeak = [&](u32 from) {
+                f32 mx = 0.f;
+                for (u32 i = from; i < from + W && i < s.frames; ++i) mx = std::max(mx, std::fabs(s.samples[i]));
+                return mx;
+            };
+            const f32 ref = windowPeak(last);
+            u32 j = last;
+            while (j + W < s.frames && windowPeak(j) >= ref * 0.1f) j += W;
+            p.ring = (f32)(j - last) / (f32)s.sampleRate;
+        }
+        const bool ok = made && s.valid() && finite && p.peak > 0.2f && p.peak <= 1.f &&
+                        p.rms > 0.01f && p.dur >= 0.2f;
+        if (!ok) {
+            std::snprintf(m, sizeof(m), "звук %u: сделан %d, отсчётов %u, пик %.3f, rms %.4f",
+                          id, (int)made, s.frames, (double)p.peak, (double)p.rms);
+            check(false, m);
+        }
+        allOk &= ok;
+        // Банк игры делает тот же звук тем же кодом.
+        const audio::Sound& bank = audio::sounds().get((audio::SoundId)id);
+        sameAsBank &= bank.frames == s.frames && bank.samples == s.samples;
+        total += p.dur;
+        prof.push_back(p);
+    }
+    check(allOk, "каждый звук взаимодействия складывается и звучит, без перегруза");
+    check(sameAsBank, "банк игры делает их тем же кодом");
+    audio::Sound none;
+    check(!audio::synthInteraction(audio::SOUND_UI_CLICK, 48000, none) && none.frames == 0,
+          "не взаимодействие — не синтезируется этим путём");
+    std::snprintf(m, sizeof(m), "все вместе — %.2f с звука при бюджете %.1f с",
+                  (double)total, (double)audio::INTERACTION_SOUNDS_BUDGET_S);
+    check(total <= audio::INTERACTION_SOUNDS_BUDGET_S, m);
+    std::snprintf(m, sizeof(m), "слои синтеза — %.1f с отсчётов при бюджете запуска %.0f с",
+                  (double)work / 48000.0, (double)audio::INTERACTION_SYNTH_BUDGET_S);
+    check(work > (u64)(total * 48000.f) &&
+              (f64)work <= (f64)audio::INTERACTION_SYNTH_BUDGET_S * 48000.0, m);
+
+    // Никакие два не совпадают: хоть длиной, хоть яркостью, хоть
+    // громкостью — по чему-то ухо их различает.
+    usize same = 0;
+    for (usize a = 0; a < prof.size(); ++a)
+        for (usize b = a + 1; b < prof.size(); ++b) {
+            auto near = [](f32 x, f32 y) { return std::fabs(x - y) <= 0.05f * std::max(x, y); };
+            if (near(prof[a].dur, prof[b].dur) && near(prof[a].bright, prof[b].bright) &&
+                near(prof[a].rms, prof[b].rms))
+                ++same;
+        }
+    check(same == 0, "никакие два звука не совпадают");
+
+    // То, из чего звук выведен, в нём и слышно.
+    auto P = [&](audio::SoundId id) { return prof[(u32)id - audio::INTERACTION_SOUND_FIRST]; };
+    std::snprintf(m, sizeof(m), "сталь звенит, дерево глохнет: после последнего удара "
+                  "наковальня стихает вдесятеро за %.2f с, киянка — за %.2f с",
+                  (double)P(audio::SOUND_CRAFT_ANVIL).ring, (double)P(audio::SOUND_CRAFT_WORKBENCH).ring);
+    check(P(audio::SOUND_CRAFT_ANVIL).ring > 3.f * P(audio::SOUND_CRAFT_WORKBENCH).ring, m);
+    check(P(audio::SOUND_PAGE).bright > 2.f * P(audio::SOUND_DRINK).bright &&
+              P(audio::SOUND_REPAIR).bright > P(audio::SOUND_EAT).bright,
+          "шелест бумаги и брусок по стали — ярче глотка и жевания");
+    check(P(audio::SOUND_TRADE).bright > P(audio::SOUND_SPILL).bright,
+          "монеты звенят выше, чем сыплется смешанная добыча");
+}
+
+// ------------------------------------------------------------
+// Звуки взаимодействий (ROADMAP 3.3.8): каждое взаимодействие описи
+// зовёт своё событие, и звучит оно оттуда, где идёт дело.
+//
+// Путь — тот же, что в игре: такт исполняет действие экрана
+// (player::perform), итог — интерфейсу участника (showOutcome), и тот
+// называет звук. Какой — говорит AudioEvents::lastSound.
+// ------------------------------------------------------------
+void testInteractionsSoundTheirOwn() {
+    group("звук: каждое взаимодействие звучит своим, из своего места");
+    audio::SoundRegistry::instance().init(48000);
+    audio::AudioEngine snd;              // без init(): поток не нужен
+    audio::events().setEngine(&snd);
+    auto& ev = audio::events();
+    char m[200];
+
+    jobs::gJobs.start(2);
+    {
+        UiRig rig(2400, 1080, 420);
+        i32 F = 0;
+        const bool arena = flatArena(rig.wd, F);
+        check(arena, "площадка построена");
+        if (arena) {
+            const glm::vec3 feet{ 8.5f, (f32)F, 8.5f };
+            rig.pl.controller.setPosition(feet);
+            if (auto* prog = rig.pl.progression()) prog->level = 50;
+            auto* inv = rig.pl.inventory();
+
+            // ---- Ремесло: станок, которым сделано, и его место ----
+            struct St { crafting::StationType type; u16 block; glm::ivec3 cell; audio::SoundId sound; const char* what; };
+            const St STATIONS[] = {
+                { crafting::StationType::Workbench, world::WORKBENCH,     { 10, F, 8 }, audio::SOUND_CRAFT_WORKBENCH, "верстак" },
+                { crafting::StationType::Anvil,     world::ANVIL,         { 8, F, 10 }, audio::SOUND_CRAFT_ANVIL,     "наковальня" },
+                { crafting::StationType::Alchemy,   world::ALCHEMY_TABLE, { 6, F, 8 },  audio::SOUND_CRAFT_ALCHEMY,   "алхимический стол" },
+                { crafting::StationType::None,      world::AIR,           { 0, 0, 0 },  audio::SOUND_CRAFT_HAND,      "руками" },
+            };
+            for (const St& st : STATIONS)
+                if (st.block != world::AIR) rig.wd.setVoxel(st.cell.x, st.cell.y, st.cell.z, st.block);
+
+            for (const St& st : STATIONS) {
+                // Рецепт этого станка, который можно сделать без
+                // инструмента и мастерства: ингредиенты — в сумку.
+                const crafting::Recipe* rec = nullptr;
+                for (const crafting::Recipe& r : crafting::recipes().all())
+                    if (r.station == st.type && r.tool == world::Tool::None &&
+                        !r.requiresCraftMaster) { rec = &r; break; }
+                std::snprintf(m, sizeof(m), "у станка «%s» есть рецепт без инструмента", st.what);
+                check(rec != nullptr, m);
+                if (!rec) continue;
+                inv->clearAll();
+                for (const auto& in : rec->inputs) inv->addItem(in.itemId, in.count);
+
+                player::ScreenAction a;
+                a.kind = player::ScreenActionKind::Craft;
+                a.recipe = rec->id;
+                a.item = (u16)st.type;
+                const player::ScreenOutcome o = player::perform({ rig.reg, rig.wd }, rig.pl, a);
+                const glm::vec3 want = st.block != world::AIR
+                    ? glm::vec3(st.cell) + glm::vec3(0.5f)
+                    : feet + glm::vec3(0.f, 1.f, 0.f);
+                ev.uiClick();
+                rig.sys.showOutcome(rig.pl, o);
+                std::snprintf(m, sizeof(m), "%s: сделано, станок %u, место (%.1f %.1f %.1f), звук %u",
+                              st.what, (unsigned)o.station, (double)o.at.x, (double)o.at.y,
+                              (double)o.at.z, (unsigned)ev.lastSound());
+                check((crafting::CraftStatus)o.result == crafting::CraftStatus::Ok &&
+                          o.station == st.block && glm::distance(o.at, want) < 1e-3f &&
+                          ev.lastSound() == st.sound, m);
+            }
+
+            // ---- Починка у наковальни: свой звук, от наковальни ----
+            inv->clearAll();
+            items::ItemStack sw;
+            sw.itemId = items::ITEM_IRON_SWORD;
+            sw.count = 1;
+            sw.wear = 40;
+            inv->putStack(items::INV_MAIN_OFFSET, sw);
+            inv->addItem(items::ITEM_IRON_INGOT, 5);
+            player::ScreenAction fix;
+            fix.kind = player::ScreenActionKind::Repair;
+            fix.dst = (i32)items::INV_MAIN_OFFSET;
+            fix.item = (u16)crafting::StationType::Anvil;
+            const player::ScreenOutcome fo = player::perform({ rig.reg, rig.wd }, rig.pl, fix);
+            ev.uiClick();
+            rig.sys.showOutcome(rig.pl, fo);
+            check((crafting::CraftStatus)fo.result == crafting::CraftStatus::Ok &&
+                      glm::distance(fo.at, glm::vec3(8.5f, (f32)F + 0.5f, 10.5f)) < 1e-3f &&
+                      ev.lastSound() == audio::SOUND_REPAIR,
+                  "починка у наковальни — свой звук, от наковальни");
+
+            // ---- Зачарование: от алтаря ----
+            rig.wd.setVoxel(8, F, 6, world::ENCHANT_ALTAR);
+            player::ScreenAction en;
+            en.kind = player::ScreenActionKind::Enchant;
+            const player::ScreenOutcome eo = player::perform({ rig.reg, rig.wd }, rig.pl, en);
+            check(glm::distance(eo.at, glm::vec3(8.5f, (f32)F + 0.5f, 6.5f)) < 1e-3f,
+                  "зачарование звучит от алтаря");
+
+            // ---- Еда и питьё ----
+            struct Use { u16 item; audio::SoundId sound; const char* what; };
+            const Use USES[] = { { items::ITEM_BREAD, audio::SOUND_EAT, "хлеб съеден — укус и жевание" },
+                                 { items::ITEM_POTION_HEALTH_SMALL, audio::SOUND_DRINK,
+                                   "зелье выпито — глотки" } };
+            for (const Use& u : USES) {
+                // Сытому и здоровому есть и пить незачем: ранен.
+                if (auto* h = rig.reg.get<ecs::Health>(rig.pl.entity())) h->current = h->max * 0.3f;
+                inv->clearAll();
+                inv->at(items::INV_MAIN_OFFSET) = items::ItemStack{ u.item, 1, {} };
+                player::ScreenAction use;
+                use.kind = player::ScreenActionKind::UseItem;
+                use.slot = items::INV_MAIN_OFFSET;
+                ev.uiClick();
+                const player::ScreenOutcome uo = player::perform({ rig.reg, rig.wd }, rig.pl, use);
+                rig.sys.showOutcome(rig.pl, uo);
+                check((items::UseResult)uo.result == items::UseResult::Consumed &&
+                          ev.lastSound() == u.sound, u.what);
+                // Кнопка «Предмет» (main.cpp, PRESS_USE_ITEM) идёт мимо
+                // экрана — прямо в Player::useItem: звук там же.
+                if (auto* h = rig.reg.get<ecs::Health>(rig.pl.entity())) h->current = h->max * 0.3f;
+                inv->at(items::INV_HOTBAR_OFFSET) = items::ItemStack{ u.item, 1, {} };
+                ev.uiClick();
+                const items::UseResult hr = rig.pl.useItem(rig.wd, items::INV_HOTBAR_OFFSET);
+                check(hr == items::UseResult::Consumed && ev.lastSound() == u.sound,
+                      "и кнопкой «Предмет» с пояса — тот же звук");
+            }
+
+            // ---- Кузнец — переносная наковальня: звук от него ----
+            rig.wd.setVoxel(8, F, 10, world::AIR);
+            const ecs::Entity smith = npc::spawnNpc(rig.wd, rig.reg, npc::NPC_BLACKSMITH,
+                                                    glm::vec3(10.5f, (f32)F, 10.5f), 0x5A17ull);
+            const auto* smithTf = smith.valid() ? rig.reg.get<ecs::Transform>(smith) : nullptr;
+            const crafting::Recipe* forge = nullptr;
+            for (const crafting::Recipe& r : crafting::recipes().all())
+                if (r.station == crafting::StationType::Anvil && r.tool == world::Tool::None &&
+                    !r.requiresCraftMaster) { forge = &r; break; }
+            check(smithTf != nullptr && forge != nullptr, "кузнец рядом, рецепт наковальни есть");
+            if (smithTf && forge) {
+                inv->clearAll();
+                for (const auto& in : forge->inputs) inv->addItem(in.itemId, in.count);
+                player::ScreenAction a;
+                a.kind = player::ScreenActionKind::Craft;
+                a.recipe = forge->id;
+                a.item = (u16)crafting::StationType::Anvil;
+                const player::ScreenOutcome so = player::perform({ rig.reg, rig.wd }, rig.pl, a);
+                ev.uiClick();
+                rig.sys.showOutcome(rig.pl, so);
+                check((crafting::CraftStatus)so.result == crafting::CraftStatus::Ok &&
+                          glm::distance(so.at, smithTf->position + glm::vec3(0.f, 1.f, 0.f)) < 1e-3f &&
+                          ev.lastSound() == audio::SOUND_CRAFT_ANVIL,
+                      "у кузнеца без наковальни — звук наковальни, от кузнеца");
+
+                // ---- Сделка: монеты отсчитывают у торговца ----
+                // Торговец — по устойчивому номеру; товара у кузнеца
+                // нет, и сделки не будет, но место итог называет.
+                player::ScreenAction buy;
+                buy.kind = player::ScreenActionKind::TradeBuy;
+                buy.item = items::ITEM_BREAD;
+                buy.count = 1;
+                buy.target = rig.reg.stableId(smith);
+                const player::ScreenOutcome bo = player::perform({ rig.reg, rig.wd }, rig.pl, buy);
+                check(glm::distance(bo.at, smithTf->position + glm::vec3(0.f, 1.f, 0.f)) < 1e-3f,
+                      "сделка звучит у торговца, а не у покупателя");
+            }
+        }
+    }
+    jobs::gJobs.stop();
+
+    // ---- Звук удачной сделки и зачарования — по итогу ----
+    {
+        UiRig rig(2400, 1080, 420);
+        player::ScreenOutcome o;
+        o.kind = player::ScreenActionKind::TradeBuy;
+        o.result = (i32)trade::TradeResult::Ok;
+        ev.uiClick();
+        rig.sys.showOutcome(rig.pl, o);
+        check(ev.lastSound() == audio::SOUND_TRADE, "сделка — отсчитанные монеты, а не подбор монеты");
+        o.kind = player::ScreenActionKind::Enchant;
+        o.result = (i32)world::EnchantResult::Ok;
+        ev.uiClick();
+        rig.sys.showOutcome(rig.pl, o);
+        check(ev.lastSound() == audio::SOUND_ENCHANT, "зачарование — свой звук");
+
+        // Книга: открытая и перелистнутая шелестит страницей.
+        ev.uiClick();
+        rig.sys.openBook(books::BOOK_RECIPES);
+        check(ev.lastSound() == audio::SOUND_PAGE, "открытая книга шелестит");
+        ev.uiClick();
+        rig.tap([&] { return rig.sys.bookLayout().next; });
+        check(rig.sys.bookSpread() == 1 && ev.lastSound() == audio::SOUND_PAGE,
+              "перелистнутая — тоже");
+    }
+
+    // Сорванное растение звучит своим, из места, где росло (main.cpp:
+    // такт отдаёт сорванное представлению).
+    const std::string mainSrc = readSource("app/src/main/cpp/src/main.cpp");
+    check(mainSrc.find("audio::events().gather(g.at)") != std::string::npos &&
+              mainSrc.find("audio::events().blockBreak(world::LEAVES, g.at)") == std::string::npos,
+          "сорванное растение — шорох и надлом стебля, а не разбитый блок");
+
+    audio::events().setEngine(nullptr);
 }
 
 // ------------------------------------------------------------

@@ -122,12 +122,16 @@ CraftStatus repair(const CraftContext& ctx, i32 slot);
 /// Станок рядом: ближайший блок WORKBENCH, ANVIL или ALCHEMY_TABLE в
 /// радиусе; `only` — только станок этого вида (None — любой). Станки
 /// деревни — те же блоки (их ставит генерация деревни), поэтому свой
-/// верстак работает так же, как деревенский.
+/// верстак работает так же, как деревенский. `where` — середина
+/// найденного станка: оттуда звучит работа у него.
 StationType detectNearbyStation(world::ChunkManager& world,
                                 const glm::vec3& pos, f32 radius,
-                                StationType only = StationType::None);
+                                StationType only = StationType::None,
+                                glm::vec3* where = nullptr);
 
 /// Какой станок этот блок (None — не станок).
 StationType stationOfBlock(u16 blockId);
+/// Блок станка: WORKBENCH, ANVIL, ALCHEMY_TABLE; None — AIR.
+u16 stationBlock(StationType t);
 
 } // namespace crafting

@@ -294,6 +294,8 @@ void testInstanceColorByteOrder();
 void testEveryPassSetsViewport();
 void testEveryUiCallbackIsWired();
 void testEveryAudioEventIsFired();
+void testInteractionSoundBank();
+void testInteractionsSoundTheirOwn();
 void testGaitPhaseFollowsDistance();
 void testPlayerHasModel();
 void testMeshFitsPacking();
@@ -679,6 +681,8 @@ int main(int argc, char** argv) {
     RUN(testEveryPassSetsViewport);
     RUN(testEveryUiCallbackIsWired);
     RUN(testEveryAudioEventIsFired);
+    RUN(testInteractionSoundBank);
+    RUN(testInteractionsSoundTheirOwn);
     RUN(testGaitPhaseFollowsDistance);
     RUN(testPlayerHasModel);
     RUN(testMeshFitsPacking);

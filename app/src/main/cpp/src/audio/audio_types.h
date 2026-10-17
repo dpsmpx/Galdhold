@@ -74,10 +74,22 @@ enum SoundId : u16 {
     // Мир
     SOUND_BLOCK_BREAK,
     SOUND_BLOCK_PLACE,
-    SOUND_DOOR_OPEN,
-    SOUND_DOOR_CLOSE,
-    SOUND_CRAFT,
     SOUND_ENCHANT,
+
+    // ---- Взаимодействия (ROADMAP 3.3.8) ----
+    // У каждой работы свой звук — из того, что в ней происходит:
+    // чем по чему бьют, из чего вещь, в каком ритме идёт дело.
+    SOUND_CRAFT_HAND,       ///< руками, без станка: стук кремня, обвязка
+    SOUND_CRAFT_WORKBENCH,  ///< верстак: пила по дереву, киянка
+    SOUND_CRAFT_ANVIL,      ///< наковальня с горном: мех, молот по стали
+    SOUND_CRAFT_ALCHEMY,    ///< алхимический стол: варево и склянки
+    SOUND_REPAIR,           ///< починка: брусок по лезвию, проверка стуком
+    SOUND_EAT,              ///< еда: укус и жевание
+    SOUND_DRINK,            ///< зелье: глотки и воздух в склянке
+    SOUND_GATHER,           ///< сорвать растение: шорох и надлом стебля
+    SOUND_PAGE,             ///< страница книги
+    SOUND_TRADE,            ///< сделка: отсчитанные монеты
+    SOUND_SPILL,            ///< тайник высыпал добычу
 
     // --- Музыка (ТЗ 7: 3-4 трека с плавными переходами) ---
     /// Шум дождя: зацикленный, громкость идёт за силой осадков.
@@ -127,6 +139,10 @@ constexpr u32 MUSIC_BIOME_COUNT =
     (u32)SOUND_MUSIC_BIOME_END - (u32)SOUND_MUSIC_BIOME_FIRST;
 constexpr u32 MUSIC_VILLAGE_COUNT =
     (u32)SOUND_MUSIC_VILLAGE_END - (u32)SOUND_MUSIC_VILLAGE_FIRST;
+
+/// Звуки взаимодействий идут подряд: первый и последний.
+constexpr SoundId INTERACTION_SOUND_FIRST = SOUND_CRAFT_HAND;
+constexpr SoundId INTERACTION_SOUND_LAST  = SOUND_SPILL;
 
 /// Частота синтеза музыки.
 ///

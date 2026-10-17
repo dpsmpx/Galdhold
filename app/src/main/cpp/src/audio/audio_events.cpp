@@ -58,135 +58,135 @@ SoundId hitSoundForBlock(u16 id) {
 void AudioEvents::footstep(u16 blockId, const glm::vec3& worldPos) {
     if (!engine_) return;
     SoundId id = footstepSoundForBlock(blockId);
-    engine_->play3D(id, worldPos, 0.7f);
+    say3D(id, worldPos, 0.7f);
 }
 
 void AudioEvents::jump(const glm::vec3& worldPos) {
     if (!engine_) return;
-    engine_->play3D(SOUND_JUMP, worldPos, 0.8f);
+    say3D(SOUND_JUMP, worldPos, 0.8f);
 }
 
 void AudioEvents::land(const glm::vec3& worldPos, f32 impactVelocity) {
     if (!engine_) return;
     f32 gain = std::clamp(std::abs(impactVelocity) / 12.f, 0.3f, 1.2f);
-    engine_->play3D(SOUND_LAND, worldPos, gain);
+    say3D(SOUND_LAND, worldPos, gain);
 }
 
 void AudioEvents::swingLight(const glm::vec3& worldPos) {
     if (!engine_) return;
-    engine_->play3D(SOUND_SWING_LIGHT, worldPos, 0.7f);
+    say3D(SOUND_SWING_LIGHT, worldPos, 0.7f);
 }
 
 void AudioEvents::swingHeavy(const glm::vec3& worldPos) {
     if (!engine_) return;
-    engine_->play3D(SOUND_SWING_HEAVY, worldPos, 0.8f);
+    say3D(SOUND_SWING_HEAVY, worldPos, 0.8f);
 }
 
 void AudioEvents::hitFlesh(const glm::vec3& worldPos) {
     if (!engine_) return;
-    engine_->play3D(SOUND_HIT_FLESH, worldPos, 0.9f);
+    say3D(SOUND_HIT_FLESH, worldPos, 0.9f);
 }
 
 void AudioEvents::hitBlock(u16 blockId, const glm::vec3& worldPos) {
     if (!engine_) return;
     SoundId id = hitSoundForBlock(blockId);
-    engine_->play3D(id, worldPos, 0.8f);
+    say3D(id, worldPos, 0.8f);
 }
 
 void AudioEvents::arrowShoot(const glm::vec3& worldPos) {
     if (!engine_) return;
-    engine_->play3D(SOUND_ARROW_SHOOT, worldPos, 0.75f);
+    say3D(SOUND_ARROW_SHOOT, worldPos, 0.75f);
 }
 
 void AudioEvents::arrowHit(const glm::vec3& worldPos) {
     if (!engine_) return;
-    engine_->play3D(SOUND_ARROW_HIT, worldPos, 0.75f);
+    say3D(SOUND_ARROW_HIT, worldPos, 0.75f);
 }
 
 void AudioEvents::spellCast(const glm::vec3& worldPos, u8 /*damageType*/) {
     if (!engine_) return;
-    engine_->play3D(SOUND_SPELL_CAST, worldPos, 0.8f);
+    say3D(SOUND_SPELL_CAST, worldPos, 0.8f);
 }
 
 void AudioEvents::spellHit(const glm::vec3& worldPos, u8 /*damageType*/) {
     if (!engine_) return;
-    engine_->play3D(SOUND_SPELL_HIT, worldPos, 0.9f);
+    say3D(SOUND_SPELL_HIT, worldPos, 0.9f);
 }
 
 void AudioEvents::pickupItem() {
     if (!engine_) return;
-    engine_->play(SOUND_PICKUP_ITEM, 0.7f);
+    say(SOUND_PICKUP_ITEM, 0.7f);
 }
 
 void AudioEvents::pickupCoin() {
     if (!engine_) return;
-    engine_->play(SOUND_PICKUP_COIN, 0.7f);
+    say(SOUND_PICKUP_COIN, 0.7f);
 }
 
 void AudioEvents::dropItem() {
     if (!engine_) return;
-    engine_->play(SOUND_DROP_ITEM, 0.6f);
+    say(SOUND_DROP_ITEM, 0.6f);
 }
 
 void AudioEvents::uiClick() {
     if (!engine_) return;
-    engine_->play(SOUND_UI_CLICK, 0.6f);
+    say(SOUND_UI_CLICK, 0.6f);
 }
 
 void AudioEvents::uiBack() {
     if (!engine_) return;
-    engine_->play(SOUND_UI_BACK, 0.6f);
+    say(SOUND_UI_BACK, 0.6f);
 }
 
 void AudioEvents::uiError() {
     if (!engine_) return;
-    engine_->play(SOUND_UI_ERROR, 0.7f);
+    say(SOUND_UI_ERROR, 0.7f);
 }
 
 void AudioEvents::playerHurt() {
     if (!engine_) return;
-    engine_->play(SOUND_PLAYER_HURT, 0.9f);
+    say(SOUND_PLAYER_HURT, 0.9f);
 }
 
 void AudioEvents::playerDeath() {
     if (!engine_) return;
-    engine_->play(SOUND_PLAYER_DEATH, 1.0f);
+    say(SOUND_PLAYER_DEATH, 1.0f);
 }
 
 void AudioEvents::levelUp() {
     if (!engine_) return;
-    engine_->play(SOUND_LEVEL_UP, 1.0f);
+    say(SOUND_LEVEL_UP, 1.0f);
 }
 
 void AudioEvents::mobHurt(const glm::vec3& worldPos) {
     if (!engine_) return;
-    engine_->play3D(SOUND_MOB_HURT, worldPos, 0.8f);
+    say3D(SOUND_MOB_HURT, worldPos, 0.8f);
 }
 
 void AudioEvents::mobDeath(const glm::vec3& worldPos) {
     if (!engine_) return;
-    engine_->play3D(SOUND_MOB_DEATH, worldPos, 0.9f);
+    say3D(SOUND_MOB_DEATH, worldPos, 0.9f);
 }
 
 void AudioEvents::mobAttack(const glm::vec3& worldPos) {
     if (!engine_) return;
-    engine_->play3D(SOUND_MOB_ATTACK, worldPos, 0.7f);
+    say3D(SOUND_MOB_ATTACK, worldPos, 0.7f);
 }
 
 void AudioEvents::guardHit(const glm::vec3& worldPos) {
     if (!engine_) return;
-    engine_->play3D(SOUND_GUARD_HIT, worldPos, 0.8f);
+    say3D(SOUND_GUARD_HIT, worldPos, 0.8f);
 }
 
 void AudioEvents::guardBreak(const glm::vec3& worldPos) {
     if (!engine_) return;
-    engine_->play3D(SOUND_GUARD_BREAK, worldPos, 0.95f);
+    say3D(SOUND_GUARD_BREAK, worldPos, 0.95f);
 }
 
 void AudioEvents::parry(const glm::vec3& worldPos) {
     // Громче прочего: отбитый удар — событие, а не шорох.
     if (!engine_) return;
-    engine_->play3D(SOUND_PARRY, worldPos, 1.0f);
+    say3D(SOUND_PARRY, worldPos, 1.0f);
 }
 
 void AudioEvents::setRain(f32 intensity) {
@@ -229,22 +229,74 @@ void AudioEvents::blockBreak(u16 blockId, const glm::vec3& worldPos) {
                   blockId == world::GOLD_ORE)
         ? SOUND_HIT_STONE
         : SOUND_BLOCK_BREAK;
-    engine_->play3D(id, worldPos, 0.8f);
+    say3D(id, worldPos, 0.8f);
 }
 
 void AudioEvents::blockPlace(u16 /*blockId*/, const glm::vec3& worldPos) {
     if (!engine_) return;
-    engine_->play3D(SOUND_BLOCK_PLACE, worldPos, 0.7f);
+    say3D(SOUND_BLOCK_PLACE, worldPos, 0.7f);
 }
 
-void AudioEvents::craft() {
+void AudioEvents::craft(u16 stationBlock, const glm::vec3& worldPos) {
     if (!engine_) return;
-    engine_->play(SOUND_CRAFT, 0.85f);
+    SoundId id = SOUND_CRAFT_HAND;
+    switch (stationBlock) {
+        case world::WORKBENCH:     id = SOUND_CRAFT_WORKBENCH; break;
+        case world::ANVIL:         id = SOUND_CRAFT_ANVIL;     break;
+        case world::ALCHEMY_TABLE: id = SOUND_CRAFT_ALCHEMY;   break;
+        default:                   break;
+    }
+    say3D(id, worldPos, 0.9f);
 }
 
-void AudioEvents::enchant() {
+void AudioEvents::repair(const glm::vec3& worldPos) {
     if (!engine_) return;
-    engine_->play(SOUND_ENCHANT, 0.9f);
+    say3D(SOUND_REPAIR, worldPos, 0.85f);
+}
+
+void AudioEvents::enchant(const glm::vec3& worldPos) {
+    if (!engine_) return;
+    say3D(SOUND_ENCHANT, worldPos, 0.9f);
+}
+
+void AudioEvents::eat() {
+    if (!engine_) return;
+    say(SOUND_EAT, 0.8f);
+}
+
+void AudioEvents::drink() {
+    if (!engine_) return;
+    say(SOUND_DRINK, 0.8f);
+}
+
+void AudioEvents::gather(const glm::vec3& worldPos) {
+    if (!engine_) return;
+    say3D(SOUND_GATHER, worldPos, 0.8f);
+}
+
+void AudioEvents::turnPage() {
+    if (!engine_) return;
+    say(SOUND_PAGE, 0.7f);
+}
+
+void AudioEvents::trade(const glm::vec3& worldPos) {
+    if (!engine_) return;
+    say3D(SOUND_TRADE, worldPos, 0.8f);
+}
+
+void AudioEvents::spill(const glm::vec3& worldPos) {
+    if (!engine_) return;
+    say3D(SOUND_SPILL, worldPos, 0.85f);
+}
+
+void AudioEvents::say(SoundId id, f32 gain) {
+    last_ = id;
+    engine_->play(id, gain);
+}
+
+void AudioEvents::say3D(SoundId id, const glm::vec3& worldPos, f32 gain) {
+    last_ = id;
+    engine_->play3D(id, worldPos, gain);
 }
 
 } // namespace audio

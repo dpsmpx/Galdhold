@@ -820,7 +820,14 @@ void testSecretTreasureAndItsQuest() {
 
         check(keeper.update(world, reg, sim::one({ ecs::Entity{}, far }), SEED) == 0,
               "издали клад не открывается");
+        audio::SoundRegistry::instance().init(48000);
+        audio::AudioEngine snd;
+        audio::events().setEngine(&snd);
+        audio::events().uiClick();
         const u32 spilled = keeper.update(world, reg, sim::one({ ecs::Entity{}, inside }), SEED);
+        check(audio::events().lastSound() == audio::SOUND_SPILL,
+              "высыпанное слышно своим звуком (ROADMAP 3.3.8)");
+        audio::events().setEngine(nullptr);
         {
             char m[120];
             std::snprintf(m, sizeof(m), "в камере высыпалось стопок: %u", spilled);
