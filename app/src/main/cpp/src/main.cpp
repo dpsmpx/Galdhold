@@ -3663,10 +3663,11 @@ struct Engine final : platform::App {
                 ui->notify(cfg::tr("Hold the button to mine"),
                            ui::theme::NoticeKind::Info);
             }
-            // Сорвано рукой (Player::tryInteract): шорох листвы и
-            // горсть листочков там, где росло (ROADMAP 3.4.14).
+            // Сорвано рукой (Player::tryInteract): шорох листвы с
+            // надломом стебля (ROADMAP 3.3.8) и горсть листочков там,
+            // где росло (ROADMAP 3.4.14).
             if (const player::Player::Gathered g = player->takeGathered(); g.any) {
-                audio::events().blockBreak(world::LEAVES, g.at);
+                audio::events().gather(g.at);
                 world::blockBreakBurst(glm::ivec3(glm::floor(g.at)), world::LEAVES);
             }
         }

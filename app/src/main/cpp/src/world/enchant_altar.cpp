@@ -189,7 +189,7 @@ EnchantResult applyEnchantment(ecs::Registry& reg,
 // ============================================================
 // Алтарь рядом
 // ============================================================
-bool altarNearby(ChunkManager& world, const glm::vec3& pos, f32 radius) {
+bool altarNearby(ChunkManager& world, const glm::vec3& pos, f32 radius, glm::vec3* where) {
     const i32 r = (i32)std::ceil(radius);
     const i32 px = (i32)std::floor(pos.x), py = (i32)std::floor(pos.y),
               pz = (i32)std::floor(pos.z);
@@ -200,7 +200,9 @@ bool altarNearby(ChunkManager& world, const glm::vec3& pos, f32 radius) {
                 if (rd.at(x, y, z) != ENCHANT_ALTAR) continue;
                 const f32 dx = std::clamp(pos.x, (f32)x, (f32)x + 1.f) - pos.x;
                 const f32 dz = std::clamp(pos.z, (f32)z, (f32)z + 1.f) - pos.z;
-                if (dx * dx + dz * dz < radius * radius) return true;
+                if (dx * dx + dz * dz >= radius * radius) continue;
+                if (where) *where = glm::vec3((f32)x + 0.5f, (f32)y + 0.5f, (f32)z + 0.5f);
+                return true;
             }
     return false;
 }

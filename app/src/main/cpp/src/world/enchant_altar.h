@@ -20,8 +20,10 @@ namespace world {
 ///
 /// Есть ли алтарь в radius от pos — тем же обходом блоков, что поиск
 /// станка (crafting::detectNearbyStation): до ближней точки блока, от
-/// шага вниз до роста вверх.
-bool altarNearby(ChunkManager& world, const glm::vec3& pos, f32 radius);
+/// шага вниз до роста вверх. `where` — середина алтаря: оттуда звучит
+/// зачарование.
+bool altarNearby(ChunkManager& world, const glm::vec3& pos, f32 radius,
+                 glm::vec3* where = nullptr);
 
 /// Рецепт зачарования. Применяется к экипированному оружию.
 struct EnchantRecipe {

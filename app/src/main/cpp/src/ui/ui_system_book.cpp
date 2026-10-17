@@ -65,6 +65,14 @@ u32 UiSystem::bookSpreadCount() const {
     return std::max<u32>(1u, ((u32)bookPages_.size() + per - 1u) / per);
 }
 
+void UiSystem::openBook(books::BookId id) {
+    openBook_ = books::compose(id);
+    bookSpread_ = 0;
+    bookPagedW_ = -1.f;
+    openScreen(Screen::Book);
+    audio::events().turnPage();
+}
+
 void UiSystem::turnBookPage(i32 d) {
     const i32 last = (i32)bookSpreadCount() - 1;
     bookSpread_ = (u32)std::clamp((i32)bookSpread_ + d, 0, std::max(0, last));
@@ -312,10 +320,11 @@ void UiSystem::drawBookScreen() {
 
     // ---- Листание ----
     const u32 spreads = bookSpreadCount();
+    // Кнопка щёлкает сама (drawButton); лист — шелестит.
     drawButton(L.prev, "<", ButtonTone::Normal, bookSpread_ > 0,
-               [this]() { audio::events().uiClick(); turnBookPage(-1); });
+               [this]() { audio::events().turnPage(); turnBookPage(-1); });
     drawButton(L.next, ">", ButtonTone::Normal, bookSpread_ + 1 < spreads,
-               [this]() { audio::events().uiClick(); turnBookPage(1); });
+               [this]() { audio::events().turnPage(); turnBookPage(1); });
 }
 
 } // namespace ui

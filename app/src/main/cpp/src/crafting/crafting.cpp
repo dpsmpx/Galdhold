@@ -293,8 +293,18 @@ StationType stationOfBlock(u16 blockId) {
     }
 }
 
+u16 stationBlock(StationType t) {
+    switch (t) {
+        case StationType::Workbench: return world::WORKBENCH;
+        case StationType::Anvil:     return world::ANVIL;
+        case StationType::Alchemy:   return world::ALCHEMY_TABLE;
+        default:                     return world::AIR;
+    }
+}
+
 StationType detectNearbyStation(world::ChunkManager& world,
-                                const glm::vec3& pos, f32 radius, StationType only)
+                                const glm::vec3& pos, f32 radius, StationType only,
+                                glm::vec3* where)
 {
     StationType best = StationType::None;
     f32 bestD2 = radius * radius;
@@ -315,7 +325,11 @@ StationType detectNearbyStation(world::ChunkManager& world,
                 const f32 dx = std::clamp(pos.x, (f32)x, (f32)x + 1.f) - pos.x;
                 const f32 dz = std::clamp(pos.z, (f32)z, (f32)z + 1.f) - pos.z;
                 const f32 d2 = dx * dx + dz * dz;
-                if (d2 < bestD2) { bestD2 = d2; best = t; }
+                if (d2 < bestD2) {
+                    bestD2 = d2;
+                    best = t;
+                    if (where) *where = glm::vec3((f32)x + 0.5f, (f32)y + 0.5f, (f32)z + 0.5f);
+                }
             }
     return best;
 }

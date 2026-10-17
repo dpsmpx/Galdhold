@@ -1620,13 +1620,9 @@ public:
         openScreen(Screen::Enchant);
     }
     /// Открыть книгу на первом развороте. Собирается заново при каждом
-    /// открытии: язык и реестры могли смениться.
-    void openBook(books::BookId id) {
-        openBook_ = books::compose(id);
-        bookSpread_ = 0;
-        bookPagedW_ = -1.f;
-        openScreen(Screen::Book);
-    }
+    /// открытии: язык и реестры могли смениться. Открытая книга
+    /// шелестит страницами (ROADMAP 3.3.8).
+    void openBook(books::BookId id);
     books::BookId openBookId() const { return openBook_.id; }
     /// Разворот, на котором открыта книга, и сколько их — по раскладке
     /// последнего кадра книги.

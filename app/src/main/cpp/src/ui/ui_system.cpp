@@ -443,13 +443,18 @@ void UiSystem::showOutcome(player::Player& actor, const player::ScreenOutcome& o
         } else if (r == items::UseResult::NoEffect) {
             notify(cfg::tr("No effect"));
         } else if (r == items::UseResult::Consumed) {
+            // Съеденное и выпитое слышно: своё у еды и у зелья
+            // (ROADMAP 3.3.8). Брошенное звучит броском.
+            const items::ItemCategory c = items::items().get(o.itemId).category;
+            if (c == items::ItemCategory::Food)        audio::events().eat();
+            else if (c == items::ItemCategory::Potion) audio::events().drink();
             sayConsumed(o.itemId);
         } else if (r == items::UseResult::Broken) {
             audio::events().uiError();
             notify(cfg::tr("Broken — repair it first"), theme::NoticeKind::Danger);
         } else if (r == items::UseResult::Read) {
             // Книга уже на полке: открыть её, а из паузы — перечитать.
-            audio::events().uiClick();
+            // Звук — шелест страниц самой книги (openBook).
             selectedInvSlot = -1;
             notify(cfg::tr("The book is now in the pause menu"));
             openBook(books::bookRegistry().byItem(o.itemId));
@@ -472,11 +477,15 @@ void UiSystem::showOutcome(player::Player& actor, const player::ScreenOutcome& o
     case K::Craft:
     case K::Repair:
         if ((crafting::CraftStatus)o.result == crafting::CraftStatus::Ok) {
-            audio::events().craft();
-            if (o.kind == K::Craft)
+            // Работа звучит своим станком и оттуда, где он стоит
+            // (ROADMAP 3.3.8).
+            if (o.kind == K::Craft) {
+                audio::events().craft(o.station, o.at);
                 notify(T(StrKey::Notif_Crafted), theme::NoticeKind::Good);
-            else
+            } else {
+                audio::events().repair(o.at);
                 notify(cfg::tr("Repaired"), theme::NoticeKind::Good);
+            }
         } else {
             audio::events().uiError();
             // Отказ — строкой «плохого» тона, как прочие отказы (3.3.5).
@@ -486,7 +495,7 @@ void UiSystem::showOutcome(player::Player& actor, const player::ScreenOutcome& o
         break;
     case K::Enchant: {
         const bool ok = (world::EnchantResult)o.result == world::EnchantResult::Ok;
-        if (ok) audio::events().enchant();
+        if (ok) audio::events().enchant(o.at);
         notify(world::enchantResultString((world::EnchantResult)o.result),
                ok ? theme::NoticeKind::Good : theme::NoticeKind::Danger);
         break;
@@ -494,7 +503,7 @@ void UiSystem::showOutcome(player::Player& actor, const player::ScreenOutcome& o
     case K::TradeBuy:
     case K::TradeSell: {
         const bool ok = (trade::TradeResult)o.result == trade::TradeResult::Ok;
-        if (ok) audio::events().pickupCoin();
+        if (ok) audio::events().trade(o.at);
         else    audio::events().uiError();
         notify(trade::statusString((trade::TradeResult)o.result),
                ok ? theme::NoticeKind::Info : theme::NoticeKind::Danger);
