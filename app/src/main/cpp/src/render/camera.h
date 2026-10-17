@@ -480,7 +480,6 @@ public:
         u.skyLinear = glm::vec4(skyLin, above);
         u.weather   = glm::vec4(cloud_, precip_, rainbow_, snowMix_);
         u.wind      = glm::vec4(wind_.x, wind_.y, timeSec, tintSeed_);
-        u.clouds    = glm::vec4((f32)cloudDrift_.x, (f32)cloudDrift_.y, 0.f, 0.f);
 
         // ---- точечные источники ----
         //
@@ -490,6 +489,8 @@ public:
         // месту источника, иначе все факелы в пещере вспыхивают в
         // такт, как гирлянда.
         defaultGraphicsUbo(u);
+        // Снос облаков — после полей по умолчанию: там он нулевой.
+        u.clouds = glm::vec4((f32)cloudDrift_.x, (f32)cloudDrift_.y, 0.f, 0.f);
 
         u.lightInfo = glm::vec4((f32)lightCount_, 0.f, 0.f, 0.f);
         for (u32 i = 0; i < MAX_GPU_LIGHTS; ++i) {
