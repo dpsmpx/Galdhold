@@ -844,6 +844,14 @@ kind = "book"
 value = 15
 bound = true
 
+# Записки путника — книга-гайд, она же справка (ROADMAP 3.3.5): в
+# сумке нового мира; не продаётся.
+[guide_book]
+name = "Traveller's Notes"
+kind = "book"
+value = 1
+bound = true
+
 # ============ Валюта ============
 
 [gold_coin]

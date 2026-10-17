@@ -375,3 +375,152 @@ void testBookScreens() {
               "значок книги в ремесле открывает книгу рецептов");
     }
 }
+
+// ------------------------------------------------------------
+// Записки путника — книга-гайд, она же справка (ROADMAP 3.3.5,
+// решение автора 17 октября 2026): в сумке нового мира, кнопкой
+// «Справка» — из паузы; одна книга — один текст в одном месте.
+// ------------------------------------------------------------
+void testGuideBook() {
+    group("книги: Записки путника — гайд нового мира, он же справка");
+
+    // ---- 1. Книга из файла: предмет, главы, перевод ----
+    const books::BookDef& def = books::bookRegistry().get(books::BOOK_GUIDE);
+    check(def.item == items::ITEM_GUIDE_BOOK &&
+              books::bookRegistry().byItem(items::ITEM_GUIDE_BOOK) == books::BOOK_GUIDE &&
+              items::items().get(items::ITEM_GUIDE_BOOK).category == items::ItemCategory::Book &&
+              def.generator == books::Generator::None,
+          "Записки путника — книга из файла со своим предметом");
+    bool full = def.chapters.size() >= 10;
+    for (const books::Chapter& c : def.chapters) full = full && !c.title.empty() && !c.blocks.empty();
+    check(full, "глав не меньше десяти, у каждой — заголовок и текст");
+    {
+        RussianForTest ru;
+        const books::Book b = books::compose(books::BOOK_GUIDE);
+        // Латиница — только в разметке значков: всё, что читает игрок,
+        // переведено.
+        auto latin = [](const std::string& s) {
+            for (const books::Run& r : books::parseRuns(s)) {
+                if (r.icon) continue;
+                for (char ch : r.text)
+                    if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')) return true;
+            }
+            return false;
+        };
+        std::string left;
+        if (latin(b.title)) left = b.title;
+        usize icons = 0;
+        for (const books::Chapter& c : b.chapters) {
+            if (latin(c.title) && left.empty()) left = c.title;
+            for (const books::Block& k : c.blocks) {
+                if (latin(k.text) && left.empty()) left = k.text;
+                for (const books::Run& r : books::parseRuns(k.text)) icons += r.icon ? 1u : 0u;
+            }
+        }
+        char m[200];
+        std::snprintf(m, sizeof(m), "по-русски — без английских слов%s%.80s",
+                      left.empty() ? "" : "; осталось: ", left.c_str());
+        check(left.empty(), m);
+        check(icons >= 20, "значки предметов стоят прямо в тексте");
+    }
+
+    // ---- 2. В сумке нового участника — один раз ----
+    {
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+        books::giveGuide(reg, pl.entity());
+        books::giveGuide(reg, pl.entity());
+        items::Inventory* inv = pl.inventory();
+        check(inv->countOf(items::ITEM_GUIDE_BOOK) == 1, "новый участник — Записки путника в сумке, одни");
+        // Прочитал — книга ушла из сумки на полку (как книга рецептов), и
+        // вторая уже не кладётся.
+        i32 slot = -1;
+        for (u32 i = 0; i < items::INV_MAIN_SLOTS + items::INV_HOTBAR_SLOTS && slot < 0; ++i)
+            if (inv->at(i).itemId == items::ITEM_GUIDE_BOOK) slot = (i32)i;
+        const items::UseResult r = slot >= 0 ? items::useItemFromSlot(reg, pl.entity(), (u32)slot)
+                                             : items::UseResult::Failed;
+        books::giveGuide(reg, pl.entity());
+        const auto* lib = reg.get<books::Library>(pl.entity());
+        check(r == items::UseResult::Read && inv->countOf(items::ITEM_GUIDE_BOOK) == 0 &&
+                  lib && lib->has(books::BOOK_GUIDE),
+              "прочитал — на полке, из сумки ушла, и второй не кладётся");
+    }
+    // Выдаёт создание участника — и при первом запуске, и в новом мире
+    // (makeWorld): в мире первого запуска книги иначе не было бы
+    // (находка проверяющего PR #195). Загрузка заменяет сумку и полку
+    // целиком — у сохранённого мира они свои.
+    {
+        const std::string src = readSource("app/src/main/cpp/src/main.cpp");
+        const std::string init = "player->init(registry, playerSpawn);";
+        u32 inits = 0, given = 0;
+        for (usize at = src.find(init); at != std::string::npos; at = src.find(init, at + 1)) {
+            ++inits;
+            const usize next = src.find(init, at + 1);
+            const usize g = src.find("books::giveGuide(registry, player->entity());", at);
+            if (g != std::string::npos && (next == std::string::npos || g < next) && g - at < 600) ++given;
+        }
+        char m[160];
+        std::snprintf(m, sizeof(m), "Записки кладёт каждое создание участника (%u из %u)", given, inits);
+        check(inits >= 2 && given == inits, m);
+    }
+
+    // ---- 3. «Справка» в паузе: открыть и переложить на полку ----
+    {
+        UiRig rig(2400, 1080, 420);
+        rig.pl.inventory()->addItem(items::ITEM_GUIDE_BOOK, 1);
+        const auto& items = ui::menuEntries();
+        usize help = items.size();
+        for (usize k = 0; k < items.size(); ++k)
+            if (items[k].label == config::StrKey::Menu_Help) help = k;
+        check(help < items.size() && items[help].group == ui::MenuGroup::Game,
+              "в паузе — «Справка» в группе «Игра»");
+        if (help < items.size()) {
+            // Раскладка — с полкой участника, как её рисует пауза: значок
+            // книги удлиняет левый столбец и сдвигает блок.
+            const auto helpRect = [&] {
+                const auto* l = rig.reg.get<books::Library>(rig.pl.entity());
+                return rig.sys.pauseLayout(l ? l->shelf : 0u).entries[help];
+            };
+            rig.sys.enterGame();
+            rig.sys.openScreen(ui::Screen::PauseMenu);
+            rig.frame();
+            rig.tap(helpRect);
+            check(rig.sys.screen == ui::Screen::Book && rig.sys.openBookId() == books::BOOK_GUIDE,
+                  "«Справка» открывает Записки путника");
+            check(rig.pl.inventory()->countOf(items::ITEM_GUIDE_BOOK) == 0 &&
+                      rig.reg.get<books::Library>(rig.pl.entity())->has(books::BOOK_GUIDE),
+                  "и перекладывает их из сумки на полку");
+            rig.sys.onBackPressed();
+            check(rig.sys.screen == ui::Screen::PauseMenu, "«назад» — снова в паузу");
+
+            // С полки «Справка» открывает книгу сразу; прочитанные
+            // Записки — значком на полке паузы, как другие книги (§8.5).
+            rig.frame();
+            rig.tap(helpRect);
+            check(rig.sys.screen == ui::Screen::Book && rig.sys.openBookId() == books::BOOK_GUIDE,
+                  "с полки «Справка» открывает Записки сразу");
+            rig.sys.onBackPressed();
+            const auto* lib = rig.reg.get<books::Library>(rig.pl.entity());
+            bool guideIcon = false;
+            for (const auto& b : rig.sys.pauseLayout(lib ? lib->shelf : 0u).books)
+                guideIcon |= b.first == books::BOOK_GUIDE;
+            check(guideIcon, "прочитанные Записки — значком на полке паузы");
+        }
+    }
+
+    // ---- 4. Пауза с «Справкой» и полкой влезает (находка проверяющего) ----
+    // 960×540 dp: группа «Игра» — под статистикой, а не под разделами.
+    {
+        UiRig rig(1920, 1080, 320);
+        rig.sys.enterGame();
+        rig.sys.openScreen(ui::Screen::PauseMenu);
+        rig.frame();
+        const u32 shelf = (1u << books::BOOK_RECIPES) | (1u << books::BOOK_GUIDE);
+        const ui::PauseLayout L = rig.sys.pauseLayout(shelf);
+        char m[200];
+        std::snprintf(m, sizeof(m), "960x540 dp: пауза с полкой и «Справкой» влезает (%.0f из %.0f px)",
+                      (double)L.contentH, (double)L.area.h);
+        check(L.columns && L.contentH <= L.area.h + 0.5f && L.block.w > 0.f, m);
+    }
+}

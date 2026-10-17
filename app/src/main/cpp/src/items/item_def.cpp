@@ -120,6 +120,7 @@ constexpr ItemKey KEYS[] = {
     { ITEM_BERRY_BLUE, "berry_blue" },
     { ITEM_BERRY_YELLOW, "berry_yellow" },
     { ITEM_RECIPE_BOOK, "recipe_book" },
+    { ITEM_GUIDE_BOOK, "guide_book" },
     { ITEM_GOLD_COIN, "gold_coin" },
 };
 constexpr usize KEY_COUNT = sizeof(KEYS) / sizeof(KEYS[0]);

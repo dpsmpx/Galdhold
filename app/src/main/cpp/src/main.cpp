@@ -75,6 +75,7 @@
 #include "ui/logo_icon.h"
 #include "render/iso_save.h"
 
+#include "books/book.h"
 #include "player/player.h"
 #include "player/player_command.h"
 #include "player/screen_action.h"
@@ -1156,15 +1157,19 @@ struct Engine final : platform::App {
 
             player = std::make_unique<player::Player>();
             player->init(registry, playerSpawn);
+            // Записки путника — книга-гайд, она же справка (ROADMAP 3.3.5):
+            // в сумке каждого нового участника. Загруженное сохранение
+            // заменит сумку и полку целиком (save_inventory, save_player).
+            books::giveGuide(registry, player->entity());
             // Дальность камеры — та, до которой игрок довёл щипком в
             // прошлый раз: это привычка руки, а не состояние мира.
             player->thirdPersonDistance =
                 std::clamp(cfg::settingsConst().cameraDistance,
                            player::Player::CAM_DIST_MIN, player::Player::CAM_DIST_MAX);
 
-            // Сумка пуста: игра начинается с нуля. Всё нужное добывается
-            // в мире — палки с кроны, кремень из щебня, дальше по цепочке
-            // (crafting/recipe.cpp).
+            // В сумке — только Записки путника: игра начинается с нуля.
+            // Всё нужное добывается в мире — палки с кроны, кремень из
+            // щебня, дальше по цепочке (crafting/recipe.cpp).
 
             spawner        = std::make_unique<mobs::Spawner>();
             // Спавнер помнит побеждённых боссов — сюжет спрашивает его,
@@ -1758,6 +1763,8 @@ struct Engine final : platform::App {
         if (hadPlayer) {
             player = std::make_unique<player::Player>();
             player->init(registry, playerSpawn);
+            // С Записками путника, как при первом запуске (ROADMAP 3.3.5).
+            books::giveGuide(registry, player->entity());
             player->thirdPersonDistance = camDist;
         }
 
