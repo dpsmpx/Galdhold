@@ -254,15 +254,6 @@ bool owns(ecs::Registry& reg, ecs::Entity who, BookId b) {
     return item != items::ITEM_NONE && inv && inv->countOf(item) > 0;
 }
 
-void shelve(ecs::Registry& reg, ecs::Entity who, BookId b) {
-    if (b == BOOK_NONE || b >= BOOK_COUNT) return;
-    if (!reg.get<Library>(who)) reg.add(who, Library{});
-    if (Library* lib = reg.get<Library>(who)) lib->add(b);
-    const u16 item = bookRegistry().get(b).item;
-    if (items::Inventory* inv = reg.get<items::Inventory>(who); inv && item != items::ITEM_NONE)
-        inv->removeItem(item, (u16)inv->countOf(item));
-}
-
 void giveGuide(ecs::Registry& reg, ecs::Entity who) {
     const u16 item = bookRegistry().get(BOOK_GUIDE).item;
     items::Inventory* inv = reg.get<items::Inventory>(who);

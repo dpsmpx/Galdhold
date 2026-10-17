@@ -120,6 +120,9 @@ struct MenuEntry {
     config::StrKey label;
     Screen      target;
     MenuGroup   group;
+    /// Раздел — справка: открывает книгу-гайд (UiSystem::openGuide), а
+    /// не экран `target` сам по себе.
+    bool        guide = false;
 };
 const std::vector<MenuEntry>& menuEntries();
 
@@ -1624,9 +1627,11 @@ public:
     /// открытии: язык и реестры могли смениться. Открытая книга
     /// шелестит страницами (ROADMAP 3.3.8).
     void openBook(books::BookId id);
-    /// Справка: книга-гайд из паузы (ROADMAP 3.3.5) — на полку
-    /// участника (books::shelve) и открыть.
-    void openGuide(player::Player& player);
+    /// Справка: книга-гайд из паузы (ROADMAP 3.3.5). На полке — открыть;
+    /// в сумке (`bagSlot`) — прочитать командой участника, как «Читать»
+    /// в сумке: книга уйдёт на полку и откроется. Нет ни там, ни там —
+    /// просто открыть: справка доступна всегда.
+    void openGuide(bool onShelf, i32 bagSlot);
     books::BookId openBookId() const { return openBook_.id; }
     /// Разворот, на котором открыта книга, и сколько их — по раскладке
     /// последнего кадра книги.

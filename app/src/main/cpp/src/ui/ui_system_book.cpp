@@ -73,9 +73,12 @@ void UiSystem::openBook(books::BookId id) {
     audio::events().turnPage();
 }
 
-void UiSystem::openGuide(player::Player& player) {
-    if (auto* reg = player.registryHandle()) books::shelve(*reg, player.entity(), books::BOOK_GUIDE);
-    openBook(books::BOOK_GUIDE);
+void UiSystem::openGuide(bool onShelf, i32 bagSlot) {
+    if (onShelf || bagSlot < 0) { openBook(books::BOOK_GUIDE); return; }
+    player::ScreenAction a;
+    a.kind = player::ScreenActionKind::UseItem;
+    a.slot = (u32)bagSlot;
+    act(a);
 }
 
 void UiSystem::turnBookPage(i32 d) {
