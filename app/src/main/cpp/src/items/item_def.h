@@ -117,11 +117,6 @@ struct ItemDef {
         u16 effectId;      // для Potion / Food
     } payload{};
 
-    /// Атлас-иконка — либо block id (тайл в block atlas),
-    /// либо специальный тайл (для не-блочных предметов).
-    u8  iconTile     = 0;   // 0..255
-    bool iconIsBlock = true;  // true → block atlas, false → item atlas (Phase 13)
-
     /// Для Potion / Food — эффекты
     f32 restoreHealth  = 0.f;
     f32 restoreMana    = 0.f;

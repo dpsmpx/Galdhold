@@ -1753,10 +1753,10 @@ void testContentFiles() {
               axe.toolTier == 3 && axe.payload.weaponId == combat::WEAPON_IRON_AXE,
               "железный топор прочитан из content/items.toml: оружие по имени и топор");
         const auto& anvil = R.get(items::ITEM_ANVIL);
-        check(anvil.category == items::ItemCategory::Block && anvil.iconIsBlock &&
+        check(anvil.category == items::ItemCategory::Block &&
               anvil.payload.blockId == world::ANVIL && anvil.maxStack == 4 &&
               R.blockToItem(world::ANVIL) == items::ITEM_ANVIL,
-              "наковальня — блок по ключу, значок — его грань, добыча даёт её же");
+              "наковальня — блок по ключу, добыча даёт её же");
         check(R.blockToItem(world::GRAVEL) == items::ITEM_FLINT &&
               R.blockToItem(world::TRUNK) == items::ITEM_WOOD &&
               R.blockToItem(world::DRY_GRASS) == items::ITEM_GRASS &&

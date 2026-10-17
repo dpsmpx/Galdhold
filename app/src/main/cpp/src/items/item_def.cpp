@@ -136,17 +136,13 @@ ItemDef readItem(data::Table& t, std::string& name, data::Errors& err) {
     d.maxStack = (u16)t.integer("stack", 1, err);
     d.value    = (u32)t.integer("value", err);
 
-    // Значок: у блока — грань самого блока, у прочего — тайл атласа
-    // предметов.
-    d.iconIsBlock = d.category == ItemCategory::Block;
+    // Значок рисуется моделью предмета (items/item_models), у блока —
+    // самим блоком в миниатюре.
     if (d.category == ItemCategory::Block) {
         const std::string b = t.string("block", err);
         d.payload.blockId = world::blockByKey(b);
         if (d.payload.blockId == world::AIR && !b.empty())
             t.fail(err, "block", "«" + b + "» — такого блока нет");
-        d.iconTile = (u8)d.payload.blockId;
-    } else {
-        d.iconTile = (u8)t.integer("icon", 0, err);
     }
     if (d.category == ItemCategory::Weapon) {
         const std::string w = t.string("weapon", err);

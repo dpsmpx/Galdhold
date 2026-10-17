@@ -194,8 +194,11 @@ public:
     /// Снести облака ветром за кадр: снос копится, а не считается как
     /// «ветер × время». Звать раз в кадр, после setWeather. Это
     /// представление: на мир и на такт не влияет.
-    void driftClouds(f32 dt) { cloudDrift_ += wind_ * dt; }
-    glm::vec2 cloudDrift() const { return cloudDrift_; }
+    ///
+    /// Копится в double: во float после суток игры шаг кадра стал бы
+    /// меньше точности числа, и облака поехали бы ступенями.
+    void driftClouds(f32 dt) { cloudDrift_ += glm::dvec2(wind_) * (f64)dt; }
+    glm::vec2 cloudDrift() const { return glm::vec2(cloudDrift_); }
 
     /// Зерно мира. Из него шейдер террейна берёт крапчатость блоков:
     /// один мир пестрит всегда одинаково, разные — по-разному.
@@ -477,7 +480,7 @@ public:
         u.skyLinear = glm::vec4(skyLin, above);
         u.weather   = glm::vec4(cloud_, precip_, rainbow_, snowMix_);
         u.wind      = glm::vec4(wind_.x, wind_.y, timeSec, tintSeed_);
-        u.clouds    = glm::vec4(cloudDrift_.x, cloudDrift_.y, 0.f, 0.f);
+        u.clouds    = glm::vec4((f32)cloudDrift_.x, (f32)cloudDrift_.y, 0.f, 0.f);
 
         // ---- точечные источники ----
         //
@@ -527,7 +530,7 @@ private:
     f32 near_ = 0.1f, far_ = FAR_PLANE_MIN;
     f32 cloud_ = 0.f, precip_ = 0.f, rainbow_ = 0.f, snowMix_ = 0.f;
     glm::vec2 wind_{0.f};
-    glm::vec2 cloudDrift_{0.f};   ///< снос облаков, блоков (driftClouds)
+    glm::dvec2 cloudDrift_{0.0};  ///< снос облаков, блоков (driftClouds)
     f32       tintSeed_ = 0.f;
     i32 debugShading_ = 0;
     bool debugCamera_ = false;
