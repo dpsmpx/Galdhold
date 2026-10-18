@@ -131,7 +131,7 @@ void UiSystem::drawDialogueScreen(player::Player& player,
             a.kind = player::ScreenActionKind::DialogueChoice;
             a.slot = (u32)i;
             a.dst = (i32)d->currentNodeId;
-            a.target = reg->stableId((ecs::Entity)d->npcEntity);
+            a.target = reg->stableId(reg->fromId(d->npcEntity));
             act(a);
         });
         const bool pressed = ui_.isInteractivePressed(idx);

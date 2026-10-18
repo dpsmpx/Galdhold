@@ -3046,7 +3046,7 @@ struct Engine final : platform::App {
             if (act == npc::DialogueAction::OpenTrade) {
                 // Прилавок — с личным запасом жителя (3.2.9): он
                 // меняется, поэтому собирается при каждом открытии.
-                const ecs::Entity who = (ecs::Entity)dlg->npcEntity;
+                const ecs::Entity who = registry.fromId(dlg->npcEntity);
                 if (const auto* tag = registry.get<npc::NpcTag>(who))
                     trade::prepareCounter(registry, who, tag->home, tag->persistKey);
                 ui->openTrade(dlg->npcEntity);

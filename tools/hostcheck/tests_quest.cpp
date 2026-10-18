@@ -2035,29 +2035,37 @@ void testStoryChainRealPath() {
         quests::StoryProgress* sp = nullptr;
         auto* ab = reg.get<progression::Abilities>(p);
         bool ok = ab != nullptr;
+        const char* stage = "нет способностей";
+        int atChapter = -1;
         ++worlds;
         // Две первые главы: к соседям и на башню (за неё — рывок).
         for (int ch = 0; ok && ch < 2; ++ch) {
+            atChapter = ch;
             if (auto* ai = reg.get<npc::NpcAI>(giver)) { ai->offeredQuest = 0; ai->offerCooldown = 0.f; }
             ok = choose(npc::DialogueAction::AcceptQuest);
+            stage = "не взята у раздатчика";
             sp = reg.get<quests::StoryProgress>(p);
             ok = ok && sp != nullptr;
             const quests::Quest* q = nullptr;
             for (const ecs::Entity qe : reg.get<quests::QuestLog>(p)->activeQuests)
                 if (auto* qq = reg.get<quests::Quest>(qe); qq && qq->isStory()) q = qq;
             ok = ok && q && q->state == quests::QuestState::Active;
-            if (!ok) break;
+            if (!ok) { stage = "в журнале нет активной главы"; break; }
             // Не дошёл — не засчитано; дошёл — засчитано.
             quests::notifyLocationReached(reg, (u32)p, home);
             const bool earlyDone = q->state == quests::QuestState::Completed;
             quests::notifyLocationReached(reg, (u32)p, q->tmpl.targetLocation);
             ok = !earlyDone && q->state == quests::QuestState::Completed;
+            if (!ok) { stage = earlyDone ? "засчитана, не дойдя" : "у цели не засчитана"; break; }
             const u8 before = sp->chapter;
-            ok = ok && choose(npc::DialogueAction::CompleteQuest) && sp->chapter == before + 1;
+            ok = choose(npc::DialogueAction::CompleteQuest) && sp->chapter == before + 1;
+            if (!ok) stage = "не сдана раздатчику";
         }
         if (ok && ab->has(progression::ABILITY_DASH)) ++walked;
-        std::snprintf(m, sizeof(m), "мир %d: глав по-настоящему сдано до рывка — %s", k,
-                      ok && ab->has(progression::ABILITY_DASH) ? "да" : "нет");
+        if (ok && !ab->has(progression::ABILITY_DASH)) stage = "рывка нет";
+        std::snprintf(m, sizeof(m), "мир %d: глав по-настоящему сдано до рывка — %s (глава %d: %s)", k,
+                      ok && ab->has(progression::ABILITY_DASH) ? "да" : "нет", atChapter + 1,
+                      ok && ab->has(progression::ABILITY_DASH) ? "—" : stage);
         check(ok && ab->has(progression::ABILITY_DASH), m);
     }
     check(walked == worlds, "во всех мирах цепочка идёт настоящим путём, рывок — за башню");
@@ -2083,4 +2091,39 @@ void testStoryChainRealPath() {
         check(far && reg.get<quests::Quest>(qe)->state == quests::QuestState::Completed,
               "клад: сверху — не найден, докопался до тайника — найден");
     }
+}
+
+// ------------------------------------------------------------
+// Голый номер сущности — только через reg.fromId (найдено проверкой
+// настоящего пути цепочки, 18 октября 2026): `(ecs::Entity)номер` даёт
+// поколение 0, а реестр сверяет поколение. Сданное задание уничтожается,
+// его номер достаётся следующему с новым поколением — и взятое задание
+// ложилось в журнал невидимым: не показывалось и не двигалось. Так же
+// разговор, прилавок и торговля с жителем, чей номер переиспользован.
+// ------------------------------------------------------------
+void testEntityFromNumber() {
+    group("сущность по номеру: текущее поколение, а не нулевое");
+    ecs::Registry reg;
+    const ecs::Entity first = reg.create();
+    reg.destroy(first);
+    const ecs::Entity again = reg.create();
+    check(again.id == first.id && again.gen != first.gen, "номер переиспользован с новым поколением");
+    check(!reg.alive(ecs::Entity{ again.id }) && reg.fromId(again.id) == again,
+          "по голому номеру — только reg.fromId: приведение даёт мёртвый дескриптор");
+    const char* FILES[] = {
+        "app/src/main/cpp/src/npc/dialogue.cpp",          "app/src/main/cpp/src/main.cpp",
+        "app/src/main/cpp/src/player/screen_action.cpp",  "app/src/main/cpp/src/ui/ui_system.cpp",
+        "app/src/main/cpp/src/ui/ui_system_talk.cpp",     "app/src/main/cpp/src/ui/ui_system_craft.cpp",
+    };
+    std::string bad;
+    for (const char* f : FILES) {
+        const std::string src = readSource(f);
+        for (usize at = src.find("(ecs::Entity)"); at != std::string::npos;
+             at = src.find("(ecs::Entity)", at + 1)) {
+            const char next = at + 13 < src.size() ? src[at + 13] : ' ';
+            if (std::isalpha((unsigned char)next) || next == '_') { bad += f; bad += ' '; break; }
+        }
+    }
+    check(bad.empty(), bad.empty() ? "приведений голого номера к сущности не осталось"
+                                   : ("приведение номера к сущности: " + bad).c_str());
 }

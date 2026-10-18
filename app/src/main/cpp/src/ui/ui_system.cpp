@@ -406,7 +406,7 @@ player::ScreenAction UiSystem::tradeAction(player::ScreenActionKind kind,
     a.item = itemId;
     a.count = count;
     const ecs::Registry* reg = actor_ ? actor_->registryHandle() : nullptr;
-    if (reg) a.target = reg->stableId((ecs::Entity)tradeCtx.traderEntity);
+    if (reg) a.target = reg->stableId(reg->fromId(tradeCtx.traderEntity));
     return a;
 }
 

@@ -431,7 +431,7 @@ void UiSystem::drawTradeScreen(player::Player& player) {
 
     auto* reg = player.registryHandle();
     auto* tinv = reg
-        ? reg->get<trade::TradeInventory>((ecs::Entity)tradeCtx.traderEntity)
+        ? reg->get<trade::TradeInventory>(reg->fromId(tradeCtx.traderEntity))
         : nullptr;
 
     // Одна сетка на обе вкладки.
@@ -523,7 +523,7 @@ void UiSystem::drawTradeScreen(player::Player& player) {
         for (const auto& e : tinv->entries) {
             // Сколько есть — склад деревни сверх её запаса (trade.h).
             const u32 stock = e.isBuyable
-                ? trade::available(*reg, (ecs::Entity)tradeCtx.traderEntity, e.itemId) : 0;
+                ? trade::available(*reg, reg->fromId(tradeCtx.traderEntity), e.itemId) : 0;
             if (stock == 0) continue;
             // Книгу, которая уже есть, не предлагают вовсе: карточка
             // «уже есть» была бы лишней строкой на каждый заход.
@@ -539,7 +539,7 @@ void UiSystem::drawTradeScreen(player::Player& player) {
 
             const u16 itemId = e.itemId;
             const auto q = trade::quoteBuy(*reg, player.entity(),
-                                           (ecs::Entity)tradeCtx.traderEntity,
+                                           reg->fromId(tradeCtx.traderEntity),
                                            itemId, 1);
 
             const bool ok = (q.result == trade::TradeResult::Ok);
@@ -579,7 +579,7 @@ void UiSystem::drawTradeScreen(player::Player& player) {
             const u32 have   = s.count;
             const auto q = reg
                 ? trade::quoteSell(*reg, player.entity(),
-                                   (ecs::Entity)tradeCtx.traderEntity,
+                                   reg->fromId(tradeCtx.traderEntity),
                                    itemId, 1)
                 : trade::Quote{};
 

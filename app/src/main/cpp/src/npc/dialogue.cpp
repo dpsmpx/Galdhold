@@ -591,7 +591,7 @@ bool applyChoice(ecs::Registry& reg,
         // Добавляем в журнал игрока
         auto* log = reg.get<quests::QuestLog>(dlg.playerEntity);
         if (log) {
-            log->addActive((ecs::Entity)ai->offeredQuest);
+            log->addActive(reg.fromId(ai->offeredQuest));
         }
 
         // Очищаем offeredQuest — NPC будет предлагать новый квест

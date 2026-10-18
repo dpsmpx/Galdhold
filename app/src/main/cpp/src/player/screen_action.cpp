@@ -211,7 +211,7 @@ ScreenOutcome perform(ActionScene s, Player& actor, const ScreenAction& a) {
         // Тот же разговор и тот же узел, что видел экран: иначе выбор
         // относился бы к реплике, которой уже нет.
         if (!d || !d->active || (i32)d->currentNodeId != a.dst ||
-            s.reg.stableId((ecs::Entity)d->npcEntity) != a.target) {
+            s.reg.stableId(s.reg.fromId(d->npcEntity)) != a.target) {
             o.dialogueGoesOn = d && d->active;
             break;
         }
