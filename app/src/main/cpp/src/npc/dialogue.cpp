@@ -58,7 +58,8 @@ DialogueNode readNode(data::Table& t, data::Errors& err) {
         ch.action = (DialogueAction)c.choice(
             "action",
             { "none", "accept_quest", "complete_quest", "open_trade", "open_craft",
-              "heal", "end", "reputation_check", "gift_weapon", "teach_parry" },
+              "heal", "end", "reputation_check", "gift_weapon", "teach_parry",
+              "learn_resonance" },
             (u32)DialogueAction::None, err);
         ch.nextNodeId = (u32)c.integer("next", 0, err);
         c.finish(err);
@@ -337,7 +338,18 @@ bool startDialogue(ecs::Registry& reg,
                 startNode = GUARD_LESSON_NODE;
             }
         }
-    const bool teaching = std::strcmp(dialogueRoot, GUARD_GIFT_DIALOGUE) == 0;
+    // ---- Кузнец объясняет Резонанс (3.4.1, фазы 2–4) ----
+    //
+    // После первого проявления — пока не объяснил: сталь звенела сама, и
+    // кузнец это слышал. Тоже разговор, а не место: так же скажет кузнец
+    // любой деревни.
+    if (auto* tag = reg.get<NpcTag>(npcEntity);
+        tag && npcRegistry().get(tag->id).role == NpcRole::Blacksmith)
+        if (const auto* ab = reg.get<progression::Abilities>(playerEntity);
+            ab && ab->resonanceAwoken && !ab->resonanceTaught)
+            dialogueRoot = BLACKSMITH_RESONANCE_DIALOGUE;
+    const bool teaching = std::strcmp(dialogueRoot, GUARD_GIFT_DIALOGUE) == 0 ||
+                          std::strcmp(dialogueRoot, BLACKSMITH_RESONANCE_DIALOGUE) == 0;
 
     const auto& tmpl = dialogues().get(dialogueRoot);
     if (tmpl.nodes.empty()) return false;
@@ -697,6 +709,19 @@ bool applyChoice(ecs::Registry& reg,
             }
             LOGI("Страж отдал первое оружие: защита получена");
         }
+        if (choice.nextNodeId != 0 && dlg.findNode(choice.nextNodeId)) {
+            dlg.currentNodeId = choice.nextNodeId;
+            dlg.highlightedChoice = -1;
+            return true;
+        }
+        dlg.active = false;
+        return false;
+    }
+
+    // ---- Кузнец объяснил Резонанс ----
+    case DialogueAction::LearnResonance: {
+        if (auto* ab = reg.get<progression::Abilities>(dlg.playerEntity))
+            ab->resonanceTaught = true;
         if (choice.nextNodeId != 0 && dlg.findNode(choice.nextNodeId)) {
             dlg.currentNodeId = choice.nextNodeId;
             dlg.highlightedChoice = -1;

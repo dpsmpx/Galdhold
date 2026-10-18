@@ -3799,6 +3799,82 @@ void testGuardTeaches() {
           "сумка полна — клинок лежит под ногами, защита получена");
 }
 
+// ------------------------------------------------------------
+// Кузнец объясняет Резонанс (ROADMAP 3.4.1, раздел 5, фазы 2–4; решение
+// автора 18 октября 2026): после первого проявления — урок, один раз;
+// до проявления и после урока — обычный разговор; объяснённое
+// переживает сохранение.
+// ------------------------------------------------------------
+void testBlacksmithExplainsResonance() {
+    group("кузнец объясняет Резонанс после первого проявления, один раз");
+
+    world::blocks();
+    items::items();
+    world::ChunkManager wd(0x6A7Eull, 1);
+    ecs::Registry reg;
+    // Участник целиком — его же потом пишет и читает сохранение.
+    player::Player pl;
+    pl.init(reg, glm::vec3(0.5f, 70.f, 0.5f));
+    const ecs::Entity p = pl.entity();
+    const ecs::Entity smith = reg.create();
+    reg.add(smith, ecs::Transform{ glm::vec3(2.5f, 70.f, 0.5f) });
+    npc::NpcTag tag; tag.id = npc::NPC_BLACKSMITH;
+    reg.add(smith, tag);
+    reg.add(smith, npc::NpcAI{});
+    const char* root = npc::npcRegistry().get(npc::NPC_BLACKSMITH).dialogueRoot;
+    auto talk = [&]() -> npc::ActiveDialogue* {
+        if (!npc::startDialogue(reg, wd, (u32)p, (u32)smith, root)) return nullptr;
+        return reg.get<npc::ActiveDialogue>(p);
+    };
+    auto lesson = [](const npc::ActiveDialogue* d) {
+        bool l = false;
+        if (d)
+            for (const npc::DialogueNode& n : d->nodes)
+                for (const npc::DialogueChoice& c : n.choices)
+                    l = l || c.action == npc::DialogueAction::LearnResonance;
+        return l;
+    };
+    auto* ab = reg.get<progression::Abilities>(p);
+
+    npc::ActiveDialogue* d = talk();
+    check(d && d->active && !lesson(d), "до первого проявления — обычный разговор кузнеца");
+    npc::endDialogue(reg, (u32)p);
+
+    ab->awaken();
+    d = talk();
+    check(d && d->active && d->currentNodeId == 1 && lesson(d),
+          "после первого проявления кузнец говорит о звоне клинка");
+    // «Не сейчас» — урок не считается, кузнец скажет снова.
+    if (d) {
+        const npc::DialogueNode* n = d->findNode(1);
+        if (n && n->choices.size() > 1) npc::applyChoice(reg, wd, *d, n->choices[1]);
+    }
+    check(!ab->resonanceTaught, "«не сейчас» — урока не было");
+    npc::endDialogue(reg, (u32)p);
+    d = talk();
+    // Весь разговор — по первому варианту, до конца.
+    for (int i = 0; d && d->active && i < 6; ++i) {
+        const npc::DialogueNode* n = d->findNode(d->currentNodeId);
+        if (!n || n->choices.empty()) break;
+        npc::applyChoice(reg, wd, *d, n->choices[0]);
+    }
+    check(ab->resonanceTaught, "дослушал — кузнец объяснил");
+    npc::endDialogue(reg, (u32)p);
+    d = talk();
+    check(d && d->active && !lesson(d), "объяснил — дальше обычный разговор кузнеца");
+    npc::endDialogue(reg, (u32)p);
+
+    // Объяснённое — в сохранении.
+    save::ByteWriter w;
+    save::serializePlayer(w, reg, p);
+    *ab = progression::Abilities{};
+    save::ByteReader r(w.data());
+    check(save::deserializePlayer(r, reg, p), "участник прочитан обратно");
+    ab = reg.get<progression::Abilities>(p);
+    check(ab && ab->resonanceAwoken && ab->resonanceTaught,
+          "проявление и урок кузнеца пережили сохранение");
+}
+
 void testStartVillageRaid() {
     group("деревня в беде: нападение у околицы, одно отбитое на мир");
 

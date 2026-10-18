@@ -227,6 +227,7 @@ void testDashMovesForward();
 void testAbilitiesAreEarned();
 void testNoFinisherInFirstFight();
 void testGuardTeaches();
+void testBlacksmithExplainsResonance();
 void testStartVillageRaid();
 void testThirdPersonCrosshairRaised();
 void testLodDistanceSetting();
@@ -639,6 +640,7 @@ int main(int argc, char** argv) {
     RUN(testAbilitiesAreEarned);
     RUN(testNoFinisherInFirstFight);
     RUN(testGuardTeaches);
+    RUN(testBlacksmithExplainsResonance);
     RUN(testStartVillageRaid);
     RUN(testThirdPersonCrosshairRaised);
     RUN(testLodDistanceSetting);
