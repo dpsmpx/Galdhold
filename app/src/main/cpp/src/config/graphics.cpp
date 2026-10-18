@@ -245,8 +245,10 @@ constexpr TuneStep LADDER[] = {
     { TuneKnob::ObjectDetail,   (i32)ObjectDetail::High },
     { TuneKnob::AntiAliasing,   (i32)AntiAliasing::Msaa2 },
     { TuneKnob::Shadows,        (i32)ShadowQuality::Medium },
-    // Дальше прежнего потолка ползунка дальности — дорого на любом GPU.
-    { TuneKnob::ViewDistance,   VIEW_DISTANCE_SAFE },
+    // Дальше 12 чанков — дорого на любом GPU. Только у «Максимума»: свои
+    // настройки с дальностью сверх 12 (ползунок — до предела устройства)
+    // снижают её, как прежде, ступенью «дальность → 10».
+    { TuneKnob::ViewDistance,   VIEW_DISTANCE_SAFE, true },
     { TuneKnob::Particles,      (i32)ParticleQuality::Medium },
     { TuneKnob::RenderScale,    90 },
     { TuneKnob::Vegetation,     (i32)VegetationQuality::Medium },
@@ -320,6 +322,7 @@ std::vector<TuneStep> tuneLadder(const GraphicsSettings& chosen) {
     std::vector<TuneStep> out;
     GraphicsSettings w = chosen;
     for (const TuneStep& s : LADDER) {
+        if (s.maximumOnly && chosen.preset != GraphicsPreset::Maximum) continue;
         if (knobValue(w, s.knob) <= s.cap) continue;
         out.push_back(s);
         setKnob(w, s.knob, s.cap);

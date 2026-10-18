@@ -228,6 +228,9 @@ constexpr EntityDistance TUNE_MIN_ENTITY_DISTANCE = EntityDistance::Normal;
 struct TuneStep {
     TuneKnob knob;
     i32      cap;    ///< значение не выше этого (перечисление — номером)
+    /// Ступень только для пресета «Максимум»: у своих настроек её нет,
+    /// их лестница — прежняя (ROADMAP 3.5.1; проверяющий PR #197).
+    bool     maximumOnly = false;
 };
 
 /// Лестница для выбранных настроек: только ступени, которые что-то

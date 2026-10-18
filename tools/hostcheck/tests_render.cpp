@@ -2237,6 +2237,25 @@ void testMaximumPreset() {
                      !(s.knob == TuneKnob::ViewDistance && s.cap == VIEW_DISTANCE_SAFE);
     check(!hiLadder.empty() && hiLadder[0].knob == TuneKnob::Particles && noMaxSteps,
           "у High лестница — как прежде: ступеней «Максимума» нет, первыми — частицы");
+    // Свои настройки с дальностью сверх 12 (ползунок — до предела
+    // устройства): ступени «дальность → 12» у них нет, дальность снимается,
+    // как прежде, ступенью «→ 10» (проверяющий PR #197).
+    {
+        GraphicsSettings own = hi;
+        own.viewDistanceLimit = 20;
+        own.viewDistance = 18;
+        markCustom(own);
+        bool safeStep = false, tenStep = false;
+        for (const TuneStep& s : tuneLadder(own)) {
+            safeStep = safeStep || (s.knob == TuneKnob::ViewDistance && s.cap == VIEW_DISTANCE_SAFE);
+            tenStep = tenStep || (s.knob == TuneKnob::ViewDistance && s.cap == 10);
+        }
+        bool maxSafe = false;
+        for (const TuneStep& s : ladder)
+            maxSafe = maxSafe || (s.knob == TuneKnob::ViewDistance && s.cap == VIEW_DISTANCE_SAFE);
+        check(!safeStep && tenStep && maxSafe,
+              "дальность → 12 — ступень только «Максимума»; у своих настроек — прежняя «→ 10»");
+    }
     bool neverUp = true;
     for (u32 d = 0; d <= (u32)ladder.size() + 2; ++d) {
         const GraphicsSettings t = tuned(g, d);
