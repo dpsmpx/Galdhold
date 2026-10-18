@@ -380,7 +380,7 @@ bool startDialogue(ecs::Registry& reg,
         const bool deeds = v.exists && world::villageDeeds(world, v) > 0;
 
         u32 memoryLine = 0, situationLine = 0;
-        if (auto* tag = reg.get<NpcTag>(npcEntity); tag && tag->home && tag->persistKey)
+        if (auto* tag = reg.get<NpcTag>(npcEntity); tag && hasHome(*tag) && tag->persistKey)
             if (const auto* all = reg.service<settlement::Settlements>()) {
                 memoryLine = memoryNode(settlement::recall(*all, tag->home, tag->persistKey));
                 if (const settlement::Settlement* s = all->find(tag->home); s && memoryLine == 0 && !deeds)
@@ -399,7 +399,7 @@ bool startDialogue(ecs::Registry& reg,
         // пришлый, что поселился в ней позже, охотника не знал
         // (проверяющий, 16 октября 2026).
         bool sliceStart = false;
-        if (const auto* tag = reg.get<NpcTag>(npcEntity); tag && tag->home) {
+        if (const auto* tag = reg.get<NpcTag>(npcEntity); tag && hasHome(*tag)) {
             sliceStart = world::sliceRoleAt(settlement::settlementX(tag->home),
                                             settlement::settlementZ(tag->home),
                                             world.generator().seed()) == world::SliceRole::StartVillage;
@@ -558,7 +558,7 @@ namespace {
 settlement::Settlement* npcHome(ecs::Registry& reg, u32 npcEntity) {
     const auto* tag = reg.get<NpcTag>(npcEntity);
     auto* all = reg.service<settlement::Settlements>();
-    return tag && tag->home && all ? all->find(tag->home) : nullptr;
+    return tag && hasHome(*tag) && all ? all->find(tag->home) : nullptr;
 }
 
 } // namespace

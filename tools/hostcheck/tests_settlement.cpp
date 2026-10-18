@@ -4869,18 +4869,29 @@ void testQuestGoodsReachTheVillage() {
     world::blocks();
     items::items();
     npc::npcRegistry();
-    constexpr u64 SEED = 0x71A6E;
+    // Стартовая деревня среза — в ячейке (0, 0), и номер её — ноль:
+    // прежде он читался как «ничей», и её жители выпадали из памяти,
+    // тревоги, работы, угрозы стражи и казны (аудит связности).
+    npc::NpcTag stray, local;
+    local.home = settlement::settlementId(0, 0);
+    check(!npc::hasHome(stray) && npc::hasHome(local) && local.home == 0,
+          "житель без деревни — «ничей», житель стартовой деревни (номер 0) — свой");
+    // Мир, чья стартовая деревня — в основной ячейке (0, 0) (у среза есть
+    // и запасные — тогда номер не ноль, и проверка была бы не о том).
+    u64 SEED = 0;
+    for (u64 k = 0; k < 40 && SEED == 0; ++k) {
+        const u64 s = 0x71A6Eull + k * 7919ull;
+        const world::SliceSite& st = world::slicePlan(s).at(world::SliceRole::StartVillage);
+        if (st.cell == glm::ivec2(0, 0)) SEED = s;
+    }
+    check(SEED != 0, "мир со стартовой деревней в ячейке (0, 0) нашёлся");
+    if (SEED == 0) return;
     world::TerrainGenerator gen(SEED);
-    i32 sx0 = 0, sz0 = 0;
-    bool found = false;
-    for (i32 sz = -10; sz <= 10 && !found; ++sz)
-        for (i32 sx = -10; sx <= 10 && !found; ++sx)
-            if (world::villageAt(sx, sz, SEED, &gen).exists) { sx0 = sx; sz0 = sz; found = true; }
-    check(found, "деревня нашлась");
-    if (!found) return;
+    const i32 sx0 = 0, sz0 = 0;
+    check(world::villageAt(sx0, sz0, SEED, &gen).exists, "стартовая деревня — в ячейке (0, 0)");
     settlement::Settlements store;
     settlement::Settlement* live = store.at(gen, sx0, sz0, SEED);
-    check(live != nullptr, "поселение построено");
+    check(live != nullptr && live->id == 0, "поселение построено, номер — ноль");
     if (!live) return;
 
     world::ChunkManager wd(SEED, 1);

@@ -286,7 +286,7 @@ void NpcSpawner::update(world::ChunkManager& world,
             if (dying) {
                 // Поселение могло быть забыто загрузкой, пока житель ещё
                 // стоял: строим заново, иначе смерть некуда записать.
-                if (tag->home)
+                if (hasHome(*tag))
                     settlements_.at(world.generator(), settlement::settlementX(tag->home),
                                     settlement::settlementZ(tag->home), worldSeed);
                 // Кто убил — источник события: из него потом строится
