@@ -5962,6 +5962,7 @@ void testSkillPointsFromLevel() {
     group("навыки: очко за уровень, и за уже набранные");
     world::blocks();
     items::items();
+    char m[160];
     ecs::Registry reg;
     player::Player pl;
     pl.init(reg, glm::vec3(0.5f, 80.f, 0.5f));
@@ -5980,14 +5981,17 @@ void testSkillPointsFromLevel() {
               tree->unspentPoints == tree->totalPointsEarned,
           "четвёртый уровень — три очка, все свободны");
 
-    // Вложил — свободных меньше, и такт их не возвращает.
-    progression::SkillNodeId first = progression::SkillNodeId::Count;
-    for (u16 i = 0; i < progression::SKILL_NODE_COUNT && first == progression::SkillNodeId::Count; ++i)
-        if (tree->canUnlock((progression::SkillNodeId)i)) first = (progression::SkillNodeId)i;
-    const bool unlocked = first != progression::SkillNodeId::Count && tree->unlock(first);
+    // Вложил — свободных меньше, и такт их не возвращает; выученное
+    // действует сразу (проверка починок: производные не пересчитывались
+    // до следующего уровня).
+    const f32 hpBefore = prog->derived.maxHealth;
+    const bool unlocked = tree->unlock(progression::SkillNodeId::Str_Toughness);
     const i32 after = tree->unspentPoints;
     progression::tickProgression(reg, 1.f / 60.f);
     check(unlocked && after < 3 && tree->unspentPoints == after, "вложенное очко не возвращается тактом");
+    std::snprintf(m, sizeof(m), "«Стойкость»: здоровье %.0f → %.0f", (double)hpBefore,
+                  (double)prog->derived.maxHealth);
+    check(prog->derived.maxHealth > hpBefore + 1.f, m);
 
     // Новый уровень — ещё очко.
     u32 gained = 0;
