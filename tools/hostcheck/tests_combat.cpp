@@ -3378,8 +3378,19 @@ void testGuardBlocksParriesAndBreaks() {
                   "и выносливость тоже: точность бесплатна");
             check(reg.get<combat::StatusEffects>(a)->stunned(),
                   "а бьющий оглушён — это и есть награда");
-            check(reg.get<combat::ResonanceState>(d)->stack == 1,
-                  "за точность — целая ступень Резонанса (решение автора 18 октября)");
+            const auto* rs = reg.get<combat::ResonanceState>(d);
+            std::snprintf(m, sizeof(m), "за точность — больше крита: шкала %.0f, крит дал бы %.0f, ступень %d",
+                          (double)rs->value, (double)combat::RESONANCE_PER_CRIT, rs->stack);
+            check(rs->stack >= 1 && rs->value > combat::RESONANCE_PER_CRIT + 0.5f, m);
+            // Тот же множитель накопления, что у ударов: навык накопления
+            // парированию не во вред (проверяющий PR #197).
+            combat::ResonanceState plain, skilled;
+            plain.onParry(1.f);
+            skilled.onParry(1.2f);
+            combat::ResonanceState crit;
+            crit.onHit(true, 1.2f);
+            check(skilled.value > plain.value + 0.5f && skilled.value > crit.value + 0.5f,
+                  "с навыком накопления парирование растёт, как и удары, и всё равно сильнее крита");
         }
 
         // --- пробили ---

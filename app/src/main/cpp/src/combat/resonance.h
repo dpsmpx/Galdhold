@@ -20,6 +20,12 @@ constexpr f32 RESONANCE_HIT_FLASH_S = 0.15f;
 constexpr f32 RESONANCE_MAX         = 100.f;
 constexpr f32 RESONANCE_PER_HIT     = 12.f;
 constexpr f32 RESONANCE_PER_CRIT    = 20.f;
+/// Отбитый удар — сильнее крита (ROADMAP 3.4.1, раздел 12; решение
+/// автора 18 октября 2026, «Сильнее: целая ступень»). Крит уже даёт
+/// ровно ступень (100 / 5), поэтому парирование — полторы: ступень
+/// поднимается всегда, а с остатком шкалы — и вторая. Число — временное,
+/// вопрос автору — в TODO.md.
+constexpr f32 RESONANCE_PER_PARRY   = 30.f;
 constexpr f32 RESONANCE_DECAY_RATE  = 45.f;
 constexpr f32 RESONANCE_DECAY_DELAY = 3.0f;
 constexpr f32 FINISHER_COOLDOWN     = 2.5f;
@@ -66,8 +72,8 @@ struct ResonanceState {
     /// Phase 9: gainMult — множитель накопления резонанса.
     void onHit(bool wasCritical, f32 gainMult = 1.f);
     /// Отбитый удар (ROADMAP 3.4.1, раздел 12; решение автора 18 октября
-    /// 2026): шкала поднимается на целую ступень — точность защиты
-    /// стоит больше любого удара.
+    /// 2026): как крит, но прирост — RESONANCE_PER_PARRY, с тем же
+    /// множителем накопления: точность защиты стоит больше любого удара.
     void onParry(f32 gainMult = 1.f);
     void onMiss();
     void update(f32 dt);

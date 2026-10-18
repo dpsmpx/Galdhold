@@ -53,16 +53,9 @@ void ResonanceState::onHit(bool wasCritical, f32 gainMult) {
 }
 
 void ResonanceState::onParry(f32 gainMult) {
-    if (gainMult <= 0.f) return;
-    // Ступень — та же доля, что делит шкалу на деления: на сколько бы
-    // ни была заполнена текущая, номер ступени растёт на один.
-    onHit(true, 0.f);
-    const f32 perStack = RESONANCE_MAX / (f32)RESONANCE_MAX_STACKS;
-    value = std::min(maxValue, value + perStack * std::min(gainMult, 1.f));
-    i32 newStack = (i32)(value / perStack);
-    if (newStack > RESONANCE_MAX_STACKS) newStack = RESONANCE_MAX_STACKS;
-    stack = newStack;
-    if (stack >= RESONANCE_MAX_STACKS && finisherCooldown <= 0.f) finisherReady = true;
+    // Тот же путь, что у крита (вспышка, счёт серии, готовность
+    // финишера), с приростом парирования.
+    onHit(true, gainMult * (RESONANCE_PER_PARRY / RESONANCE_PER_CRIT));
 }
 
 void spawnConvergingTraces(const glm::vec3& center, f32 radius, f32 time, u32 count, u32 color,
