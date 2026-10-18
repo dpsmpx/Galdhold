@@ -199,6 +199,11 @@ text = "The place I worked is empty now. I don't know what to do with my hands."
 id = 13
 text = "The old diggings are empty now. Some of us have nothing to do."
 
+# Хозяина подземелья рядом одолели (ROADMAP 3.2.10, след в мире).
+[[memories.node]]
+id = 14
+text = "They say someone went down to the old hall, and the thing at the bottom is gone. For the first time in years, the night was quiet."
+
 # Что жителю видно в деревне сейчас (settlement::situationOf; ROADMAP,
 # «Уникальность мест и встреч», шаг 3): реплика заменяет приветствие,
 # если вспомнить о себе ему нечего (раздел memories). Номер узла —
@@ -247,11 +252,47 @@ text = "I have little to sell. We barely have enough ourselves."
 id = 10
 text = "Our stores are full this year. Nobody here goes to bed hungry."
 
+# Вещи с историей, которые житель узнаёт у героя (ROADMAP 3.2.11;
+# npc::keepsakeNode): реплика заменяет любое приветствие. 1 — нож
+# пропавшего охотника: узнают в стартовой деревне — он был отсюда.
+[keepsakes]
+[[keepsakes.node]]
+id = 1
+text = "That knife... it was our hunter's. He went to the den after the beasts and never came back. So that is where he lies."
+
 # Страж учит («Первые пять минут», решение автора 8 октября 2026): тому,
 # у кого нет защиты, он вместо обычного разговора отдаёт первое оружие —
 # с ним приходит защита (gift_weapon); тому, кто не умеет парировать,
 # предлагает урок (teach_parry). Узел урока — GUARD_LESSON_NODE
 # (npc/dialogue.h): с него начинается разговор, когда оружие уже отдано.
+# Кузнец объясняет Резонанс (ROADMAP 3.4.1, раздел 5, фазы 2–4;
+# решение автора 18 октября 2026): после первого проявления, один раз
+# (npc::startDialogue). Сперва — что это не случайность (фаза 2), потом
+# — как оно копится и как высвобождается каждое оружие (фазы 3–4).
+# Имя механики в репликах не звучит: для игры оно ещё выбирается.
+[blacksmith_resonance]
+[[blacksmith_resonance.node]]
+id = 1
+text = "Your blade rang just now, and nobody struck it. I heard it over the hammer."
+choices = [
+    { text = "What was that?", next = 2 },
+    { text = "Not now.", action = "end" },
+]
+
+[[blacksmith_resonance.node]]
+id = 2
+text = "Steel remembers every true blow. Strike clean, keep the rhythm, and it gathers in the blade. Turn a blow at the last instant and it gathers faster still."
+choices = [
+    { text = "And when it is full?", next = 3 },
+]
+
+[[blacksmith_resonance.node]]
+id = 3
+text = "Then let it out, and the steel answers in its own way: a sword sweeps wide, an axe breaks the ground, a spear drives far, a dagger bites three times, a bow or a staff bursts all around."
+choices = [
+    { text = "I'll try it.", action = "learn_resonance" },
+]
+
 [guard_gift]
 [[guard_gift.node]]
 id = 1

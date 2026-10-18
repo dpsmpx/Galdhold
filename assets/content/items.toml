@@ -17,16 +17,21 @@
 #   stack               сколько в одной ячейке (по умолчанию 1)
 #   value*              базовая цена в золоте
 #   block               kind = block: какой блок ставится (ключ блока —
-#                       world::blockByKey); значок — его же грань
-#   icon                значок в атласе предметов (не у блоков)
+#                       world::blockByKey); предмет — тот же блок
+#                       в миниатюре, куб его цвета
 #   also_from           какие ещё блоки при добыче дают этот предмет
+#   craft_as            за какой предмет он идёт в рецептах — наравне с
+#                       ним (застывшая лава — за камень); цепочек нет
 #   weapon              kind = weapon: оружие по имени (weapons.toml)
 #   tool, tier          чем работает — pickaxe | axe | shovel — и
 #                       ступень: 1 кремень, 2 камень, 3 железо
 #   durability          сколько работы выдерживает до поломки; нет —
 #                       не изнашивается
 #   slot                kind = armor: head | chest | legs | feet | ring |
-#                       amulet
+#                       amulet | belt
+#   light               надетое светит, как этот блок (ключ блока)
+#   resonance_hold      Резонанс держится дольше до затухания, секунды
+#   story               история предмета — строки карточки через \n
 #   physical, magic     защита надетого — доля снимаемого урона
 #   crit, dodge         прибавка к шансу крита и уворота
 #   max_health          прибавка к запасу здоровья
@@ -36,7 +41,7 @@
 #                       agility | intelligence | endurance — и на сколько
 #   duration            сколько секунд держится действие
 #   throw               kind = throwable: что выйдет из брошенного —
-#                       trampoline | shuriken
+#                       gust_seal | dart
 #   bound               привязан к навыку: не выбросить и не продать
 #   forgets_attributes  выпитый возвращает вложенные очки атрибутов
 #   craft_level         уровень, с которого предмет можно сделать
@@ -62,14 +67,48 @@ stack = 64
 value = 1
 block = "dirt"
 
-# Сухая трава выкапывается травой.
 [grass]
 name = "Grass"
 kind = "block"
 stack = 64
 value = 1
 block = "grass"
-also_from = ["dry_grass"]
+
+# Блоки, что прежде добывались чужим предметом — травой, кирпичом,
+# камнем: что добыл, то и поставишь (ROADMAP 3.5.9).
+[dry_grass]
+name = "Dry Grass"
+kind = "block"
+stack = 64
+value = 1
+block = "dry_grass"
+
+# Кладка и застывшая лава в рецептах идут наравне с кирпичом и камнем
+# (ответ автора 17 октября 2026); торговцы их не покупают.
+[dungeon_brick]
+name = "Dark Masonry"
+kind = "block"
+stack = 64
+value = 3
+block = "dungeon_brick"
+craft_as = "brick"
+
+[mossy_brick]
+name = "Mossy Masonry"
+kind = "block"
+stack = 64
+value = 3
+block = "mossy_brick"
+craft_as = "brick"
+
+# Застывшая лава подземелья (ROADMAP 3.2.10).
+[basalt]
+name = "Cooled Lava"
+kind = "block"
+stack = 64
+value = 1
+block = "basalt"
+craft_as = "stone"
 
 [sand]
 name = "Sand"
@@ -87,7 +126,8 @@ stack = 64
 value = 2
 block = "wood"
 also_from = ["trunk", "prop_table", "prop_chair", "prop_bench", "prop_bed", "prop_chest",
-             "prop_shelf", "prop_barrel", "prop_crate", "prop_tool_rack", "prop_log_stack"]
+             "prop_shelf", "prop_barrel", "prop_crate", "prop_tool_rack", "prop_log_stack",
+             "prop_coffin"]
 
 # Листья — материал, а не блок: крона в руки не идёт (решение автора,
 # 3 октября 2026). С листвы и срубленного дерева падают листья и палки
@@ -97,7 +137,6 @@ name = "Leaves"
 kind = "material"
 stack = 64
 value = 1
-icon = 28
 
 [snow]
 name = "Snow"
@@ -195,13 +234,14 @@ block = "enchant_altar"
 
 # ============ Материалы ============
 
+# Решётка подземелья — кованое железо: сломанная, отдаёт слиток.
 [iron_ingot]
 name = "Iron Ingot"
 kind = "material"
 rarity = "uncommon"
 stack = 64
 value = 25
-icon = 20
+also_from = ["prop_grate"]
 
 [gold_ingot]
 name = "Gold Ingot"
@@ -209,28 +249,25 @@ kind = "material"
 rarity = "rare"
 stack = 64
 value = 50
-icon = 21
 
 [leather]
 name = "Leather"
 kind = "material"
 stack = 64
 value = 8
-icon = 22
 
 [bone]
 name = "Bone"
 kind = "material"
 stack = 64
 value = 5
-icon = 23
+also_from = ["prop_bones"]
 
 [cloth]
 name = "Cloth"
 kind = "material"
 stack = 64
 value = 4
-icon = 24
 
 # С хозяина подземелья, и больше ниоткуда: торговцы его не держат.
 [deep_heart]
@@ -239,14 +276,12 @@ kind = "material"
 rarity = "legendary"
 stack = 64
 value = 400
-icon = 25
 
 [stick]
 name = "Stick"
 kind = "material"
 stack = 64
 value = 1
-icon = 26
 
 # ---- Собранное (ROADMAP 3.4.14, items/gathering.h) ----
 # Волокно — с травы и папоротника, срезанных рукой или клинком; из
@@ -294,7 +329,6 @@ name = "Flint"
 kind = "material"
 stack = 64
 value = 2
-icon = 27
 also_from = ["gravel"]
 
 # ============ Инструменты ============
@@ -369,24 +403,26 @@ durability = 400
 
 # ============ Метательное ============
 
-[trampoline]
-name = "Trampoline"
+# Печать вихря: каменный диск с вырезанной руной ветра. Брошенная,
+# ложится на землю, и наступившего подбрасывает порыв — им
+# перепрыгивают тварь и разгоняются (ROADMAP «Переработка сеттинга
+# игры», §3.1).
+[gust_seal]
+name = "Gust Seal"
 kind = "throwable"
 rarity = "uncommon"
 stack = 8
 value = 35
-icon = 40
-throw = "trampoline"
+throw = "gust_seal"
 
-# Стопка большая: сюрикен — расходник, и бегать за десятком штук в
+# Стопка большая: дротик — расходник, и бегать за десятком штук в
 # сумку игрок не должен.
-[shuriken]
-name = "Shuriken"
+[iron_dart]
+name = "Iron Dart"
 kind = "throwable"
 stack = 32
 value = 6
-icon = 41
-throw = "shuriken"
+throw = "dart"
 
 # ============ Оружие ============
 #
@@ -465,12 +501,12 @@ value = 150
 weapon = "Frost Wand"
 durability = 180
 
-[arcane_bracelet]
-name = "Arcane Bracelet"
+[arcane_bracer]
+name = "Arcane Bracer"
 kind = "weapon"
 rarity = "epic"
 value = 200
-weapon = "Arcane Bracelet"
+weapon = "Arcane Bracer"
 durability = 200
 
 # ============ Экипировка ============
@@ -575,6 +611,41 @@ slot = "amulet"
 magic = 0.06
 mana_regen = 1.0
 
+# Предмет с историей (ROADMAP 3.2.10, Q8: «один — от босса», связан с
+# Резонансом): только с Полого Владыки. Резонанс держится дольше после
+# последнего удара — серию не обязательно вести без передышки.
+[hollow_bell]
+name = "Hollow Lord's Bell"
+kind = "armor"
+rarity = "epic"
+value = 320
+slot = "amulet"
+resonance_hold = 3.0
+story = "A cracked iron bell the Hollow Lord\nwore on a chain. It still hums\nafter every blow, and the echo\nwill not fade."
+
+# Предметы с историей среза (ROADMAP 3.2.11; ответы автора 15 октября
+# 2026). Фонарь — из клада под руиной среза, на поясе светит, как
+# фонарь деревни: в подземелье и ночью факелы не нужны.
+[keeper_lantern]
+name = "Keeper's Lantern"
+kind = "armor"
+rarity = "rare"
+value = 180
+slot = "belt"
+light = "lantern"
+story = "The last keeper of the old post\nlit it every night. The post fell,\nyet the lantern still burns\nwithout a drop of oil."
+
+# Нож пропавшего охотника — у логова среза, на его останках. По зверю,
+# который ещё не заметил, бьёт втрое (weapons.toml, ambush).
+[hunter_knife]
+name = "Hunter's Knife"
+kind = "weapon"
+rarity = "rare"
+value = 140
+weapon = "Hunter's Knife"
+durability = 400
+story = "A village hunter went after the\nbeasts of the den and never came\nback. His knife waited for him\nby the bones."
+
 # ============ Руны заклинаний ============
 #
 # Не оружие в привычном смысле: руну не куют, не покупают и не
@@ -605,7 +676,6 @@ name = "Health Potion"
 kind = "potion"
 stack = 8
 value = 25
-icon = 30
 heal = 40.0
 
 # Повязка: бечёвка и белый цветок. Слабее зелья, но варить её не
@@ -623,7 +693,6 @@ kind = "potion"
 rarity = "uncommon"
 stack = 8
 value = 80
-icon = 31
 heal = 120.0
 
 [potion_mana_small]
@@ -631,7 +700,6 @@ name = "Mana Potion"
 kind = "potion"
 stack = 8
 value = 25
-icon = 32
 mana = 40.0
 
 [potion_mana_large]
@@ -640,7 +708,6 @@ kind = "potion"
 rarity = "uncommon"
 stack = 8
 value = 80
-icon = 33
 mana = 120.0
 
 [potion_stamina]
@@ -648,7 +715,6 @@ name = "Stamina Potion"
 kind = "potion"
 stack = 8
 value = 20
-icon = 34
 stamina = 100.0
 
 # Эликсиры не восстанавливают ничего, а поднимают атрибут на время.
@@ -658,7 +724,6 @@ kind = "potion"
 rarity = "rare"
 stack = 8
 value = 120
-icon = 35
 buff = "strength"
 buff_amount = 5
 duration = 60.0
@@ -669,7 +734,6 @@ kind = "potion"
 rarity = "rare"
 stack = 8
 value = 120
-icon = 36
 buff = "agility"
 buff_amount = 5
 duration = 60.0
@@ -680,7 +744,6 @@ kind = "potion"
 rarity = "rare"
 stack = 8
 value = 120
-icon = 37
 buff = "intelligence"
 buff_amount = 5
 duration = 60.0
@@ -691,7 +754,6 @@ kind = "potion"
 rarity = "rare"
 stack = 8
 value = 120
-icon = 38
 buff = "endurance"
 buff_amount = 5
 duration = 60.0
@@ -707,7 +769,6 @@ name = "Elixir of Oblivion"
 kind = "potion"
 rarity = "legendary"
 value = 600
-icon = 39
 forgets_attributes = true
 
 # ============ Еда ============
@@ -717,7 +778,6 @@ name = "Bread"
 kind = "food"
 stack = 16
 value = 5
-icon = 40
 heal = 15.0
 stamina = 10.0
 
@@ -726,7 +786,6 @@ name = "Raw Meat"
 kind = "food"
 stack = 16
 value = 4
-icon = 41
 heal = 5.0
 stamina = 5.0
 
@@ -735,7 +794,6 @@ name = "Cooked Meat"
 kind = "food"
 stack = 16
 value = 10
-icon = 42
 heal = 25.0
 stamina = 20.0
 
@@ -744,7 +802,6 @@ name = "Apple"
 kind = "food"
 stack = 16
 value = 3
-icon = 43
 heal = 8.0
 stamina = 5.0
 
@@ -779,12 +836,20 @@ stamina = 2.0
 # Читаются из сумки; прочитанная уходит в библиотеку и открывается
 # значком из паузы. Что внутри — content/books.toml.
 
-# Продаёт торговец стартовой деревни — не со склада и только тому, у
-# кого её нет (решение автора 13 октября 2026, ROADMAP 3.3.7).
+# Продают старосты всех деревень — не со склада и только тому, у кого
+# её нет (решения автора 13 и 16 октября 2026, ROADMAP 3.3.7).
 [recipe_book]
 name = "Book of Recipes"
 kind = "book"
 value = 15
+bound = true
+
+# Записки путника — книга-гайд, она же справка (ROADMAP 3.3.5): в
+# сумке нового мира; не продаётся.
+[guide_book]
+name = "Traveller's Notes"
+kind = "book"
+value = 1
 bound = true
 
 # ============ Валюта ============
@@ -794,4 +859,3 @@ name = "Gold"
 kind = "currency"
 stack = 9999
 value = 1
-icon = 50

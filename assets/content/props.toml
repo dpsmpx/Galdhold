@@ -150,3 +150,41 @@ name     = "Stretched Hide"
 category = "furniture"
 place    = ["wall"]
 meaning  = ["hunt"]
+
+# ---- Подземелье (ROADMAP 3.2.10): темница, склеп, запустение ----
+
+# Решётка встаёт в ряд — клетка темницы, ворота зала; сквозь неё видно,
+# пройти нельзя. Имя — своё: тюремная решётка, а не «прутья» соседних
+# игр (ROADMAP/Защита проекта 3DOWVRPG.md, «Подземелье»).
+[grate]
+name     = "Prison Grate"
+category = "furniture"
+place    = ["floor"]
+meaning  = ["dungeon", "guard"]
+
+# Цепи с кандалами на стене темницы.
+[chain]
+name     = "Chains"
+category = "decor"
+place    = ["wall"]
+meaning  = ["dungeon"]
+
+# Паутина под сводом и в углах: сквозная, сторожевая нить — задевший
+# её герой рвёт её, и твари рядом слышат (content/hazards.toml).
+[cobweb]
+name     = "Cobweb"
+category = "decor"
+place    = ["wall", "corner"]
+meaning  = ["dungeon", "ruin"]
+
+[bones]
+name     = "Bones"
+category = "decor"
+place    = ["floor", "corner"]
+meaning  = ["dungeon", "ruin"]
+
+[coffin]
+name     = "Coffin"
+category = "furniture"
+place    = ["floor", "wall"]
+meaning  = ["dungeon"]
