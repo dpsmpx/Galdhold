@@ -661,6 +661,23 @@ void Spawner::setSprungKeys(std::vector<u64> keys) {
     raidEnded_  = false;
 }
 
+std::vector<u64> Spawner::clearedGarrisons() const {
+    std::vector<u64> out;
+    for (const u64 place : garrisonPlaced_) {
+        const bool someone = std::any_of(roomOf_.begin(), roomOf_.end(),
+                                         [&](const auto& kv) { return kv.second == place; });
+        if (!someone) out.push_back(place);
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+void Spawner::setClearedGarrisons(std::vector<u64> keys) {
+    roomOf_.clear();
+    garrisonPlaced_.clear();
+    garrisonPlaced_.insert(keys.begin(), keys.end());
+}
+
 void Spawner::setDefeatedBosses(std::vector<u64> keys) {
     std::sort(keys.begin(), keys.end());
     keys.erase(std::unique(keys.begin(), keys.end()), keys.end());

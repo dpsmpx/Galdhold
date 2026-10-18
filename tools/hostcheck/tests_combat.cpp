@@ -338,6 +338,30 @@ void testDungeonGarrison() {
     std::snprintf(m, sizeof(m), "в 80 блоках — %u, в комнате — %u, ушёл — %u, вернулся — %u",
                   early, placed, gone, again);
     check(early == 0 && placed > 0 && gone == 0 && again == placed, m);
+
+    // Вычистил комнату до последнего — после загрузки она пуста (аудит
+    // связности: гарнизон не был в сохранении и вставал снова).
+    {
+        std::vector<ecs::Entity> dead;
+        auto& pool = reg.pool<mobs::MobTag>();
+        for (usize i = 0; i < pool.size(); ++i) dead.push_back(pool.entityAt((u32)i));
+        for (ecs::Entity e : dead) reg.destroy(e);   // как павшие: тела убраны
+        run(mid, 1.f);
+        const u32 afterKill = inRoom(reg);
+        const std::vector<u64> cleared = sp.clearedGarrisons();
+        save::ByteWriter w;
+        save::serializeGarrisons(w, &sp);
+        ecs::Registry reg2;
+        mobs::Spawner sp2;
+        save::ByteReader rd(w.data());
+        const bool read = save::deserializeGarrisons(rd, &sp2);
+        for (f32 t = 0.f; t < 3.f; t += 0.5f)
+            sp2.update(mgr, nextTick(reg2), sim::one({ ecs::Entity{}, mid }), day, SEED, 0.5f);
+        const u32 loaded = inRoom(reg2);
+        std::snprintf(m, sizeof(m), "вычищено: в комнате %u, мест в сохранении %u; после загрузки — %u",
+                      afterKill, (u32)cleared.size(), loaded);
+        check(read && afterKill == 0 && !cleared.empty() && loaded == 0, m);
+    }
     jobs::gJobs.stop();
 }
 
