@@ -3903,6 +3903,10 @@ struct Engine final : platform::App {
             audio::engine().update(dt, listener);
 
             musicCtx.paused = ui ? ui->paused() : false;
+            if (player && player->pendingMusicDuck) {
+                player->pendingMusicDuck = false;
+                musicDirector.duck(audio::MusicDirector::FINISHER_DUCK_SEC);
+            }
 
             // Бой и «под землёй» — обход пула мобов и вертикальный
             // столб чтений вокселей до потолка мира. Музыке хватает

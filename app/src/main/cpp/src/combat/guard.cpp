@@ -134,11 +134,15 @@ GuardResult resolveGuard(ecs::Registry& reg,
 
         stun(reg, reg.fromId(dmg.sourceEntity), PARRY_STAGGER);
 
-        // Резонанс за точность — как за критический удар. Отбитый
-        // удар не наносит урона, и без этого идеальная защита
-        // оставляла бы игрока без единственного боевого ресурса.
+        // Резонанс за точность — целая ступень (ROADMAP 3.4.1, раздел
+        // 12; решение автора 18 октября 2026): отбитый удар не наносит
+        // урона, и без этого идеальная защита оставляла бы игрока без
+        // единственного боевого ресурса. Видно это сходящимися следами —
+        // свет Резонанса стягивается к защитнику.
         if (auto* res = reg.get<ResonanceState>(target)) {
-            res->onHit(true, progression::derivedOf(reg, target).resonanceGainMult);
+            res->onParry(progression::derivedOf(reg, target).resonanceGainMult);
+            spawnConvergingTraces(fxAt, 1.6f, 0.30f, 12, RESONANCE_TRACE_COLOR,
+                                  RESONANCE_TRACE_COLOR2);
         }
 
         g->pending = GuardResult::Parried;

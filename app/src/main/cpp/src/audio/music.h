@@ -6,6 +6,7 @@
 #include "../core/types.h"
 #include "audio_engine.h"
 #include "audio_types.h"
+#include <algorithm>
 
 namespace audio {
 
@@ -57,6 +58,13 @@ public:
 
     /// Приглушить музыку (например, при выходе в меню).
     void setPaused(bool p) { paused_ = p; }
+    /// «Миг тишины» (ROADMAP 3.4.1, раздел 21; решение автора 18 октября
+    /// 2026): музыка быстро уходит к DUCK_LEVEL, держится `seconds` с и
+    /// возвращается за DUCK_RELEASE_SEC — финишер слышнее. Повтор
+    /// продлевает, а не складывается.
+    void duck(f32 seconds) { duckTime_ = std::max(duckTime_, seconds); }
+    /// Множитель приглушения сейчас: 1 — как обычно.
+    f32 duckGain() const { return duckGain_; }
 
     f32 tension() const { return tension_; }
 
@@ -82,6 +90,12 @@ public:
     static constexpr f32 PLACE_HOLD_SEC = 6.f;
     /// Длительность перехода между местами.
     static constexpr f32 PLACE_FADE_SEC = 3.5f;
+    /// Приглушение финишера: держится столько, всё вместе с возвратом —
+    /// около секунды; уровень и время спуска и возврата.
+    static constexpr f32 FINISHER_DUCK_SEC = 0.55f;
+    static constexpr f32 DUCK_LEVEL        = 0.2f;
+    static constexpr f32 DUCK_ATTACK_SEC   = 0.08f;
+    static constexpr f32 DUCK_RELEASE_SEC  = 0.45f;
 
 private:
     /// Плавно ведёт текущий уровень к целевому.
@@ -108,6 +122,8 @@ private:
     f32 tension_       = 0.f;
     f32 targetTension_ = 0.f;
     f32 pauseGain_     = 1.f;
+    f32 duckTime_      = 0.f;
+    f32 duckGain_      = 1.f;
 
     bool paused_ = false;
 

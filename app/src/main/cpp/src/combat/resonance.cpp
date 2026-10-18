@@ -6,6 +6,7 @@
 #include "weapon.h"
 #include "../core/log.h"
 #include "../data/toml.h"
+#include "../world/particles.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -48,6 +49,43 @@ void ResonanceState::onHit(bool wasCritical, f32 gainMult) {
 
     if (stack >= RESONANCE_MAX_STACKS && finisherCooldown <= 0.f) {
         finisherReady = true;
+    }
+}
+
+void ResonanceState::onParry(f32 gainMult) {
+    if (gainMult <= 0.f) return;
+    // Ступень — та же доля, что делит шкалу на деления: на сколько бы
+    // ни была заполнена текущая, номер ступени растёт на один.
+    onHit(true, 0.f);
+    const f32 perStack = RESONANCE_MAX / (f32)RESONANCE_MAX_STACKS;
+    value = std::min(maxValue, value + perStack * std::min(gainMult, 1.f));
+    i32 newStack = (i32)(value / perStack);
+    if (newStack > RESONANCE_MAX_STACKS) newStack = RESONANCE_MAX_STACKS;
+    stack = newStack;
+    if (stack >= RESONANCE_MAX_STACKS && finisherCooldown <= 0.f) finisherReady = true;
+}
+
+void spawnConvergingTraces(const glm::vec3& center, f32 radius, f32 time, u32 count, u32 color,
+                           u32 color2) {
+    if (count == 0 || radius <= 0.f || time <= 0.f) return;
+    for (u32 i = 0; i < count; ++i) {
+        // Кольцо — по кругу и слегка вверх-вниз: след идёт к центру с
+        // разных высот, а не плоским диском.
+        const f32 a = 6.2831853f * (f32)i / (f32)count;
+        const f32 h = (i % 3u == 0u) ? 0.35f : (i % 3u == 1u ? -0.15f : 0.1f);
+        const glm::vec3 off{ std::cos(a) * radius, h * radius, std::sin(a) * radius };
+        world::Burst b;
+        b.origin  = center + off;
+        b.dir     = -glm::normalize(off);
+        b.count   = 1;
+        b.speed   = glm::length(off) / time;
+        b.spread  = 0.f;
+        b.size    = 0.07f;
+        b.life    = time;
+        b.gravity = 0.f;
+        b.color   = (color2 != 0u && (i & 1u)) ? color2 : color;
+        b.color2  = 0;
+        world::particles().emit(b);
     }
 }
 

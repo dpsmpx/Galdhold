@@ -915,8 +915,10 @@ void Player::updateImpl(world::ChunkManager& world,
                         world::particles().emit(b);
                     }
                 }
-                // Свой звук у каждой формы — из места удара (раздел 21).
+                // Свой звук у каждой формы — из места удара, и музыка на
+                // миг стихает (раздел 21).
                 audio::events().finisher((u8)form, center);
+                pendingMusicDuck = true;
                 lastAction.hitCount = (i32)hits.size();
                 // Добивание — самый сильный удар в игре, и кадр
                 // обязан это сказать; сила — по форме.

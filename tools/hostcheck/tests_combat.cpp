@@ -3378,8 +3378,8 @@ void testGuardBlocksParriesAndBreaks() {
                   "и выносливость тоже: точность бесплатна");
             check(reg.get<combat::StatusEffects>(a)->stunned(),
                   "а бьющий оглушён — это и есть награда");
-            check(reg.get<combat::ResonanceState>(d)->value > 0.f,
-                  "за точность дают резонанс");
+            check(reg.get<combat::ResonanceState>(d)->stack == 1,
+                  "за точность — целая ступень Резонанса (решение автора 18 октября)");
         }
 
         // --- пробили ---
@@ -3840,6 +3840,7 @@ void testFinisherFormsByWeapon() {
             // задеты. Что прозвучало и сколько искр — в heard и sparks.
             audio::SoundId heard = audio::SOUND_COUNT;
             u32 sparks = 0;
+            bool ducked = false;
             auto strike = [&](u16 weapon, std::initializer_list<glm::vec2> spots) {
                 std::vector<bool> hurt;
                 ecs::Registry reg;
@@ -3865,6 +3866,7 @@ void testFinisherFormsByWeapon() {
                 pl.update(world, fin, 1.f / 60.f, 0.f, 0.f);
                 heard = audio::events().lastSound();
                 sparks = world::particles().liveCount();
+                ducked = pl.pendingMusicDuck;
                 audio::events().setEngine(nullptr);
                 for (ecs::Entity e : beasts) {
                     const auto* hp = e.valid() ? reg.get<ecs::Health>(e) : nullptr;
@@ -3884,6 +3886,7 @@ void testFinisherFormsByWeapon() {
                       spearSparks >= combat::finisherDef(FinisherForm::Lance).sparks / 2 &&
                       sparks >= combat::finisherDef(FinisherForm::Flurry).sparks / 2,
                   m);
+            check(ducked, "финишер просит у музыки «миг тишины» (раздел 21)");
             std::snprintf(m, sizeof(m), "копьё: в 7 блоках впереди задет — %d, в 3 сбоку — %d; кулак: "
                           "сзади вплотную — %d, в 4 впереди — %d",
                           spear.size() > 0 && spear[0], spear.size() > 1 && spear[1],

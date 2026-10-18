@@ -207,6 +207,36 @@ void testBiomeAndVillageMusic() {
 
         dir.shutdown();
     }
+
+    // ---- 7. «Миг тишины» финишера (ROADMAP 3.4.1, раздел 21) ----
+    // Музыка быстро стихает, держится и возвращается — всё за секунду
+    // с небольшим; повтор продлевает, а не углубляет.
+    {
+        audio::AudioEngine eng;          // без init(): поток AAudio не нужен
+        audio::MusicDirector dir;
+        dir.init(eng);
+        audio::MusicContext ctx;
+        dir.update(0.05f, ctx);
+        check(dir.duckGain() == 1.f, "без финишера музыка не приглушена");
+        dir.duck(audio::MusicDirector::FINISHER_DUCK_SEC);
+        f32 t = 0.f, lowAt = -1.f, backAt = -1.f, lowest = 1.f;
+        for (int i = 0; i < 100 && backAt < 0.f; ++i) {
+            dir.update(0.02f, ctx);
+            t += 0.02f;
+            lowest = std::min(lowest, dir.duckGain());
+            if (lowAt < 0.f && dir.duckGain() <= audio::MusicDirector::DUCK_LEVEL + 1e-4f) lowAt = t;
+            if (lowAt >= 0.f && dir.duckGain() >= 1.f - 1e-4f) backAt = t;
+        }
+        std::snprintf(m, sizeof(m), "стихла за %.2f с до %.2f, вернулась к %.2f с", (double)lowAt,
+                      (double)lowest, (double)backAt);
+        check(lowAt > 0.f && lowAt <= 0.12f && backAt > 0.5f && backAt <= 1.15f, m);
+        dir.duck(0.3f);
+        dir.duck(0.3f);
+        for (int i = 0; i < 10; ++i) dir.update(0.02f, ctx);
+        check(dir.duckGain() >= audio::MusicDirector::DUCK_LEVEL - 1e-4f,
+              "повтор не опускает ниже уровня приглушения");
+        dir.shutdown();
+    }
 }
 
 // ------------------------------------------------------------

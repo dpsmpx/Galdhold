@@ -65,6 +65,10 @@ struct ResonanceState {
 
     /// Phase 9: gainMult — множитель накопления резонанса.
     void onHit(bool wasCritical, f32 gainMult = 1.f);
+    /// Отбитый удар (ROADMAP 3.4.1, раздел 12; решение автора 18 октября
+    /// 2026): шкала поднимается на целую ступень — точность защиты
+    /// стоит больше любого удара.
+    void onParry(f32 gainMult = 1.f);
     void onMiss();
     void update(f32 dt);
 
@@ -88,6 +92,16 @@ struct ResonanceState {
 /// меча, удар топора сверху, выпад копья, тычок кинжала и кулака; у
 /// стрелкового и магического — всплеск вокруг.
 enum class FinisherForm : u8 { Burst = 0, Sweep, Smash, Lance, Flurry, Count };
+
+/// Сходящиеся следы (ROADMAP 3.4.1, раздел 22; мотив — решение автора
+/// 18 октября 2026): свет Резонанса стягивается к `center` из кольца
+/// радиуса `radius` за `time` с — `count` искр по кругу, без случая.
+/// Представление: только частицы (world::particles).
+void spawnConvergingTraces(const glm::vec3& center, f32 radius, f32 time, u32 count, u32 color,
+                           u32 color2 = 0);
+/// Цвет следов Резонанса — цвет его шкалы.
+constexpr u32 RESONANCE_TRACE_COLOR  = 0xB38CFFFFu;
+constexpr u32 RESONANCE_TRACE_COLOR2 = 0xF2EAFFFFu;
 
 /// Числа формы — content/finishers.toml (DECISIONS Р8). Зона удара —
 /// шар радиуса reach с центром в ahead блоках перед героем; arc —

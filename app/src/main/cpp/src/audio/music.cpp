@@ -121,6 +121,10 @@ void MusicDirector::update(f32 dt, const MusicContext& ctx) {
 
     // ---- Пауза приглушает всё разом ----
     approach(pauseGain_, (ctx.paused || paused_) ? 0.15f : 1.f, 1.2f, dt);
+    // ---- «Миг тишины» финишера ----
+    duckTime_ = std::max(0.f, duckTime_ - dt);
+    if (duckTime_ > 0.f) approach(duckGain_, DUCK_LEVEL, (1.f - DUCK_LEVEL) / DUCK_ATTACK_SEC, dt);
+    else                 approach(duckGain_, 1.f, (1.f - DUCK_LEVEL) / DUCK_RELEASE_SEC, dt);
 
     // ---- Уровни ----
     //
@@ -134,7 +138,7 @@ void MusicDirector::update(f32 dt, const MusicContext& ctx) {
         PlaceSlot& p = place_[i];
         approach(p.gain, (i == cur_) ? 1.f : 0.f, fadeRate, dt);
         if (!p.voice.valid()) continue;
-        engine_->setVoiceGain(p.voice, p.gain * rest * pauseGain_ * MUSIC_LEVEL);
+        engine_->setVoiceGain(p.voice, p.gain * rest * pauseGain_ * duckGain_ * MUSIC_LEVEL);
         // Отзвучавший слот отпускаем: голос, вечно висящий на нуле,
         // занимает место в микшере и крутит курсор впустую.
         if (i != cur_ && p.gain <= 0.f) {
@@ -144,7 +148,7 @@ void MusicDirector::update(f32 dt, const MusicContext& ctx) {
     }
 
     if (combat_.valid())
-        engine_->setVoiceGain(combat_, combatLevel_ * pauseGain_ * MUSIC_LEVEL);
+        engine_->setVoiceGain(combat_, combatLevel_ * pauseGain_ * duckGain_ * MUSIC_LEVEL);
 }
 
 } // namespace audio
