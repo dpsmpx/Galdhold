@@ -1881,8 +1881,11 @@ void testContentFiles() {
               boss[0].chance == 1.f && boss[2].itemId == items::ITEM_HOLLOW_BELL &&
               boss[2].chance == 1.f,
               "с хозяина подземелья сердце и колокольчик падают всегда");
-        check(items::loot().get(mobs::MOB_WITCH).entries.empty(),
-              "вид без раздела не роняет ничего");
+        // У ведьмы теперь свой раздел (аудит связности, 18 октября 2026):
+        // прежде она была примером «вида без раздела» и не роняла ничего.
+        const auto& witch = items::loot().get(mobs::MOB_WITCH).entries;
+        check(witch.size() == 4 && witch[0].itemId == items::ITEM_CLOTH,
+              "добыча с ведьмы прочитана из content/loot.toml");
     }
     {
         struct Mem : platform::Assets {
