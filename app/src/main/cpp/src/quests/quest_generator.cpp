@@ -332,13 +332,12 @@ void finalizeQuest(Quest& q,
     i32 count = rng.rangeI(tmplDef.minCount, tmplDef.maxCount);
     q.tmpl.requiredCount = count;
 
-    // --- Время (для Defend / ограничение) ---
+    // --- Время ---
+    // У «убей» и «собери» срока нет (решение автора 18 октября 2026):
+    // срок нигде не был виден, таймер не заводился, и задание
+    // проваливалось сразу после взятия. Ждут, как и главы сюжета.
     if (q.tmpl.type == QuestType::Defend) {
         q.tmpl.timeLimit = (f32)count;
-    } else if (q.tmpl.type == QuestType::Kill ||
-               q.tmpl.type == QuestType::Collect) {
-        // 30 минут базово + 2 минуты на требуемый юнит
-        q.tmpl.timeLimit = 1800.f + (f32)count * 120.f;
     }
 
     // --- Награды ---
