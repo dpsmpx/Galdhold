@@ -63,7 +63,7 @@ static const char* EN[STR_KEY_COUNT] = {
     /* Menu_GroupStats */   "STATISTICS",
     /* Menu_GroupBooks */   "BOOKS",
     /* Menu_GroupHelp */    "HELP",
-    /* Menu_Help */         "HELP",
+    /* Menu_Help */         "GUIDE",
     /* Book_Contents */     "Contents",
     /* Menu_Presentation */ "Presentation",
     /* Present_Loading */   "Building the scene...",

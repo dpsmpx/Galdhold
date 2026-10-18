@@ -493,6 +493,15 @@ void testGuideBook() {
             check(low(config::T(config::StrKey::Menu_GroupHelp)) !=
                       low(config::T(config::StrKey::Settings_Game)),
                   "группа паузы и вкладка настроек называются по-разному");
+            // И группа не повторяет свою единственную кнопку — ни на одном
+            // языке (проверяющий PR #197: по-английски обе были «HELP»).
+            bool distinct = true;
+            for (config::Language lang : { config::Language::English, config::Language::Russian }) {
+                config::L().setLanguage(lang);
+                distinct = distinct && low(config::T(config::StrKey::Menu_GroupHelp)) !=
+                                           low(config::T(config::StrKey::Menu_Help));
+            }
+            check(distinct, "группа «Помощь» и кнопка «Справка» называются по-разному");
             config::L().setLanguage(was);
         }
         if (help < items.size()) {
