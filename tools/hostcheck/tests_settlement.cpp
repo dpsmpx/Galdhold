@@ -4882,7 +4882,8 @@ void testQuestGoodsReachTheVillage() {
     for (u64 k = 0; k < 40 && SEED == 0; ++k) {
         const u64 s = 0x71A6Eull + k * 7919ull;
         const world::SliceSite& st = world::slicePlan(s).at(world::SliceRole::StartVillage);
-        if (st.cell == glm::ivec2(0, 0)) SEED = s;
+        // Ненайденная роль тоже числится в своей основной ячейке — (0, 0).
+        if (st.exists && st.cell == glm::ivec2(0, 0)) SEED = s;
     }
     check(SEED != 0, "мир со стартовой деревней в ячейке (0, 0) нашёлся");
     if (SEED == 0) return;

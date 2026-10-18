@@ -5975,8 +5975,12 @@ void testSkillPointsFromLevel() {
 
     // Уровни, набранные до починки (как из старого сохранения), — очки
     // приходят с первым тактом.
+    // Производные пересчитываются этим же тактом: иначе рост здоровья от
+    // уровня спрятался бы в проверку «Стойкости» ниже.
     prog->level = 4;
+    prog->derivedDirty = true;
     progression::tickProgression(reg, 1.f / 60.f);
+    check(!prog->derivedDirty, "производные четвёртого уровня посчитаны");
     check(tree->totalPointsEarned == 3 * progression::SKILL_POINTS_PER_LEVEL &&
               tree->unspentPoints == tree->totalPointsEarned,
           "четвёртый уровень — три очка, все свободны");
