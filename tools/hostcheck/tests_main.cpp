@@ -325,6 +325,7 @@ void testBooks();
 void testBookScreens();
 void testGuideBook();
 void testBoundItemsHaveNoDrop();
+void testBookContents();
 void testDialogueOpensScreens();
 void testAttacksAnnounceThemselves();
 void testWeaponsSwingDifferently();
@@ -722,6 +723,7 @@ int main(int argc, char** argv) {
     RUN(testBookScreens);
     RUN(testGuideBook);
     RUN(testBoundItemsHaveNoDrop);
+    RUN(testBookContents);
     RUN(testDialogueOpensScreens);
 
     RUN(testAttacksAnnounceThemselves);

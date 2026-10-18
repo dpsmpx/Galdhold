@@ -26,6 +26,11 @@ struct RussianForTest {
     ~RussianForTest() { config::L().setLanguage(was); }
 };
 
+bool hasTextOn(const std::vector<std::string>& seen, const char* part) {
+    for (const auto& s : seen) if (s.find(part) != std::string::npos) return true;
+    return false;
+}
+
 } // namespace
 
 void testBooks() {
@@ -569,4 +574,85 @@ void testBoundItemsHaveNoDrop() {
     check(!cardSays(items::ITEM_GUIDE_BOOK), "у привязанной книги в карточке нет «Выбросить»");
     check(cardSays(items::ITEM_IRON_INGOT), "у слитка железа — есть");
     config::L().setLanguage(wasLanguage);
+}
+
+// ------------------------------------------------------------
+// Оглавление (решение автора 18 октября 2026): у книги с главами
+// первый разворот — список глав, касание строки открывает главу. Где
+// строки высотой в палец все не помещаются (телефон), список
+// продолжается на следующем развороте.
+// ------------------------------------------------------------
+void testBookContents() {
+    group("книги: оглавление на первом развороте");
+    const RussianForTest ru;
+    char m[192];
+    struct Sz { i32 w, h, dpi; bool pc; const char* name; };
+    const Sz SIZES[] = { { 2400, 1080, 420, false, "телефон" }, { 1280, 720, 320, false, "мелкий" },
+                         { 1920, 1080, 96, true, "монитор" } };
+    const books::BookId BOOKS[] = { books::BOOK_GUIDE, books::BOOK_RECIPES };
+    for (const Sz& sz : SIZES) {
+        for (const books::BookId id : BOOKS) {
+            UiRig rig(sz.w, sz.h, sz.dpi, sz.pc);
+            rig.sys.openBook(id);
+            std::vector<std::string> seen;
+            rig.sys.setTextSink(&seen);
+            rig.frame();
+            rig.sys.setTextSink(nullptr);
+            const books::Book book = books::compose(id);
+            const u32 n = (u32)book.chapters.size();
+            const ui::BookLayout L = rig.sys.bookLayout();
+            const u32 per = L.twoPages ? 2u : 1u;
+            const f32 minTouch = rig.sys.layout().dp(ui::theme::TOUCH_MIN_DP);
+            const u32 tocSpreads = (rig.sys.bookChapterPage(0) + per - 1u) / per;
+            check(n >= 2 && hasTextOn(seen, "Содержание") && rig.sys.bookChapterPage(0) >= 1,
+                  "у книги с главами впереди — «Содержание»");
+
+            // Каждая глава — одной строкой оглавления, не ниже пальца,
+            // в поле страницы и не налезая на соседнюю; первый разворот
+            // — уже список.
+            std::vector<u32> times(n, 0u);
+            u32 onFirst = 0;
+            bool tall = true, inside = true, apart = true;
+            for (u32 s = 0; s < tocSpreads; ++s) {
+                rig.sys.turnBookPage((i32)s - (i32)rig.sys.bookSpread());
+                rig.frame();
+                for (u32 i = 0; i < n; ++i) {
+                    const ui::Rect r = rig.sys.bookContentsEntry(i);
+                    if (r.w <= 0.f) continue;
+                    ++times[i];
+                    if (s == 0) ++onFirst;
+                    tall = tall && r.h >= minTouch - 0.5f;
+                    bool onPage = false;
+                    for (u32 k = 0; k < per; ++k) {
+                        const ui::Rect& p = L.page[k];
+                        onPage = onPage || (r.x >= p.x - 0.5f && r.x + r.w <= p.x + p.w + 0.5f &&
+                                            r.y >= p.y - 0.5f && r.y + r.h <= L.prev.y + 0.5f);
+                    }
+                    inside = inside && onPage;
+                    for (u32 j = 0; j < i; ++j)
+                        apart = apart && !rectsOverlap(r, rig.sys.bookContentsEntry(j));
+                }
+            }
+            bool once = true;
+            for (u32 t : times) once = once && t == 1u;
+            std::snprintf(m, sizeof(m), "%s, %s: глав %u, на первом развороте %u, разворотов оглавления %u",
+                          sz.name, book.title.c_str(), n, onFirst, tocSpreads);
+            check(once && onFirst >= 1 && tocSpreads <= 2, m);
+            check(tall && inside && apart,
+                  "строка оглавления — не ниже пальца, в поле страницы, не на соседней");
+
+            // Касание последней главы — её разворот, её заголовок.
+            const u32 last = n - 1u;
+            const std::string title = book.chapters[last].title;
+            rig.tap([&] { return rig.sys.bookContentsEntry(last); });
+            seen.clear();
+            rig.sys.setTextSink(&seen);
+            rig.frame();
+            rig.sys.setTextSink(nullptr);
+            std::snprintf(m, sizeof(m), "%s, %s: касание «%s» открывает разворот %u",
+                          sz.name, book.title.c_str(), title.c_str(), rig.sys.bookChapterPage(last) / per);
+            check(rig.sys.bookSpread() == rig.sys.bookChapterPage(last) / per &&
+                      hasTextOn(seen, title.c_str()) && rig.sys.bookContentsEntry(last).w <= 0.f, m);
+        }
+    }
 }

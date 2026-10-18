@@ -7,6 +7,9 @@
  * предметов прямо в строке. Страниц книга не знает — их раскладывает
  * этот экран под свой размер: глава — с новой страницы, запись не
  * рвётся. Листают кнопками в подвале страниц.
+ *
+ * У книги с главами первый разворот — оглавление (решение автора
+ * 18 октября 2026): касание строки открывает разворот с главой.
  */
 #include "ui_system_internal.h"
 #include <algorithm>
@@ -30,6 +33,9 @@ constexpr f32 BOOK_SPINE_DP = 10.f;
 constexpr f32 INLINE_ICON = 1.5f;         ///< × высоты букв
 /// Значок записи слева — в две с половиной строки.
 constexpr f32 ENTRY_ICON = 2.6f;          ///< × высоты букв заголовка
+/// Оглавление — в две колонки, только если колонка не уже этого:
+/// иначе название главы рвётся на слоги.
+constexpr f32 BOOK_TOC_COL_MIN_DP = 170.f;
 
 } // namespace
 
@@ -60,6 +66,12 @@ BookLayout UiSystem::bookLayout() const {
     return L;
 }
 
+Rect UiSystem::bookContentsEntry(u32 chapter) const {
+    for (const auto& [ch, r] : bookJumpRects_)
+        if (ch == chapter) return r;
+    return { 0.f, 0.f, 0.f, 0.f };
+}
+
 u32 UiSystem::bookSpreadCount() const {
     const u32 per = bookLayout().twoPages ? 2u : 1u;
     return std::max<u32>(1u, ((u32)bookPages_.size() + per - 1u) / per);
@@ -88,6 +100,7 @@ void UiSystem::turnBookPage(i32 d) {
 
 void UiSystem::paginateBook(f32 w, f32 h) {
     bookPages_.clear();
+    bookChapterPage_.clear();
     bookPagedW_ = w;
     bookPagedH_ = h;
     bookPagedGlyph_ = ui_.glyphPx(theme::TEXT_BODY);
@@ -149,6 +162,7 @@ void UiSystem::paginateBook(f32 w, f32 h) {
 
     for (const books::Chapter& ch : openBook_.chapters) {
         flush();
+        bookChapterPage_.push_back((u32)bookPages_.size());
         page.chapter = ch.title;
         // Заголовок главы — крупно, цветом заголовков книги.
         for (auto& l : wrap(ch.title, w, theme::TEXT_TITLE)) {
@@ -216,6 +230,78 @@ void UiSystem::paginateBook(f32 w, f32 h) {
         }
     }
     flush();
+
+    // ---- Оглавление: страницы перед главами ----
+    // Глава одна — оглавлению нечего перечислять.
+    if (openBook_.chapters.size() < 2) return;
+    const char* contents = T(StrKey::Book_Contents);
+    // Строка нажимается — не ниже пальца (theme::TOUCH_MIN_DP).
+    const f32 rowH = layout_.dp(theme::TOUCH_MIN_DP);
+    const f32 colGap = layout_.dp(theme::SPACE_M_DP);
+    const f32 numGap = layout_.dp(theme::SPACE_S_DP);
+    // Номер страницы справа от названия: место — под три цифры.
+    const f32 numW = ui_.textWidth("000", theme::TEXT_BODY);
+    // Колонки текут как газетные: первая сверху вниз, затем вторая,
+    // затем следующая страница.
+    auto contentsPages = [&](u32 cols) {
+        std::vector<BookPage> out;
+        BookPage pg;
+        pg.chapter = contents;
+        f32 top = 0.f;
+        for (auto& l : wrap(contents, w, theme::TEXT_TITLE)) {
+            const f32 step = stepOf(theme::TEXT_TITLE, l);
+            pg.lines.push_back({ std::move(l), 0.f, top, step, theme::TEXT_TITLE,
+                                 theme::BookInkAccent, 0, 0.f });
+            top += step;
+        }
+        top += blockGap;
+        const f32 colW = (w - colGap * (f32)(cols - 1u)) / (f32)cols;
+        u32 col = 0;
+        f32 cy = top;
+        for (u32 i = 0; i < (u32)openBook_.chapters.size(); ++i) {
+            auto lines = wrap(openBook_.chapters[i].title, colW - numW - numGap, theme::TEXT_BODY);
+            f32 lh = 0.f;
+            for (const auto& l : lines) lh += stepOf(theme::TEXT_BODY, l);
+            const f32 cellH = std::max(rowH, lh + layout_.dp(theme::SPACE_XS_DP) * 2.f);
+            if (cy > top && cy + cellH > h) {
+                if (++col >= cols) {
+                    out.push_back(std::move(pg));
+                    pg = BookPage{};
+                    pg.chapter = contents;
+                    col = 0;
+                    top = 0.f;
+                }
+                cy = top;
+            }
+            const f32 cx = (colW + colGap) * (f32)col;
+            f32 ty = cy + (cellH - lh) * 0.5f;
+            for (auto& l : lines) {
+                const f32 step = stepOf(theme::TEXT_BODY, l);
+                pg.lines.push_back({ std::move(l), cx, ty, step, theme::TEXT_BODY,
+                                     theme::BookInk, 0, 0.f });
+                ty += step;
+            }
+            pg.jumps.push_back({ cx, cy, colW, cellH, i, bookChapterPage_[i] });
+            cy += cellH;
+        }
+        out.push_back(std::move(pg));
+        return out;
+    };
+    std::vector<BookPage> toc = contentsPages(1);
+    // Не помещается на первый разворот — в две колонки, если страница
+    // для них достаточно широка.
+    const u32 perSpread = bookLayout().twoPages ? 2u : 1u;
+    if (toc.size() > perSpread && w >= layout_.dp(BOOK_TOC_COL_MIN_DP) * 2.f + colGap) {
+        std::vector<BookPage> two = contentsPages(2);
+        if (two.size() < toc.size()) toc = std::move(two);
+    }
+    // Главы сдвигаются за оглавление.
+    const u32 shift = (u32)toc.size();
+    for (u32& p : bookChapterPage_) p += shift;
+    for (BookPage& pg : toc)
+        for (BookJump& j : pg.jumps) j.page += shift;
+    bookPages_.insert(bookPages_.begin(), std::make_move_iterator(toc.begin()),
+                      std::make_move_iterator(toc.end()));
 }
 
 void UiSystem::drawBookScreen() {
@@ -278,6 +364,7 @@ void UiSystem::drawBookScreen() {
 
     // ---- Страницы разворота ----
     const u32 first0 = bookSpread_ * nPages;
+    bookJumpRects_.clear();
     for (u32 i = 0; i < nPages; ++i) {
         const Rect& p = L.page[i];
         const u32 pi = first0 + i;
@@ -292,6 +379,26 @@ void UiSystem::drawBookScreen() {
 
         if (pi < bookPages_.size()) {
             const f32 ox = p.x + L.pad, oy = p.y + L.pad + L.headH;
+            // Строки оглавления: касание — разворот с главой; под
+            // пальцем строка темнеет, справа — номер её страницы.
+            for (const BookJump& j : bookPages_[pi].jumps) {
+                const Rect r{ ox + j.x, oy + j.y, j.w, j.h };
+                const u32 target = j.page;
+                const int idx = ui_.pushInteractiveRect(r, [this, target, nPages]() {
+                    audio::events().turnPage();
+                    bookSpread_ = target / nPages;
+                    turnBookPage(0);
+                });
+                bookJumpRects_.push_back({ j.chapter, r });
+                if (ui_.isInteractivePressed(idx))
+                    ui_.rect(r.x, r.y, r.w, r.h, theme::BookPageShade);
+                ui_.rect(r.x, r.y + r.h - 1.f, r.w, 1.f, theme::BookPageShade);
+                char num[16];
+                std::snprintf(num, sizeof(num), "%u", target + 1u);
+                const f32 nw = ui_.textWidth(num, theme::TEXT_BODY);
+                ui_.text(num, r.x + r.w - nw, r.y + (r.h - ui_.textHeight(theme::TEXT_BODY)) * 0.5f,
+                         theme::TEXT_BODY, theme::BookInkSoft);
+            }
             for (const BookLine& l : bookPages_[pi].lines) {
                 const f32 th = ui_.textHeight(l.scale);
                 const f32 iconS = th * INLINE_ICON;

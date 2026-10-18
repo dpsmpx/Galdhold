@@ -34,6 +34,8 @@ enum class StrKey : u16 {
     Menu_GroupCharacter, Menu_GroupWorld, Menu_GroupStats, Menu_GroupBooks,
     // Группа «Игра» паузы: справка — книга-гайд (ROADMAP 3.3.5).
     Menu_GroupHelp, Menu_Help,
+    // Оглавление книги — первый разворот книги с главами.
+    Book_Contents,
     // Презентация: кнопка в главном меню и её экран.
     Menu_Presentation, Present_Loading, Present_Next, Present_Stages,
 

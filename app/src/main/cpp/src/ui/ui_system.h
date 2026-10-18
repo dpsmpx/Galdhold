@@ -1654,6 +1654,14 @@ public:
     u32 bookPageCount() const { return (u32)bookPages_.size(); }
     /// Перелистнуть на `d` разворотов (назад — меньше нуля).
     void turnBookPage(i32 d);
+    /// Страница, с которой начинается глава `chapter` (номер с нуля),
+    /// по раскладке последнего кадра книги; нет такой главы — 0.
+    u32 bookChapterPage(u32 chapter) const {
+        return chapter < bookChapterPage_.size() ? bookChapterPage_[chapter] : 0u;
+    }
+    /// Строка главы `chapter` в оглавлении, если она на открытом
+    /// развороте, — по последнему кадру; иначе нулевой прямоугольник.
+    Rect bookContentsEntry(u32 chapter) const;
 
 private:
     const input::TouchInput* touch_ = nullptr;
@@ -1780,7 +1788,9 @@ private:
     void drawBookScreen();
     /// Разложить открытую книгу на страницы ширины `w` и высоты `h`
     /// (поле текста страницы): каждая глава — с новой страницы, запись
-    /// не рвётся между страницами.
+    /// не рвётся между страницами. У книги с главами впереди —
+    /// оглавление: строка на главу с номером её страницы, где тесно —
+    /// в две колонки.
     void paginateBook(f32 w, f32 h);
     struct BindCapture {
         bool active = false;
@@ -2017,9 +2027,16 @@ private:
         u16 bigIcon = 0;           ///< значок записи слева
         f32 bigIconS = 0.f;
     };
+    /// Строка оглавления: касание открывает разворот с главой.
+    struct BookJump {
+        f32 x = 0.f, y = 0.f, w = 0.f, h = 0.f;   ///< как у BookLine
+        u32 chapter = 0;           ///< какая глава, с нуля
+        u32 page = 0;              ///< её первая страница
+    };
     struct BookPage {
         std::string chapter;       ///< заголовок главы — в шапку страницы
         std::vector<BookLine> lines;
+        std::vector<BookJump> jumps;   ///< у страниц оглавления
     };
     /// Что выбрано в сетке ремесла: 0 — ничего; рецепт — его номер;
     /// починка — CRAFT_PICK_REPAIR | (ячейка + 2).
@@ -2029,6 +2046,9 @@ private:
     Rect craftBook_{};
     books::Book openBook_;
     std::vector<BookPage> bookPages_;
+    std::vector<u32> bookChapterPage_;   ///< первая страница каждой главы
+    /// Строки оглавления на развороте последнего кадра: глава и где.
+    std::vector<std::pair<u32, Rect>> bookJumpRects_;
     u32 bookSpread_ = 0;
     f32 bookPagedW_ = -1.f, bookPagedH_ = -1.f, bookPagedGlyph_ = -1.f;
     /// Текст уведомлений (loadLegalNotices) и его строки после
