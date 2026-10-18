@@ -342,12 +342,15 @@ bool startDialogue(ecs::Registry& reg,
     //
     // После первого проявления — пока не объяснил: сталь звенела сама, и
     // кузнец это слышал. Тоже разговор, а не место: так же скажет кузнец
-    // любой деревни.
+    // любой деревни. Заговаривает раз за запуск: «не сейчас» — и дальше
+    // с ним обычный разговор, ремесло и задания урока не ждут.
     if (auto* tag = reg.get<NpcTag>(npcEntity);
-        tag && npcRegistry().get(tag->id).role == NpcRole::Blacksmith)
+        tag && npcRegistry().get(tag->id).role == NpcRole::Blacksmith && !active->resonanceOffered)
         if (const auto* ab = reg.get<progression::Abilities>(playerEntity);
-            ab && ab->resonanceAwoken && !ab->resonanceTaught)
+            ab && ab->resonanceAwoken && !ab->resonanceTaught) {
             dialogueRoot = BLACKSMITH_RESONANCE_DIALOGUE;
+            active->resonanceOffered = true;
+        }
     const bool teaching = std::strcmp(dialogueRoot, GUARD_GIFT_DIALOGUE) == 0 ||
                           std::strcmp(dialogueRoot, BLACKSMITH_RESONANCE_DIALOGUE) == 0;
 

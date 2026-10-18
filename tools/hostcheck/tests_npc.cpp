@@ -3851,7 +3851,15 @@ void testBlacksmithExplainsResonance() {
     }
     check(!ab->resonanceTaught, "«не сейчас» — урока не было");
     npc::endDialogue(reg, (u32)p);
+    // Отказался — дальше в этом запуске обычный разговор: ремесло и
+    // задания у кузнеца урока не ждут (проверяющий PR #197).
     d = talk();
+    check(d && d->active && !lesson(d), "после «не сейчас» — обычный разговор кузнеца");
+    npc::endDialogue(reg, (u32)p);
+    // Новый запуск — участник создан заново, кузнец напоминает.
+    reg.get<npc::ActiveDialogue>(p)->resonanceOffered = false;
+    d = talk();
+    check(d && d->active && lesson(d), "в новом запуске кузнец напоминает о звоне");
     // Весь разговор — по первому варианту, до конца.
     for (int i = 0; d && d->active && i < 6; ++i) {
         const npc::DialogueNode* n = d->findNode(d->currentNodeId);
