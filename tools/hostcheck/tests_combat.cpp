@@ -3949,3 +3949,79 @@ void testFinisherFormsByWeapon() {
     }
     jobs::gJobs.stop();
 }
+
+// ------------------------------------------------------------
+// Финишер и разговор в одном такте (повторная проверка PR #197):
+// «поговорить» вместе с финишером открывало разговор, тратило шкалу,
+// а следующий такт отменял удар — шкала пропадала. И в замахе
+// заговорить нельзя: удар — после замаха.
+// ------------------------------------------------------------
+void testFinisherAndTalkSameTick() {
+    group("финишер: разговор в том же такте шкалу не тратит, в замахе — не начинается");
+    jobs::gJobs.start(2);
+    {
+        world::ChunkManager world(0xF1A7, 2);
+        bool ready = false;
+        for (int i = 0; i < 600 && !ready; ++i) {
+            world.update({ 8.f, 70.f, 8.f });
+            ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
+            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        check(ready, "мир построен");
+        if (ready) {
+            const i32 surf = world.generator().surfaceHeight(8, 8) + 4;
+            for (i32 z = -4; z <= 14; ++z)
+                for (i32 x = -4; x <= 14; ++x) {
+                    world.setVoxel(x, surf - 1, z, world::STONE);
+                    for (i32 y = surf; y < surf + 4; ++y) world.setVoxel(x, y, z, world::AIR);
+                }
+            for (int mode = 0; mode < 2; ++mode) {
+                ecs::Registry reg;
+                player::Player pl;
+                pl.init(reg, glm::vec3(4.5f, (f32)surf, 4.5f));
+                auto* ab = reg.get<progression::Abilities>(pl.entity());
+                auto* rs = reg.get<combat::ResonanceState>(pl.entity());
+                if (!ab || !rs) { check(false, "у героя есть способности и шкала"); continue; }
+                ab->grant(progression::ABILITY_FINISHER);
+                for (int i = 0; i < 30; ++i) pl.update(world, {}, 1.f / 60.f, 0.f, 0.f);
+                // Житель прямо перед героем (лицом к +z), в досягаемости.
+                const ecs::Entity npc = npc::spawnNpc(world, reg, npc::NPC_VILLAGER,
+                                                      pl.controller.state().position + glm::vec3(0.f, 0.f, 2.f),
+                                                      0xC0FFEEull + (u64)mode);
+                for (int i = 0; i < 3; ++i) pl.update(world, {}, 1.f / 60.f, 0.f, 0.f);
+                for (int i = 0; i < 12 && !rs->finisherReady; ++i) rs->onHit(false);
+                const f32 full = rs->value;
+                auto* dlg = reg.get<npc::ActiveDialogue>(pl.entity());
+                if (!npc.valid() || !dlg || !rs->finisherReady) {
+                    check(false, "житель рядом, шкала полна");
+                    continue;
+                }
+                if (mode == 0) {
+                    player::PlayerInput both;
+                    both.finisherInput = true;
+                    both.interactPressed = true;
+                    pl.update(world, both, 1.f / 60.f, 0.f, 0.f);
+                    const auto* g = reg.get<player::Gesture>(pl.entity());
+                    check(dlg->active, "«поговорить» открыло разговор");
+                    check(rs->value >= full - 0.01f && (!g || g->finisher == 0.f),
+                          "финишер в том же такте шкалу не потратил и в замах не встал");
+                } else {
+                    player::PlayerInput fin;
+                    fin.finisherInput = true;
+                    pl.update(world, fin, 1.f / 60.f, 0.f, 0.f);
+                    player::PlayerInput talk;
+                    talk.interactPressed = true;
+                    pl.update(world, talk, 1.f / 60.f, 0.f, 0.f);
+                    check(!dlg->active, "в замахе заговорить нельзя");
+                    bool struck = false;
+                    for (int i = 0; i < 30 && !struck; ++i) {
+                        pl.update(world, {}, 1.f / 60.f, 0.f, 0.f);
+                        struck = pl.pendingMusicDuck;
+                    }
+                    check(struck, "удар — после замаха, как обычно");
+                }
+            }
+        }
+    }
+    jobs::gJobs.stop();
+}

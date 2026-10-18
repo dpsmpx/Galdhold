@@ -732,9 +732,14 @@ void Player::updateImpl(world::ChunkManager& world,
     if (input.interactPressed && !dialogueOpen && !finisherPending_.active) {
         tryInteract(*reg_, world);
     }
+    // Разговор, начатый этим же тактом, тоже держит руки: иначе финишер,
+    // нажатый вместе с «поговорить», потратил бы шкалу, а следующий такт
+    // отменил бы удар (повторная проверка PR #197).
+    dlg = reg_->get<npc::ActiveDialogue>(entity_);
+    const bool talking = dlg && dlg->active;
 
     // ---- Боевой апдейт ----
-    if (!dialogueOpen) {
+    if (!talking) {
         combat::CombatInput ci;
         // В замахе финишера руки заняты: обычный удар ждёт.
         ci.attackPressed = input.attackPressed && !finisherPending_.active;
