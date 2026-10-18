@@ -661,11 +661,20 @@ void Spawner::setSprungKeys(std::vector<u64> keys) {
     raidEnded_  = false;
 }
 
-std::vector<u64> Spawner::clearedGarrisons() const {
+std::vector<u64> Spawner::clearedGarrisons(const ecs::Registry& reg) const {
+    auto& r = const_cast<ecs::Registry&>(reg);
+    auto living = [&](u64 entityKey) {
+        const ecs::Entity e{ (u32)(entityKey & 0xFFFFFFFFu), (u32)(entityKey >> 32) };
+        if (!r.alive(e)) return false;
+        if (const auto* a = r.get<ecs::AIAgent>(e); a && a->state == ecs::AIAgent::Dead) return false;
+        const auto* hp = r.get<ecs::Health>(e);
+        return !hp || hp->current > 0.f;
+    };
     std::vector<u64> out;
     for (const u64 place : garrisonPlaced_) {
-        const bool someone = std::any_of(roomOf_.begin(), roomOf_.end(),
-                                         [&](const auto& kv) { return kv.second == place; });
+        const bool someone = std::any_of(roomOf_.begin(), roomOf_.end(), [&](const auto& kv) {
+            return kv.second == place && living(kv.first);
+        });
         if (!someone) out.push_back(place);
     }
     std::sort(out.begin(), out.end());
@@ -673,8 +682,10 @@ std::vector<u64> Spawner::clearedGarrisons() const {
 }
 
 void Spawner::setClearedGarrisons(std::vector<u64> keys) {
-    roomOf_.clear();
-    garrisonPlaced_.clear();
+    // roomOf_ — живые этого реестра, и их места остаются занятыми.
+    std::unordered_set<u64> kept;
+    for (const auto& kv : roomOf_) kept.insert(kv.second);
+    garrisonPlaced_ = std::move(kept);
     garrisonPlaced_.insert(keys.begin(), keys.end());
 }
 

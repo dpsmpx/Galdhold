@@ -114,7 +114,7 @@ SaveStatus SaveManager::save(const SaveSlot& slot,
         serializeTreasures(w, treasures);
         serializeBosses(w, mobSpawner);
         serializeSprung(w, mobSpawner);
-        serializeGarrisons(w, mobSpawner);
+        serializeGarrisons(w, mobSpawner, registry);
         serializePickups(w, registry);
         parts.push_back({ WORLD_PART, std::move(w.data()) });
     }
