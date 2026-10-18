@@ -1942,3 +1942,110 @@ void testWholeBagIsOffered() {
     config::settings() = savedCfg;
     config::L().setLanguage(savedCfg.language);
 }
+
+// ------------------------------------------------------------
+// Цепочка среза — настоящим путём (аудит связности, 18 октября 2026):
+// взять главу у раздатчика, дойти до места, вернуться и сдать. Прежде
+// главы-места не закрывались вовсе (requiredCount 0), клад не
+// засчитывался, а проверки звали completeStoryChapter напрямую — и
+// рывок за вторую главу был недостижим.
+// ------------------------------------------------------------
+void testStoryChainRealPath() {
+    group("сюжет: глава берётся, место засчитывается, сдача — у раздатчика");
+    world::blocks();
+    items::items();
+    char m[200];
+    i32 walked = 0, worlds = 0;
+    for (i32 k = 0; k < 3; ++k) {
+        const u64 seed = (u64)(k + 21) * 0x2545F4914F6CDD1Dull + 5;
+        world::ChunkManager wd(seed, 1);
+        const world::SlicePlan& plan = world::slicePlan(seed);
+        const glm::ivec3 home = plan.at(world::SliceRole::StartVillage).center;
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(home) + glm::vec3(0.5f, 1.f, 0.5f));
+        const ecs::Entity p = pl.entity();
+        const ecs::Entity giver = reg.create();
+        reg.add(giver, ecs::Transform{ glm::vec3(home) + glm::vec3(2.5f, 1.f, 0.5f) });
+        npc::NpcTag tag; tag.id = npc::NPC_QUEST_GIVER;
+        reg.add(giver, tag);
+        reg.add(giver, npc::NpcAI{});
+        const char* root = npc::npcRegistry().get(npc::NPC_QUEST_GIVER).dialogueRoot;
+        auto choose = [&](npc::DialogueAction want) {
+            if (!npc::startDialogue(reg, wd, (u32)p, (u32)giver, root)) return false;
+            auto* d = reg.get<npc::ActiveDialogue>(p);
+            for (int step = 0; d && d->active && step < 6; ++step) {
+                const npc::DialogueNode* n = d->findNode(d->currentNodeId);
+                if (!n) break;
+                const npc::DialogueChoice* pick = nullptr;
+                for (const npc::DialogueChoice& c : n->choices)
+                    if (c.action == want) pick = &c;
+                if (pick) {
+                    npc::applyChoice(reg, wd, *d, *pick);
+                    npc::endDialogue(reg, (u32)p);
+                    return true;
+                }
+                // Нужного ответа на этом узле нет — дальше по первому,
+                // что ведёт к другому узлу.
+                const npc::DialogueChoice* next = nullptr;
+                for (const npc::DialogueChoice& c : n->choices)
+                    if (c.action == npc::DialogueAction::None && c.nextNodeId != 0) { next = &c; break; }
+                if (!next) break;
+                npc::applyChoice(reg, wd, *d, *next);
+            }
+            npc::endDialogue(reg, (u32)p);
+            return false;
+        };
+        // Прогресс сюжета заводит первая выданная глава.
+        quests::StoryProgress* sp = nullptr;
+        auto* ab = reg.get<progression::Abilities>(p);
+        bool ok = ab != nullptr;
+        ++worlds;
+        // Две первые главы: к соседям и на башню (за неё — рывок).
+        for (int ch = 0; ok && ch < 2; ++ch) {
+            if (auto* ai = reg.get<npc::NpcAI>(giver)) { ai->offeredQuest = 0; ai->offerCooldown = 0.f; }
+            ok = choose(npc::DialogueAction::AcceptQuest);
+            sp = reg.get<quests::StoryProgress>(p);
+            ok = ok && sp != nullptr;
+            const quests::Quest* q = nullptr;
+            for (const ecs::Entity qe : reg.get<quests::QuestLog>(p)->activeQuests)
+                if (auto* qq = reg.get<quests::Quest>(qe); qq && qq->isStory()) q = qq;
+            ok = ok && q && q->state == quests::QuestState::Active;
+            if (!ok) break;
+            // Не дошёл — не засчитано; дошёл — засчитано.
+            quests::notifyLocationReached(reg, (u32)p, home);
+            const bool earlyDone = q->state == quests::QuestState::Completed;
+            quests::notifyLocationReached(reg, (u32)p, q->tmpl.targetLocation);
+            ok = !earlyDone && q->state == quests::QuestState::Completed;
+            const u8 before = sp->chapter;
+            ok = ok && choose(npc::DialogueAction::CompleteQuest) && sp->chapter == before + 1;
+        }
+        if (ok && ab->has(progression::ABILITY_DASH)) ++walked;
+        std::snprintf(m, sizeof(m), "мир %d: глав по-настоящему сдано до рывка — %s", k,
+                      ok && ab->has(progression::ABILITY_DASH) ? "да" : "нет");
+        check(ok && ab->has(progression::ABILITY_DASH), m);
+    }
+    check(walked == worlds, "во всех мирах цепочка идёт настоящим путём, рывок — за башню");
+
+    // Клад: «докопаться» до тайника — задание засчитано.
+    {
+        ecs::Registry reg;
+        const ecs::Entity p = reg.create();
+        reg.add(p, quests::QuestLog{});
+        const ecs::Entity qe = reg.create();
+        quests::Quest q{};
+        q.id = 777001u;
+        q.state = quests::QuestState::Active;
+        q.tmpl.type = quests::QuestType::Treasure;
+        q.tmpl.requiredCount = 1;
+        q.tmpl.targetLocation = { 40, 30, 40 };
+        q.tmpl.targetRadius = 3;
+        reg.add(qe, q);
+        reg.get<quests::QuestLog>(p)->addActive(qe);
+        quests::notifyLocationReached(reg, (u32)p, { 40, 60, 40 });
+        const bool far = reg.get<quests::Quest>(qe)->state == quests::QuestState::Active;
+        quests::notifyLocationReached(reg, (u32)p, { 41, 31, 40 });
+        check(far && reg.get<quests::Quest>(qe)->state == quests::QuestState::Completed,
+              "клад: сверху — не найден, докопался до тайника — найден");
+    }
+}

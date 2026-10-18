@@ -319,6 +319,7 @@ void testWorldDeltaRoundTrip();
 void testWorldDeltaOnlyChanges();
 void testPlayerSaveRoundTrip();
 void testQuestProgress();
+void testStoryChainRealPath();
 void testQuestRewardsReachThePlayer();
 void testInventoryInvariants();
 void testTrade();
@@ -719,6 +720,7 @@ int main(int argc, char** argv) {
     RUN(testWorldDeltaOnlyChanges);
     RUN(testPlayerSaveRoundTrip);
     RUN(testQuestProgress);
+    RUN(testStoryChainRealPath);
     RUN(testQuestRewardsReachThePlayer);
     RUN(testInventoryInvariants);
     RUN(testTrade);
