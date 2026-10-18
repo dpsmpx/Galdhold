@@ -377,7 +377,7 @@ void updateNpcs(world::ChunkManager& world,
     // (Settlement::threatMemo): поселение принадлежит своему миру, и
     // два мира в одном процессе друг другу не мешают.
     auto threatLevel = [&](settlement::SettlementId home) -> u8 {
-        if (!settlements || !home) return 0;
+        if (!settlements || home == settlement::NO_SETTLEMENT) return 0;
         const settlement::Settlement* s = settlements->find(home);
         if (!s) return 0;
         const u64 today = settlement::dayOf(settlements->time());
