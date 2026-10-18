@@ -251,6 +251,7 @@ void testMobGroups();
 void testMobRoles();
 void testSettlementSituation();
 void testResidentMemory();
+void testQuestGoodsReachTheVillage();
 void testVisibleCircumstances();
 void testPropCatalog();
 void testDungeonBlocks();
@@ -580,6 +581,7 @@ int main(int argc, char** argv) {
     RUN(testSettlementState);
     RUN(testSettlementSituation);
     RUN(testResidentMemory);
+    RUN(testQuestGoodsReachTheVillage);
     RUN(testVisibleCircumstances);
     RUN(testPropCatalog);
     RUN(testDungeonBlocks);

@@ -92,8 +92,7 @@ bool notifyMobKilled(ecs::Registry& reg, u32 playerEntity,
     return changed;
 }
 
-/// Какой предмет соответствует цели «принеси этот блок».
-static u16 carriedItemOf(const Quest& q) {
+u16 carriedItemOf(const Quest& q) {
     if (q.tmpl.type != QuestType::Collect) return items::ITEM_NONE;
     if (q.tmpl.targetItemId != items::ITEM_NONE) return q.tmpl.targetItemId;
     return items::items().blockToItem(q.tmpl.targetBlockId);

@@ -74,6 +74,8 @@ bool syncCarriedProgress(ecs::Registry& reg, u32 playerEntity);
 /// сдаётся. «Принеси» — это обмен, а обмен без передачи предмета
 /// обменом не является.
 bool consumeCarried(ecs::Registry& reg, u32 playerEntity, const Quest& q);
+/// Какой предмет просит «принеси»; у прочих заданий — ITEM_NONE.
+u16 carriedItemOf(const Quest& q);
 
 bool notifyItemCollected(ecs::Registry& reg, u32 playerEntity,
                          u16 blockId, i32 amount = 1);

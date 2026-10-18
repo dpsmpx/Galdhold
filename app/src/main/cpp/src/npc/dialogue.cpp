@@ -13,6 +13,7 @@
 #include "../world/village_deeds.h"
 #include "../world/slice.h"
 #include "../settlement/memory.h"
+#include "../settlement/settlement.h"
 #include "../settlement/situation.h"
 #include "../progression/progression.h"
 #include "../progression/resource_regen.h"
@@ -33,11 +34,6 @@
 #include <vector>
 
 namespace npc {
-
-/// Сколько берёт целитель за полное восстановление здоровья.
-/// Одно число на текст варианта ответа и на списание — иначе они
-/// разъезжаются, что уже однажды и случилось.
-constexpr u64 HEAL_COST = 50;
 
 
 using namespace factions;
@@ -556,6 +552,17 @@ bool startDialogue(ecs::Registry& reg,
 // ============================================================
 // applyChoice
 // ============================================================
+namespace {
+
+/// Поселение жителя (NpcTag::home): его склад и казна. Посыльный — ничей.
+settlement::Settlement* npcHome(ecs::Registry& reg, u32 npcEntity) {
+    const auto* tag = reg.get<NpcTag>(npcEntity);
+    auto* all = reg.service<settlement::Settlements>();
+    return tag && tag->home && all ? all->find(tag->home) : nullptr;
+}
+
+} // namespace
+
 bool applyChoice(ecs::Registry& reg,
                  world::ChunkManager& world,
                  ActiveDialogue& dlg,
@@ -615,12 +622,26 @@ bool applyChoice(ecs::Registry& reg,
             // «Принеси» — это обмен: сперва отдать, потом получить.
             // Не хватило принесённого — квест не сдаётся, и игрок
             // остаётся при своём.
+            const u16 carried = quests::carriedItemOf(*q);
             if (!quests::consumeCarried(reg, dlg.playerEntity, *q)) continue;
 
             // Награда
             const quests::GrantedRewards got =
                 quests::grantRewards(reg, dlg.playerEntity, *q);
             dlg.lastRewards = got;
+
+            // Принесённое — на склад деревни раздатчика, награда золотом
+            // — из её казны, сколько в ней есть (решение автора
+            // 18 октября 2026; аудит связности: принесённое исчезало, а
+            // золото бралось из ниоткуда). Пустая казна — как прежде:
+            // обещанное игроку не урезается.
+            if (settlement::Settlement* home = npcHome(reg, dlg.npcEntity)) {
+                if (carried != items::ITEM_NONE && q->tmpl.requiredCount > 0)
+                    home->put(carried, (u32)q->tmpl.requiredCount);
+                if (got.gold > 0)
+                    home->take(items::ITEM_GOLD_COIN, (u32)std::min<u64>(got.gold, 0xFFFFFFFFull));
+                home->touched = true;
+            }
 
             // Сюжет двигается ТОЛЬКО сдачей: дойти до места мало,
             // надо вернуться и рассказать. Иначе следующая глава
@@ -678,6 +699,12 @@ bool applyChoice(ecs::Registry& reg,
         auto* wal = reg.get<items::Wallet>(dlg.playerEntity);
         if (h && wal && h->current < h->max && wal->spend(HEAL_COST)) {
             h->current = h->max;
+            // Плата — в казну деревни лекаря (решение автора 18 октября
+            // 2026; аудит связности: она исчезала).
+            if (settlement::Settlement* home = npcHome(reg, dlg.npcEntity)) {
+                home->put(items::ITEM_GOLD_COIN, (u32)HEAL_COST);
+                home->touched = true;
+            }
             LOGI("Целитель: восстановил здоровье за %u золотых",
                  (unsigned)HEAL_COST);
         }
