@@ -189,7 +189,14 @@ i32 houseFloorY(const FeatureContext& ctx, i32 wx, i32 wz, i32 w, i32 d);
 /// её зерно. Замок и дерево-данж — своими штампами: их форма — функция
 /// клетки (castle::column, treedung::Shape), а не набор коробок.
 BuildingPlan watchtowerPlan(const TerrainGenerator& terrain, i32 cx, i32 cz);
-BuildingPlan ruinPlan(const TerrainGenerator& terrain, i32 cx, i32 cz, u32 seed);
+/// `sign` — знак Резонанса в задней стене (ROADMAP 3.4.1, разделы 3, 15,
+/// 18; решение автора 18 октября 2026): только у руины среза, с кладом.
+BuildingPlan ruinPlan(const TerrainGenerator& terrain, i32 cx, i32 cz, u32 seed, bool sign = false);
+
+/// Знак Резонанса на руине среза: кладка 5x5 в середине задней стены
+/// (+Z), тёмные линии от углов сходятся к блестящей середине — тот же
+/// мотив «сходящихся следов», что у света Резонанса в бою.
+constexpr i32 RUIN_SIGN_HALF = 2;
 BuildingPlan altarPlan(const TerrainGenerator& terrain, i32 cx, i32 cz);
 BuildingPlan dungeonPlan(const TerrainGenerator& terrain, i32 cx, i32 cz, u32 seed);
 

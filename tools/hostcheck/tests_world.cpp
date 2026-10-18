@@ -5396,6 +5396,49 @@ void testStructurePlans() {
 }
 
 // ------------------------------------------------------------
+// Знак Резонанса на руине среза (ROADMAP 3.4.1, разделы 3, 15, 18;
+// решение автора 18 октября 2026): в задней стене — кладка 5x5, от
+// углов к середине — базальт, в середине — золотая жила; у руины без
+// знака его нет, и знак — у одной руины мира, той, что в срезе.
+// ------------------------------------------------------------
+void testRuinResonanceSign() {
+    group("руина среза: знак Резонанса в задней стене");
+    world::blocks();
+    const world::TerrainGenerator gen(4242);
+    const i32 cx = 32, cz = 64;
+    auto count = [](const std::map<std::tuple<i32, i32, i32>, u16>& m, u16 b) {
+        u32 n = 0;
+        for (const auto& kv : m) n += kv.second == b ? 1u : 0u;
+        return n;
+    };
+    for (const u32 seed : { 0x5EEDu, 0x5EEEu }) {   // и широкая, и длинная
+        const auto signed_ = planBlocks(world::ruinPlan(gen, cx, cz, seed, true), gen);
+        const auto plain   = planBlocks(world::ruinPlan(gen, cx, cz, seed, false), gen);
+        // Середина знака — золотая жила, вокруг по диагоналям — базальт.
+        bool centred = false;
+        for (const auto& kv : signed_) {
+            if (kv.second != world::GOLD_ORE) continue;
+            const auto [x, y, z] = kv.first;
+            centred = x == cx && blockOf(signed_, x - 1, y - 1, z) == world::BASALT &&
+                      blockOf(signed_, x + 1, y + 1, z) == world::BASALT &&
+                      blockOf(signed_, x - 2, y + 2, z) == world::BASALT &&
+                      blockOf(signed_, x + 2, y - 2, z) == world::BASALT &&
+                      blockOf(signed_, x, y + 1, z) == world::BRICK;
+        }
+        char m[160];
+        std::snprintf(m, sizeof(m), "зерно %#x: жила %u, базальта %u — линии сходятся к середине стены",
+                      seed, count(signed_, world::GOLD_ORE), count(signed_, world::BASALT));
+        check(count(signed_, world::GOLD_ORE) == 1 && count(signed_, world::BASALT) == 8 && centred, m);
+        check(count(plain, world::GOLD_ORE) == 0 && count(plain, world::BASALT) == 0,
+              "у руины без знака его нет");
+    }
+    const std::string src = readSource("app/src/main/cpp/src/world/features.cpp");
+    check(src.find("slicePlan(ctx.seed).at(SliceRole::Ruin)") != std::string::npos &&
+              src.find("ruinPlan(*ctx.terrain, cx, cz, L.seed, sign)") != std::string::npos,
+          "знак — у руины среза: укладка спрашивает срез");
+}
+
+// ------------------------------------------------------------
 // Дом по роли (шаг 2): облик — от хозяина и ключа дома. Два дома одной
 // роли различаются формой; кузня, лавка, караульня, амбар и дом старосты
 // узнаются снаружи; комната внутри та же, дверь проходима, фронтоны

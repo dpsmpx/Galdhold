@@ -262,6 +262,7 @@ void testStartMarker();
 void testStartHint();
 void testBuildingPlan();
 void testStructurePlans();
+void testRuinResonanceSign();
 void testHouseShapesByRole();
 void testTwoStoreyHouses();
 void testVillageHousesAreBuildings();
@@ -658,6 +659,7 @@ int main(int argc, char** argv) {
     RUN(testResidentKeyIsNeverZero);
     RUN(testBuildingPlan);
     RUN(testStructurePlans);
+    RUN(testRuinResonanceSign);
     RUN(testHouseShapesByRole);
     RUN(testTwoStoreyHouses);
     RUN(testVillageHousesAreBuildings);
