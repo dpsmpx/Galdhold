@@ -585,6 +585,9 @@ private:
         bool active = false;
     };
     PendingFinisher finisherPending_;
+    /// Отменить замах и позу финишера: смерть, разговор. Шкала уже
+    /// потрачена и не возвращается — как у сорванного удара.
+    void cancelFinisher();
     /// Ступень шкалы на прошлом такте — звон новой ступени (3.4.1). До
     /// первого такта — «полная»: ступени из сохранения ещё не новость.
     u8 resonanceStackSeen_ = (u8)combat::RESONANCE_MAX_STACKS;

@@ -419,6 +419,9 @@ void Player::updateImpl(world::ChunkManager& world,
     if (dead) {
         controller.update(world, physics::MoveInput{}, dt);
         look_ = LookTarget{};   // мёртвый никуда не смотрит
+        // Смерть замах отменяет: иначе удар сорвался бы у колодца на
+        // первом живом такте, а поза держалась бы всю смерть.
+        cancelFinisher();
         // Флаги такта сбрасывает живая часть update, до которой мёртвый
         // не доходит. Не сбросить их здесь — и main читал бы «упал»,
         // «захлебнулся», «новый уровень» каждый такт до возвращения, а
@@ -441,6 +444,10 @@ void Player::updateImpl(world::ChunkManager& world,
     // ---- Диалог блокирует движение / атаку ----
     auto* dlg = reg_->get<npc::ActiveDialogue>(entity_);
     const bool dialogueOpen = dlg && dlg->active;
+    // Разговор замах отменяет: удар не ждёт его конца рядом с жителем.
+    // Заговорить в замахе нельзя (ниже), так что это — на случай, если
+    // разговор открыл кто-то другой.
+    if (dialogueOpen) cancelFinisher();
 
     // ---- Направление движения ----
     const f32 cy = std::cos(cameraYaw);
@@ -721,7 +728,8 @@ void Player::updateImpl(world::ChunkManager& world,
         g->reach    = std::max(0.f, g->reach - dt / GATHER_GESTURE_S);
         g->finisher = std::max(0.f, g->finisher - dt / FINISHER_POSE_S);
     }
-    if (input.interactPressed && !dialogueOpen) {
+    // В замахе финишера руки заняты: заговорить и подобрать — после удара.
+    if (input.interactPressed && !dialogueOpen && !finisherPending_.active) {
         tryInteract(*reg_, world);
     }
 
@@ -729,7 +737,6 @@ void Player::updateImpl(world::ChunkManager& world,
     if (!dialogueOpen) {
         combat::CombatInput ci;
         // В замахе финишера руки заняты: обычный удар ждёт.
-        if (dead) finisherPending_ = PendingFinisher{};
         ci.attackPressed = input.attackPressed && !finisherPending_.active;
         ci.attackHeld    = input.attackHeld && !finisherPending_.active;
         ci.finisherInput = input.finisherInput && knows(progression::ABILITY_FINISHER);
@@ -1524,6 +1531,12 @@ void Player::resyncReputationBaseline() {
     for (u8 i = 0; i < (u8)factions::FactionId::Count; ++i)
         prevRepTiers_[i] = rep->tier((factions::FactionId)i);
     repTiersKnown_ = true;
+}
+
+void Player::cancelFinisher() {
+    finisherPending_ = PendingFinisher{};
+    if (reg_)
+        if (auto* g = reg_->get<Gesture>(entity_)) g->finisher = 0.f;
 }
 
 void Player::noticeStartMarker() {

@@ -69,6 +69,7 @@ void testSaveKeepsQuestsWithoutText();
 void testDeathCostsGold();
 void testDeathPenalty();
 void testDeadPlayerDropsTickFlags();
+void testFinisherWindupCancels();
 void testHealthRegenWaitsForCalm();
 void testMobsThreatenNewPlayer();
 void testCoinsGoToTheWallet();
@@ -467,6 +468,7 @@ int main(int argc, char** argv) {
     RUN(testDeathCostsGold);
     RUN(testDeathPenalty);
     RUN(testDeadPlayerDropsTickFlags);
+    RUN(testFinisherWindupCancels);
     RUN(testHealthRegenWaitsForCalm);
     RUN(testMobsThreatenNewPlayer);
     RUN(testCoinsGoToTheWallet);

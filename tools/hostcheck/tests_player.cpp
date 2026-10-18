@@ -5879,3 +5879,64 @@ void testThirdPersonCrosshairRaised() {
           "прицел рисуется поднятым; камера смотрит взглядом кадра, а не прицелом и не тактом; "
           "стрела камеры — в команде участника");
 }
+
+// ------------------------------------------------------------
+// Замах финишера отменяют смерть и разговор (проверяющий PR #197):
+// прежде удар срывался у колодца на первом живом такте, поза держалась
+// всю смерть, а после разговора удар бил рядом с жителем.
+// ------------------------------------------------------------
+void testFinisherWindupCancels() {
+    group("финишер: смерть и разговор отменяют замах");
+
+    world::blocks();
+    items::items();
+    world::ChunkManager wd(0xF1A66ull, 1);
+    for (int mode = 0; mode < 2; ++mode) {
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(0.5f, 80.f, 0.5f));
+        auto* hp = reg.get<ecs::Health>(pl.entity());
+        auto* ab = reg.get<progression::Abilities>(pl.entity());
+        auto* rs = reg.get<combat::ResonanceState>(pl.entity());
+        check(hp && ab && rs, "у игрока есть здоровье, способности и шкала");
+        if (!hp || !ab || !rs) return;
+        ab->grant(progression::ABILITY_FINISHER);
+        pl.update(wd, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+        for (int i = 0; i < 12 && !rs->finisherReady; ++i) rs->onHit(false);
+        player::PlayerInput fin;
+        fin.finisherInput = true;
+        pl.update(wd, fin, 1.f / 60.f, 0.f, 0.f);
+        const auto* g = reg.get<player::Gesture>(pl.entity());
+        check(g && g->finisher > 0.9f && !pl.pendingMusicDuck, "нажатие — замах, удара ещё нет");
+
+        if (mode == 0) {
+            hp->current = 0.f;
+            pl.update(wd, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+            check(pl.dead && g && g->finisher == 0.f, "смерть в замахе — поза снята");
+            bool struck = false;
+            for (int i = 0; i < 60 * 30 && pl.dead; ++i) {
+                pl.update(wd, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+                struck = struck || pl.pendingMusicDuck;
+            }
+            for (int i = 0; i < 30; ++i) {
+                pl.update(wd, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+                struck = struck || pl.pendingMusicDuck;
+            }
+            check(!pl.dead && !struck, "вернулся к колодцу — удар не сорвался");
+        } else {
+            npc::ActiveDialogue d;
+            d.active = true;
+            d.playerEntity = pl.entity().id;
+            reg.add(pl.entity(), d);
+            pl.update(wd, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+            check(g && g->finisher == 0.f, "разговор в замахе — поза снята");
+            reg.get<npc::ActiveDialogue>(pl.entity())->active = false;
+            bool struck = false;
+            for (int i = 0; i < 30; ++i) {
+                pl.update(wd, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+                struck = struck || pl.pendingMusicDuck;
+            }
+            check(!struck, "после разговора удар не бьёт");
+        }
+    }
+}
