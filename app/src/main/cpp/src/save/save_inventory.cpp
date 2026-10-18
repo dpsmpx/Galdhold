@@ -167,9 +167,14 @@ void serializePickups(ByteWriter& w, ecs::Registry& reg) {
         w.writeU16(p->stack.itemId);
         w.writeU16(p->stack.count);
         w.writeU16(p->stack.wear);
+        // Зачарование и «подтягивается ли» — как у вещи в сумке: прежде
+        // зачарованный клинок, оставленный на земле, после загрузки
+        // лежал простым (аудит связности).
+        w.writeU8((u8)p->stack.enchant.id);
+        w.writeU8(p->stack.enchant.level);
         w.writeF32(p->lifeRemaining);
         w.writeU64(p->currencyAmount);
-        w.writeU8(p->waits ? 1 : 0);
+        w.writeU8((p->waits ? 1u : 0u) | (p->magnet ? 2u : 0u));
     }
 }
 
@@ -179,9 +184,11 @@ bool deserializePickups(ByteReader& r, ecs::Registry& reg) {
         u16 id = 0;
         u16 count = 0;
         u16 wear = 0;
+        u8  enchId = 0, enchLevel = 0;
         f32 life = 300.f;
         u64 currencyAmount = 0;
         bool waits = false;
+        bool magnet = true;
     };
 
     u32 count = 0;
@@ -200,11 +207,16 @@ bool deserializePickups(ByteReader& r, ecs::Registry& reg) {
         if (!r.u16v(sp.id)) return false;
         if (!r.u16v(sp.count)) return false;
         if (!r.u16v(sp.wear)) return false;
+        if (!r.u8v(sp.enchId)) return false;
+        if (!r.u8v(sp.enchLevel)) return false;
+        if (sp.enchId >= (u8)combat::EnchantmentId::Count) return false;
         if (!r.f32v(sp.life)) return false;
         if (!r.u64v(sp.currencyAmount)) return false;
-        u8 waits = 0;
-        if (!r.u8v(waits)) return false;
-        sp.waits = waits != 0;
+        u8 flags = 0;
+        if (!r.u8v(flags)) return false;
+        if (flags & ~3u) return false;
+        sp.waits = (flags & 1u) != 0;
+        sp.magnet = (flags & 2u) != 0;
         if (sp.id == 0 || sp.count == 0) return false;
         if (sp.id == items::ITEM_GOLD_COIN && sp.currencyAmount == 0) return false;
         saved.push_back(sp);
@@ -222,11 +234,14 @@ bool deserializePickups(ByteReader& r, ecs::Registry& reg) {
         s.itemId = sp.id;
         s.count = sp.count;
         s.wear = sp.wear;
+        s.enchant.id = (combat::EnchantmentId)sp.enchId;
+        s.enchant.level = sp.enchLevel;
         ecs::Entity e = items::spawnPickup(reg, sp.position, s);
         if (auto* p = reg.get<items::ItemPickup>(e)) {
             p->lifeRemaining = sp.life;
             p->currencyAmount = sp.currencyAmount;
             p->waits = sp.waits;
+            p->magnet = sp.magnet;
             p->pickDelay = 0.f;
         }
     }
