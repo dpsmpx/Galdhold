@@ -59,6 +59,31 @@ drops = [
     { item = "leaves", chance = 0.3 },
 ]
 
+# Ведьма, кабан и разбойник прежде не роняли ничего (аудит связности,
+# 18 октября 2026): у каждого — то, что при нём и было.
+[witch]
+drops = [
+    { item = "cloth",             min = 1, max = 2, chance = 0.8 },
+    { item = "flower_violet",     min = 1, max = 2, chance = 0.5 },
+    { item = "potion_mana_small", chance = 0.25 },
+    { item = "bone",              chance = 0.3 },
+]
+
+[boar]
+drops = [
+    { item = "leather",  min = 1, max = 2, chance = 0.9 },
+    { item = "meat_raw", min = 2, max = 3, chance = 0.9 },
+    { item = "bone",     chance = 0.4 },
+]
+
+[bandit]
+drops = [
+    { item = "leather",             chance = 0.6 },
+    { item = "potion_health_small", chance = 0.25 },
+    { item = "iron_ingot",          chance = 0.2 },
+    { item = "iron_dagger",         chance = 0.06, rarity_bonus = 0.3 },
+]
+
 # Хозяева подземелий.
 #
 # Сердце — всегда: босс один на подземелье и не возвращается, и

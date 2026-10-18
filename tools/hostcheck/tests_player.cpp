@@ -3821,6 +3821,18 @@ void testOblivionElixirIsEarned() {
     }
     check(heartFromBosses, "сердце глубин падает с каждого хозяина подземелья, всегда");
     check(!heartElsewhere, "и больше ни с кого");
+    // С пустыми руками не уходит никто: прежде ведьма, кабан и
+    // разбойник не роняли ничего (аудит связности).
+    {
+        std::string empty;
+        for (u16 mm = 1; mm < mobs::MOB_COUNT; ++mm)
+            if (items::loot().get(mm).entries.empty()) {
+                empty += empty.empty() ? "" : ", ";
+                empty += std::to_string(mm);
+            }
+        check(empty.empty(), empty.empty() ? "у каждого вида тварей есть добыча"
+                                           : ("без добычи виды: " + empty).c_str());
+    }
 
     const auto recipes = crafting::recipes().findByOutput(items::ITEM_ELIXIR_OBLIVION);
     bool alchemy = false, needsHeart = false;
