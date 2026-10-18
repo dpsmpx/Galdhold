@@ -69,12 +69,17 @@ public:
     /// Есть ли над головой того, кто стоит ногами в `feet`,
     /// непрозрачное перекрытие.
     bool roofed(const glm::vec3& feet) const;
+    /// Внутри ли дерева-подземелья или замка — подземелий над землёй
+    /// (по сетке построек, без вокселей). Музыке: под их крышей играет
+    /// подземелье, а под любой другой — нет (дом, башня, навес).
+    static constexpr i32 TREE_HALL_REACH = 12;
+    bool insideHallBuilding(const glm::vec3& feet) const;
     /// Под землёй ли он: перекрытие над головой, а ноги ниже поверхности
     /// мира (с площадками построек, generator().surfaceHeight) хотя бы на
     /// UNDERGROUND_DEPTH блоков. Крыша дома стоит над поверхностью: в
     /// доме под соломой — не подземелье (аудит связности: там играла
     /// музыка подземелья). Дерево-данж и замок стоят над землёй — для
-    /// них музыка спрашивает roofed (main.cpp, isUnderground).
+    /// них музыка спрашивает insideHallBuilding (main.cpp, isUnderground).
     static constexpr i32 UNDERGROUND_DEPTH = 2;
     bool underground(const glm::vec3& feet) const;
 

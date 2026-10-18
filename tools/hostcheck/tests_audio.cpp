@@ -1247,7 +1247,9 @@ void testMusicPlaceFromWorld() {
         if (ready) {
             const i32 s = world.generator().surfaceHeight(8, 8);
             // Под открытым небом — не под землёй.
-            for (i32 y = s + 1; y < s + 12; ++y) world.setVoxel(8, y, 8, world::AIR);
+            // Столб над точкой — пустой до потолка мира: дом деревни или
+            // крона над ним решали бы за проверку.
+            for (i32 y = s + 1; y < world::CHUNK_SIZE_Y; ++y) world.setVoxel(8, y, 8, world::AIR);
             const glm::vec3 feet{ 8.5f, (f32)(s + 1), 8.5f };
             const bool open = world.underground(feet);
             // Соломенная крыша над головой — дом, не подземелье.
@@ -1269,9 +1271,28 @@ void testMusicPlaceFromWorld() {
     }
     jobs::gJobs.stop();
     const std::string src = readSource("app/src/main/cpp/src/main.cpp");
-    check(src.find("world->underground(pos) || (!inVillage && world->roofed(pos))") != std::string::npos,
-          "музыка: подземелье — под землёй или под крышей вне деревни (дерево-данж, замок), "
-          "под крышей в деревне — дом");
+    check(src.find("world->underground(pos) || (world->roofed(pos) && world->insideHallBuilding(pos))") !=
+              std::string::npos,
+          "музыка: подземелье — под землёй или под крышей дерева-подземелья и замка; "
+          "под другой крышей (дом, башня, навес) — нет");
+    // Дерево-подземелье и замок по сетке построек: внутри — да, рядом с
+    // деревней — нет.
+    {
+        world::ChunkManager wd(0x7AEE, 1);
+        const auto& gen = wd.generator();
+        bool tree = false, castle = false, village = true;
+        for (i32 sz = -12; sz <= 12; ++sz)
+            for (i32 sx = -12; sx <= 12; ++sx) {
+                if (const world::DungeonSite t = world::treeDungeonAt(sx, sz, wd.seed(), &gen); t.exists && !tree)
+                    tree = wd.insideHallBuilding(glm::vec3(t.center) + glm::vec3(0.5f, 0.f, 0.5f));
+                if (const world::CastleSite c = world::castleAt(sx, sz, wd.seed(), &gen); c.exists && !castle)
+                    castle = wd.insideHallBuilding(glm::vec3(c.center) + glm::vec3(0.5f, 0.f, 0.5f));
+                if (const world::VillageSite v = world::villageAt(sx, sz, wd.seed(), &gen); v.exists)
+                    village = village && !wd.insideHallBuilding(glm::vec3(v.center) + glm::vec3(0.5f, 1.f, 0.5f));
+            }
+        check(tree && castle && village,
+              "внутри дерева-подземелья и замка — «зал», у колодца деревни — нет");
+    }
     check(src.find("musicCtx.inCombat = cachedAttacking_ > 0;") != std::string::npos,
           "бой для музыки — когда бьют, погоня — ступенчатое «враги рядом»");
 }
