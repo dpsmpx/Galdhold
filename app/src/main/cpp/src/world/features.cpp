@@ -2516,7 +2516,11 @@ void stampWatchtower(Chunk& c, const FeatureContext& ctx, const structs::Layout&
 void stampRuin(Chunk& c, const FeatureContext& ctx, const structs::Layout& L) {
     const i32 cx = (L.minBlock.x + L.maxBlock.x) / 2;
     const i32 cz = (L.minBlock.z + L.maxBlock.z) / 2;
-    stampPlan(c, ctx, ruinPlan(*ctx.terrain, cx, cz, L.seed));
+    // Знак Резонанса — у одной руины в мире: той, что в срезе, с кладом.
+    const SliceSite& slice = slicePlan(ctx.seed).at(SliceRole::Ruin);
+    const bool sign = slice.exists && std::abs(slice.center.x - cx) <= 1 &&
+                      std::abs(slice.center.z - cz) <= 1;
+    stampPlan(c, ctx, ruinPlan(*ctx.terrain, cx, cz, L.seed, sign));
 }
 
 void stampAltar(Chunk& c, const FeatureContext& ctx, const structs::Layout& L) {
@@ -2607,7 +2611,7 @@ BuildingPlan watchtowerPlan(const TerrainGenerator& terrain, i32 cx, i32 cz) {
 // высотой от основания до четырёх блоков: где-то обвалились совсем,
 // углы держатся выше всего. Проём на месте двери, внутри щебень, вокруг
 // — упавшие камни.
-BuildingPlan ruinPlan(const TerrainGenerator& terrain, i32 cx, i32 cz, u32 seed) {
+BuildingPlan ruinPlan(const TerrainGenerator& terrain, i32 cx, i32 cz, u32 seed, bool sign) {
     BuildingPlan p;
     const u32 h = seed;
     // Вдоль какой оси дом длиннее — от хэша, чтобы руины не были
@@ -2639,6 +2643,30 @@ BuildingPlan ruinPlan(const TerrainGenerator& terrain, i32 cx, i32 cz, u32 seed)
                 p.put({ wx, s, wz }, (r & 16u) ? BRICK : STONE);
             }
         }
+    // Знак Резонанса — середина задней стены цела в пять блоков: кладка,
+    // от углов к середине — базальт, в середине — золотая жила. Читается
+    // с порога: дверь — напротив, в стене −Z.
+    if (sign) {
+        const i32 R = RUIN_SIGN_HALF;
+        // Рисунок — от одного основания, иначе на склоне он ломается по
+        // столбцам: от самой высокой земли под ним, чтобы ни один ряд не
+        // ушёл в грунт, а прежняя стена (до четырёх блоков над своей
+        // землёй) не торчала над знаком; где земля ниже — под ним кладка.
+        i32 s0 = terrain.surfaceHeight(cx, cz + hz);
+        for (i32 dx = -R; dx <= R; ++dx) s0 = std::max(s0, terrain.surfaceHeight(cx + dx, cz + hz));
+        for (i32 dx = -R; dx <= R; ++dx) {
+            const i32 wx = cx + dx, wz = cz + hz;
+            const i32 s = s0;
+            for (i32 y = terrain.surfaceHeight(wx, wz); y < s0; ++y) p.put({ wx, y, wz }, BRICK);
+            for (i32 y = 0; y <= 2 * R; ++y) {
+                const i32 dy = y - R;
+                u16 b = BRICK;
+                if (dx == 0 && dy == 0)                 b = GOLD_ORE;
+                else if (std::abs(dx) == std::abs(dy)) b = BASALT;
+                p.put({ wx, s + y, wz }, b);
+            }
+        }
+    }
     return p;
 }
 

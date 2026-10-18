@@ -15,9 +15,16 @@ namespace combat {
 struct WeaponDef;
 
 constexpr i32 RESONANCE_MAX_STACKS  = 5;
+/// Сколько секунд шкала вспыхивает после удара, поднявшего её (HUD).
+constexpr f32 RESONANCE_HIT_FLASH_S = 0.15f;
 constexpr f32 RESONANCE_MAX         = 100.f;
 constexpr f32 RESONANCE_PER_HIT     = 12.f;
 constexpr f32 RESONANCE_PER_CRIT    = 20.f;
+/// Отбитый удар — сильнее крита (ROADMAP 3.4.1, раздел 12; решение
+/// автора 18 октября 2026): крит даёт ровно ступень (100 / 5), отбитый
+/// удар — полторы: ступень поднимается всегда, а с остатком шкалы — и
+/// вторая.
+constexpr f32 RESONANCE_PER_PARRY   = 30.f;
 constexpr f32 RESONANCE_DECAY_RATE  = 45.f;
 constexpr f32 RESONANCE_DECAY_DELAY = 3.0f;
 constexpr f32 FINISHER_COOLDOWN     = 2.5f;
@@ -63,6 +70,10 @@ struct ResonanceState {
 
     /// Phase 9: gainMult — множитель накопления резонанса.
     void onHit(bool wasCritical, f32 gainMult = 1.f);
+    /// Отбитый удар (ROADMAP 3.4.1, раздел 12; решение автора 18 октября
+    /// 2026): как крит, но прирост — RESONANCE_PER_PARRY, с тем же
+    /// множителем накопления: точность защиты стоит больше любого удара.
+    void onParry(f32 gainMult = 1.f);
     void onMiss();
     void update(f32 dt);
 
@@ -87,6 +98,16 @@ struct ResonanceState {
 /// стрелкового и магического — всплеск вокруг.
 enum class FinisherForm : u8 { Burst = 0, Sweep, Smash, Lance, Flurry, Count };
 
+/// Сходящиеся следы (ROADMAP 3.4.1, раздел 22; мотив — решение автора
+/// 18 октября 2026): свет Резонанса стягивается к `center` из кольца
+/// радиуса `radius` за `time` с — `count` искр по кругу, без случая.
+/// Представление: только частицы (world::particles).
+void spawnConvergingTraces(const glm::vec3& center, f32 radius, f32 time, u32 count, u32 color,
+                           u32 color2 = 0);
+/// Цвет следов Резонанса — цвет его шкалы.
+constexpr u32 RESONANCE_TRACE_COLOR  = 0xB38CFFFFu;
+constexpr u32 RESONANCE_TRACE_COLOR2 = 0xF2EAFFFFu;
+
 /// Числа формы — content/finishers.toml (DECISIONS Р8). Зона удара —
 /// шар радиуса reach с центром в ahead блоках перед героем; arc —
 /// сектор перед ним, градусы (360 — во все стороны); width > 0 —
@@ -102,6 +123,12 @@ struct FinisherDef {
     f32  shake  = 0.f;     ///< толчок камеры
     bool ground = false;   ///< бьёт в землю: комья из-под места удара
     u32  color  = 0xFFFFFFFFu;
+    /// Искры формы (ROADMAP 3.4.1, раздел 22) — горсть воксельных частиц
+    /// по раскладке формы (world::particles): сколько, второй цвет (0 —
+    /// только color) и скорость разлёта, блоков/с.
+    u32  sparks     = 0;
+    u32  color2     = 0;
+    f32  sparkSpeed = 6.f;
 };
 
 /// Форма финишера оружия: по стилю (не ближний бой — всплеск) и форме

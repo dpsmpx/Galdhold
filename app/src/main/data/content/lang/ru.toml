@@ -489,6 +489,20 @@
 "Just looking." = "Просто смотрю."
 
 "Steel and fire, that's all I need." = "Сталь да огонь — больше ничего и не надо."
+"Your blade rings on its own, and nobody strikes it. I hear it over the hammer." = """\
+    Твой клинок звенит сам, а по нему никто не бьёт. Я слышу это \
+    сквозь молот."""
+"What was that?" = "Что это было?"
+"Steel remembers every true blow. Strike clean, keep the rhythm, and it gathers in the blade. Turn a blow at the last instant and it gathers faster still." = """\
+    Сталь помнит каждый верный удар. Бей чисто, держи ритм — и оно \
+    копится в клинке. Отведи удар в последний миг — и копится ещё \
+    быстрее."""
+"And when it is full?" = "А когда наберётся?"
+"Then let it out, and the steel answers in its own way: a sword sweeps wide, an axe breaks the ground, a spear drives far, a dagger bites three times, a bow or a staff bursts all around." = """\
+    Тогда выпусти — и сталь ответит по-своему: меч рубит широко, \
+    топор раскалывает землю, копьё бьёт далеко, кинжал жалит трижды, \
+    лук или посох разносят всё вокруг."""
+"I'll try it." = "Попробую."
 "Can you craft for me?" = "Сделаешь кое-что?"
 "Later." = "Потом."
 
@@ -575,6 +589,10 @@
     Вы научились парировать: поднимите защиту в тот миг, когда \
     приходит удар."""
 "Resonance peaked: a finisher is ready." = "Резонанс на пике: готово добивание."
+"Until you find a well, death brings you back here." = """\
+    Пока не найдёте колодец, смерть будет возвращать сюда."""
+"Touch the well: death will bring you back to it." = """\
+    Подойдите к колодцу — смерть будет возвращать к нему."""
 "Dash learned: burst aside out of harm's way." = """\
     Вы научились рывку: уйдите из-под удара."""
 "You stood your ground with bare hands. Take this blade, and keep it between you and the teeth." = """\

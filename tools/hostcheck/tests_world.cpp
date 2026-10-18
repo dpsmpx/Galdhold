@@ -5396,6 +5396,102 @@ void testStructurePlans() {
 }
 
 // ------------------------------------------------------------
+// Знак Резонанса на руине среза (ROADMAP 3.4.1, разделы 3, 15, 18;
+// решение автора 18 октября 2026): в задней стене — кладка 5x5, от
+// углов к середине — базальт, в середине — золотая жила; у руины без
+// знака его нет, и знак — у одной руины мира, той, что в срезе.
+// ------------------------------------------------------------
+void testRuinResonanceSign() {
+    group("руина среза: знак Резонанса в задней стене");
+    world::blocks();
+    const world::TerrainGenerator gen(4242);
+    const i32 cx = 32, cz = 64;
+    auto count = [](const std::map<std::tuple<i32, i32, i32>, u16>& m, u16 b) {
+        u32 n = 0;
+        for (const auto& kv : m) n += kv.second == b ? 1u : 0u;
+        return n;
+    };
+    // Широкая (бит 3 зерна — 1, задняя стена в cz + 4) и длинная (бит 3 —
+    // 0, стена в cz + 5).
+    for (const u32 seed : { 0x5EEDu, 0x5EE5u }) {
+        const auto signed_ = planBlocks(world::ruinPlan(gen, cx, cz, seed, true), gen);
+        const auto plain   = planBlocks(world::ruinPlan(gen, cx, cz, seed, false), gen);
+        // Середина знака — золотая жила, вокруг по диагоналям — базальт.
+        bool centred = false;
+        for (const auto& kv : signed_) {
+            if (kv.second != world::GOLD_ORE) continue;
+            const auto [x, y, z] = kv.first;
+            centred = x == cx && blockOf(signed_, x - 1, y - 1, z) == world::BASALT &&
+                      blockOf(signed_, x + 1, y + 1, z) == world::BASALT &&
+                      blockOf(signed_, x - 2, y + 2, z) == world::BASALT &&
+                      blockOf(signed_, x + 2, y - 2, z) == world::BASALT &&
+                      blockOf(signed_, x, y + 1, z) == world::BRICK;
+        }
+        char m[160];
+        std::snprintf(m, sizeof(m), "зерно %#x: жила %u, базальта %u — линии сходятся к середине стены",
+                      seed, count(signed_, world::GOLD_ORE), count(signed_, world::BASALT));
+        check(count(signed_, world::GOLD_ORE) == 1 && count(signed_, world::BASALT) == 8 && centred, m);
+        check(count(plain, world::GOLD_ORE) == 0 && count(plain, world::BASALT) == 0,
+              "у руины без знака его нет");
+        // На склоне: ни один ряд рисунка не уходит в грунт, и над знаком
+        // прежней стены нет (проверяющий PR #197).
+        bool aboveGround = true, clearAbove = true;
+        for (const auto& kv : signed_) {
+            if (kv.second != world::GOLD_ORE) continue;
+            const auto [x, y, z] = kv.first;
+            for (i32 dx = -world::RUIN_SIGN_HALF; dx <= world::RUIN_SIGN_HALF; ++dx) {
+                aboveGround = aboveGround && y - world::RUIN_SIGN_HALF >= gen.surfaceHeight(x + dx, z);
+                for (i32 yy = y + world::RUIN_SIGN_HALF + 1; yy <= y + world::RUIN_SIGN_HALF + 6; ++yy)
+                    clearAbove = clearAbove && blockOf(signed_, x + dx, yy, z) == world::AIR;
+            }
+        }
+        check(aboveGround && clearAbove, "знак — от самой высокой земли под ним: целиком над грунтом, над ним пусто");
+    }
+    // Склон: место, где земля под задней стеной различается по высоте, —
+    // для каждого вида руины в её собственной задней стене.
+    {
+        bool ok = true;
+        u32 slopes = 0;
+        for (const u32 seed : { 0x5EEDu, 0x5EE5u }) {
+            const i32 hz = ((seed >> 3) & 1u) ? 4 : 5;
+            i32 sx = cx;
+            bool found = false;
+            for (i32 tx = 0; tx < 4096 && !found; tx += 7) {
+                i32 lo = 1 << 20, hi = -(1 << 20);
+                for (i32 dx = -world::RUIN_SIGN_HALF; dx <= world::RUIN_SIGN_HALF; ++dx) {
+                    const i32 hgt = gen.surfaceHeight(tx + dx, cz + hz);
+                    lo = std::min(lo, hgt);
+                    hi = std::max(hi, hgt);
+                }
+                if (hi - lo >= 2) { sx = tx; found = true; }
+            }
+            if (!found) { ok = false; continue; }
+            ++slopes;
+            const auto m = planBlocks(world::ruinPlan(gen, sx, cz, seed, true), gen);
+            u32 golds = 0;
+            for (const auto& kv : m) {
+                if (kv.second != world::GOLD_ORE) continue;
+                ++golds;
+                const auto [x, y, z] = kv.first;
+                ok = ok && z == cz + hz;
+                for (i32 dx = -world::RUIN_SIGN_HALF; dx <= world::RUIN_SIGN_HALF; ++dx) {
+                    ok = ok && y - world::RUIN_SIGN_HALF >= gen.surfaceHeight(x + dx, z);
+                    for (i32 yy = y + world::RUIN_SIGN_HALF + 1; yy <= y + world::RUIN_SIGN_HALF + 6; ++yy)
+                        ok = ok && blockOf(m, x + dx, yy, z) == world::AIR;
+                }
+            }
+            ok = ok && golds == 1;
+        }
+        check(ok && slopes == 2,
+              "и на склоне (перепад под стеной от 2 блоков) знак целиком над грунтом, над ним пусто");
+    }
+    const std::string src = readSource("app/src/main/cpp/src/world/features.cpp");
+    check(src.find("slicePlan(ctx.seed).at(SliceRole::Ruin)") != std::string::npos &&
+              src.find("ruinPlan(*ctx.terrain, cx, cz, L.seed, sign)") != std::string::npos,
+          "знак — у руины среза: укладка спрашивает срез");
+}
+
+// ------------------------------------------------------------
 // Дом по роли (шаг 2): облик — от хозяина и ключа дома. Два дома одной
 // роли различаются формой; кузня, лавка, караульня, амбар и дом старосты
 // узнаются снаружи; комната внутри та же, дверь проходима, фронтоны
@@ -8758,4 +8854,49 @@ void testStartMarker() {
         std::snprintf(m, sizeof(m), "межа на стороне деревни в %d мирах из %d", toward, total);
         check(total > 0 && toward == total, m);
     }
+}
+
+// ------------------------------------------------------------
+// Подсказка у знака начала пути (ROADMAP 3.2.4, шаг 3): у межи —
+// «вернёт сюда», у нетронутого полевого колодца — «подойди»; нашёл
+// колодец деревни, тронул полевой или ушёл от знака — молчит.
+// ------------------------------------------------------------
+void testStartHint() {
+    group("знак начала пути: подсказка у знака");
+
+    world::StartMarker cairn;
+    cairn.kind = world::StartMarkerKind::Cairn;
+    cairn.at   = { 10, 40, -6 };
+    const glm::vec3 start{ 13.5f, 40.f, -2.5f };   // по диагонали — 3 и 4 блока
+    check(world::startHintFor(cairn, start, start) == world::StartHint::ReturnHere,
+          "у межи, точка возвращения — начало пути: «вернёт сюда»");
+    check(world::startHintFor(cairn, start, start + glm::vec3(20.f, 0.f, 0.f)) ==
+              world::StartHint::None,
+          "ушёл от межи — молчит");
+    const glm::vec3 villageWell{ 70.5f, 41.f, 40.5f };
+    check(world::startHintFor(cairn, villageWell, start) == world::StartHint::None,
+          "колодец деревни найден — молчит и у межи");
+
+    world::StartMarker well;
+    well.kind    = world::StartMarkerKind::FieldWell;
+    well.at      = { 0, 40, 0 };
+    well.respawn = { 0.5f, 40.f, 2.5f };
+    const glm::vec3 wellStart{ 0.5f, 40.f, 4.5f };
+    check(world::startHintFor(well, wellStart, wellStart) == world::StartHint::TouchWell,
+          "полевой колодец не тронут: «подойди»");
+    check(world::startHintFor(well, well.respawn, wellStart) == world::StartHint::None,
+          "тронут — точка возвращения у кольца, молчит");
+    check(world::startHintFor(world::StartMarker{}, start, start) == world::StartHint::None,
+          "знака нет — нечего и говорить");
+
+    // Журнал говорит её словами, у обеих — перевод.
+    const std::string src = readSource("app/src/main/cpp/src/main.cpp");
+    const std::string ru  = readSource("app/src/main/data/content/lang/ru.toml");
+    const char* lines[] = { "Until you find a well, death brings you back here.",
+                            "Touch the well: death will bring you back to it." };
+    bool said = src.find("pendingStartHint") != std::string::npos;
+    for (const char* l : lines)
+        said = said && src.find(std::string("cfg::tr(\"") + l + "\")") != std::string::npos &&
+               ru.find(std::string("\"") + l + "\" = ") != std::string::npos;
+    check(said, "журнал показывает подсказку, у обеих строк есть перевод");
 }

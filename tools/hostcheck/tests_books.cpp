@@ -26,6 +26,11 @@ struct RussianForTest {
     ~RussianForTest() { config::L().setLanguage(was); }
 };
 
+bool hasTextOn(const std::vector<std::string>& seen, const char* part) {
+    for (const auto& s : seen) if (s.find(part) != std::string::npos) return true;
+    return false;
+}
+
 } // namespace
 
 void testBooks() {
@@ -268,8 +273,10 @@ void testBookScreens() {
         const u32 pages = rig.sys.bookPageCount(), spreads = rig.sys.bookSpreadCount();
         std::snprintf(m, sizeof(m), "%s: книга открыта, страниц %u, разворотов %u, двух страниц %d",
                       sz.name, pages, spreads, (int)L.twoPages);
+        // Первый разворот — оглавление: шапка «Содержание», а не первая
+        // глава (её строка в оглавлении рисуется по словам).
         check(rig.sys.screen == ui::Screen::Book && pages >= 3 && spreads >= 2 &&
-                  hasText(seen, "Книга рецептов") && hasText(seen, "Как читать эту книгу"), m);
+                  hasText(seen, "Книга рецептов") && hasText(seen, "Содержание"), m);
         const ui::Rect sheet = rig.sys.layout().menuSheet();
         check(L.cover.x >= sheet.x - 0.5f && L.cover.x + L.cover.w <= sheet.x + sheet.w + 0.5f &&
                   L.page[0].w >= rig.sys.layout().dp(200.f),
@@ -473,8 +480,30 @@ void testGuideBook() {
         usize help = items.size();
         for (usize k = 0; k < items.size(); ++k)
             if (items[k].label == config::StrKey::Menu_Help) help = k;
-        check(help < items.size() && items[help].group == ui::MenuGroup::Game,
-              "в паузе — «Справка» в группе «Игра»");
+        check(help < items.size() && items[help].group == ui::MenuGroup::Help,
+              "в паузе — «Справка» в группе «Помощь»");
+        {
+            // По-английски, без учёта регистра: «ИГРА» и «Игра» — одно имя.
+            const config::Language was = config::settingsConst().language;
+            config::L().setLanguage(config::Language::English);
+            auto low = [](std::string t) {
+                for (char& c : t) c = (char)std::tolower((unsigned char)c);
+                return t;
+            };
+            check(low(config::T(config::StrKey::Menu_GroupHelp)) !=
+                      low(config::T(config::StrKey::Settings_Game)),
+                  "группа паузы и вкладка настроек называются по-разному");
+            // И группа не повторяет свою единственную кнопку — ни на одном
+            // языке (проверяющий PR #197: по-английски обе были «HELP»).
+            bool distinct = true;
+            for (config::Language lang : { config::Language::English, config::Language::Russian }) {
+                config::L().setLanguage(lang);
+                distinct = distinct && low(config::T(config::StrKey::Menu_GroupHelp)) !=
+                                           low(config::T(config::StrKey::Menu_Help));
+            }
+            check(distinct, "группа «Помощь» и кнопка «Справка» называются по-разному");
+            config::L().setLanguage(was);
+        }
         if (help < items.size()) {
             // Раскладка — с полкой участника, как её рисует пауза: значок
             // книги удлиняет левый столбец и сдвигает блок.
@@ -510,7 +539,7 @@ void testGuideBook() {
     }
 
     // ---- 4. Пауза с «Справкой» и полкой влезает (находка проверяющего) ----
-    // 960×540 dp: группа «Игра» — под статистикой, а не под разделами.
+    // 960×540 dp: группа «Помощь» — под статистикой, а не под разделами.
     {
         UiRig rig(1920, 1080, 320);
         rig.sys.enterGame();
@@ -522,5 +551,119 @@ void testGuideBook() {
         std::snprintf(m, sizeof(m), "960x540 dp: пауза с полкой и «Справкой» влезает (%.0f из %.0f px)",
                       (double)L.contentH, (double)L.area.h);
         check(L.columns && L.contentH <= L.area.h + 0.5f && L.block.w > 0.f, m);
+    }
+}
+
+// ------------------------------------------------------------
+// Привязанное не бросается — и кнопки «Выбросить» у него нет
+// (проверяющий PR #195): прежде после подтверждения звучал бросок, а
+// вещь оставалась в сумке.
+// ------------------------------------------------------------
+void testBoundItemsHaveNoDrop() {
+    group("сумка: у привязанного нет «Выбросить»");
+    const config::Language wasLanguage = config::settingsConst().language;
+    config::L().setLanguage(config::Language::Russian);
+    UiRig rig(2400, 1080, 420);
+    auto* inv = rig.pl.inventory();
+    check(inv != nullptr, "сумка есть");
+    if (!inv) return;
+    rig.sys.openScreen(ui::Screen::Inventory);
+    auto cardSays = [&](u16 item) {
+        inv->at(0) = items::ItemStack{};
+        inv->at(0).itemId = item;
+        inv->at(0).count = 1;
+        rig.sys.selectedInvSlot = 0;
+        std::vector<std::string> sink;
+        rig.sys.setTextSink(&sink);
+        rig.frame();
+        rig.sys.setTextSink(nullptr);
+        inv->at(0) = items::ItemStack{};
+        rig.sys.selectedInvSlot = -1;
+        return onScreen(sink, config::T(config::StrKey::Inv_Drop));
+    };
+    check(items::items().get(items::ITEM_GUIDE_BOOK).bound, "Записки привязаны");
+    check(!cardSays(items::ITEM_GUIDE_BOOK), "у привязанной книги в карточке нет «Выбросить»");
+    check(cardSays(items::ITEM_IRON_INGOT), "у слитка железа — есть");
+    config::L().setLanguage(wasLanguage);
+}
+
+// ------------------------------------------------------------
+// Оглавление (решение автора 18 октября 2026): у книги с главами
+// первый разворот — список глав, касание строки открывает главу. Где
+// строки высотой в палец все не помещаются (телефон), список
+// продолжается на следующем развороте.
+// ------------------------------------------------------------
+void testBookContents() {
+    group("книги: оглавление на первом развороте");
+    const RussianForTest ru;
+    char m[192];
+    struct Sz { i32 w, h, dpi; bool pc; const char* name; };
+    const Sz SIZES[] = { { 2400, 1080, 420, false, "телефон" }, { 1280, 720, 320, false, "мелкий" },
+                         { 1920, 1080, 96, true, "монитор" } };
+    const books::BookId BOOKS[] = { books::BOOK_GUIDE, books::BOOK_RECIPES };
+    for (const Sz& sz : SIZES) {
+        for (const books::BookId id : BOOKS) {
+            UiRig rig(sz.w, sz.h, sz.dpi, sz.pc);
+            rig.sys.openBook(id);
+            std::vector<std::string> seen;
+            rig.sys.setTextSink(&seen);
+            rig.frame();
+            rig.sys.setTextSink(nullptr);
+            const books::Book book = books::compose(id);
+            const u32 n = (u32)book.chapters.size();
+            const ui::BookLayout L = rig.sys.bookLayout();
+            const u32 per = L.twoPages ? 2u : 1u;
+            const f32 minTouch = rig.sys.layout().dp(ui::theme::TOUCH_MIN_DP);
+            const u32 tocSpreads = (rig.sys.bookChapterPage(0) + per - 1u) / per;
+            check(n >= 2 && hasTextOn(seen, "Содержание") && rig.sys.bookChapterPage(0) >= 1,
+                  "у книги с главами впереди — «Содержание»");
+
+            // Каждая глава — одной строкой оглавления, не ниже пальца,
+            // в поле страницы и не налезая на соседнюю; первый разворот
+            // — уже список.
+            std::vector<u32> times(n, 0u);
+            u32 onFirst = 0;
+            bool tall = true, inside = true, apart = true;
+            for (u32 s = 0; s < tocSpreads; ++s) {
+                rig.sys.turnBookPage((i32)s - (i32)rig.sys.bookSpread());
+                rig.frame();
+                for (u32 i = 0; i < n; ++i) {
+                    const ui::Rect r = rig.sys.bookContentsEntry(i);
+                    if (r.w <= 0.f) continue;
+                    ++times[i];
+                    if (s == 0) ++onFirst;
+                    tall = tall && r.h >= minTouch - 0.5f;
+                    bool onPage = false;
+                    for (u32 k = 0; k < per; ++k) {
+                        const ui::Rect& p = L.page[k];
+                        onPage = onPage || (r.x >= p.x - 0.5f && r.x + r.w <= p.x + p.w + 0.5f &&
+                                            r.y >= p.y - 0.5f && r.y + r.h <= L.prev.y + 0.5f);
+                    }
+                    inside = inside && onPage;
+                    for (u32 j = 0; j < i; ++j)
+                        apart = apart && !rectsOverlap(r, rig.sys.bookContentsEntry(j));
+                }
+            }
+            bool once = true;
+            for (u32 t : times) once = once && t == 1u;
+            std::snprintf(m, sizeof(m), "%s, %s: глав %u, на первом развороте %u, разворотов оглавления %u",
+                          sz.name, book.title.c_str(), n, onFirst, tocSpreads);
+            check(once && onFirst >= 1 && tocSpreads <= 2, m);
+            check(tall && inside && apart,
+                  "строка оглавления — не ниже пальца, в поле страницы, не на соседней");
+
+            // Касание последней главы — её разворот, её заголовок.
+            const u32 last = n - 1u;
+            const std::string title = book.chapters[last].title;
+            rig.tap([&] { return rig.sys.bookContentsEntry(last); });
+            seen.clear();
+            rig.sys.setTextSink(&seen);
+            rig.frame();
+            rig.sys.setTextSink(nullptr);
+            std::snprintf(m, sizeof(m), "%s, %s: касание «%s» открывает разворот %u",
+                          sz.name, book.title.c_str(), title.c_str(), rig.sys.bookChapterPage(last) / per);
+            check(rig.sys.bookSpread() == rig.sys.bookChapterPage(last) / per &&
+                      hasTextOn(seen, title.c_str()) && rig.sys.bookContentsEntry(last).w <= 0.f, m);
+        }
     }
 }

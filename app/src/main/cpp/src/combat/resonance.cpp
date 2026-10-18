@@ -6,6 +6,7 @@
 #include "weapon.h"
 #include "../core/log.h"
 #include "../data/toml.h"
+#include "../world/particles.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -39,7 +40,7 @@ void ResonanceState::onHit(bool wasCritical, f32 gainMult) {
     value = std::min(maxValue, value + gain);
     timeSinceHit = 0.f;
     ++comboCounter;
-    recentHitFlash = 0.15f;
+    recentHitFlash = RESONANCE_HIT_FLASH_S;
 
     const f32 perStack = RESONANCE_MAX / (f32)RESONANCE_MAX_STACKS;
     i32 newStack = (i32)(value / perStack);
@@ -48,6 +49,36 @@ void ResonanceState::onHit(bool wasCritical, f32 gainMult) {
 
     if (stack >= RESONANCE_MAX_STACKS && finisherCooldown <= 0.f) {
         finisherReady = true;
+    }
+}
+
+void ResonanceState::onParry(f32 gainMult) {
+    // Тот же путь, что у крита (вспышка, счёт серии, готовность
+    // финишера), с приростом парирования.
+    onHit(true, gainMult * (RESONANCE_PER_PARRY / RESONANCE_PER_CRIT));
+}
+
+void spawnConvergingTraces(const glm::vec3& center, f32 radius, f32 time, u32 count, u32 color,
+                           u32 color2) {
+    if (count == 0 || radius <= 0.f || time <= 0.f) return;
+    for (u32 i = 0; i < count; ++i) {
+        // Кольцо — по кругу и слегка вверх-вниз: след идёт к центру с
+        // разных высот, а не плоским диском.
+        const f32 a = 6.2831853f * (f32)i / (f32)count;
+        const f32 h = (i % 3u == 0u) ? 0.35f : (i % 3u == 1u ? -0.15f : 0.1f);
+        const glm::vec3 off{ std::cos(a) * radius, h * radius, std::sin(a) * radius };
+        world::Burst b;
+        b.origin  = center + off;
+        b.dir     = -glm::normalize(off);
+        b.count   = 1;
+        b.speed   = glm::length(off) / time;
+        b.spread  = 0.f;
+        b.size    = 0.07f;
+        b.life    = time;
+        b.gravity = 0.f;
+        b.color   = (color2 != 0u && (i & 1u)) ? color2 : color;
+        b.color2  = 0;
+        world::particles().emit(b);
     }
 }
 
@@ -149,6 +180,12 @@ bool loadFinishers(const platform::Assets& assets, data::Errors& err) {
         d.shake  = t.number("shake", 0.f, err);
         d.ground = t.boolean("ground", false, err);
         d.color  = t.color("color", err);
+        d.sparks     = (u32)std::max<i64>(0, t.integer("sparks", 0, err));
+        d.color2     = t.has("color2") ? t.color("color2", err) : 0u;
+        d.sparkSpeed = t.number("spark_speed", 6.f, err);
+        if (d.sparks > 64) t.fail(err, "sparks", "искр — не больше 64: пул частиц общий");
+        if (!(d.sparkSpeed > 0.f && d.sparkSpeed <= 20.f))
+            t.fail(err, "spark_speed", "скорость искр — больше 0 и не больше 20");
         if (!(d.reach > 0.f && d.reach <= 12.f)) t.fail(err, "reach", "дальность — больше 0 и не больше 12");
         if (!(d.ahead >= 0.f && d.ahead <= d.reach)) t.fail(err, "ahead", "от 0 до reach");
         if (!(d.arc >= 30.f && d.arc <= 360.f)) t.fail(err, "arc", "сектор — от 30 до 360 градусов");

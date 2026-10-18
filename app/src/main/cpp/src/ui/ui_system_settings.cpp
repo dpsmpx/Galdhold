@@ -194,6 +194,7 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
             StrKey::Gfx_Ao,                StrKey::Gfx_Lights,
             StrKey::Gfx_Shadows,           StrKey::Gfx_AntiAliasing,
             StrKey::Gfx_EntityDistance,    StrKey::Gfx_ObjectDetail,
+            StrKey::Gfx_FloraFar,          StrKey::Gfx_ShadowFlora,
         };
         const f32 labelW = L.colW - layout_.dp(theme::SPACE_M_DP) * 2.f;
         f32 ls = theme::TEXT_BODY;
@@ -221,7 +222,9 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
         return L.shown(out);
     };
 
-    ui_.setClip(view);
+    // У «Графики» квадраты цены — слева от строк, в отступе панели:
+    // окно рисования шире окна строк на этот отступ.
+    ui_.setClip(gfx ? Rect{ view.x - L.pad, view.y, view.w + L.pad * 2.f, view.h } : view);
     switch (settingsTab) {
         case SettingsTab::Input: {
             // Sensitivity

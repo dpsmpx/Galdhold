@@ -240,7 +240,7 @@ void testReleaseKeepsNanChecks() {
     group("сборка: NaN и бесконечность в release");
     const std::string cm = readSource("app/src/main/cpp/CMakeLists.txt");
     if (cm.empty()) { check(true, "CMakeLists не найден, проверка пропущена"); return; }
-    // Отладочный тип — тот APK, что ставится на телефон (latest-apk):
+    // Отладочный тип — тот APK, что ставится на телефон (ветка apk-build):
     // он тоже с -O2 и -ffast-math, и правило для него то же.
     for (const char* type : { "set(CMAKE_CXX_FLAGS_RELEASE", "set(CMAKE_CXX_FLAGS_DEBUG" }) {
         const usize at = cm.find(type);

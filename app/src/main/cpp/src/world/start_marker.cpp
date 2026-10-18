@@ -221,4 +221,24 @@ const char* startMarkerKindName(StartMarkerKind k) {
     }
 }
 
+StartHint startHintFor(const StartMarker& marker, const glm::vec3& respawn, const glm::vec3& feet) {
+    if (marker.kind == StartMarkerKind::None) return StartHint::None;
+    // По горизонтали и в квадратах: генератор мира — без libm.
+    auto near = [&marker](const glm::vec3& p, f32 dist) {
+        const f32 dx = (f32)marker.at.x + 0.5f - p.x;
+        const f32 dz = (f32)marker.at.z + 0.5f - p.z;
+        return dx * dx + dz * dz <= dist * dist;
+    };
+    // Начало пути — в 2–4 блоках от знака по большей из осей: по
+    // диагонали до 4√2 ≈ 5,7. Колодец деревни — в десятках блоков.
+    const f32 startDist = (f32)CAIRN_DIST_MAX * 1.5f;
+    if (!near(respawn, startDist) || !near(feet, START_HINT_DIST)) return StartHint::None;
+    if (marker.kind == StartMarkerKind::Cairn) return StartHint::ReturnHere;
+    // Полевой колодец тронут — точка возвращения у кольца, говорить
+    // больше не о чем.
+    const glm::vec3 d = respawn - marker.respawn;
+    if (glm::dot(d, d) < 1.f) return StartHint::None;
+    return StartHint::TouchWell;
+}
+
 } // namespace world

@@ -30,7 +30,7 @@ struct GfxGroup { StrKey title; GfxRow first, last; };
 constexpr GfxGroup GROUPS[] = {
     { StrKey::Gfx_GroupGeneral,  GfxRow::Preset,       GfxRow::DynamicRes },
     { StrKey::Gfx_GroupWorld,    GfxRow::Vegetation,   GfxRow::Particles },
-    { StrKey::Gfx_GroupLighting, GfxRow::Ao,           GfxRow::Shadows },
+    { StrKey::Gfx_GroupLighting, GfxRow::Ao,           GfxRow::ShadowFlora },
     { StrKey::Gfx_GroupImage,    GfxRow::AntiAliasing, GfxRow::LodDistance },
     // Последней: крайние настройки — не то, что меняют часто.
     { StrKey::Gfx_GroupHeavy,    GfxRow::HeavyLoad,    GfxRow::HeavyVoice },
@@ -43,6 +43,32 @@ u32 groupRows(const GfxGroup& g) { return (u32)g.last - (u32)g.first + 1u; }
 } // namespace
 
 u32 graphicsGroupCount() { return GROUP_COUNT; }
+
+GfxCost gfxRowCost(GfxRow row) {
+    // Оценка — по замеру лестницы на lavapipe и уровней на телефоне
+    // (docs/GRAPHICS_SETTINGS.md, «Проверки»): больше всего
+    // снимают сглаживание, тени, разрешение сцены; дальность умножает
+    // всё, что рисуется. Уточняется развёрткой лестницы на устройствах
+    // (TODO.md, К5).
+    switch (row) {
+        case GfxRow::RenderScale:  case GfxRow::ViewDistance:
+        case GfxRow::Shadows:      case GfxRow::AntiAliasing:
+        case GfxRow::HeavyFarView:
+            return GfxCost::High;
+        case GfxRow::Vegetation:   case GfxRow::FloraFar:
+        case GfxRow::Particles:    case GfxRow::Ao:
+        case GfxRow::Lights:       case GfxRow::ShadowFlora:
+        case GfxRow::EntityDistance: case GfxRow::ObjectDetail:
+        case GfxRow::LodDistance:  case GfxRow::HeavyFullDetail:
+        case GfxRow::HeavyLiveWater: case GfxRow::HeavyWideWorld:
+            return GfxCost::Noticeable;
+        case GfxRow::Fov:          case GfxRow::VegetationAnim:
+        case GfxRow::Sky:
+            return GfxCost::Low;
+        default:
+            return GfxCost::None;
+    }
+}
 
 bool gfxRowShown(GfxRow row, const cfg::GraphicsSettings& g) {
     // Строки под кнопкой тяжёлой нагрузки появляются, только когда она
@@ -121,8 +147,18 @@ GraphicsTabLayout graphicsTabLayoutFor(const SettingsLayout& L) {
         G.headers[g] = { x, y, L.colW, G.headerH };
         y += G.headerH + L.rowGap;
         for (u32 r = (u32)GROUPS[g].first; r <= (u32)GROUPS[g].last; ++r) {
-            if (!gfxRowShown((GfxRow)r, gs)) { G.rows[r] = {}; continue; }
+            if (!gfxRowShown((GfxRow)r, gs)) { G.rows[r] = {}; G.cost[r] = {}; continue; }
             G.rows[r] = { x, y, L.colW, L.rowH };
+            // Квадрат цены — в отступе слева от строки (отступ панели и
+            // промежуток колонок — по 16 точек): 5 точек, в 3 от своей
+            // строки, и до соседней колонки остаётся 8 — видно, чей он.
+            if (gfxRowCost((GfxRow)r) != GfxCost::None) {
+                const f32 side = std::max(2.f, std::round(L.pad * (5.f / 16.f)));
+                const f32 gap  = std::max(1.f, std::round(L.pad * (3.f / 16.f)));
+                G.cost[r] = { x - gap - side, std::round(y + (L.rowH - side) * 0.5f), side, side };
+            } else {
+                G.cost[r] = {};
+            }
             y += L.rowH + L.rowGap;
         }
         colY[c] = y - top;
@@ -156,6 +192,18 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
         const f32 lineY = std::round(r.y + r.h - layout_.dp(theme::STROKE_DP));
         ui_.rect(r.x, lineY, r.w, std::max(1.f, std::round(layout_.dp(theme::STROKE_DP))),
                  theme::Stroke);
+    }
+
+    // Квадраты цены (ROADMAP 3.5.1) — у видимых строк, цветами общей
+    // оценки производительности: зелёный, оранжевый, красный.
+    for (u32 r = 0; r < (u32)GfxRow::Count; ++r) {
+        const Rect& c = G.cost[r];
+        if (c.w <= 0.f || !shown(G.rows[r])) continue;
+        const GfxCost k = gfxRowCost((GfxRow)r);
+        const UiColor col = k == GfxCost::High       ? theme::PerfCritical
+                          : k == GfxCost::Noticeable ? theme::PerfBad
+                                                     : theme::PerfExcellent;
+        ui_.rect(c.x, c.y, c.w, c.h, col);
     }
 
     // Параметр пресета поменяли руками — набор становится своим.
@@ -199,29 +247,37 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
     // ---- Основное ----
     {
         // Custom в круг не входит: его не выбирают, в него попадают,
-        // поменяв параметр руками. Показывается он четвёртым значением.
-        const char* names[4] = { T(StrKey::Gfx_Low), T(StrKey::Gfx_Medium),
-                                 T(StrKey::Gfx_High), T(StrKey::Gfx_Custom) };
+        // поменяв параметр руками. Показывается он пятым значением.
+        const char* names[5] = { T(StrKey::Gfx_Low), T(StrKey::Gfx_Medium),
+                                 T(StrKey::Gfx_High), T(StrKey::Gfx_Maximum),
+                                 T(StrKey::Gfx_Custom) };
         const Rect r = G.rows[(u32)GfxRow::Preset];
         if (shown(r)) {
             const u32 cur = (u32)g.preset;
-            const int idx = ui_.pushInteractiveRect(r, [this, cur]() {
-                auto& gg = cfg::settings().graphics;
-                const u32 next = cur >= (u32)cfg::GraphicsPreset::High ? 0u : cur + 1u;
-                gg.preset = (cfg::GraphicsPreset)next;
-                cfg::applyPreset(gg);
-                notifySettingsChanged();
+            // «Максимум» — только через предупреждение (ROADMAP 3.5.1):
+            // «Отмена» оставляет прежний пресет.
+            auto choose = [this](u32 next) {
+                auto set = [this, next]() {
+                    auto& gg = cfg::settings().graphics;
+                    gg.preset = (cfg::GraphicsPreset)next;
+                    cfg::applyPreset(gg);
+                    notifySettingsChanged();
+                };
+                if (next == (u32)cfg::GraphicsPreset::Maximum)
+                    askConfirm(T(StrKey::Gfx_MaxConfirm), T(StrKey::Apply), set);
+                else
+                    set();
+            };
+            constexpr u32 N = (u32)cfg::GraphicsPreset::Maximum + 1u;
+            const int idx = ui_.pushInteractiveRect(r, [choose, cur]() {
+                choose(cur + 1u >= N ? 0u : cur + 1u);
             });
             // Влево-вправо — по выбираемым (Custom мимо), К5, W6.
-            ui_.setAdjust(idx, [this, cur](int dir) {
-                constexpr u32 N = (u32)cfg::GraphicsPreset::High + 1u;
+            ui_.setAdjust(idx, [choose, cur](int dir) {
                 const u32 from = cur < N ? cur : 0u;
-                auto& gg = cfg::settings().graphics;
-                gg.preset = (cfg::GraphicsPreset)((from + N + (dir < 0 ? N - 1u : 1u)) % N);
-                cfg::applyPreset(gg);
-                notifySettingsChanged();
+                choose((from + N + (dir < 0 ? N - 1u : 1u)) % N);
             });
-            cycleWidget(ui_, r, idx, T(StrKey::Gfx_Preset), names, 4, &cur);
+            cycleWidget(ui_, r, idx, T(StrKey::Gfx_Preset), names, 5, &cur);
         }
     }
     // Автонастройка — личная: пресет её не трогает, Custom не делает.
@@ -299,6 +355,19 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
             toggleWidget(ui_, r, idx, &g.vegetationAnim, T(StrKey::Gfx_VegetationAnim));
         }
     }
+    // Подлесок и мелочь дальше обычного края — упрощение, которое снимает
+    // «Максимум» (ROADMAP 3.5.1); пункт свой, как у всего, что он ставит.
+    {
+        const Rect r = G.rows[(u32)GfxRow::FloraFar];
+        if (shown(r)) {
+            const int idx = ui_.pushInteractiveRect(r, [custom]() {
+                auto& gg = cfg::settings().graphics;
+                gg.floraFar = !gg.floraFar;
+                custom();
+            });
+            toggleWidget(ui_, r, idx, &g.floraFar, T(StrKey::Gfx_FloraFar));
+        }
+    }
     cycle(GfxRow::Sky, StrKey::Gfx_Sky, lowMedHigh, 3, (u32)g.sky,
           [custom](u32 v) { cfg::settings().graphics.sky = (cfg::SkyQuality)v; custom(); });
     cycle(GfxRow::Particles, StrKey::Gfx_Particles, offLowMedHigh, 4, (u32)g.particles,
@@ -311,6 +380,17 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
           [custom](u32 v) { cfg::settings().graphics.lights = (cfg::LightQuality)v; custom(); });
     cycle(GfxRow::Shadows, StrKey::Gfx_Shadows, offLowMedHigh, 4, (u32)g.shadows,
           [custom](u32 v) { cfg::settings().graphics.shadows = (cfg::ShadowQuality)v; custom(); });
+    {
+        const Rect r = G.rows[(u32)GfxRow::ShadowFlora];
+        if (shown(r)) {
+            const int idx = ui_.pushInteractiveRect(r, [custom]() {
+                auto& gg = cfg::settings().graphics;
+                gg.shadowFlora = !gg.shadowFlora;
+                custom();
+            });
+            toggleWidget(ui_, r, idx, &g.shadowFlora, T(StrKey::Gfx_ShadowFlora));
+        }
+    }
 
     // ---- Изображение и объекты ----
     {
@@ -328,8 +408,10 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
               [custom](u32 v) { cfg::settings().graphics.entityDistance = (cfg::EntityDistance)v; custom(); });
     }
     {
-        const char* names[2] = { T(StrKey::Gfx_Low), T(StrKey::Gfx_High) };
-        cycle(GfxRow::ObjectDetail, StrKey::Gfx_ObjectDetail, names, 2, (u32)g.objectDetail,
+        // «Полная» — без ступеней детальности: её ставит «Максимум», и та
+        // же настройка — тумблер «Без упрощения вдали» (ROADMAP 3.5.3).
+        const char* names[3] = { T(StrKey::Gfx_Low), T(StrKey::Gfx_High), T(StrKey::Gfx_Full) };
+        cycle(GfxRow::ObjectDetail, StrKey::Gfx_ObjectDetail, names, 3, (u32)g.objectDetail,
               [custom](u32 v) { cfg::settings().graphics.objectDetail = (cfg::ObjectDetail)v; custom(); });
     }
     // Где кончается полная детальность растений и камней — в метрах

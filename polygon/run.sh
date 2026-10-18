@@ -23,7 +23,8 @@
 #                               телефоне (мышью)
 #
 # APK полигона для телефона — gradle: ./build_gradle.sh polygon
-# (или ./gradlew :polygon:assembleDebug); готовый — в релизе latest-apk.
+# (или ./gradlew :polygon:assembleDebug); готовые сборки — в ветке apk-build
+# (CLAUDE.md, docs/PROCESS.md «Сборки для скачивания»).
 #
 # Нужны: clang или gcc, cmake, ninja (или make), загрузчик Vulkan и
 # драйвер (для --auto — lavapipe: mesa-vulkan-drivers), glslc или

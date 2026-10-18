@@ -1537,6 +1537,26 @@ void testFieldWellIsRespawnPoint() {
     check(!bound, "из точки появления колодец не тронут");
     check(glm::length(rp->point - spawn) < 0.01f, "и возвращает пока точка появления");
 
+    // Подсказка у знака (3.2.4, шаг 3): не в первые секунды мира и ровно
+    // один раз — колодец ещё не тронут, поэтому «подойди».
+    {
+        u32 said = 0;
+        bool early = false;
+        world::StartHint what = world::StartHint::None;
+        const int delayTicks = (int)(player::START_HINT_DELAY_S * 60.f);
+        for (int i = 0; i < delayTicks + 120; ++i) {
+            pl.controller.setPosition(spawn);
+            pl.update(world, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+            if (pl.pendingStartHint == world::StartHint::None) continue;
+            ++said;
+            what  = pl.pendingStartHint;
+            early = early || i + 60 < delayTicks;   // 60 тактов прошли выше
+            pl.pendingStartHint = world::StartHint::None;
+        }
+        check(said == 1 && what == world::StartHint::TouchWell && !early,
+              "у нетронутого колодца — подсказка «подойди», не сразу и один раз");
+    }
+
     for (int i = 0; i < 60 && !bound; ++i) {
         pl.controller.setPosition(mk.respawn);
         pl.update(world, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
@@ -5390,12 +5410,26 @@ void testAbilitiesAreEarned() {
         step({}, 30);
 
         // ---- 3. Резонанс: всплеск в первом бою, финишер — на пике ----
+        // Шкала слышна (3.4.1, раздел 21): у всплеска, ступени и полной
+        // шкалы — свои звуки, а не звук отбитого удара.
+        audio::AudioEngine snd;   // без init(): поток не нужен
+        audio::events().setEngine(&snd);
         rs->onHit(false);
         rs->onHit(false);
         step({}, 1);
         check(ab->resonanceAwoken && ab->takeAwakening() && !ab->takeAwakening(),
               "первая ступень Резонанса — всплеск, один раз");
+        check(audio::events().lastSound() == audio::SOUND_RESONANCE_AWAKEN,
+              "у всплеска — свой звук, не звук отбитого удара");
         check(!ab->has(progression::ABILITY_FINISHER), "после двух ударов финишера ещё нет");
+        {
+            const i32 was = rs->stack;
+            for (int i = 0; i < 8 && rs->stack == was; ++i) rs->onHit(false);
+            step({}, 1);
+            check(rs->stack > was && !rs->finisherReady &&
+                      audio::events().lastSound() == audio::SOUND_RESONANCE_STEP,
+                  "новая ступень шкалы — тихий звон");
+        }
         player::PlayerInput fin; fin.finisherInput = true;
         for (int i = 0; i < 12 && !rs->finisherReady; ++i) rs->onHit(false);
         check(rs->finisherReady, "шкала полна");
@@ -5403,6 +5437,9 @@ void testAbilitiesAreEarned() {
         check(ab->has(progression::ABILITY_FINISHER) &&
               (ab->takeFresh() & progression::ABILITY_FINISHER),
               "шкала впервые полна — финишер получен");
+        check(audio::events().lastSound() == audio::SOUND_RESONANCE_READY,
+              "полная шкала — два звона: финишер готов");
+        audio::events().setEngine(nullptr);
 
         // Финишер тратит Резонанс самого участника: шкала пуста, второе
         // нажатие ничего не делает. И пробивает защиту — по делу, а не
@@ -5416,6 +5453,7 @@ void testAbilitiesAreEarned() {
         check(bgBefore && bgBefore->up, "разбойник перед участником держит защиту");
         step(fin, 1);
         check(!rs->finisherReady && rs->value <= 0.f, "финишер потратил шкалу");
+        step({}, (int)(player::FINISHER_WINDUP_S * 60.f) + 2);   // замах (3.4.1, раздел 8)
         const auto* bgAfter = bandit.valid() ? reg.get<combat::GuardState>(bandit) : nullptr;
         check(bgAfter && !bgAfter->up && bgAfter->pending == combat::GuardResult::Broken,
               "финишер пробивает поднятую защиту сразу — удар, который она не держит");
@@ -5840,4 +5878,65 @@ void testThirdPersonCrosshairRaised() {
           mc.find("c.cameraBoom = render ? render->camera().thirdPersonBoom() : -1.f;") != std::string::npos,
           "прицел рисуется поднятым; камера смотрит взглядом кадра, а не прицелом и не тактом; "
           "стрела камеры — в команде участника");
+}
+
+// ------------------------------------------------------------
+// Замах финишера отменяют смерть и разговор (проверяющий PR #197):
+// прежде удар срывался у колодца на первом живом такте, поза держалась
+// всю смерть, а после разговора удар бил рядом с жителем.
+// ------------------------------------------------------------
+void testFinisherWindupCancels() {
+    group("финишер: смерть и разговор отменяют замах");
+
+    world::blocks();
+    items::items();
+    world::ChunkManager wd(0xF1A66ull, 1);
+    for (int mode = 0; mode < 2; ++mode) {
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(0.5f, 80.f, 0.5f));
+        auto* hp = reg.get<ecs::Health>(pl.entity());
+        auto* ab = reg.get<progression::Abilities>(pl.entity());
+        auto* rs = reg.get<combat::ResonanceState>(pl.entity());
+        check(hp && ab && rs, "у игрока есть здоровье, способности и шкала");
+        if (!hp || !ab || !rs) return;
+        ab->grant(progression::ABILITY_FINISHER);
+        pl.update(wd, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+        for (int i = 0; i < 12 && !rs->finisherReady; ++i) rs->onHit(false);
+        player::PlayerInput fin;
+        fin.finisherInput = true;
+        pl.update(wd, fin, 1.f / 60.f, 0.f, 0.f);
+        const auto* g = reg.get<player::Gesture>(pl.entity());
+        check(g && g->finisher > 0.9f && !pl.pendingMusicDuck, "нажатие — замах, удара ещё нет");
+
+        if (mode == 0) {
+            hp->current = 0.f;
+            pl.update(wd, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+            check(pl.dead && g && g->finisher == 0.f, "смерть в замахе — поза снята");
+            bool struck = false;
+            for (int i = 0; i < 60 * 30 && pl.dead; ++i) {
+                pl.update(wd, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+                struck = struck || pl.pendingMusicDuck;
+            }
+            for (int i = 0; i < 30; ++i) {
+                pl.update(wd, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+                struck = struck || pl.pendingMusicDuck;
+            }
+            check(!pl.dead && !struck, "вернулся к колодцу — удар не сорвался");
+        } else {
+            npc::ActiveDialogue d;
+            d.active = true;
+            d.playerEntity = pl.entity().id;
+            reg.add(pl.entity(), d);
+            pl.update(wd, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+            check(g && g->finisher == 0.f, "разговор в замахе — поза снята");
+            reg.get<npc::ActiveDialogue>(pl.entity())->active = false;
+            bool struck = false;
+            for (int i = 0; i < 30; ++i) {
+                pl.update(wd, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+                struck = struck || pl.pendingMusicDuck;
+            }
+            check(!struck, "после разговора удар не бьёт");
+        }
+    }
 }

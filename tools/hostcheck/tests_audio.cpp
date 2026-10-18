@@ -207,6 +207,36 @@ void testBiomeAndVillageMusic() {
 
         dir.shutdown();
     }
+
+    // ---- 7. «Миг тишины» финишера (ROADMAP 3.4.1, раздел 21) ----
+    // Музыка быстро стихает, держится и возвращается — всё за секунду
+    // с небольшим; повтор продлевает, а не углубляет.
+    {
+        audio::AudioEngine eng;          // без init(): поток AAudio не нужен
+        audio::MusicDirector dir;
+        dir.init(eng);
+        audio::MusicContext ctx;
+        dir.update(0.05f, ctx);
+        check(dir.duckGain() == 1.f, "без финишера музыка не приглушена");
+        dir.duck(audio::MusicDirector::FINISHER_DUCK_SEC);
+        f32 t = 0.f, lowAt = -1.f, backAt = -1.f, lowest = 1.f;
+        for (int i = 0; i < 100 && backAt < 0.f; ++i) {
+            dir.update(0.02f, ctx);
+            t += 0.02f;
+            lowest = std::min(lowest, dir.duckGain());
+            if (lowAt < 0.f && dir.duckGain() <= audio::MusicDirector::DUCK_LEVEL + 1e-4f) lowAt = t;
+            if (lowAt >= 0.f && dir.duckGain() >= 1.f - 1e-4f) backAt = t;
+        }
+        std::snprintf(m, sizeof(m), "стихла за %.2f с до %.2f, вернулась к %.2f с", (double)lowAt,
+                      (double)lowest, (double)backAt);
+        check(lowAt > 0.f && lowAt <= 0.12f && backAt > 0.5f && backAt <= 1.15f, m);
+        dir.duck(0.3f);
+        dir.duck(0.3f);
+        for (int i = 0; i < 10; ++i) dir.update(0.02f, ctx);
+        check(dir.duckGain() >= audio::MusicDirector::DUCK_LEVEL - 1e-4f,
+              "повтор не опускает ниже уровня приглушения");
+        dir.shutdown();
+    }
 }
 
 // ------------------------------------------------------------
@@ -467,6 +497,94 @@ void testInteractionSoundBank() {
           "шелест бумаги и брусок по стали — ярче глотка и жевания");
     check(P(audio::SOUND_TRADE).bright > P(audio::SOUND_SPILL).bright,
           "монеты звенят выше, чем сыплется смешанная добыча");
+}
+
+// ------------------------------------------------------------
+// Звуки Резонанса (ROADMAP 3.4.1, разделы 10, 21): у каждой формы
+// финишера, у всплеска, ступени и полной шкалы — свой звук; общий
+// отклик мира звенит у всех; энергия — выше 300 Гц (динамик телефона
+// ниже почти не играет); всё — в бюджете запуска.
+// ------------------------------------------------------------
+void testResonanceSoundBank() {
+    group("звук: у Резонанса свои звуки, в бюджете запуска");
+    audio::SoundRegistry::instance().init(48000);
+    char m[220];
+
+    struct Prof { f32 dur, rms, bright, high; };
+    std::vector<Prof> prof;
+    f32 total = 0.f;
+    u64 work = 0;
+    bool allOk = true, sameAsBank = true, highOk = true;
+    for (u32 id = audio::RESONANCE_SOUND_FIRST; id <= audio::RESONANCE_SOUND_LAST; ++id) {
+        audio::Sound s;
+        u64 w = 0;
+        const bool made = audio::synthResonance((audio::SoundId)id, 48000, s, &w);
+        work += w;
+        Prof p{ s.duration(), 0.f, 0.f, 0.f };
+        f32 peak = 0.f, prev = 0.f, lp = 0.f;
+        f64 sum = 0.0, hsum = 0.0;
+        i32 crossings = 0;
+        bool finite = true;
+        // Доля энергии выше 300 Гц — после однополюсного фильтра.
+        const f32 a = 1.f - std::exp(-6.2831853f * 300.f / 48000.f);
+        for (u32 i = 0; i < s.frames; ++i) {
+            const f32 v = s.samples[i];
+            finite &= std::isfinite(v);
+            peak = std::max(peak, std::fabs(v));
+            sum += (f64)v * (f64)v;
+            lp += a * (v - lp);
+            hsum += (f64)(v - lp) * (f64)(v - lp);
+            if ((v >= 0.f) != (prev >= 0.f)) ++crossings;
+            prev = v;
+        }
+        if (s.frames > 0) {
+            p.rms = (f32)std::sqrt(sum / (f64)s.frames);
+            p.bright = (f32)crossings / (f32)s.frames;
+            p.high = sum > 0.0 ? (f32)(hsum / sum) : 0.f;
+        }
+        const bool ok = made && s.valid() && finite && peak > 0.2f && peak <= 1.f && p.rms > 0.005f &&
+                        p.dur >= 0.2f;
+        if (!ok) {
+            std::snprintf(m, sizeof(m), "звук %u: сделан %d, пик %.3f, rms %.4f", id, (int)made,
+                          (double)peak, (double)p.rms);
+            check(false, m);
+        }
+        if (p.high < 0.6f) {
+            std::snprintf(m, sizeof(m), "звук %u: выше 300 Гц — %.0f%% энергии", id, (double)(p.high * 100.f));
+            check(false, m);
+            highOk = false;
+        }
+        allOk &= ok;
+        const audio::Sound& bank = audio::sounds().get((audio::SoundId)id);
+        sameAsBank &= bank.frames == s.frames && bank.samples == s.samples;
+        total += p.dur;
+        prof.push_back(p);
+    }
+    check(allOk, "каждый звук Резонанса складывается и звучит, без перегруза");
+    check(highOk, "основная энергия — выше 300 Гц: динамик телефона её играет");
+    check(sameAsBank, "банк игры делает их тем же кодом");
+    audio::Sound none;
+    check(!audio::synthResonance(audio::SOUND_PARRY, 48000, none) && none.frames == 0,
+          "не Резонанс — не синтезируется этим путём");
+    std::snprintf(m, sizeof(m), "все вместе — %.2f с звука при бюджете %.1f с; слои — %.1f с отсчётов "
+                  "при бюджете %.0f с",
+                  (double)total, (double)audio::RESONANCE_SOUNDS_BUDGET_S, (double)work / 48000.0,
+                  (double)audio::RESONANCE_SYNTH_BUDGET_S);
+    check(total <= audio::RESONANCE_SOUNDS_BUDGET_S &&
+              (f64)work <= (f64)audio::RESONANCE_SYNTH_BUDGET_S * 48000.0, m);
+    usize same = 0;
+    for (usize i = 0; i < prof.size(); ++i)
+        for (usize j = i + 1; j < prof.size(); ++j) {
+            auto near = [](f32 x, f32 y) { return std::fabs(x - y) <= 0.05f * std::max(x, y); };
+            if (near(prof[i].dur, prof[j].dur) && near(prof[i].bright, prof[j].bright) &&
+                near(prof[i].rms, prof[j].rms))
+                ++same;
+        }
+    check(same == 0, "никакие два звука Резонанса не совпадают");
+    auto P = [&](audio::SoundId id) { return prof[(u32)id - audio::RESONANCE_SOUND_FIRST]; };
+    check(P(audio::SOUND_RESONANCE_STEP).rms < P(audio::SOUND_FINISHER_SMASH).rms &&
+              P(audio::SOUND_RESONANCE_STEP).dur < P(audio::SOUND_RESONANCE_READY).dur,
+          "ступень шкалы — тише и короче добивания и полной шкалы: не заслоняет бой");
 }
 
 // ------------------------------------------------------------

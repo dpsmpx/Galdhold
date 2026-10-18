@@ -265,6 +265,34 @@ text = "That knife... it was our hunter's. He went to the den after the beasts a
 # с ним приходит защита (gift_weapon); тому, кто не умеет парировать,
 # предлагает урок (teach_parry). Узел урока — GUARD_LESSON_NODE
 # (npc/dialogue.h): с него начинается разговор, когда оружие уже отдано.
+# Кузнец объясняет Резонанс (ROADMAP 3.4.1, раздел 5, фазы 2–4;
+# решение автора 18 октября 2026): после первого проявления, один раз
+# (npc::startDialogue). Сперва — что это не случайность (фаза 2), потом
+# — как оно копится и как высвобождается каждое оружие (фазы 3–4).
+# Имя механики в репликах не звучит: для игры оно ещё выбирается.
+[blacksmith_resonance]
+[[blacksmith_resonance.node]]
+id = 1
+text = "Your blade rings on its own, and nobody strikes it. I hear it over the hammer."
+choices = [
+    { text = "What was that?", next = 2 },
+    { text = "Not now.", action = "end" },
+]
+
+[[blacksmith_resonance.node]]
+id = 2
+text = "Steel remembers every true blow. Strike clean, keep the rhythm, and it gathers in the blade. Turn a blow at the last instant and it gathers faster still."
+choices = [
+    { text = "And when it is full?", next = 3 },
+]
+
+[[blacksmith_resonance.node]]
+id = 3
+text = "Then let it out, and the steel answers in its own way: a sword sweeps wide, an axe breaks the ground, a spear drives far, a dagger bites three times, a bow or a staff bursts all around."
+choices = [
+    { text = "I'll try it.", action = "learn_resonance" },
+]
+
 [guard_gift]
 [[guard_gift.node]]
 id = 1

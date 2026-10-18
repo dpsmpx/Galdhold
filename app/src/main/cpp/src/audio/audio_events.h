@@ -92,6 +92,18 @@ public:
     void trade(const glm::vec3& worldPos);
     void spill(const glm::vec3& worldPos);
 
+    /// ---- Резонанс (ROADMAP 3.4.1) ----
+    ///
+    /// Финишер — свой звук у каждой формы, из места удара. `form` — номер
+    /// combat::FinisherForm: звук о бое не знает, порядок звуков тот же
+    /// (static_assert у игрока).
+    void finisher(u8 form, const glm::vec3& worldPos);
+    /// Первое проявление — всплеск в первом бою.
+    void resonanceAwaken(const glm::vec3& worldPos);
+    /// Шкала поднялась на ступень и шкала полна — своё, без места.
+    void resonanceStep();
+    void resonanceReady();
+
     /// Последний заказанный звук — им проверки узнают, что прозвучало.
     SoundId lastSound() const { return last_; }
 

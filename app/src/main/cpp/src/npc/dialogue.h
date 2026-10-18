@@ -32,6 +32,7 @@ enum class DialogueAction : u8 {
     ReputationCheck, // переход к другой ветке по репутации
     GiftWeapon,      // страж отдаёт первое оружие — с ним защита
     TeachParry,      // страж учит парировать
+    LearnResonance,  // кузнец объяснил Резонанс (3.4.1, фазы 2–4)
 };
 
 /// Вариант ответа игрока.
@@ -76,6 +77,12 @@ struct ActiveDialogue {
 
     /// Индекс выбранной опции (для подсветки)
     i32         highlightedChoice = -1;
+
+    /// Кузнец уже заговорил о Резонансе в этой игре (3.4.1, фазы 2–4).
+    /// Отказался — дальше обычный разговор: ремесло и задания у кузнеца
+    /// не ждут урока; в следующий раз кузнец напомнит. Не в сохранении:
+    /// живёт, пока жив участник в этом запуске.
+    bool        resonanceOffered = false;
 
     /// Действие, которое сам диалог выполнить не может: открыть экран
     /// торговли или крафта. О существовании интерфейса диалог не
@@ -140,6 +147,9 @@ inline constexpr const char* MEMORY_DIALOGUE = "memories";
 /// узла (первое оружие), тому, кто не умеет парировать, — с узла урока.
 inline constexpr const char* GUARD_GIFT_DIALOGUE = "guard_gift";
 constexpr u32 GUARD_LESSON_NODE = 2;
+/// Кузнец объясняет Резонанс — после первого проявления, один раз
+/// (ROADMAP 3.4.1, раздел 5, фазы 2–4; решение автора 18 октября 2026).
+inline constexpr const char* BLACKSMITH_RESONANCE_DIALOGUE = "blacksmith_resonance";
 /// Первое оружие от стража.
 constexpr u16 GUARD_GIFT_ITEM = items::ITEM_IRON_SWORD;
 

@@ -1262,6 +1262,119 @@ void genSpill(Sound& s, u32 sr) {
     finishSound(s, 0.70f);
 }
 
+// ============================================================
+// Звуки Резонанса (ROADMAP 3.4.1, разделы 10, 21).
+// ============================================================
+//
+// Резонанс — отклик мира на удар, и у всех его звуков общий хвост:
+// мир звенит в ответ (ECHO — тело с долгими модами, ряд 1 : 1,5 : 2,24 :
+// 3 — квинта и нона, по ним ухо узнаёт Резонанс среди ударов). Поверх —
+// то, что делает сама форма: свист дуги, треск земли, взлёт выпада,
+// частые тычки, нарастающий всплеск. Основная энергия — выше 300 Гц:
+// динамик телефона ниже почти не играет (TODO.md, проверка на
+// устройстве).
+
+constexpr Body ECHO { { 1.f, 1.5f, 2.24f, 3.f }, { 1.f, 0.6f, 0.4f, 0.25f },
+                      { 3.5f, 4.5f, 6.f, 8.f }, 0.08f, 0.9f };
+
+/// Тон, скользящий от f0 к f1 за `dur` с, — поверх звука, а не вместо
+/// него (genSweepTone пишет звук целиком).
+void addSweep(Sound& s, f32 t0, f32 dur, f32 f0, f32 f1, f32 amp, f32 decay) {
+    const u32 start = frameAt(s, t0);
+    const f32 sr = (f32)s.sampleRate;
+    const u32 n = std::min(s.frames - start, (u32)(dur * sr));
+    gSynthWork += n;
+    f32 phase = 0.f;
+    for (u32 i = 0; i < n; ++i) {
+        const f32 t = (f32)i / sr;
+        const f32 k = t / dur;
+        const f32 f = f0 + (f1 - f0) * k;
+        phase += 6.2831853f * f / sr;
+        const f32 env = std::min(1.f, t * 200.f) * expoDecay(t, decay) * (1.f - k * k);
+        s.samples[start + i] += std::sin(phase) * env * amp;
+    }
+}
+
+// Всплеск вокруг: воздух нарастает и лопается звоном стекла, мир
+// отвечает.
+void genFinisherBurst(Sound& s, u32 sr) {
+    beginSound(s, sr, 1.10f);
+    addNoise(s, 0.00f, { 0.40f, 0.85f, 0.10f, 0.12f, 6.f, 0.f }, 0.70f, 0x3901u);
+    addStrike(s, 0.12f, GLASS, 1320.f, 0.80f, 0x3902u);
+    addStrike(s, 0.12f, ECHO, 520.f, 0.90f, 0x3903u);
+    finishSound(s, 0.80f);
+}
+
+// Разрез меча: свист дуги, звон лезвия и отклик.
+void genFinisherSweep(Sound& s, u32 sr) {
+    beginSound(s, sr, 0.95f);
+    addNoise(s, 0.00f, { 0.22f, 0.70f, 0.25f, 0.06f, 14.f, 0.f }, 0.80f, 0x3911u);
+    addStrike(s, 0.10f, BLADE, 1650.f, 0.85f, 0x3912u);
+    addStrike(s, 0.10f, ECHO, 660.f, 0.80f, 0x3913u);
+    finishSound(s, 0.80f);
+}
+
+// Топор в землю: треск камня, ком земли, тяжёлый отклик пониже.
+void genFinisherSmash(Sound& s, u32 sr) {
+    beginSound(s, sr, 1.00f);
+    addStrike(s, 0.00f, FLINT, 880.f, 1.00f, 0x3921u);
+    addNoise(s, 0.00f, { 0.30f, 0.45f, 0.06f, 0.004f, 9.f, 0.85f }, 0.75f, 0x3922u);
+    addThump(s, 0.00f, 150.f, 18.f, 0.25f);
+    addStrike(s, 0.03f, ECHO, 440.f, 0.85f, 0x3923u);
+    finishSound(s, 0.85f);
+}
+
+// Выпад копья: тон взлетает вдоль удара, и в конце — резкий удар.
+void genFinisherLance(Sound& s, u32 sr) {
+    beginSound(s, sr, 0.80f);
+    addSweep(s, 0.00f, 0.16f, 520.f, 1560.f, 0.55f, 4.f);
+    addNoise(s, 0.00f, { 0.14f, 0.80f, 0.35f, 0.08f, 20.f, 0.f }, 0.45f, 0x3931u);
+    addStrike(s, 0.14f, BLADE, 2100.f, 0.90f, 0x3932u);
+    addStrike(s, 0.14f, ECHO, 780.f, 0.70f, 0x3933u);
+    finishSound(s, 0.80f);
+}
+
+// Тычки кинжала и кулака: три быстрых удара, каждый выше прежнего.
+void genFinisherFlurry(Sound& s, u32 sr) {
+    beginSound(s, sr, 0.70f);
+    const f32 at[3] = { 0.00f, 0.06f, 0.12f };
+    const f32 f[3]  = { 1500.f, 1800.f, 2200.f };
+    for (int k = 0; k < 3; ++k) {
+        addStrike(s, at[k], BLADE, f[k], 0.75f, 0x3941u + (u32)k);
+        addNoise(s, at[k], { 0.03f, 0.80f, 0.30f, 0.002f, 60.f, 0.5f }, 0.40f, 0x3944u + (u32)k);
+    }
+    addStrike(s, 0.12f, ECHO, 880.f, 0.65f, 0x3947u);
+    finishSound(s, 0.75f);
+}
+
+// Первое проявление: тон поднимается, и мир впервые отзывается
+// аккордом — не звук отбитого удара, а свой.
+void genResonanceAwaken(Sound& s, u32 sr) {
+    beginSound(s, sr, 1.20f);
+    addSweep(s, 0.00f, 0.38f, 400.f, 1200.f, 0.50f, 2.f);
+    addStrike(s, 0.30f, GLASS, 1046.f, 0.60f, 0x3951u);
+    addStrike(s, 0.30f, GLASS, 1568.f, 0.45f, 0x3952u);
+    addStrike(s, 0.30f, ECHO, 523.f, 0.85f, 0x3953u);
+    finishSound(s, 0.75f);
+}
+
+// Ступень шкалы: тихий короткий звон — слышно, что копится, но не
+// заслоняет бой.
+void genResonanceStep(Sound& s, u32 sr) {
+    beginSound(s, sr, 0.28f);
+    addStrike(s, 0.00f, GLASS, 1400.f, 0.80f, 0x3961u);
+    finishSound(s, 0.35f);
+}
+
+// Шкала полна: два звона вверх и отклик — финишер готов.
+void genResonanceReady(Sound& s, u32 sr) {
+    beginSound(s, sr, 0.75f);
+    addStrike(s, 0.00f, GLASS, 1175.f, 0.70f, 0x3971u);
+    addStrike(s, 0.12f, GLASS, 1760.f, 0.70f, 0x3972u);
+    addStrike(s, 0.12f, ECHO, 587.f, 0.50f, 0x3973u);
+    finishSound(s, 0.55f);
+}
+
 } // namespace
 
 bool synthInteraction(SoundId id, u32 sampleRate, Sound& out, u64* work) {
@@ -1280,6 +1393,24 @@ bool synthInteraction(SoundId id, u32 sampleRate, Sound& out, u64* work) {
         case SOUND_TRADE:           genTrade(out, sampleRate);          break;
         case SOUND_SPILL:           genSpill(out, sampleRate);          break;
         default:                    made = false;                       break;
+    }
+    if (work) *work = gSynthWork;
+    return made;
+}
+
+bool synthResonance(SoundId id, u32 sampleRate, Sound& out, u64* work) {
+    gSynthWork = 0;
+    bool made = true;
+    switch (id) {
+        case SOUND_FINISHER_BURST:   genFinisherBurst(out, sampleRate);   break;
+        case SOUND_FINISHER_SWEEP:   genFinisherSweep(out, sampleRate);   break;
+        case SOUND_FINISHER_SMASH:   genFinisherSmash(out, sampleRate);   break;
+        case SOUND_FINISHER_LANCE:   genFinisherLance(out, sampleRate);   break;
+        case SOUND_FINISHER_FLURRY:  genFinisherFlurry(out, sampleRate);  break;
+        case SOUND_RESONANCE_AWAKEN: genResonanceAwaken(out, sampleRate); break;
+        case SOUND_RESONANCE_STEP:   genResonanceStep(out, sampleRate);   break;
+        case SOUND_RESONANCE_READY:  genResonanceReady(out, sampleRate);  break;
+        default:                     made = false;                        break;
     }
     if (work) *work = gSynthWork;
     return made;
@@ -1427,6 +1558,10 @@ void SoundRegistry::init(u32 sampleRate) {
     // ---- Взаимодействия (ROADMAP 3.3.8) ----
     for (u32 id = INTERACTION_SOUND_FIRST; id <= INTERACTION_SOUND_LAST; ++id)
         synthInteraction((SoundId)id, sampleRate, sounds_[id]);
+
+    // ---- Резонанс (ROADMAP 3.4.1) ----
+    for (u32 id = RESONANCE_SOUND_FIRST; id <= RESONANCE_SOUND_LAST; ++id)
+        synthResonance((SoundId)id, sampleRate, sounds_[id]);
 
     // --- Музыка (ТЗ 7) ---
     // Музыка синтезируется на своей частоте, вчетверо ниже потока:

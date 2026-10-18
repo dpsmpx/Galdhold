@@ -717,13 +717,18 @@ void UiSystem::drawItemDetails(player::Player& player, const Rect& cell, const R
     }
 
     // Выбросить необратимо — поэтому с вопросом и в опасном виде.
-    acts.push_back({ T(StrKey::Inv_Drop), true, [this, slot]() {
-        askConfirm(T(StrKey::Inv_Drop), T(StrKey::Inv_Drop), [this, slot]() {
-            player::ScreenAction a; a.kind = player::ScreenActionKind::DropItem; a.slot = slot;
-            act(a);
-            selectedInvSlot = -1;
-        });
-    }});
+    // Привязанное (книги, руны навыков) не бросается
+    // (items::dropItemFromSlot) — и кнопки у него нет: прежде после
+    // подтверждения звучал бросок, а вещь оставалась в сумке.
+    if (!def.bound) {
+        acts.push_back({ T(StrKey::Inv_Drop), true, [this, slot]() {
+            askConfirm(T(StrKey::Inv_Drop), T(StrKey::Inv_Drop), [this, slot]() {
+                player::ScreenAction a; a.kind = player::ScreenActionKind::DropItem; a.slot = slot;
+                act(a);
+                selectedInvSlot = -1;
+            });
+        }});
+    }
 
     // ---- Размер: по содержимому ----
     const f32 pad  = layout_.dp(theme::SPACE_M_DP);

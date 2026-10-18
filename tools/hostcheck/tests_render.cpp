@@ -1980,9 +1980,9 @@ void testGraphicsSettingsModel() {
         g.heavyFullDetail = false;
         check(g.objectDetailNow() == ObjectDetail::Low, "тумблер выключен — выбранная");
         g.objectDetail = ObjectDetail::Full;
-        check(!g.isValid(), "Full в выборе игрока — до «Максимума» недопустим");
         g.clamp();
-        check(g.objectDetail == ObjectDetail::High && g.isValid(), "и сходит до High");
+        check(g.isValid() && g.objectDetail == ObjectDetail::Full,
+              "Full — третье значение «Детализации» в выборе игрока (с «Максимумом»)");
     }
 
     // ---- 2г. «Шире живой мир» — только под кнопкой; тумблер — в игровых настройках ----
@@ -2065,6 +2065,7 @@ void testGraphicsSettingsModel() {
         g.lights = LightQuality::Off; g.shadows = ShadowQuality::High;
         g.antiAliasing = AntiAliasing::Msaa4; g.entityDistance = EntityDistance::Short;
         g.objectDetail = ObjectDetail::Low; g.autoTune = false; g.tuneDepth = 3;
+        g.floraFar = true; g.shadowFlora = true;
         g.viewDistanceLimit = 27; g.worldMemoryMb = 700;
         g.heavyFarView = false; g.heavyFullDetail = false; g.heavyLiveWater = false;
         s.heavyWideWorld = false;
@@ -2081,6 +2082,7 @@ void testGraphicsSettingsModel() {
               b.particles == g.particles && b.ao == g.ao && b.lights == g.lights &&
               b.shadows == g.shadows && b.antiAliasing == g.antiAliasing &&
               b.entityDistance == g.entityDistance && b.objectDetail == g.objectDetail &&
+              b.floraFar && b.shadowFlora &&
               b.autoTune == g.autoTune && b.tuneDepth == g.tuneDepth &&
               b.viewDistanceLimit == g.viewDistanceLimit &&
               b.worldMemoryMb == g.worldMemoryMb && b.heavyFarView == g.heavyFarView &&
@@ -2183,6 +2185,168 @@ void testGraphicsSettingsModel() {
               "каскадов теней: 0, 1, 2, 3");
         check(shadowMapSize(ShadowQuality::Low) == 512 && shadowMapSize(ShadowQuality::Medium) == 1024 &&
               shadowMapSize(ShadowQuality::High) == 2048, "карта теней: 512, 1024, 2048");
+    }
+}
+
+// ------------------------------------------------------------
+// «Максимум» (ROADMAP 3.5.1): особый пресет снимает упрощения, которые
+// обычные держат, и ставит всё лучшее; High и лестница для High — как
+// были; автонастройка «Максимум» только снижает.
+// ------------------------------------------------------------
+void testMaximumPreset() {
+    group("графика: пресет «Максимум»");
+    using namespace config;
+
+    GraphicsSettings g;
+    g.viewDistanceLimit = 20;   // мини-замер: предел устройства 20 чанков
+    g.preset = GraphicsPreset::Maximum;
+    applyPreset(g);
+    check(g.antiAliasing == AntiAliasing::Msaa4 && g.shadows == ShadowQuality::High &&
+              g.objectDetail == ObjectDetail::Full && g.floraFar && g.shadowFlora &&
+              g.entityDistance == EntityDistance::Long && g.vegetation == VegetationQuality::High &&
+              g.renderScale == 100,
+          "MSAA 4x, тени High, полная детальность, растительность дальше, полные тени растений");
+    check(g.viewDistance == 20 && g.isValid(), "дальность — до предела устройства (20 чанков)");
+    check(matchesLevel(g, QualityLevel::Maximum) && !matchesLevel(g, QualityLevel::High),
+          "«Максимум» узнаёт свои значения, High — не узнаёт");
+    GraphicsSettings noBench;
+    noBench.preset = GraphicsPreset::Maximum;
+    applyPreset(noBench);
+    check(noBench.viewDistance == VIEW_DISTANCE_SAFE, "замера не было — дальность до прежнего потолка (12)");
+
+    GraphicsSettings hi;
+    applyQualityLevel(hi, QualityLevel::High);
+    check(!hi.floraFar && !hi.shadowFlora && hi.antiAliasing == AntiAliasing::Msaa2 &&
+              hi.shadows == ShadowQuality::Medium && hi.objectDetail == ObjectDetail::High &&
+              hi.viewDistance == 7,
+          "High — как был: упрощения на месте");
+
+    // Лестница: сперва снимается то, что «Максимум» добавил сверх High.
+    const std::vector<TuneStep> ladder = tuneLadder(g);
+    check(ladder.size() >= 3 && ladder[0].knob == TuneKnob::FloraFar &&
+              ladder[1].knob == TuneKnob::ShadowFlora && ladder[2].knob == TuneKnob::ObjectDetail,
+          "первые ступени «Максимума» — растительность вдали, тени растений, полная детальность");
+    // У High ступеней «Максимума» нет — его лестница прежняя: сглаживание
+    // и тени у High уже на пороге своих ступеней, и первыми снимаются
+    // частицы.
+    const std::vector<TuneStep> hiLadder = tuneLadder(hi);
+    bool noMaxSteps = true;
+    for (const TuneStep& s : hiLadder)
+        noMaxSteps = noMaxSteps && s.knob != TuneKnob::FloraFar && s.knob != TuneKnob::ShadowFlora &&
+                     !(s.knob == TuneKnob::ObjectDetail && s.cap == (i32)ObjectDetail::High) &&
+                     !(s.knob == TuneKnob::ViewDistance && s.cap == VIEW_DISTANCE_SAFE);
+    check(!hiLadder.empty() && hiLadder[0].knob == TuneKnob::Particles && noMaxSteps,
+          "у High лестница — как прежде: ступеней «Максимума» нет, первыми — частицы");
+    // Свои настройки с дальностью сверх 12 (ползунок — до предела
+    // устройства): ступени «дальность → 12» у них нет, дальность снимается,
+    // как прежде, ступенью «→ 10» (проверяющий PR #197).
+    {
+        GraphicsSettings own = hi;
+        own.viewDistanceLimit = 20;
+        own.viewDistance = 18;
+        markCustom(own);
+        bool safeStep = false, tenStep = false;
+        for (const TuneStep& s : tuneLadder(own)) {
+            safeStep = safeStep || (s.knob == TuneKnob::ViewDistance && s.cap == VIEW_DISTANCE_SAFE);
+            tenStep = tenStep || (s.knob == TuneKnob::ViewDistance && s.cap == 10);
+        }
+        bool maxSafe = false;
+        for (const TuneStep& s : ladder)
+            maxSafe = maxSafe || (s.knob == TuneKnob::ViewDistance && s.cap == VIEW_DISTANCE_SAFE);
+        check(!safeStep && tenStep && maxSafe,
+              "дальность → 12 — ступень только «Максимума»; у своих настроек — прежняя «→ 10»");
+        // Те же значения, но выбран «Максимум» — уже другая лестница:
+        // автонастройка строит её заново (проверка повторного ревью PR #197).
+        GraphicsSettings sameKnobs = g;
+        markCustom(sameKnobs);
+        check(sameQuality(sameKnobs, g) && !sameLadder(sameKnobs, g) && sameLadder(g, g),
+              "свои настройки со значениями «Максимума» и сам «Максимум» — разные лестницы");
+        const std::string rs = readSource("app/src/main/cpp/src/render/render_system.cpp");
+        check(rs.find("config::sameLadder(gs, tunedFrom_)") != std::string::npos,
+              "автонастройка перестраивает лестницу по sameLadder, а не по одним значениям");
+    }
+    bool neverUp = true;
+    for (u32 d = 0; d <= (u32)ladder.size() + 2; ++d) {
+        const GraphicsSettings t = tuned(g, d);
+        neverUp = neverUp && t.preset == g.preset && t.viewDistance <= g.viewDistance &&
+                  (u8)t.antiAliasing <= (u8)g.antiAliasing && (u8)t.shadows <= (u8)g.shadows &&
+                  (u8)t.objectDetail <= (u8)g.objectDetail && (!t.floraFar || g.floraFar) &&
+                  (!t.shadowFlora || g.shadowFlora);
+    }
+    for (u32 d = 0; d <= (u32)hiLadder.size(); ++d) {
+        const GraphicsSettings t = tuned(hi, d);
+        neverUp = neverUp && !t.floraFar && !t.shadowFlora && t.objectDetail != ObjectDetail::Full &&
+                  t.antiAliasing != AntiAliasing::Msaa4 && t.shadows != ShadowQuality::High;
+    }
+    check(neverUp, "автонастройка только снижает: в «Максимум» она не поднимает");
+    check(!sameQuality(tuned(g, 1), g) && sameQuality(tuned(g, 0), g),
+          "ступень растительности вдали — уже другое качество (лестница перестраивается)");
+
+    // Файл настроек: пресет и оба новых пункта переживают запись и чтение.
+    {
+        const std::string path = "build/hostcheck/settings_max.cfg";
+        Settings s;
+        s.graphics = g;
+        check(s.save(path), "настройки записаны");
+        Settings back;
+        check(back.load(path) && back.graphics.preset == GraphicsPreset::Maximum &&
+                  back.graphics.floraFar && back.graphics.shadowFlora &&
+                  back.graphics.objectDetail == ObjectDetail::Full,
+              "«Максимум», растительность дальше и полные тени растений — из файла");
+        std::remove(path.c_str());
+    }
+
+    // Растения: подлесок и мелочь дальше; полные тени — той же ступенью.
+    {
+        const render::FloraQuality base = render::floraQuality(VegetationQuality::High, ObjectDetail::High);
+        const render::FloraQuality far =
+            render::floraQuality(VegetationQuality::High, ObjectDetail::High, LOD_DISTANCE_BASE, true);
+        const render::FloraQuality offFar =
+            render::floraQuality(VegetationQuality::Off, ObjectDetail::High, LOD_DISTANCE_BASE, true);
+        constexpr u32 MED = (u32)world::FloraClass::Medium, SMALL = (u32)world::FloraClass::Small;
+        check(far.range[MED] > base.range[MED] && far.range[SMALL] > base.range[SMALL] &&
+                  far.range[(u32)world::FloraClass::Tree] == base.range[(u32)world::FloraClass::Tree],
+              "растительность дальше: подлесок и мелочь — дальше, деревья — как были");
+        check(offFar.range[MED] == 0.f && offFar.range[SMALL] == 0.f,
+              "выключенная растительность дальше не появляется");
+
+        std::vector<world::FloraInstance> list;
+        auto add = [&](world::FloraKind k, u8 x, u8 z) {
+            world::FloraInstance f{};
+            f.kind = k; f.lx = x; f.lz = z; f.y = 64; f.variant = 0; f.size = 1;
+            list.push_back(f);
+        };
+        for (u8 z = 0; z < 32; z += 4) add(world::FloraKind::Oak, 2, z);
+        for (u8 z = 0; z < 32; z += 2) for (u8 x = 6; x < 14; x += 2) add(world::FloraKind::Bush, x, z);
+        std::stable_sort(list.begin(), list.end(), [](const auto& a, const auto& b) {
+            return (u8)world::floraClass(a.kind) < (u8)world::floraClass(b.kind);
+        });
+        auto bushes = [&](const render::FloraQuality& q) {
+            render::FloraBatch b;
+            b.begin(glm::vec3(0.f, 66.f, 0.f), q);
+            for (i32 cx = 0; cx < 4; ++cx)
+                b.addChunk(glm::vec3((f32)cx * 32.f, 0.f, 0.f), list);
+            b.finish(nullptr);
+            return (u32)b.instances().size();
+        };
+        const u32 nNear = bushes(base), nFar = bushes(far);
+        char m[160];
+        std::snprintf(m, sizeof(m), "в кадре растений: обычно %u, дальше %u", nNear, nFar);
+        check(nFar > nNear, m);
+
+        auto shadowCoarse = [&](bool same) {
+            render::FloraBatch b;
+            b.beginShadow(glm::vec3(0.f, 66.f, 0.f), 200.f,
+                          render::floraQuality(VegetationQuality::High, ObjectDetail::Full,
+                                               LOD_DISTANCE_BASE, false, same));
+            b.addChunk(glm::vec3(0.f), list);
+            b.finish(nullptr);
+            u32 coarse = 0;
+            for (const auto& dr : b.draws()) if (dr.mesh % render::FLORA_LODS > 0) coarse += dr.count;
+            return coarse;
+        };
+        check(shadowCoarse(false) > 0 && shadowCoarse(true) == 0,
+              "полные тени растений: карта теней — той же ступенью, без грубых");
     }
 }
 

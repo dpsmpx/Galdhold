@@ -228,6 +228,20 @@ void NpcRenderer::appendPlayer(ecs::Registry& reg, f32 timeSec, f32 alpha) {
             st.attack      = player::gestureArm(g->reach) * 0.8f;
             st.attackShape = anim::AttackShape::Stab;
         }
+        // Поза финишера (ROADMAP 3.4.1, раздел 8) важнее обычного удара:
+        // замах и высвобождение — движением своей формы. Всплеск у
+        // стрелкового и магического — жестом заклинателя.
+        if (const auto* g = reg.get<player::Gesture>(e); g && g->finisher > 0.f) {
+            const auto form = (combat::FinisherForm)g->finisherForm;
+            st.attack = player::finisherArm(g->finisher, form == combat::FinisherForm::Flurry);
+            switch (form) {
+                case combat::FinisherForm::Sweep:  st.attackShape = anim::AttackShape::Slash;  break;
+                case combat::FinisherForm::Smash:  st.attackShape = anim::AttackShape::Chop;   break;
+                case combat::FinisherForm::Lance:  st.attackShape = anim::AttackShape::Thrust; break;
+                case combat::FinisherForm::Flurry: st.attackShape = anim::AttackShape::Stab;   break;
+                default:                           st.attackShape = anim::AttackShape::Cast;   break;
+            }
+        }
         // Поднятая защита видна на модели: в третьем лице это
         // единственное, по чему игрок понимает, что она и правда
         // поднята, — и единственное, по чему это видит тварь.

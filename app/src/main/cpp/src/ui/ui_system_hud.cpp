@@ -795,6 +795,13 @@ void UiSystem::drawResonanceBar(player::Player& player) {
         fillColor = rgba(200, 100, 240, 255);
 
     ui_.rect(bx, by, bw * res.fill(), bh, hudTint(fillColor));
+    // Удар, поднявший шкалу, — вспышкой её заполненной части (ROADMAP
+    // 3.4.1, раздел 10): шкала откликается на каждый удар, а не только
+    // на новую ступень.
+    if (res.recentHitFlash > 0.f) {
+        const f32 k = std::clamp(res.recentHitFlash / combat::RESONANCE_HIT_FLASH_S, 0.f, 1.f);
+        ui_.rect(bx, by, bw * res.fill(), bh, hudTint(withAlpha(COL_WHITE, (u8)(k * 120.f))));
+    }
 
     // Деления — на АБСОЛЮТНЫХ отметках ступеней, а не на равных долях
     // полосы. У игрока с «Resonance Master» потолок выше, ступени

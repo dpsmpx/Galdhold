@@ -43,7 +43,7 @@ const std::vector<MenuEntry>& menuEntries() {
         { config::StrKey::Menu_Skills,     Screen::SkillTree,  MenuGroup::Character },
         { config::StrKey::Menu_Reputation, Screen::Reputation, MenuGroup::World },
         // Справка — книга-гайд: открывается экраном книги (openGuide).
-        { config::StrKey::Menu_Help,       Screen::Book,       MenuGroup::Game, true },
+        { config::StrKey::Menu_Help,       Screen::Book,       MenuGroup::Help, true },
     };
     return items;
 }
@@ -55,7 +55,7 @@ config::StrKey groupTitleKey(MenuGroup g) {
     switch (g) {
         case MenuGroup::Character: return config::StrKey::Menu_GroupCharacter;
         case MenuGroup::World:     return config::StrKey::Menu_GroupWorld;
-        case MenuGroup::Game:      return config::StrKey::Menu_GroupGame;
+        case MenuGroup::Help:      return config::StrKey::Menu_GroupHelp;
     }
     return config::StrKey::None;
 }
@@ -105,9 +105,9 @@ PauseLayout UiSystem::pauseLayout(u32 shelf) const {
     L.entries.assign(items.size(), Rect{ 0.f, 0.f, 0.f, 0.f });
     f32 y = area.y;
     for (u32 g = 0; g < MENU_GROUPS; ++g) {
-        // «Игра» (справка) — в правом столбце, под статистикой: в левом
+        // «Помощь» (справка) — в правом столбце, под статистикой: в левом
         // ей места нет — пауза с книгой на полке перестала бы влезать.
-        if ((MenuGroup)g == MenuGroup::Game) continue;
+        if ((MenuGroup)g == MenuGroup::Help) continue;
         L.groupTitle[g] = { x0, y, colW, labelH };
         y += labelH;
         for (usize k = 0; k < items.size(); ++k) {
@@ -144,12 +144,12 @@ PauseLayout UiSystem::pauseLayout(u32 shelf) const {
     for (u32 i = 0; i < PAUSE_STATS; ++i)
         L.stats[i] = { x1 + pad, sy + pad + statH * (f32)i, colW - pad * 2.f, statH };
 
-    // Группа «Игра» — под статистикой, тем же видом, что разделы слева.
+    // Группа «Помощь» — под статистикой, тем же видом, что разделы слева.
     f32 gy = L.statsPanel.y + L.statsPanel.h + gap * 1.5f;
-    L.groupTitle[(u32)MenuGroup::Game] = { x1, gy, colW, labelH };
+    L.groupTitle[(u32)MenuGroup::Help] = { x1, gy, colW, labelH };
     gy += labelH;
     for (usize k = 0; k < items.size(); ++k) {
-        if (items[k].group != MenuGroup::Game) continue;
+        if (items[k].group != MenuGroup::Help) continue;
         L.entries[k] = { x1, gy, colW, rowH };
         gy += rowH + gap;
     }

@@ -86,7 +86,8 @@ void RenderSystem::prepareFrame(vk::Context& ctx,
     applyGraphics(ctx, dt, !ready.empty());
     const config::GraphicsSettings& g = effective_;
 
-    floraRenderer_.setQuality(floraQuality(g.vegetation, g.objectDetailNow(), g.lodDistance));
+    floraRenderer_.setQuality(floraQuality(g.vegetation, g.objectDetailNow(), g.lodDistance,
+                                           g.floraFar, g.shadowFlora));
     camera_.setFov(g.fov);
     // Толщу воды мешер считает только для живой воды (мутность по
     // глубине): сменилась — меши заново.
@@ -362,12 +363,13 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
     //
     // Выбор игрока не трогается: кадр рисуется действующими
     // настройками — выбранными без первых tuneDepth ступеней лестницы.
-    // Игрок поменял параметр пресета — лестница строится заново, и
+    // Игрок поменял параметр пресета или выбрал «Максимум» с теми же
+    // значениями (у него свои ступени) — лестница строится заново, и
     // снижение начинается с нуля: это новый выбор. Меряется время GPU
     // по меткам; без них — интервал кадра, и тогда только вниз и только
     // заметно сверх бюджета: при синхронизации с экраном и пределе
     // частоты интервал равен бюджету, и это не нехватка.
-    if (!tuneStarted_ || !config::sameQuality(gs, tunedFrom_)) {
+    if (!tuneStarted_ || !config::sameLadder(gs, tunedFrom_)) {
         // Развёртка мерила прежнюю лестницу: её таблица уже ни о чём.
         if (tuneStarted_ && ladderSweep_.active()) {
             ladderSweep_.stop();

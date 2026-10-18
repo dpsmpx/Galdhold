@@ -86,4 +86,19 @@ StartPoint startPointOf(const TerrainGenerator& terrain, u64 worldSeed, SpawnVox
 
 const char* startMarkerKindName(StartMarkerKind k);
 
+/// Подсказка у знака (ROADMAP 3.2.4, шаг 3): межа молчит, и правило
+/// «пока не нашёл колодец, смерть возвращает сюда» иначе узнают только
+/// смертью. У межи — «вернёт сюда», у полевого колодца — «подойди»:
+/// он станет точкой возвращения, когда его коснутся.
+enum class StartHint : u8 { None = 0, ReturnHere, TouchWell };
+
+/// Ноги не дальше стольких блоков от знака — подсказка к месту.
+constexpr f32 START_HINT_DIST = 8.f;
+
+/// Что сказать игроку у знака `marker`. `respawn` — его точка
+/// возвращения, `feet` — ноги. Пока точка возвращения — начало пути
+/// (у межи или колодца, а колодец ещё не тронут) и ноги у знака —
+/// подсказка; нашёл колодец деревни или тронул полевой — None.
+StartHint startHintFor(const StartMarker& marker, const glm::vec3& respawn, const glm::vec3& feet);
+
 } // namespace world

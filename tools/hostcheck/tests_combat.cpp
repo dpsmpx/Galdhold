@@ -3378,8 +3378,19 @@ void testGuardBlocksParriesAndBreaks() {
                   "и выносливость тоже: точность бесплатна");
             check(reg.get<combat::StatusEffects>(a)->stunned(),
                   "а бьющий оглушён — это и есть награда");
-            check(reg.get<combat::ResonanceState>(d)->value > 0.f,
-                  "за точность дают резонанс");
+            const auto* rs = reg.get<combat::ResonanceState>(d);
+            std::snprintf(m, sizeof(m), "за точность — больше крита: шкала %.0f, крит дал бы %.0f, ступень %d",
+                          (double)rs->value, (double)combat::RESONANCE_PER_CRIT, rs->stack);
+            check(rs->stack >= 1 && rs->value > combat::RESONANCE_PER_CRIT + 0.5f, m);
+            // Тот же множитель накопления, что у ударов: навык накопления
+            // парированию не во вред (проверяющий PR #197).
+            combat::ResonanceState plain, skilled;
+            plain.onParry(1.f);
+            skilled.onParry(1.2f);
+            combat::ResonanceState crit;
+            crit.onHit(true, 1.2f);
+            check(skilled.value > plain.value + 0.5f && skilled.value > crit.value + 0.5f,
+                  "с навыком накопления парирование растёт, как и удары, и всё равно сильнее крита");
         }
 
         // --- пробили ---
@@ -3727,6 +3738,29 @@ void testFinisherFormsByWeapon() {
           formOf(combat::WEAPON_THROWING_KNIFE) == FinisherForm::Burst,
           "лук, посох и метательное — всплеск вокруг");
 
+    // ---- 1б. Поза (раздел 8): замах назад, высвобождение, возврат ----
+    {
+        const f32 w = player::FINISHER_WINDUP_S / player::FINISHER_POSE_S;
+        auto arm = [](f32 p, bool flurry) { return player::finisherArm(1.f - p, flurry); };
+        f32 top = -2.f, end = arm(0.999f, false);
+        for (f32 p = w; p < 1.f; p += 0.01f) top = std::max(top, arm(p, false));
+        check(arm(0.f, false) <= 0.f && std::fabs(arm(w - 1e-3f, false) + 1.f) < 0.02f &&
+                  top > 0.95f && std::fabs(end) < 0.05f,
+              "поза: к удару рука отведена до конца, высвобождение — до конца вперёд, затем покой");
+        // Серия у кинжала и кулака — три тычка: три вершины после замаха.
+        u32 peaks = 0;
+        f32 prev = arm(w, true), prevUp = 0.f;
+        for (f32 p = w + 0.005f; p < 1.f; p += 0.005f) {
+            const f32 v = arm(p, true);
+            if (prevUp > 0.f && v < prev && prev > 0.3f) ++peaks;
+            prevUp = v - prev;
+            prev = v;
+        }
+        char pm[120];
+        std::snprintf(pm, sizeof(pm), "серия тычков: вершин %u", peaks);
+        check(peaks == 3, pm);
+    }
+
     // ---- 2. Числа — из файла ----
     const platform::DirAssets gameData({ "app/src/main/data" });
     {
@@ -3736,6 +3770,23 @@ void testFinisherFormsByWeapon() {
         for (u32 f = 0; f < (u32)FinisherForm::Count; ++f)
             all = all && combat::finisherDef((FinisherForm)f).reach > 0.f;
         check(all, "у каждой формы — своя зона");
+        // Цвет формы — свой и не цвет всплеска первого проявления:
+        // по вспышке видно, чем ударили (3.4.1, раздел 22).
+        bool distinct = true, sparked = true;
+        for (u32 a = 0; a < (u32)FinisherForm::Count; ++a) {
+            const combat::FinisherDef& da = combat::finisherDef((FinisherForm)a);
+            distinct = distinct && da.color != player::RESONANCE_AWAKENING_COLOR;
+            sparked = sparked && da.sparks > 0 && da.sparks <= 64 && da.sparkSpeed > 0.f;
+            for (u32 b = a + 1; b < (u32)FinisherForm::Count; ++b) {
+                const u32 ca = da.color, cb = combat::finisherDef((FinisherForm)b).color;
+                i32 diff = 0;
+                for (int sh = 8; sh <= 24; sh += 8)
+                    diff += std::abs((i32)((ca >> sh) & 0xFFu) - (i32)((cb >> sh) & 0xFFu));
+                distinct = distinct && diff >= 60;
+            }
+        }
+        check(distinct, "цвета форм различимы между собой и с всплеском первого проявления");
+        check(sparked, "у каждой формы — свои искры, в пределе пула");
     }
 
     // ---- 3. Зоны: кого задевает каждая форма ----
@@ -3820,7 +3871,10 @@ void testFinisherFormsByWeapon() {
                 }
             // Удар финишера оружием `weapon`: герой в (4.5, 4.5) лицом к
             // +z, твари — в точках `spots` (смещения от героя); какие
-            // задеты.
+            // задеты. Что прозвучало и сколько искр — в heard и sparks.
+            audio::SoundId heard = audio::SOUND_COUNT;
+            u32 sparks = 0;
+            bool ducked = false, posed = false, early = false;
             auto strike = [&](u16 weapon, std::initializer_list<glm::vec2> spots) {
                 std::vector<bool> hurt;
                 ecs::Registry reg;
@@ -3840,7 +3894,31 @@ void testFinisherFormsByWeapon() {
                                                   pl.controller.state().position + glm::vec3(s.x, 0.f, s.y), 0));
                 for (int i = 0; i < 12 && !rs->finisherReady; ++i) rs->onHit(false);
                 player::PlayerInput fin; fin.finisherInput = true;
+                audio::AudioEngine snd;   // без init(): поток не нужен
+                audio::events().setEngine(&snd);
+                world::particles().reset();
                 pl.update(world, fin, 1.f / 60.f, 0.f, 0.f);
+                // Замах (раздел 8): поза и сходящиеся следы сразу, удар —
+                // через FINISHER_WINDUP_S; до него никто не задет.
+                const auto* gs = reg.get<player::Gesture>(pl.entity());
+                posed = gs && gs->finisher > 0.9f &&
+                        gs->finisherForm == (u8)combat::finisherFormOf(combat::weapons().get(weapon));
+                const u32 traces = world::particles().liveCount();
+                for (int i = 0; i < 30 && !pl.pendingMusicDuck; ++i) {
+                    bool anyHurt = false;
+                    for (ecs::Entity e : beasts) {
+                        const auto* hp = e.valid() ? reg.get<ecs::Health>(e) : nullptr;
+                        anyHurt = anyHurt || (hp && hp->current < hp->max);
+                    }
+                    early = early || anyHurt;
+                    world::particles().reset();
+                    pl.update(world, {}, 1.f / 60.f, 0.f, 0.f);
+                }
+                posed = posed && traces > 0;
+                heard = audio::events().lastSound();
+                sparks = world::particles().liveCount();
+                ducked = pl.pendingMusicDuck;
+                audio::events().setEngine(nullptr);
                 for (ecs::Entity e : beasts) {
                     const auto* hp = e.valid() ? reg.get<ecs::Health>(e) : nullptr;
                     hurt.push_back(hp && hp->current < hp->max);
@@ -3848,12 +3926,101 @@ void testFinisherFormsByWeapon() {
                 return hurt;
             };
             const auto spear = strike(combat::WEAPON_IRON_SPEAR, { { 0.f, 7.f }, { 3.f, 1.f } });
+            const audio::SoundId spearSound = heard;
+            const u32 spearSparks = sparks;
             const auto fist  = strike(combat::WEAPON_NONE, { { 0.f, -1.5f }, { 0.f, 4.f } });
+            // Свой звук и искры формы (ROADMAP 3.4.1, разделы 21, 22).
+            std::snprintf(m, sizeof(m), "звук формы: копьё — выпад (%u), кулак — тычки (%u); искр "
+                          "копья %u, кулака %u",
+                          (u32)spearSound, (u32)heard, spearSparks, sparks);
+            check(spearSound == audio::SOUND_FINISHER_LANCE && heard == audio::SOUND_FINISHER_FLURRY &&
+                      spearSparks >= combat::finisherDef(FinisherForm::Lance).sparks / 2 &&
+                      sparks >= combat::finisherDef(FinisherForm::Flurry).sparks / 2,
+                  m);
+            check(ducked, "финишер просит у музыки «миг тишины» (раздел 21)");
+            check(posed && !early,
+                  "нажатие — поза формы и сходящиеся следы, удар — после замаха, не раньше");
             std::snprintf(m, sizeof(m), "копьё: в 7 блоках впереди задет — %d, в 3 сбоку — %d; кулак: "
                           "сзади вплотную — %d, в 4 впереди — %d",
                           spear.size() > 0 && spear[0], spear.size() > 1 && spear[1],
                           fist.size() > 0 && fist[0], fist.size() > 1 && fist[1]);
             check(spear.size() == 2 && spear[0] && !spear[1] && fist.size() == 2 && fist[0] && !fist[1], m);
+        }
+    }
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+// Финишер и разговор в одном такте (повторная проверка PR #197):
+// «поговорить» вместе с финишером открывало разговор, тратило шкалу,
+// а следующий такт отменял удар — шкала пропадала. И в замахе
+// заговорить нельзя: удар — после замаха.
+// ------------------------------------------------------------
+void testFinisherAndTalkSameTick() {
+    group("финишер: разговор в том же такте шкалу не тратит, в замахе — не начинается");
+    jobs::gJobs.start(2);
+    {
+        world::ChunkManager world(0xF1A7, 2);
+        bool ready = false;
+        for (int i = 0; i < 600 && !ready; ++i) {
+            world.update({ 8.f, 70.f, 8.f });
+            ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
+            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        check(ready, "мир построен");
+        if (ready) {
+            const i32 surf = world.generator().surfaceHeight(8, 8) + 4;
+            for (i32 z = -4; z <= 14; ++z)
+                for (i32 x = -4; x <= 14; ++x) {
+                    world.setVoxel(x, surf - 1, z, world::STONE);
+                    for (i32 y = surf; y < surf + 4; ++y) world.setVoxel(x, y, z, world::AIR);
+                }
+            for (int mode = 0; mode < 2; ++mode) {
+                ecs::Registry reg;
+                player::Player pl;
+                pl.init(reg, glm::vec3(4.5f, (f32)surf, 4.5f));
+                auto* ab = reg.get<progression::Abilities>(pl.entity());
+                auto* rs = reg.get<combat::ResonanceState>(pl.entity());
+                if (!ab || !rs) { check(false, "у героя есть способности и шкала"); continue; }
+                ab->grant(progression::ABILITY_FINISHER);
+                for (int i = 0; i < 30; ++i) pl.update(world, {}, 1.f / 60.f, 0.f, 0.f);
+                // Житель прямо перед героем (лицом к +z), в досягаемости.
+                const ecs::Entity npc = npc::spawnNpc(world, reg, npc::NPC_VILLAGER,
+                                                      pl.controller.state().position + glm::vec3(0.f, 0.f, 2.f),
+                                                      0xC0FFEEull + (u64)mode);
+                for (int i = 0; i < 3; ++i) pl.update(world, {}, 1.f / 60.f, 0.f, 0.f);
+                for (int i = 0; i < 12 && !rs->finisherReady; ++i) rs->onHit(false);
+                const f32 full = rs->value;
+                auto* dlg = reg.get<npc::ActiveDialogue>(pl.entity());
+                if (!npc.valid() || !dlg || !rs->finisherReady) {
+                    check(false, "житель рядом, шкала полна");
+                    continue;
+                }
+                if (mode == 0) {
+                    player::PlayerInput both;
+                    both.finisherInput = true;
+                    both.interactPressed = true;
+                    pl.update(world, both, 1.f / 60.f, 0.f, 0.f);
+                    const auto* g = reg.get<player::Gesture>(pl.entity());
+                    check(dlg->active, "«поговорить» открыло разговор");
+                    check(rs->value >= full - 0.01f && (!g || g->finisher == 0.f),
+                          "финишер в том же такте шкалу не потратил и в замах не встал");
+                } else {
+                    player::PlayerInput fin;
+                    fin.finisherInput = true;
+                    pl.update(world, fin, 1.f / 60.f, 0.f, 0.f);
+                    player::PlayerInput talk;
+                    talk.interactPressed = true;
+                    pl.update(world, talk, 1.f / 60.f, 0.f, 0.f);
+                    check(!dlg->active, "в замахе заговорить нельзя");
+                    bool struck = false;
+                    for (int i = 0; i < 30 && !struck; ++i) {
+                        pl.update(world, {}, 1.f / 60.f, 0.f, 0.f);
+                        struck = pl.pendingMusicDuck;
+                    }
+                    check(struck, "удар — после замаха, как обычно");
+                }
+            }
         }
     }
     jobs::gJobs.stop();

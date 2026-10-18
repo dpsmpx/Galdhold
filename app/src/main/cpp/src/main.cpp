@@ -3499,6 +3499,16 @@ struct Engine final : platform::App {
                     ui->notify(cfg::T(cfg::StrKey::Hint_Parry),
                                ui::theme::NoticeKind::Info);
                 }
+                // Знак начала пути — словом, один раз: межа молчит, и
+                // правило «смерть вернёт сюда, пока нет колодца» иначе
+                // узнают только смертью (ROADMAP 3.2.4, шаг 3).
+                if (player->pendingStartHint != world::StartHint::None) {
+                    const bool well = player->pendingStartHint == world::StartHint::TouchWell;
+                    player->pendingStartHint = world::StartHint::None;
+                    ui->notify(well ? cfg::tr("Touch the well: death will bring you back to it.")
+                                    : cfg::tr("Until you find a well, death brings you back here."),
+                               ui::theme::NoticeKind::Info);
+                }
                 // Полученная способность — словом, один раз: кнопка
                 // появилась сама, и что она делает, иначе не понять
                 // («Первые пять минут»).
@@ -3893,6 +3903,10 @@ struct Engine final : platform::App {
             audio::engine().update(dt, listener);
 
             musicCtx.paused = ui ? ui->paused() : false;
+            if (player && player->pendingMusicDuck) {
+                player->pendingMusicDuck = false;
+                musicDirector.duck(audio::MusicDirector::FINISHER_DUCK_SEC);
+            }
 
             // Бой и «под землёй» — обход пула мобов и вертикальный
             // столб чтений вокселей до потолка мира. Музыке хватает
