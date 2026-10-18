@@ -1224,3 +1224,48 @@ void testAudioMixer() {
     for (f32 x : buf) if (!(x >= -1.0001f && x <= 1.0001f)) finite = false;
     check(finite, "сигнал не выходит за пределы даже при переполнении голосов");
 }
+
+// ------------------------------------------------------------
+// Музыка по месту (аудит связности): в доме под соломенной крышей
+// играла музыка подземелья — «под землёй» было любым перекрытием над
+// головой; а боем считалась любая погоня, и ступенчатое «враги рядом»
+// не звучало никогда.
+// ------------------------------------------------------------
+void testMusicPlaceFromWorld() {
+    group("музыка: дом — не подземелье, бой — когда бьют");
+    world::blocks();
+    jobs::gJobs.start(2);
+    {
+        world::ChunkManager world(0x40F5, 2);
+        bool ready = false;
+        for (int i = 0; i < 600 && !ready; ++i) {
+            world.update({ 8.f, 70.f, 8.f });
+            ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
+            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        check(ready, "мир построен");
+        if (ready) {
+            const i32 s = world.generator().surfaceHeight(8, 8);
+            // Под открытым небом — не под землёй.
+            for (i32 y = s + 1; y < s + 12; ++y) world.setVoxel(8, y, 8, world::AIR);
+            const glm::vec3 feet{ 8.5f, (f32)(s + 1), 8.5f };
+            const bool open = world.underground(feet);
+            // Соломенная крыша над головой — дом, не подземелье.
+            world.setVoxel(8, s + 4, 8, world::THATCH);
+            const bool house = world.underground(feet);
+            // Яма в пять блоков под поверхностью с каменным сводом —
+            // подземелье.
+            for (i32 y = s - 5; y <= s; ++y) world.setVoxel(8, y, 8, world::AIR);
+            world.setVoxel(8, s, 8, world::STONE);
+            const bool pit = world.underground({ 8.5f, (f32)(s - 5), 8.5f });
+            check(!open && !house && pit,
+                  "небо — нет, соломенная крыша над поверхностью — нет, свод ниже поверхности — да");
+        }
+    }
+    jobs::gJobs.stop();
+    const std::string src = readSource("app/src/main/cpp/src/main.cpp");
+    check(src.find("world->underground(pos)") != std::string::npos,
+          "музыка спрашивает «под землёй» у мира (ChunkManager::underground)");
+    check(src.find("musicCtx.inCombat = cachedAttacking_ > 0;") != std::string::npos,
+          "бой для музыки — когда бьют, погоня — ступенчатое «враги рядом»");
+}

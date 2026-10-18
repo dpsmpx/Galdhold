@@ -574,6 +574,7 @@ struct Engine final : platform::App {
     glm::vec3 lastFinitePlayerPos_{ 0.f };
     bool      haveFinitePlayerPos_ = false;
     i32  cachedHostiles_   = 0;
+    i32  cachedAttacking_  = 0;   ///< из них бьют — «бой» для музыки
     bool cachedBossFight_ = false;
     /// Порванная за такт паутина (hazards::tearWebs и рука игрока) —
     /// тревога тварям рядом.
@@ -2868,14 +2869,17 @@ struct Engine final : platform::App {
     u32  seenLayoutVersion_ = 0;
     bool wasEditingLayout_  = false;
 
-    /// Сколько враждебных мобов рядом преследуют игрока или атакуют.
-    /// Музыкальный директор поднимает напряжение по этому числу.
-    i32 hostilesNearby() const {
-        if (!player) return 0;
+    /// Сколько враждебных мобов рядом преследуют игрока или атакуют
+    /// (`chasing`), и сколько из них уже бьют (`attacking`). Музыкальный
+    /// директор поднимает напряжение по первому, а бой — по второму:
+    /// прежде боем считалась любая погоня, и ступенчатое «враги рядом»
+    /// не звучало никогда (аудит связности).
+    void hostilesNearby(i32& chasing, i32& attacking) const {
+        chasing = attacking = 0;
+        if (!player) return;
         const glm::vec3 ppos = player->controller.state().position;
         auto& reg = const_cast<ecs::Registry&>(registry);
         auto& pool = reg.pool<ecs::AIAgent>();
-        i32 count = 0;
         for (usize i = 0; i < pool.size(); ++i) {
             const auto& agent = pool.at((u32)i);
             if (agent.state != ecs::AIAgent::Chase &&
@@ -2885,9 +2889,10 @@ struct Engine final : platform::App {
             auto* tf = reg.get<ecs::Transform>(e);
             if (!tf) continue;
             const glm::vec3 d = tf->position - ppos;
-            if (glm::dot(d, d) < 32.f * 32.f) ++count;
+            if (glm::dot(d, d) >= 32.f * 32.f) continue;
+            ++chasing;
+            if (agent.state == ecs::AIAgent::Attack) ++attacking;
         }
-        return count;
     }
 
     /// Идёт ли бой с хозяином подземелья (ROADMAP 3.2.10): босс рядом
@@ -2911,18 +2916,10 @@ struct Engine final : platform::App {
         return false;
     }
 
-    /// Под землёй ли игрок: есть ли над головой непрозрачное
-    /// перекрытие. Определяет выбор музыкального трека.
+    /// Под землёй ли игрок (ChunkManager::underground): перекрытие над
+    /// головой ниже природной поверхности. Определяет выбор трека.
     bool isUnderground(const glm::vec3& pos) const {
-        if (!world) return false;
-        const i32 x = (i32)std::floor(pos.x);
-        const i32 z = (i32)std::floor(pos.z);
-        const i32 y0 = (i32)std::floor(pos.y) + 2;
-        for (i32 y = y0; y < world::CHUNK_SIZE_Y; ++y) {
-            const u16 b = world->getVoxel(x, y, z);
-            if (b != world::AIR && !world::blocks().isTransparent(b)) return true;
-        }
-        return false;
+        return world && world->underground(pos);
     }
 
     /// Переносит геометрию поверхности в камеру и интерфейс.
@@ -3915,7 +3912,7 @@ struct Engine final : platform::App {
             ambienceTimer_ += dt;
             if (ambienceTimer_ >= 0.25f) {
                 ambienceTimer_ = 0.f;
-                cachedHostiles_    = hostilesNearby();
+                hostilesNearby(cachedHostiles_, cachedAttacking_);
                 cachedBossFight_   = bossFightNearby();
                 cachedUnderground_ = isUnderground(player->controller.state().position);
                 if (world) {
@@ -3925,7 +3922,7 @@ struct Engine final : platform::App {
                 }
             }
             musicCtx.nearbyHostiles = cachedHostiles_;
-            musicCtx.inCombat = musicCtx.nearbyHostiles > 0;
+            musicCtx.inCombat = cachedAttacking_ > 0;
 
             // Деревня — та, в кольце которой стоим. Раньше здесь
             // стояло «рядом станция крафта», и деревенская музыка

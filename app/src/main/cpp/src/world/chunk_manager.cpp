@@ -22,6 +22,18 @@ namespace world {
 ChunkManager::ChunkManager(u64 seed, i32 viewDistance)
     : VoxelWorld(std::make_unique<TerrainSource>(seed), viewDistance) {}
 
+bool ChunkManager::underground(const glm::vec3& feet) const {
+    const i32 x = (i32)std::floor(feet.x);
+    const i32 z = (i32)std::floor(feet.z);
+    const i32 fy = (i32)std::floor(feet.y);
+    if (fy > generator().surfaceHeight(x, z) - UNDERGROUND_DEPTH) return false;
+    for (i32 y = fy + 2; y < CHUNK_SIZE_Y; ++y) {
+        const u16 b = getVoxel(x, y, z);
+        if (b != AIR && !blocks().isTransparent(b)) return true;
+    }
+    return false;
+}
+
 ChunkManager::~ChunkManager() = default;
 
 bool plantBox(FloraKind kind, f32& half, f32& height) {

@@ -304,6 +304,7 @@ void testEveryUiCallbackIsWired();
 void testEveryAudioEventIsFired();
 void testInteractionSoundBank();
 void testResonanceSoundBank();
+void testMusicPlaceFromWorld();
 void testInteractionsSoundTheirOwn();
 void testGaitPhaseFollowsDistance();
 void testPlayerHasModel();
@@ -706,6 +707,7 @@ int main(int argc, char** argv) {
     RUN(testEveryAudioEventIsFired);
     RUN(testInteractionSoundBank);
     RUN(testResonanceSoundBank);
+    RUN(testMusicPlaceFromWorld);
     RUN(testInteractionsSoundTheirOwn);
     RUN(testGaitPhaseFollowsDistance);
     RUN(testPlayerHasModel);
