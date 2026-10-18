@@ -349,6 +349,11 @@ bool sameQuality(const GraphicsSettings& a, const GraphicsSettings& b) {
     return true;
 }
 
+bool sameLadder(const GraphicsSettings& a, const GraphicsSettings& b) {
+    return sameQuality(a, b) &&
+           (a.preset == GraphicsPreset::Maximum) == (b.preset == GraphicsPreset::Maximum);
+}
+
 const char* tuneKnobName(TuneKnob k) {
     static const char* const NAMES[] = {
         "anti_aliasing", "shadows", "particles", "render_scale", "vegetation", "sky",

@@ -245,6 +245,10 @@ GraphicsSettings tuned(const GraphicsSettings& chosen, const std::vector<TuneSte
                        u32 depth);
 /// Совпадают ли параметры пресета (то, что снижает автонастройка).
 bool sameQuality(const GraphicsSettings& a, const GraphicsSettings& b);
+/// Та же ли лестница: те же параметры и тот же род пресета — у
+/// «Максимума» свои ступени (TuneStep::maximumOnly), и выбор «Максимума»
+/// при тех же значениях — уже другая лестница.
+bool sameLadder(const GraphicsSettings& a, const GraphicsSettings& b);
 /// Имя параметра для журнала.
 const char* tuneKnobName(TuneKnob k);
 

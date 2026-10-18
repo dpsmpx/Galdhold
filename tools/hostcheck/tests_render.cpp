@@ -2255,6 +2255,15 @@ void testMaximumPreset() {
             maxSafe = maxSafe || (s.knob == TuneKnob::ViewDistance && s.cap == VIEW_DISTANCE_SAFE);
         check(!safeStep && tenStep && maxSafe,
               "дальность → 12 — ступень только «Максимума»; у своих настроек — прежняя «→ 10»");
+        // Те же значения, но выбран «Максимум» — уже другая лестница:
+        // автонастройка строит её заново (проверка повторного ревью PR #197).
+        GraphicsSettings sameKnobs = g;
+        markCustom(sameKnobs);
+        check(sameQuality(sameKnobs, g) && !sameLadder(sameKnobs, g) && sameLadder(g, g),
+              "свои настройки со значениями «Максимума» и сам «Максимум» — разные лестницы");
+        const std::string rs = readSource("app/src/main/cpp/src/render/render_system.cpp");
+        check(rs.find("config::sameLadder(gs, tunedFrom_)") != std::string::npos,
+              "автонастройка перестраивает лестницу по sameLadder, а не по одним значениям");
     }
     bool neverUp = true;
     for (u32 d = 0; d <= (u32)ladder.size() + 2; ++d) {
