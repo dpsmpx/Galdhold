@@ -5411,7 +5411,9 @@ void testRuinResonanceSign() {
         for (const auto& kv : m) n += kv.second == b ? 1u : 0u;
         return n;
     };
-    for (const u32 seed : { 0x5EEDu, 0x5EEEu }) {   // и широкая, и длинная
+    // Широкая (бит 3 зерна — 1, задняя стена в cz + 4) и длинная (бит 3 —
+    // 0, стена в cz + 5).
+    for (const u32 seed : { 0x5EEDu, 0x5EE5u }) {
         const auto signed_ = planBlocks(world::ruinPlan(gen, cx, cz, seed, true), gen);
         const auto plain   = planBlocks(world::ruinPlan(gen, cx, cz, seed, false), gen);
         // Середина знака — золотая жила, вокруг по диагоналям — базальт.
@@ -5445,35 +5447,43 @@ void testRuinResonanceSign() {
         }
         check(aboveGround && clearAbove, "знак — от самой высокой земли под ним: целиком над грунтом, над ним пусто");
     }
-    // Склон: место, где земля под задней стеной различается по высоте.
+    // Склон: место, где земля под задней стеной различается по высоте, —
+    // для каждого вида руины в её собственной задней стене.
     {
-        i32 sx = cx, sz = cz;
-        bool found = false;
-        for (i32 tx = 0; tx < 4096 && !found; tx += 7) {
-            i32 lo = 1 << 20, hi = -(1 << 20);
-            for (i32 dx = -world::RUIN_SIGN_HALF; dx <= world::RUIN_SIGN_HALF; ++dx) {
-                const i32 hgt = gen.surfaceHeight(tx + dx, cz + 5);
-                lo = std::min(lo, hgt);
-                hi = std::max(hi, hgt);
+        bool ok = true;
+        u32 slopes = 0;
+        for (const u32 seed : { 0x5EEDu, 0x5EE5u }) {
+            const i32 hz = ((seed >> 3) & 1u) ? 4 : 5;
+            i32 sx = cx;
+            bool found = false;
+            for (i32 tx = 0; tx < 4096 && !found; tx += 7) {
+                i32 lo = 1 << 20, hi = -(1 << 20);
+                for (i32 dx = -world::RUIN_SIGN_HALF; dx <= world::RUIN_SIGN_HALF; ++dx) {
+                    const i32 hgt = gen.surfaceHeight(tx + dx, cz + hz);
+                    lo = std::min(lo, hgt);
+                    hi = std::max(hi, hgt);
+                }
+                if (hi - lo >= 2) { sx = tx; found = true; }
             }
-            if (hi - lo >= 2) { sx = tx; found = true; }
-        }
-        bool ok = found;
-        if (found) {
-            for (const u32 seed : { 0x5EEDu, 0x5EEEu }) {
-                const auto m = planBlocks(world::ruinPlan(gen, sx, sz, seed, true), gen);
-                for (const auto& kv : m) {
-                    if (kv.second != world::GOLD_ORE) continue;
-                    const auto [x, y, z] = kv.first;
-                    for (i32 dx = -world::RUIN_SIGN_HALF; dx <= world::RUIN_SIGN_HALF; ++dx) {
-                        ok = ok && y - world::RUIN_SIGN_HALF >= gen.surfaceHeight(x + dx, z);
-                        for (i32 yy = y + world::RUIN_SIGN_HALF + 1; yy <= y + world::RUIN_SIGN_HALF + 6; ++yy)
-                            ok = ok && blockOf(m, x + dx, yy, z) == world::AIR;
-                    }
+            if (!found) { ok = false; continue; }
+            ++slopes;
+            const auto m = planBlocks(world::ruinPlan(gen, sx, cz, seed, true), gen);
+            u32 golds = 0;
+            for (const auto& kv : m) {
+                if (kv.second != world::GOLD_ORE) continue;
+                ++golds;
+                const auto [x, y, z] = kv.first;
+                ok = ok && z == cz + hz;
+                for (i32 dx = -world::RUIN_SIGN_HALF; dx <= world::RUIN_SIGN_HALF; ++dx) {
+                    ok = ok && y - world::RUIN_SIGN_HALF >= gen.surfaceHeight(x + dx, z);
+                    for (i32 yy = y + world::RUIN_SIGN_HALF + 1; yy <= y + world::RUIN_SIGN_HALF + 6; ++yy)
+                        ok = ok && blockOf(m, x + dx, yy, z) == world::AIR;
                 }
             }
+            ok = ok && golds == 1;
         }
-        check(ok, "и на склоне (перепад под стеной от 2 блоков) знак целиком над грунтом, над ним пусто");
+        check(ok && slopes == 2,
+              "и на склоне (перепад под стеной от 2 блоков) знак целиком над грунтом, над ним пусто");
     }
     const std::string src = readSource("app/src/main/cpp/src/world/features.cpp");
     check(src.find("slicePlan(ctx.seed).at(SliceRole::Ruin)") != std::string::npos &&
