@@ -2226,9 +2226,17 @@ void testMaximumPreset() {
     check(ladder.size() >= 3 && ladder[0].knob == TuneKnob::FloraFar &&
               ladder[1].knob == TuneKnob::ShadowFlora && ladder[2].knob == TuneKnob::ObjectDetail,
           "первые ступени «Максимума» — растительность вдали, тени растений, полная детальность");
+    // У High ступеней «Максимума» нет — его лестница прежняя: сглаживание
+    // и тени у High уже на пороге своих ступеней, и первыми снимаются
+    // частицы.
     const std::vector<TuneStep> hiLadder = tuneLadder(hi);
-    check(!hiLadder.empty() && hiLadder[0].knob == TuneKnob::AntiAliasing,
-          "у High лестница начинается, как прежде, со сглаживания");
+    bool noMaxSteps = true;
+    for (const TuneStep& s : hiLadder)
+        noMaxSteps = noMaxSteps && s.knob != TuneKnob::FloraFar && s.knob != TuneKnob::ShadowFlora &&
+                     !(s.knob == TuneKnob::ObjectDetail && s.cap == (i32)ObjectDetail::High) &&
+                     !(s.knob == TuneKnob::ViewDistance && s.cap == VIEW_DISTANCE_SAFE);
+    check(!hiLadder.empty() && hiLadder[0].knob == TuneKnob::Particles && noMaxSteps,
+          "у High лестница — как прежде: ступеней «Максимума» нет, первыми — частицы");
     bool neverUp = true;
     for (u32 d = 0; d <= (u32)ladder.size() + 2; ++d) {
         const GraphicsSettings t = tuned(g, d);

@@ -273,8 +273,10 @@ void testBookScreens() {
         const u32 pages = rig.sys.bookPageCount(), spreads = rig.sys.bookSpreadCount();
         std::snprintf(m, sizeof(m), "%s: книга открыта, страниц %u, разворотов %u, двух страниц %d",
                       sz.name, pages, spreads, (int)L.twoPages);
+        // Первый разворот — оглавление: шапка «Содержание», а не первая
+        // глава (её строка в оглавлении рисуется по словам).
         check(rig.sys.screen == ui::Screen::Book && pages >= 3 && spreads >= 2 &&
-                  hasText(seen, "Книга рецептов") && hasText(seen, "Как читать эту книгу"), m);
+                  hasText(seen, "Книга рецептов") && hasText(seen, "Содержание"), m);
         const ui::Rect sheet = rig.sys.layout().menuSheet();
         check(L.cover.x >= sheet.x - 0.5f && L.cover.x + L.cover.w <= sheet.x + sheet.w + 0.5f &&
                   L.page[0].w >= rig.sys.layout().dp(200.f),
