@@ -2649,8 +2649,11 @@ BuildingPlan ruinPlan(const TerrainGenerator& terrain, i32 cx, i32 cz, u32 seed,
     if (sign) {
         const i32 R = RUIN_SIGN_HALF;
         // Рисунок — от одного основания, иначе на склоне он ломается по
-        // столбцам; где земля ниже, под ним кладка.
-        const i32 s0 = terrain.surfaceHeight(cx, cz + hz);
+        // столбцам: от самой высокой земли под ним, чтобы ни один ряд не
+        // ушёл в грунт, а прежняя стена (до четырёх блоков над своей
+        // землёй) не торчала над знаком; где земля ниже — под ним кладка.
+        i32 s0 = terrain.surfaceHeight(cx, cz + hz);
+        for (i32 dx = -R; dx <= R; ++dx) s0 = std::max(s0, terrain.surfaceHeight(cx + dx, cz + hz));
         for (i32 dx = -R; dx <= R; ++dx) {
             const i32 wx = cx + dx, wz = cz + hz;
             const i32 s = s0;

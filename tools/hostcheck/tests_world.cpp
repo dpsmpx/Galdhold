@@ -5431,6 +5431,49 @@ void testRuinResonanceSign() {
         check(count(signed_, world::GOLD_ORE) == 1 && count(signed_, world::BASALT) == 8 && centred, m);
         check(count(plain, world::GOLD_ORE) == 0 && count(plain, world::BASALT) == 0,
               "у руины без знака его нет");
+        // На склоне: ни один ряд рисунка не уходит в грунт, и над знаком
+        // прежней стены нет (проверяющий PR #197).
+        bool aboveGround = true, clearAbove = true;
+        for (const auto& kv : signed_) {
+            if (kv.second != world::GOLD_ORE) continue;
+            const auto [x, y, z] = kv.first;
+            for (i32 dx = -world::RUIN_SIGN_HALF; dx <= world::RUIN_SIGN_HALF; ++dx) {
+                aboveGround = aboveGround && y - world::RUIN_SIGN_HALF >= gen.surfaceHeight(x + dx, z);
+                for (i32 yy = y + world::RUIN_SIGN_HALF + 1; yy <= y + world::RUIN_SIGN_HALF + 6; ++yy)
+                    clearAbove = clearAbove && blockOf(signed_, x + dx, yy, z) == world::AIR;
+            }
+        }
+        check(aboveGround && clearAbove, "знак — от самой высокой земли под ним: целиком над грунтом, над ним пусто");
+    }
+    // Склон: место, где земля под задней стеной различается по высоте.
+    {
+        i32 sx = cx, sz = cz;
+        bool found = false;
+        for (i32 tx = 0; tx < 4096 && !found; tx += 7) {
+            i32 lo = 1 << 20, hi = -(1 << 20);
+            for (i32 dx = -world::RUIN_SIGN_HALF; dx <= world::RUIN_SIGN_HALF; ++dx) {
+                const i32 hgt = gen.surfaceHeight(tx + dx, cz + 5);
+                lo = std::min(lo, hgt);
+                hi = std::max(hi, hgt);
+            }
+            if (hi - lo >= 2) { sx = tx; found = true; }
+        }
+        bool ok = found;
+        if (found) {
+            for (const u32 seed : { 0x5EEDu, 0x5EEEu }) {
+                const auto m = planBlocks(world::ruinPlan(gen, sx, sz, seed, true), gen);
+                for (const auto& kv : m) {
+                    if (kv.second != world::GOLD_ORE) continue;
+                    const auto [x, y, z] = kv.first;
+                    for (i32 dx = -world::RUIN_SIGN_HALF; dx <= world::RUIN_SIGN_HALF; ++dx) {
+                        ok = ok && y - world::RUIN_SIGN_HALF >= gen.surfaceHeight(x + dx, z);
+                        for (i32 yy = y + world::RUIN_SIGN_HALF + 1; yy <= y + world::RUIN_SIGN_HALF + 6; ++yy)
+                            ok = ok && blockOf(m, x + dx, yy, z) == world::AIR;
+                    }
+                }
+            }
+        }
+        check(ok, "и на склоне (перепад под стеной от 2 блоков) знак целиком над грунтом, над ним пусто");
     }
     const std::string src = readSource("app/src/main/cpp/src/world/features.cpp");
     check(src.find("slicePlan(ctx.seed).at(SliceRole::Ruin)") != std::string::npos &&
