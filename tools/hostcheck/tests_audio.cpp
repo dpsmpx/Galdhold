@@ -1253,19 +1253,25 @@ void testMusicPlaceFromWorld() {
             // Соломенная крыша над головой — дом, не подземелье.
             world.setVoxel(8, s + 4, 8, world::THATCH);
             const bool house = world.underground(feet);
-            // Яма в пять блоков под поверхностью с каменным сводом —
-            // подземелье.
+            const bool roof = world.roofed(feet);
+            // Яма в пять блоков под поверхностью: без свода — карьер, не
+            // подземелье; со сводом — подземелье.
+            world.setVoxel(8, s + 4, 8, world::AIR);
             for (i32 y = s - 5; y <= s; ++y) world.setVoxel(8, y, 8, world::AIR);
+            const glm::vec3 bottom{ 8.5f, (f32)(s - 5), 8.5f };
+            const bool quarry = world.underground(bottom);
             world.setVoxel(8, s, 8, world::STONE);
-            const bool pit = world.underground({ 8.5f, (f32)(s - 5), 8.5f });
-            check(!open && !house && pit,
-                  "небо — нет, соломенная крыша над поверхностью — нет, свод ниже поверхности — да");
+            const bool pit = world.underground(bottom);
+            check(!open && !house && roof && !quarry && pit,
+                  "небо — нет, соломенная крыша над поверхностью — нет (но крыша есть), "
+                  "открытая яма — нет, свод ниже поверхности — да");
         }
     }
     jobs::gJobs.stop();
     const std::string src = readSource("app/src/main/cpp/src/main.cpp");
-    check(src.find("world->underground(pos)") != std::string::npos,
-          "музыка спрашивает «под землёй» у мира (ChunkManager::underground)");
+    check(src.find("world->underground(pos) || (!inVillage && world->roofed(pos))") != std::string::npos,
+          "музыка: подземелье — под землёй или под крышей вне деревни (дерево-данж, замок), "
+          "под крышей в деревне — дом");
     check(src.find("musicCtx.inCombat = cachedAttacking_ > 0;") != std::string::npos,
           "бой для музыки — когда бьют, погоня — ступенчатое «враги рядом»");
 }

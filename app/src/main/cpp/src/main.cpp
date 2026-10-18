@@ -2916,10 +2916,13 @@ struct Engine final : platform::App {
         return false;
     }
 
-    /// Под землёй ли игрок (ChunkManager::underground): перекрытие над
-    /// головой ниже природной поверхности. Определяет выбор трека.
+    /// «Подземелье» для музыки: под землёй (ChunkManager::underground)
+    /// или под крышей вне деревни — дерево-данж и замок стоят над землёй.
+    /// Под крышей в деревне — дом, там играет деревня.
     bool isUnderground(const glm::vec3& pos) const {
-        return world && world->underground(pos);
+        if (!world) return false;
+        const bool inVillage = player && player->villageStyle != world::VillageStyle::Count;
+        return world->underground(pos) || (!inVillage && world->roofed(pos));
     }
 
     /// Переносит геометрию поверхности в камеру и интерфейс.
