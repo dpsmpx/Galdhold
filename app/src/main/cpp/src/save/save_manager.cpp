@@ -229,7 +229,7 @@ SaveStatus readParts(const std::vector<CatalogPart>& parts, Into to) {
             LOGE("Save: ambush and raid deserialize failed");
             return SaveStatus::CorruptedData;
         }
-        if (!deserializeGarrisons(br, to.bosses)) {
+        if (!deserializeGarrisons(br, to.bosses, to.registry)) {
             LOGE("Save: cleared garrisons deserialize failed");
             return SaveStatus::CorruptedData;
         }
