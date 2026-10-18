@@ -717,8 +717,10 @@ void Player::updateImpl(world::ChunkManager& world,
     }
 
     // ---- Interact ----
-    if (auto* g = reg_->get<Gesture>(entity_))
-        g->reach = std::max(0.f, g->reach - dt / GATHER_GESTURE_S);
+    if (auto* g = reg_->get<Gesture>(entity_)) {
+        g->reach    = std::max(0.f, g->reach - dt / GATHER_GESTURE_S);
+        g->finisher = std::max(0.f, g->finisher - dt / FINISHER_POSE_S);
+    }
     if (input.interactPressed && !dialogueOpen) {
         tryInteract(*reg_, world);
     }
@@ -726,8 +728,10 @@ void Player::updateImpl(world::ChunkManager& world,
     // ---- Боевой апдейт ----
     if (!dialogueOpen) {
         combat::CombatInput ci;
-        ci.attackPressed = input.attackPressed;
-        ci.attackHeld    = input.attackHeld;
+        // В замахе финишера руки заняты: обычный удар ждёт.
+        if (dead) finisherPending_ = PendingFinisher{};
+        ci.attackPressed = input.attackPressed && !finisherPending_.active;
+        ci.attackHeld    = input.attackHeld && !finisherPending_.active;
         ci.finisherInput = input.finisherInput && knows(progression::ABILITY_FINISHER);
 
         glm::vec3 attackOrigin =
@@ -795,11 +799,35 @@ void Player::updateImpl(world::ChunkManager& world,
         // копию в конце кадра переписывает компонент, и потраченное на
         // ней возвращалось бы — шкала оставалась полной, и финишер
         // бился бы снова с каждым нажатием.
+        //
+        // Замах (ROADMAP 3.4.1, раздел 8; решение автора 18 октября 2026):
+        // шкала тратится сразу, удар — через FINISHER_WINDUP_S. В замахе
+        // герой встаёт в позу формы, а свет Резонанса стягивается к
+        // оружию — сходящиеся следы (раздел 22). Удар бьёт формой,
+        // выбранной при нажатии, — смена оружия в замахе её не меняет.
         auto* rsNow = reg_->get<combat::ResonanceState>(entity_);
-        if (ci.finisherInput && rsNow && rsNow->finisherReady) {
-            f32 mult = rsNow->consumeFinisher();
-            if (mult > 0.f) {
-                mult *= d.finisherDamageMult;
+        if (ci.finisherInput && rsNow && rsNow->finisherReady && !finisherPending_.active) {
+            const f32 spent = rsNow->consumeFinisher();
+            if (spent > 0.f) {
+                const combat::FinisherForm form =
+                    combat::finisherFormOf(combat::weapons().get(equipped.weaponId));
+                finisherPending_ = PendingFinisher{ FINISHER_WINDUP_S, spent * d.finisherDamageMult,
+                                                    (u8)form, true };
+                if (auto* g = reg_->get<Gesture>(entity_)) {
+                    g->finisher     = 1.f;
+                    g->finisherForm = (u8)form;
+                }
+                combat::spawnConvergingTraces(attackOrigin, 1.8f, FINISHER_WINDUP_S, 16,
+                                              combat::RESONANCE_TRACE_COLOR,
+                                              combat::RESONANCE_TRACE_COLOR2);
+            }
+        }
+        if (finisherPending_.active) finisherPending_.left -= dt;
+        if (finisherPending_.active && finisherPending_.left <= 0.f) {
+            const f32 mult = finisherPending_.mult;
+            const combat::FinisherForm form = (combat::FinisherForm)finisherPending_.form;
+            finisherPending_ = PendingFinisher{};
+            {
 
                 // Форма — по оружию в руке (content/finishers.toml): разрез
                 // меча дугой перед собой, удар топора в землю перед
@@ -811,7 +839,6 @@ void Player::updateImpl(world::ChunkManager& world,
                 // годится: его двигает кадр, а не такт.
                 const combat::WeaponDef& wdef =
                     combat::weapons().get(equipped.weaponId);
-                const combat::FinisherForm form = combat::finisherFormOf(wdef);
                 const combat::FinisherDef& fd = combat::finisherDef(form);
                 glm::vec3 fwd{ lookDir_.x, 0.f, lookDir_.z };
                 fwd = glm::length(fwd) > 1e-4f ? glm::normalize(fwd) : glm::vec3(0.f, 0.f, 1.f);

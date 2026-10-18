@@ -576,6 +576,15 @@ private:
     /// новое наполнение (см. «Резонанс открывается в бою», update); до
     /// первого такта — «была»: полная шкала из сохранения ещё не новость.
     bool finisherFullSeen_ = true;
+    /// Финишер в замахе: шкала уже потрачена, удар — когда left дойдёт
+    /// до нуля; mult — множитель урона, form — combat::FinisherForm.
+    struct PendingFinisher {
+        f32  left   = 0.f;
+        f32  mult   = 0.f;
+        u8   form   = 0;
+        bool active = false;
+    };
+    PendingFinisher finisherPending_;
     /// Ступень шкалы на прошлом такте — звон новой ступени (3.4.1). До
     /// первого такта — «полная»: ступени из сохранения ещё не новость.
     u8 resonanceStackSeen_ = (u8)combat::RESONANCE_MAX_STACKS;

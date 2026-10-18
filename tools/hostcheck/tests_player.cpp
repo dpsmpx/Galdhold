@@ -5453,6 +5453,7 @@ void testAbilitiesAreEarned() {
         check(bgBefore && bgBefore->up, "разбойник перед участником держит защиту");
         step(fin, 1);
         check(!rs->finisherReady && rs->value <= 0.f, "финишер потратил шкалу");
+        step({}, (int)(player::FINISHER_WINDUP_S * 60.f) + 2);   // замах (3.4.1, раздел 8)
         const auto* bgAfter = bandit.valid() ? reg.get<combat::GuardState>(bandit) : nullptr;
         check(bgAfter && !bgAfter->up && bgAfter->pending == combat::GuardResult::Broken,
               "финишер пробивает поднятую защиту сразу — удар, который она не держит");

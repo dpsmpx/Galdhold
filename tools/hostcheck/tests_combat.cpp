@@ -3727,6 +3727,29 @@ void testFinisherFormsByWeapon() {
           formOf(combat::WEAPON_THROWING_KNIFE) == FinisherForm::Burst,
           "лук, посох и метательное — всплеск вокруг");
 
+    // ---- 1б. Поза (раздел 8): замах назад, высвобождение, возврат ----
+    {
+        const f32 w = player::FINISHER_WINDUP_S / player::FINISHER_POSE_S;
+        auto arm = [](f32 p, bool flurry) { return player::finisherArm(1.f - p, flurry); };
+        f32 top = -2.f, end = arm(0.999f, false);
+        for (f32 p = w; p < 1.f; p += 0.01f) top = std::max(top, arm(p, false));
+        check(arm(0.f, false) <= 0.f && std::fabs(arm(w - 1e-3f, false) + 1.f) < 0.02f &&
+                  top > 0.95f && std::fabs(end) < 0.05f,
+              "поза: к удару рука отведена до конца, высвобождение — до конца вперёд, затем покой");
+        // Серия у кинжала и кулака — три тычка: три вершины после замаха.
+        u32 peaks = 0;
+        f32 prev = arm(w, true), prevUp = 0.f;
+        for (f32 p = w + 0.005f; p < 1.f; p += 0.005f) {
+            const f32 v = arm(p, true);
+            if (prevUp > 0.f && v < prev && prev > 0.3f) ++peaks;
+            prevUp = v - prev;
+            prev = v;
+        }
+        char pm[120];
+        std::snprintf(pm, sizeof(pm), "серия тычков: вершин %u", peaks);
+        check(peaks == 3, pm);
+    }
+
     // ---- 2. Числа — из файла ----
     const platform::DirAssets gameData({ "app/src/main/data" });
     {
@@ -3840,7 +3863,7 @@ void testFinisherFormsByWeapon() {
             // задеты. Что прозвучало и сколько искр — в heard и sparks.
             audio::SoundId heard = audio::SOUND_COUNT;
             u32 sparks = 0;
-            bool ducked = false;
+            bool ducked = false, posed = false, early = false;
             auto strike = [&](u16 weapon, std::initializer_list<glm::vec2> spots) {
                 std::vector<bool> hurt;
                 ecs::Registry reg;
@@ -3864,6 +3887,23 @@ void testFinisherFormsByWeapon() {
                 audio::events().setEngine(&snd);
                 world::particles().reset();
                 pl.update(world, fin, 1.f / 60.f, 0.f, 0.f);
+                // Замах (раздел 8): поза и сходящиеся следы сразу, удар —
+                // через FINISHER_WINDUP_S; до него никто не задет.
+                const auto* gs = reg.get<player::Gesture>(pl.entity());
+                posed = gs && gs->finisher > 0.9f &&
+                        gs->finisherForm == (u8)combat::finisherFormOf(combat::weapons().get(weapon));
+                const u32 traces = world::particles().liveCount();
+                for (int i = 0; i < 30 && !pl.pendingMusicDuck; ++i) {
+                    bool anyHurt = false;
+                    for (ecs::Entity e : beasts) {
+                        const auto* hp = e.valid() ? reg.get<ecs::Health>(e) : nullptr;
+                        anyHurt = anyHurt || (hp && hp->current < hp->max);
+                    }
+                    early = early || anyHurt;
+                    world::particles().reset();
+                    pl.update(world, {}, 1.f / 60.f, 0.f, 0.f);
+                }
+                posed = posed && traces > 0;
                 heard = audio::events().lastSound();
                 sparks = world::particles().liveCount();
                 ducked = pl.pendingMusicDuck;
@@ -3887,6 +3927,8 @@ void testFinisherFormsByWeapon() {
                       sparks >= combat::finisherDef(FinisherForm::Flurry).sparks / 2,
                   m);
             check(ducked, "финишер просит у музыки «миг тишины» (раздел 21)");
+            check(posed && !early,
+                  "нажатие — поза формы и сходящиеся следы, удар — после замаха, не раньше");
             std::snprintf(m, sizeof(m), "копьё: в 7 блоках впереди задет — %d, в 3 сбоку — %d; кулак: "
                           "сзади вплотную — %d, в 4 впереди — %d",
                           spear.size() > 0 && spear[0], spear.size() > 1 && spear[1],
