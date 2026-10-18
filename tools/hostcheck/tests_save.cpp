@@ -2143,8 +2143,6 @@ void testPlayerSaveRoundTrip() {
     reg.add(player, prog);
 
     progression::SkillTree tree;
-    tree.unspentPoints = 3;
-    tree.totalPointsEarned = 11;
     for (u16 i = 0; i < progression::SKILL_NODE_COUNT; ++i)
         tree.ranks[i] = (u8)(i % 3);
     reg.add(player, tree);
@@ -2209,11 +2207,10 @@ void testPlayerSaveRoundTrip() {
     auto* t2 = reg2.get<progression::SkillTree>(p2);
     bool ranksSame = t2 != nullptr;
     if (t2) {
-        if (t2->unspentPoints != 3 || t2->totalPointsEarned != 11) ranksSame = false;
         for (u16 i = 0; i < progression::SKILL_NODE_COUNT; ++i)
             if (t2->ranks[i] != (u8)(i % 3)) ranksSame = false;
     }
-    check(ranksSame, "вложенные очки навыков сохранились до последнего узла");
+    check(ranksSame, "ранги навыков сохранились до последнего узла (очки — от уровня, не из файла)");
 
     auto* rp2 = reg2.get<factions::Reputation>(p2);
     bool repSame = rp2 != nullptr;

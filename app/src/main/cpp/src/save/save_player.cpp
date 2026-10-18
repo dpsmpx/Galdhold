@@ -198,8 +198,8 @@ void serializePlayer(ByteWriter& w, ecs::Registry& reg, ecs::Entity player) {
 
     if (auto* t = reg.get<progression::SkillTree>(player)) {
         w.writeU8(1);
-        w.writeI32(t->unspentPoints);
-        w.writeI32(t->totalPointsEarned);
+        // Очки не пишутся: их считает уровень (syncSkillPoints), а
+        // второе место для того же самого разошлось бы с ним.
         const u16 n = (u16)progression::SkillNodeId::Count;
         w.varU32((u32)n);
         for (u16 i = 0; i < n; ++i) {
@@ -419,8 +419,6 @@ bool deserializePlayer(ByteReader& r, ecs::Registry& reg, ecs::Entity player) {
                 t = reg.get<progression::SkillTree>(player);
             }
             if (t) {
-                r.i32v(t->unspentPoints);
-                r.i32v(t->totalPointsEarned);
                 u32 n = 0;
                 if (!r.varU32v(n)) return false;
                 if (n > (u32)progression::SkillNodeId::Count) return false;
