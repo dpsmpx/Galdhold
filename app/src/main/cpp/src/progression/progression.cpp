@@ -136,6 +136,15 @@ void clampResourcesToMax(ecs::Registry& reg, ecs::Entity e,
 
 } // namespace
 
+void syncSkillPoints(SkillTree& tree, u32 level) {
+    const i32 earned = level > 1 ? (i32)(level - 1) * SKILL_POINTS_PER_LEVEL : 0;
+    i32 spent = 0;
+    for (u16 i = 0; i < SKILL_NODE_COUNT; ++i)
+        spent += (i32)tree.ranks[i] * (i32)SkillRegistry::instance().get((SkillNodeId)i).costPerRank;
+    tree.totalPointsEarned = earned;
+    tree.unspentPoints = std::max(0, earned - spent);
+}
+
 void tickProgression(ecs::Registry& reg, f32 dt) {
     if (dt <= 0.f) return;
 
@@ -146,6 +155,7 @@ void tickProgression(ecs::Registry& reg, f32 dt) {
         ecs::Entity e = progPool.entityAt((u32)i);
         auto* prog = progPool.get(e);
         if (!prog) continue;
+        if (auto* tree = reg.get<SkillTree>(e)) syncSkillPoints(*tree, prog->level);
 
         // Действие эликсиров. Кончилось — производные пересчитать:
         // иначе сила осталась бы поднятой навсегда.

@@ -89,6 +89,13 @@ void rewardKillXP(ecs::Registry& reg,
 ///   - тик статусов (вынесено отдельно, см. combat)
 void tickProgression(ecs::Registry& reg, f32 dt);
 
+/// Очки навыков — от уровня: SKILL_POINTS_PER_LEVEL за каждый после
+/// первого, свободно — заработанное минус вложенное в узлы. Прежде очки
+/// не начислял никто, и дерево навыков было недоступно (аудит связности;
+/// решение автора 18 октября 2026 — одно за уровень и за уже набранные:
+/// старый персонаж получает свои очки с первым тактом).
+void syncSkillPoints(SkillTree& tree, u32 level);
+
 /// Прибавить надетое к производным. Потолки защиты и уворота — те
 /// же, что у Древа (computeDerived): броня не делает неуязвимым.
 void applyEquipment(DerivedStats& d, const items::EquipBonus& worn);

@@ -70,6 +70,7 @@ void testDeathCostsGold();
 void testDeathPenalty();
 void testDeadPlayerDropsTickFlags();
 void testFinisherWindupCancels();
+void testSkillPointsFromLevel();
 void testHealthRegenWaitsForCalm();
 void testMobsThreatenNewPlayer();
 void testCoinsGoToTheWallet();
@@ -471,6 +472,7 @@ int main(int argc, char** argv) {
     RUN(testDeathPenalty);
     RUN(testDeadPlayerDropsTickFlags);
     RUN(testFinisherWindupCancels);
+    RUN(testSkillPointsFromLevel);
     RUN(testHealthRegenWaitsForCalm);
     RUN(testMobsThreatenNewPlayer);
     RUN(testCoinsGoToTheWallet);

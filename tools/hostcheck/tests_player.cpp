@@ -5940,3 +5940,47 @@ void testFinisherWindupCancels() {
         }
     }
 }
+
+// ------------------------------------------------------------
+// Очки навыков — от уровня (аудит связности; решение автора
+// 18 октября 2026): прежде их не начислял никто, и дерево навыков с
+// заклинаниями и мастером ремесла было недоступно.
+// ------------------------------------------------------------
+void testSkillPointsFromLevel() {
+    group("навыки: очко за уровень, и за уже набранные");
+    world::blocks();
+    items::items();
+    ecs::Registry reg;
+    player::Player pl;
+    pl.init(reg, glm::vec3(0.5f, 80.f, 0.5f));
+    auto* prog = reg.get<progression::Progression>(pl.entity());
+    auto* tree = reg.get<progression::SkillTree>(pl.entity());
+    check(prog && tree, "у игрока есть уровень и дерево навыков");
+    if (!prog || !tree) return;
+    progression::tickProgression(reg, 1.f / 60.f);
+    check(tree->unspentPoints == 0 && tree->totalPointsEarned == 0, "на первом уровне очков нет");
+
+    // Уровни, набранные до починки (как из старого сохранения), — очки
+    // приходят с первым тактом.
+    prog->level = 4;
+    progression::tickProgression(reg, 1.f / 60.f);
+    check(tree->totalPointsEarned == 3 * progression::SKILL_POINTS_PER_LEVEL &&
+              tree->unspentPoints == tree->totalPointsEarned,
+          "четвёртый уровень — три очка, все свободны");
+
+    // Вложил — свободных меньше, и такт их не возвращает.
+    progression::SkillNodeId first = progression::SkillNodeId::Count;
+    for (u16 i = 0; i < progression::SKILL_NODE_COUNT && first == progression::SkillNodeId::Count; ++i)
+        if (tree->canUnlock((progression::SkillNodeId)i)) first = (progression::SkillNodeId)i;
+    const bool unlocked = first != progression::SkillNodeId::Count && tree->unlock(first);
+    const i32 after = tree->unspentPoints;
+    progression::tickProgression(reg, 1.f / 60.f);
+    check(unlocked && after < 3 && tree->unspentPoints == after, "вложенное очко не возвращается тактом");
+
+    // Новый уровень — ещё очко.
+    u32 gained = 0;
+    prog->addXP(progression::xpTotalForLevel(prog->level + 1) - prog->xp, gained);
+    progression::tickProgression(reg, 1.f / 60.f);
+    check(gained == 1 && tree->unspentPoints == after + progression::SKILL_POINTS_PER_LEVEL,
+          "новый уровень — новое очко");
+}
