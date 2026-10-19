@@ -76,6 +76,7 @@
 #include "render/iso_save.h"
 
 #include "books/book.h"
+#include "map/known_map.h"
 #include "player/player.h"
 #include "player/player_command.h"
 #include "player/screen_action.h"
@@ -3303,6 +3304,9 @@ struct Engine final : platform::App {
                 const glm::ivec3 ip{ (i32)p.position.x, (i32)p.position.y,
                                      (i32)p.position.z };
                 quests::notifyLocationReached(registry, (u32)p.entity, ip);
+                // Карта участника: земля вокруг, места рядом и места
+                // заданий (ROADMAP 3.3.9) — на той же доле такта.
+                map::explore(registry, p.entity, *world, p.position);
             }
 
             // Первая цель. Выдаётся здесь, а не при рождении: цель

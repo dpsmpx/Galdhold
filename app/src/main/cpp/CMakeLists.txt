@@ -334,6 +334,9 @@ add_library(native-lib SHARED
     # Книги: общий класс книг (книга рецептов — первая)
     src/books/book.cpp
 
+    # Карта участника: исследованная земля и открытые места (3.3.9)
+    src/map/known_map.cpp
+
     # Звук игры: события, музыка, реестр звуков
     src/audio/audio_events.cpp
     src/audio/music.cpp

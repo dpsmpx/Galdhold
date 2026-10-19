@@ -1,0 +1,311 @@
+/**
+ * @file known_map.cpp
+ * @brief Карта участника: исследованная земля и открытые места (ROADMAP 3.3.9).
+ */
+#include "known_map.h"
+#include "../ecs/registry.h"
+#include "../quests/quest.h"
+#include "../save/save_format.h"
+#include "../world/block.h"
+#include "../world/chunk_manager.h"
+#include "../world/features.h"
+#include "../world/terrain.h"
+#include <algorithm>
+#include <cmath>
+
+namespace map {
+
+PlaceCategory categoryOf(PlaceKind k) {
+    switch (k) {
+        case PlaceKind::Village:     return PlaceCategory::Friendly;
+        case PlaceKind::Dungeon:
+        case PlaceKind::TreeDungeon:
+        case PlaceKind::Lair:
+        case PlaceKind::Castle:      return PlaceCategory::Hostile;
+        case PlaceKind::Watchtower:
+        case PlaceKind::Ruin:
+        case PlaceKind::Count:       break;
+    }
+    return PlaceCategory::Landmark;
+}
+
+namespace {
+
+i32 floorDiv(i32 a, i32 b) { return a >= 0 ? a / b : -((-a - 1) / b) - 1; }
+
+/// Ячейки сетки построек, которые надо спросить о местах в квадрате
+/// ±reach от (x, z). С запасом в полклетки: замок и логово отходят от
+/// середины своей клетки.
+template <class Fn>
+void forCells(i32 x, i32 z, i32 reach, Fn&& fn) {
+    const i32 S = world::SUPER_CHUNK_BLOCKS;
+    const i32 pad = reach + S / 2;
+    for (i32 sz = floorDiv(z - pad, S); sz <= floorDiv(z + pad, S); ++sz)
+        for (i32 sx = floorDiv(x - pad, S); sx <= floorDiv(x + pad, S); ++sx)
+            fn(sx, sz);
+}
+
+f32 flatDist2(const glm::ivec3& a, f32 x, f32 z) {
+    const f32 dx = (f32)a.x + 0.5f - x, dz = (f32)a.z + 0.5f - z;
+    return dx * dx + dz * dz;
+}
+
+/// Цель задания — место в мире: дойти, отстоять, откопать под руиной.
+bool placeGoal(const quests::Quest& q) {
+    if (q.state != quests::QuestState::Active) return false;
+    const auto t = q.tmpl.type;
+    return t == quests::QuestType::Explore || t == quests::QuestType::Defend ||
+           t == quests::QuestType::Treasure;
+}
+
+} // namespace
+
+const std::vector<Place>& placesIn(i32 sx, i32 sz, u64 seed,
+                                   const world::TerrainGenerator& terrain) {
+    // Места — чистая функция зерна и клетки, а клетки вокруг игрока
+    // спрашиваются дважды в секунду: ответ помнится. На поток — как
+    // раскладка среза (slice.h).
+    struct Cache {
+        u64 seed = 0;
+        std::unordered_map<u64, std::vector<Place>> cells;
+    };
+    thread_local Cache cache;
+    if (cache.seed != seed || cache.cells.size() > 4096) { cache.cells.clear(); cache.seed = seed; }
+    const u64 key = KnownMap::tileKey(sx, sz);
+    if (auto it = cache.cells.find(key); it != cache.cells.end()) return it->second;
+
+    std::vector<Place> out;
+    auto surface = [&](i32 x, i32 z) { return glm::ivec3{ x, terrain.surfaceHeight(x, z), z }; };
+    if (const auto v = world::villageAt(sx, sz, seed, &terrain); v.exists)
+        out.push_back({ PlaceKind::Village, (u8)v.style, v.center });
+    // У подземелья наверху — только вход; без входа оно запечатано и
+    // с поверхности его не видно — места нет.
+    if (const auto d = world::dungeonAt(sx, sz, seed); d.exists) {
+        const glm::ivec2 door = world::dungeonEntrance(d.center, d.seed);
+        if (world::dungeonEntranceFits(terrain, door.x, door.y))
+            out.push_back({ PlaceKind::Dungeon, 0, surface(door.x, door.y) });
+    }
+    if (const auto t = world::treeDungeonAt(sx, sz, seed, &terrain); t.exists)
+        out.push_back({ PlaceKind::TreeDungeon, 0, surface(t.center.x, t.center.z) });
+    if (const auto w = world::watchtowerAt(sx, sz, seed, &terrain); w.exists)
+        out.push_back({ PlaceKind::Watchtower, 0, w.center });
+    if (const auto l = world::lairAt(sx, sz, seed, &terrain); l.exists)
+        out.push_back({ PlaceKind::Lair, (u8)l.kind, surface(l.center.x, l.center.z) });
+    if (const auto c = world::castleAt(sx, sz, seed, &terrain); c.exists)
+        out.push_back({ PlaceKind::Castle, 0, c.center });
+    // Руина — над тайником. Метка — на поверхности: сама камера —
+    // секрет, о ней знает только тот, кто помнит развалины.
+    if (const auto r = world::treasureAt(sx, sz, seed, &terrain); r.exists)
+        out.push_back({ PlaceKind::Ruin, 0, surface(r.center.x, r.center.z) });
+    return cache.cells.emplace(key, std::move(out)).first->second;
+}
+
+// ============================================================
+// KnownMap
+// ============================================================
+
+u16 KnownMap::cell(i32 cx, i32 cz) const {
+    const auto it = tiles.find(tileKey(floorDiv(cx, TILE_CELLS), floorDiv(cz, TILE_CELLS)));
+    if (it == tiles.end()) return 0;
+    const i32 lx = cx - floorDiv(cx, TILE_CELLS) * TILE_CELLS;
+    const i32 lz = cz - floorDiv(cz, TILE_CELLS) * TILE_CELLS;
+    return it->second[(usize)(lz * TILE_CELLS + lx)];
+}
+
+void KnownMap::setCell(i32 cx, i32 cz, u16 color) {
+    auto& t = tiles[tileKey(floorDiv(cx, TILE_CELLS), floorDiv(cz, TILE_CELLS))];
+    if (t.empty()) t.assign(TILE_LEN, 0);
+    const i32 lx = cx - floorDiv(cx, TILE_CELLS) * TILE_CELLS;
+    const i32 lz = cz - floorDiv(cz, TILE_CELLS) * TILE_CELLS;
+    t[(usize)(lz * TILE_CELLS + lx)] = color;
+}
+
+const KnownPlace* KnownMap::find(const Place& p) const {
+    for (const KnownPlace& k : places)
+        if (k.place.kind == p.kind && k.place.at.x == p.at.x && k.place.at.z == p.at.z) return &k;
+    return nullptr;
+}
+
+bool KnownMap::learn(const Place& p, u8 how) {
+    for (KnownPlace& k : places) {
+        if (k.place.kind != p.kind || k.place.at.x != p.at.x || k.place.at.z != p.at.z) continue;
+        if ((k.how | how) == k.how) return false;
+        k.how |= how;
+        return true;
+    }
+    places.push_back({ p, how });
+    return true;
+}
+
+u16 mapColor(u16 blockId, i32 y) {
+    const world::BlockColor c = world::blocks().get(blockId).color;
+    // Выше — светлее: по одной точке на ячейку холм иначе не отличить
+    // от низины того же цвета.
+    const f32 k = 0.72f + 0.28f * std::clamp((f32)(y - 24) / 72.f, 0.f, 1.f);
+    const u32 r = (u32)std::lround((f32)((c >> 24) & 0xFFu) * k);
+    const u32 g = (u32)std::lround((f32)((c >> 16) & 0xFFu) * k);
+    const u32 b = (u32)std::lround((f32)((c >> 8) & 0xFFu) * k);
+    const u16 v = (u16)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+    return v ? v : 1u;   // ноль — «не видел»
+}
+
+// ============================================================
+// Доля такта
+// ============================================================
+
+bool explore(ecs::Registry& reg, ecs::Entity pe, const world::ChunkManager& world,
+             const glm::vec3& feet) {
+    auto* km = reg.get<KnownMap>(pe);
+    if (!km) {
+        reg.add(pe, KnownMap{});
+        km = reg.get<KnownMap>(pe);
+        if (!km) return false;
+    }
+    const i32 fx = (i32)std::floor(feet.x), fz = (i32)std::floor(feet.z);
+
+    // ---- Земля ----
+    //
+    // Из-под земли поверхности не видно: в пещере и подземелье карта не
+    // открывается. Открытая ячейка не пересчитывается, пока игрок не
+    // окажется совсем рядом: карта — то, что он видел, а вблизи он
+    // видит и свои стройки.
+    if (!world.underground(feet)) {
+        const f32 r2 = (f32)(REVEAL_RADIUS * REVEAL_RADIUS);
+        const f32 near2 = (f32)(CELL * CELL * 9);
+        for (i32 cz = cellOf(fz - REVEAL_RADIUS); cz <= cellOf(fz + REVEAL_RADIUS); ++cz)
+            for (i32 cx = cellOf(fx - REVEAL_RADIUS); cx <= cellOf(fx + REVEAL_RADIUS); ++cx) {
+                const i32 bx = cx * CELL + CELL / 2, bz = cz * CELL + CELL / 2;
+                const f32 dx = (f32)bx + 0.5f - feet.x, dz = (f32)bz + 0.5f - feet.z;
+                const f32 d2 = dx * dx + dz * dz;
+                if (d2 > r2) continue;
+                if (km->cell(cx, cz) && d2 > near2) continue;
+                if (!world.isReadyAt(bx, bz)) continue;
+                for (i32 y = world::CHUNK_SIZE_Y - 1; y >= 0; --y) {
+                    const u16 id = world.getVoxel(bx, y, bz);
+                    if (id == world::AIR) continue;
+                    km->setCell(cx, cz, mapColor(id, y));
+                    break;
+                }
+            }
+    }
+
+    // ---- Места рядом ----
+    bool learned = false;
+    const u64 seed = world.seed();
+    const world::TerrainGenerator& gen = world.generator();
+    forCells(fx, fz, DISCOVER_RADIUS, [&](i32 sx, i32 sz) {
+        for (const Place& p : placesIn(sx, sz, seed, gen)) {
+            // Логово — область, а не точка: открыто у её края.
+            const f32 reach = (f32)DISCOVER_RADIUS + (p.kind == PlaceKind::Lair ? 16.f : 0.f);
+            if (flatDist2(p.at, feet.x, feet.z) <= reach * reach)
+                learned |= km->learn(p, KNOWN_SEEN);
+        }
+    });
+
+    // ---- Места заданий ----
+    //
+    // Задание называет место — житель сказал, куда идти: оно на карте
+    // и до того, как игрок туда дошёл (ответ автора 19 октября 2026).
+    if (const auto* log = reg.get<quests::QuestLog>(pe)) {
+        for (ecs::Entity qe : log->activeQuests) {
+            const auto* q = reg.get<quests::Quest>(qe);
+            if (!q || !placeGoal(*q)) continue;
+            const glm::ivec3 t = q->tmpl.targetLocation;
+            forCells(t.x, t.z, QUEST_MATCH_RADIUS, [&](i32 sx, i32 sz) {
+                for (const Place& p : placesIn(sx, sz, seed, gen))
+                    if (flatDist2(p.at, (f32)t.x + 0.5f, (f32)t.z + 0.5f) <=
+                        (f32)(QUEST_MATCH_RADIUS * QUEST_MATCH_RADIUS))
+                        learned |= km->learn(p, KNOWN_TOLD);
+            });
+        }
+    }
+    return learned;
+}
+
+bool isQuestTarget(ecs::Registry& reg, ecs::Entity pe, const Place& p) {
+    const auto* log = reg.get<quests::QuestLog>(pe);
+    if (!log) return false;
+    for (ecs::Entity qe : log->activeQuests) {
+        const auto* q = reg.get<quests::Quest>(qe);
+        if (!q || !placeGoal(*q)) continue;
+        const glm::ivec3 t = q->tmpl.targetLocation;
+        if (flatDist2(p.at, (f32)t.x + 0.5f, (f32)t.z + 0.5f) <=
+            (f32)(QUEST_MATCH_RADIUS * QUEST_MATCH_RADIUS))
+            return true;
+    }
+    return false;
+}
+
+// ============================================================
+// Сохранение
+// ============================================================
+//
+// Места — подряд; плитки — по ключу (порядок unordered_map от запуска к
+// запуску разный, а одинаковое знание должно писаться одинаково), каждая
+// — сериями одинаковых ячеек: неоткрытое и вода идут длинными кусками.
+
+void write(save::ByteWriter& w, const KnownMap& m) {
+    w.varU32((u32)m.places.size());
+    for (const KnownPlace& k : m.places) {
+        w.writeU8((u8)k.place.kind);
+        w.writeU8(k.place.detail);
+        w.writeI32(k.place.at.x);
+        w.writeI32(k.place.at.y);
+        w.writeI32(k.place.at.z);
+        w.writeU8(k.how);
+    }
+    std::vector<u64> keys;
+    keys.reserve(m.tiles.size());
+    for (const auto& [key, t] : m.tiles)
+        if (t.size() == (usize)TILE_LEN) keys.push_back(key);
+    std::sort(keys.begin(), keys.end());
+    w.varU32((u32)keys.size());
+    for (u64 key : keys) {
+        const std::vector<u16>& t = m.tiles.at(key);
+        w.writeI32((i32)(u32)(key >> 32));
+        w.writeI32((i32)(u32)key);
+        for (usize i = 0; i < t.size();) {
+            usize j = i + 1;
+            while (j < t.size() && t[j] == t[i]) ++j;
+            w.varU32((u32)(j - i));
+            w.writeU16(t[i]);
+            i = j;
+        }
+    }
+}
+
+bool read(save::ByteReader& r, KnownMap& m) {
+    m = KnownMap{};
+    u32 n = 0;
+    if (!r.varU32v(n) || n > 100000u) return false;
+    m.places.reserve(n);
+    for (u32 i = 0; i < n; ++i) {
+        u8 kind = 0, detail = 0, how = 0;
+        glm::ivec3 at{ 0 };
+        if (!r.u8v(kind) || !r.u8v(detail) || !r.i32v(at.x) || !r.i32v(at.y) ||
+            !r.i32v(at.z) || !r.u8v(how))
+            return false;
+        if (kind >= (u8)PlaceKind::Count || how == 0 || (how & ~(KNOWN_SEEN | KNOWN_TOLD)))
+            return false;
+        m.places.push_back({ Place{ (PlaceKind)kind, detail, at }, how });
+    }
+    u32 tiles = 0;
+    if (!r.varU32v(tiles) || tiles > (1u << 20)) return false;
+    for (u32 i = 0; i < tiles; ++i) {
+        i32 tx = 0, tz = 0;
+        if (!r.i32v(tx) || !r.i32v(tz)) return false;
+        std::vector<u16> t;
+        t.reserve(TILE_LEN);
+        while (t.size() < (usize)TILE_LEN) {
+            u32 run = 0;
+            u16 v = 0;
+            if (!r.varU32v(run) || !r.u16v(v)) return false;
+            if (run == 0 || t.size() + run > (usize)TILE_LEN) return false;
+            t.insert(t.end(), run, v);
+        }
+        if (!m.tiles.emplace(KnownMap::tileKey(tx, tz), std::move(t)).second) return false;
+    }
+    return r.ok();
+}
+
+} // namespace map

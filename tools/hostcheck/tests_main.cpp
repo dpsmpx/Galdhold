@@ -265,6 +265,7 @@ void testVillagePadFitsTheLand();
 void testSitePadsFitTheLand();
 void testStartMarker();
 void testStartHint();
+void testKnownMap();
 void testBuildingPlan();
 void testStructurePlans();
 void testRuinResonanceSign();
@@ -598,6 +599,7 @@ int main(int argc, char** argv) {
     RUN(testSitePadsFitTheLand);
     RUN(testStartMarker);
     RUN(testStartHint);
+    RUN(testKnownMap);
     RUN(testSettlementTime);
     RUN(testSettlementEvents);
     RUN(testSettlementsAreIndependent);

@@ -7,6 +7,7 @@
 #include "tests_common.h"
 #include "world/earthworks.h"
 #include "world/dungeon.h"
+#include "map/known_map.h"
 #include <deque>
 #include <functional>
 #include <map>
@@ -8901,4 +8902,187 @@ void testStartHint() {
         said = said && src.find(std::string("cfg::tr(\"") + l + "\")") != std::string::npos &&
                ru.find(std::string("\"") + l + "\" = ") != std::string::npos;
     check(said, "журнал показывает подсказку, у обеих строк есть перевод");
+}
+
+// ------------------------------------------------------------
+// Карта участника (ROADMAP 3.3.9): только то, что игрок знает.
+//
+// Решение автора 19 октября 2026: земля — только исследованная, места —
+// к которым подходил или о которых узнал из задания; секретов нет: клад
+// под руиной не отмечается, у подземелья — вход, запечатанное не видно.
+// ------------------------------------------------------------
+void testKnownMap() {
+    group("карта участника: исследованное, открытые места, без секретов");
+    world::blocks();
+    items::items();
+    jobs::gJobs.start(2);
+    constexpr u64 SEED = 0xDEED18ull;
+    world::ChunkManager wd(SEED, 2);
+    const world::TerrainGenerator& gen = wd.generator();
+
+    // ---- 1. Места — на поверхности; тайников и залов нет ----
+    {
+        u32 places = 0, ruins = 0, dungeons = 0;
+        bool surfaceOnly = true, ruinsOverTreasure = true, doorNotHall = true, sealedHidden = true;
+        for (i32 sz = -6; sz <= 6; ++sz)
+            for (i32 sx = -6; sx <= 6; ++sx) {
+                bool cellDungeon = false;
+                for (const map::Place& p : map::placesIn(sx, sz, SEED, gen)) {
+                    ++places;
+                    if (p.at.y < gen.surfaceHeight(p.at.x, p.at.z) - 2) surfaceOnly = false;
+                    if (p.kind == map::PlaceKind::Ruin) {
+                        ++ruins;
+                        const auto t = world::treasureAt(sx, sz, SEED, &gen);
+                        if (!t.exists || t.center.x != p.at.x || t.center.z != p.at.z ||
+                            p.at.y <= t.center.y)
+                            ruinsOverTreasure = false;
+                    }
+                    if (p.kind == map::PlaceKind::Dungeon) {
+                        ++dungeons;
+                        cellDungeon = true;
+                        const auto d = world::dungeonAt(sx, sz, SEED);
+                        if (p.at.y <= d.center.y) doorNotHall = false;
+                    }
+                }
+                const auto d = world::dungeonAt(sx, sz, SEED);
+                if (d.exists) {
+                    const glm::ivec2 door = world::dungeonEntrance(d.center, d.seed);
+                    if (!world::dungeonEntranceFits(gen, door.x, door.y) && cellDungeon)
+                        sealedHidden = false;
+                }
+            }
+        char m[160];
+        std::snprintf(m, sizeof(m), "мест вокруг начала: %u (руин %u, подземелий %u)",
+                      places, ruins, dungeons);
+        check(places > 0, m);
+        check(surfaceOnly, "каждая метка — на поверхности: под землёй карта ничего не знает");
+        check(ruinsOverTreasure, "руина отмечена над тайником, на поверхности, а не сама камера");
+        check(doorNotHall, "у подземелья отмечен вход наверху, а не зал");
+        check(sealedHidden, "запечатанное подземелье на карту не попадает");
+        // Ответ из памяти — тот же.
+        check(&map::placesIn(0, 0, SEED, gen) == &map::placesIn(0, 0, SEED, gen),
+              "места клетки считаются один раз");
+    }
+
+    // ---- 2. Знание о месте ----
+    {
+        map::KnownMap km;
+        const map::Place p{ map::PlaceKind::Village, 0, { 10, 64, 20 } };
+        const bool first = km.learn(p, map::KNOWN_TOLD);
+        const bool again = km.learn(p, map::KNOWN_TOLD);
+        const bool seen  = km.learn(p, map::KNOWN_SEEN);
+        check(first && !again && seen && km.find(p) &&
+                  km.find(p)->how == (map::KNOWN_SEEN | map::KNOWN_TOLD) && km.places.size() == 1,
+              "место узнаётся раз, способы узнать копятся");
+        check(map::categoryOf(map::PlaceKind::Village) == map::PlaceCategory::Friendly &&
+                  map::categoryOf(map::PlaceKind::Dungeon) == map::PlaceCategory::Hostile &&
+                  map::categoryOf(map::PlaceKind::Lair) == map::PlaceCategory::Hostile &&
+                  map::categoryOf(map::PlaceKind::Watchtower) == map::PlaceCategory::Landmark &&
+                  map::categoryOf(map::PlaceKind::Ruin) == map::PlaceCategory::Landmark,
+              "категории: деревня — дружелюбное, подземелье и логово — враждебное, башня и руина — ориентир");
+        check(map::mapColor(world::AIR, 0) != 0, "цвет ячейки не бывает нулём — ноль значит «не видел»");
+    }
+
+    // ---- 3. У колодца: земля вокруг и сама деревня ----
+    world::VillageSite site{};
+    for (i32 sz = -3; sz <= 3 && !site.exists; ++sz)
+        for (i32 sx = -3; sx <= 3 && !site.exists; ++sx) {
+            const auto v = world::villageAt(sx, sz, SEED, &gen);
+            if (v.exists) site = v;
+        }
+    check(site.exists, "деревня в мире нашлась");
+    if (!site.exists || !loadAroundWell(wd, site)) { jobs::gJobs.stop(); return; }
+
+    ecs::Registry reg;
+    const ecs::Entity pe = reg.create();
+    const glm::vec3 feet{ (f32)site.center.x + 3.5f, (f32)site.center.y + 0.1f, (f32)site.center.z + 0.5f };
+    const bool learned = map::explore(reg, pe, wd, feet);
+    const auto* km = reg.get<map::KnownMap>(pe);
+    check(km != nullptr, "знание — компонент участника");
+    if (!km) { jobs::gJobs.stop(); return; }
+    const map::Place village{ map::PlaceKind::Village, (u8)site.style, site.center };
+    const auto* kv = km->find(village);
+    check(learned && kv && (kv->how & map::KNOWN_SEEN), "деревня, у колодца которой стоишь, — открыта");
+    {
+        const i32 cx = map::cellOf((i32)feet.x), cz = map::cellOf((i32)feet.z);
+        const i32 far = map::cellOf((i32)feet.x + map::REVEAL_RADIUS + map::CELL * 3);
+        check(km->cell(cx, cz) != 0, "земля под ногами — на карте");
+        check(km->cell(far, cz) == 0, "дальше радиуса обзора — пусто");
+    }
+
+    // ---- 4. Задание называет место — оно на карте, хоть там и не был ----
+    {
+        map::Place target{};
+        bool found = false;
+        for (i32 sz = -6; sz <= 6 && !found; ++sz)
+            for (i32 sx = -6; sx <= 6 && !found; ++sx)
+                for (const map::Place& p : map::placesIn(sx, sz, SEED, gen)) {
+                    const f32 dx = (f32)p.at.x - feet.x, dz = (f32)p.at.z - feet.z;
+                    if (dx * dx + dz * dz < 200.f * 200.f) continue;
+                    target = p;
+                    found = true;
+                    break;
+                }
+        check(found, "место вдали от колодца нашлось");
+        if (found) {
+            check(!reg.get<map::KnownMap>(pe)->find(target), "до задания о нём ничего не известно");
+            reg.add(pe, quests::QuestLog{});
+            const ecs::Entity qe = reg.create();
+            quests::Quest q;
+            q.tmpl.type = quests::QuestType::Explore;
+            q.tmpl.targetLocation = target.at + glm::ivec3(3, 0, -2);
+            q.state = quests::QuestState::Active;
+            reg.add(qe, q);
+            reg.get<quests::QuestLog>(pe)->addActive(qe);
+            map::explore(reg, pe, wd, feet);
+            const auto* kt = reg.get<map::KnownMap>(pe)->find(target);
+            check(kt && kt->how == map::KNOWN_TOLD, "задание открыло место, а «видел» не поставило");
+            check(map::isQuestTarget(reg, pe, target) && !map::isQuestTarget(reg, pe, village),
+                  "место задания подсвечено как цель, деревня — нет");
+        }
+    }
+
+    // ---- 5. Под землёй карта не открывается ----
+    {
+        ecs::Registry r2;
+        const ecs::Entity p2 = r2.create();
+        const glm::vec3 deep{ feet.x, 4.f, feet.z };
+        if (wd.underground(deep)) {
+            map::explore(r2, p2, wd, deep);
+            const auto* k2 = r2.get<map::KnownMap>(p2);
+            check(k2 && k2->tiles.empty(), "в глубине под землёй земля на карте не открывается");
+        }
+    }
+
+    // ---- 6. Сохранение ----
+    {
+        const map::KnownMap& src = *reg.get<map::KnownMap>(pe);
+        save::ByteWriter w;
+        map::write(w, src);
+        save::ByteReader r(w.data());
+        map::KnownMap back;
+        bool same = map::read(r, back) && back.places.size() == src.places.size() &&
+                    back.tiles.size() == src.tiles.size();
+        for (usize i = 0; same && i < src.places.size(); ++i)
+            same = back.places[i].place.kind == src.places[i].place.kind &&
+                   back.places[i].place.at == src.places[i].place.at &&
+                   back.places[i].how == src.places[i].how;
+        for (const auto& [key, t] : src.tiles) {
+            const auto it = back.tiles.find(key);
+            same = same && it != back.tiles.end() && it->second == t;
+        }
+        check(same, "карта переживает сохранение: места, способ узнать и каждая ячейка");
+        // Серии — короче сырых ячеек: неоткрытое идёт длинными кусками.
+        char m[160];
+        std::snprintf(m, sizeof(m), "плиток %zu — %zu байт (сырых было бы %zu)",
+                      src.tiles.size(), w.data().size(),
+                      src.tiles.size() * (usize)map::TILE_LEN * 2u);
+        check(w.data().size() < src.tiles.size() * (usize)map::TILE_LEN * 2u + 64u, m);
+        // Обрезанный файл не читается молча.
+        std::vector<u8> cut(w.data().begin(), w.data().end() - 3);
+        save::ByteReader rc(cut);
+        map::KnownMap bad;
+        check(!map::read(rc, bad), "обрезанная карта — ошибка чтения");
+    }
+    jobs::gJobs.stop();
 }
