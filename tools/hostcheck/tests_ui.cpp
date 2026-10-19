@@ -11979,8 +11979,11 @@ void testMinimapAndMap() {
     const ecs::Entity pe = rig.pl.entity();
     // Игрок — в (0, 64, 0), смотрит на север (−Z).
     map::KnownMap km;
-    const map::Place village{ map::PlaceKind::Village, 0, { 10, 64, -20 } };
-    const map::Place ruin{ map::PlaceKind::Ruin, 0, { -15, 64, 10 } };
+    // Метки — подальше от середины: в середине — стрелка игрока, и
+    // касание там должно уйти мимо меток (досягаемость — половина цели
+    // касания).
+    const map::Place village{ map::PlaceKind::Village, 0, { 20, 64, -30 } };
+    const map::Place ruin{ map::PlaceKind::Ruin, 0, { -30, 64, 15 } };
     const map::Place dungeon{ map::PlaceKind::Dungeon, 0, { 200, 60, 0 } };
     km.learn(village, map::KNOWN_SEEN);
     km.learn(ruin, map::KNOWN_SEEN);

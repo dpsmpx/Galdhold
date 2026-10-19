@@ -8929,7 +8929,9 @@ void testKnownMap() {
                 bool cellDungeon = false;
                 for (const map::Place& p : map::placesIn(sx, sz, SEED, gen)) {
                     ++places;
-                    if (p.at.y < gen.surfaceHeight(p.at.x, p.at.z) - 2) surfaceOnly = false;
+                    // Площадка деревни или замка срезает склон на несколько
+                    // блоков; зал подземелья и камера клада — много ниже.
+                    if (p.at.y < gen.surfaceHeight(p.at.x, p.at.z) - 12) surfaceOnly = false;
                     if (p.kind == map::PlaceKind::Ruin) {
                         ++ruins;
                         const auto t = world::treasureAt(sx, sz, SEED, &gen);

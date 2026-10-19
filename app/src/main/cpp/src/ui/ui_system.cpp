@@ -535,6 +535,10 @@ void UiSystem::buildFrame(player::Player& player,
 {
     ui_.beginFrame();
     syncHudItems();
+    // Метки карты — этого кадра: невидимая миникарта нажиматься не
+    // должна (ROADMAP 3.3.9).
+    minimapMarks_.clear();
+    bigMapMarks_.clear();
     actor_ = &player;
     world_ = &world;
     scrollMarks_.clear();
