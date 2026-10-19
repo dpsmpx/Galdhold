@@ -31,6 +31,11 @@ constexpr f32 RISE_TOP = 1.40f;
 /// Как быстро заслонённая камера поднимается, радиан в секунду: 60° —
 /// за ~0,4 с.
 constexpr f32 RISE_RATE = 2.6f;
+/// И не быстрее этого по дуге, блоков в секунду: на длинной стреле
+/// (отступ к толпе у колодца — три десятка блоков) RISE_RATE — это три
+/// блока за кадр, скачок в кадр (стража стартовой деревни у околицы
+/// раздвинула толпу, и взгляд упёрся в дом, 19 октября 2026).
+constexpr f32 RISE_SPEED = 24.f;
 /// Перелёт идёт над твёрдым с таким запасом, блоков.
 constexpr f32 FLIGHT_CLEAR = 1.5f;
 /// Выше этого перелёт над препятствием не поднимается.
@@ -278,7 +283,8 @@ void Director::place(world::ChunkManager& world, ecs::Registry& reg, const Cast&
             // Вверх — быстро, но не скачком в кадр (до 60° разом
             // дёргало камеру, хвосты #181); вниз — плавно.
             if (fresh) rise_ = goal;
-            else if (goal > rise_) rise_ = std::min(goal, rise_ + RISE_RATE * dt);
+            else if (goal > rise_)
+                rise_ = std::min(goal, rise_ + std::min(RISE_RATE, RISE_SPEED / std::max(len, 1.f)) * dt);
             else rise_ += (goal - rise_) * follow(FOLLOW_RATE, dt);
             const glm::vec3 dir = dirAt(rise_);
             out.eye = out.look + dir * (need < 0.f ? physics::cameraBoom(world, out.look, dir, len) : len);
