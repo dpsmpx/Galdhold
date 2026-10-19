@@ -8,6 +8,7 @@
 #include "controls/desktop_controls.h"
 #include "controls/bindings.h"
 #include "ui/logo_icon.h"
+#include "map/known_map.h"
 
 // ------------------------------------------------------------
 // Переключатели настроек
@@ -5171,6 +5172,7 @@ void testMenuFocusNavigation() {
         { ui::Screen::GenLayers, -1, "слои" },        { ui::Screen::Legal, -1, "правовая" },
         { ui::Screen::InputBinds, -1, "клавиши" },
         { ui::Screen::Bookshelf, -1, "полка книг" },
+        { ui::Screen::Map, -1, "карта" },
         { ui::Screen::Settings, 0, "настройки: управление" }, { ui::Screen::Settings, 1, "настройки: интерфейс" },
         { ui::Screen::Settings, 2, "настройки: аудио" },      { ui::Screen::Settings, 3, "настройки: игра" },
         { ui::Screen::Settings, 4, "настройки: графика" },
@@ -6517,6 +6519,7 @@ void testMenuWidthLimit() {
         { ui::Screen::Legal, -1, "правовая информация" },
         { ui::Screen::InputBinds, -1, "клавиши и кнопки" },
         { ui::Screen::Bookshelf, -1, "полка книг" },
+        { ui::Screen::Map, -1, "карта" },
     };
     struct Sz { i32 w, h, dpi; bool pc; const char* name; };
     const Sz SIZES[] = {
@@ -6608,6 +6611,7 @@ void testOneLayoutOnEveryScreen() {
         { ui::Screen::Legal, -1, "правовая информация" },
         { ui::Screen::InputBinds, -1, "клавиши и кнопки" }, { ui::Screen::Debug, -1, "окно отладки" },
         { ui::Screen::Bookshelf, -1, "полка книг" },
+        { ui::Screen::Map, -1, "карта" },
     };
     struct Sz { i32 w, h, dpi; bool pc; const char* name; };
     const Sz SIZES[] = {
@@ -7989,6 +7993,7 @@ void testEveryTouchTargetIsBigEnough() {
         { ui::Screen::Legal, -1, "правовая информация" }, { ui::Screen::MainMenu, -1, "главное меню" },
         { ui::Screen::InputBinds, -1, "клавиши и кнопки" },
         { ui::Screen::Bookshelf, -1, "полка книг" },
+        { ui::Screen::Map, -1, "карта" },
     };
 
     int small = 0, crossed = 0, zones = 0;
@@ -11956,6 +11961,171 @@ void testInterfaceLayoutHudItems() {
     }
     config::settings() = savedCfg;
     config::L().setLanguage(savedCfg.language);
+}
+
+// ------------------------------------------------------------
+// Миникарта и карта крупно (ROADMAP 3.3.9): только знание участника;
+// касание метки — подпись, второе — описание, мимо меток — карта
+// крупно; на компьютере — M и свободный курсор (Tab).
+// ------------------------------------------------------------
+void testMinimapAndMap() {
+    group("миникарта: только известное, подпись и описание, карта крупно");
+    const config::Settings savedCfg = config::settingsConst();
+    config::settings() = config::Settings{};
+    check(config::settingsConst().showMinimap, "миникарта по умолчанию включена");
+
+    UiRig rig(2400, 1080, 420);
+    auto& sys = rig.sys;
+    const ecs::Entity pe = rig.pl.entity();
+    // Игрок — в (0, 64, 0), смотрит на север (−Z).
+    map::KnownMap km;
+    const map::Place village{ map::PlaceKind::Village, 0, { 10, 64, -20 } };
+    const map::Place ruin{ map::PlaceKind::Ruin, 0, { -15, 64, 10 } };
+    const map::Place dungeon{ map::PlaceKind::Dungeon, 0, { 200, 60, 0 } };
+    km.learn(village, map::KNOWN_SEEN);
+    km.learn(ruin, map::KNOWN_SEEN);
+    km.learn(dungeon, map::KNOWN_TOLD);
+    for (i32 cz = -12; cz <= 12; ++cz)
+        for (i32 cx = -12; cx <= 12; ++cx) km.setCell(cx, cz, map::mapColor(world::GRASS, 64));
+    rig.reg.add(pe, std::move(km));
+    rig.reg.add(pe, quests::QuestLog{});
+    {
+        const ecs::Entity qe = rig.reg.create();
+        quests::Quest q;
+        q.tmpl.type = quests::QuestType::Explore;
+        q.tmpl.targetLocation = dungeon.at;
+        q.state = quests::QuestState::Active;
+        rig.reg.add(qe, q);
+        rig.reg.get<quests::QuestLog>(pe)->addActive(qe);
+    }
+    sys.enterGame();
+    rig.frame();
+
+    // ---- Метки: известные места; цель задания за краем — на ободе ----
+    {
+        const auto marks = sys.mapMarks(false);
+        auto has = [&](const map::Place& p) {
+            for (const auto& m : marks)
+                if (m.place.kind == p.kind && m.place.at == p.at) return true;
+            return false;
+        };
+        check(marks.size() == 3 && has(village) && has(ruin) && has(dungeon),
+              "на миникарте — три известных места");
+        const ui::Rect mm = sys.layout().minimap();
+        bool inside = true, questOnRim = false;
+        for (const auto& m : marks) {
+            inside = inside && mm.contains(m.x, m.y);
+            if (m.quest) {
+                const f32 d = glm::length(glm::vec2(m.x, m.y) -
+                                          glm::vec2(mm.x + mm.w * 0.5f, mm.y + mm.h * 0.5f));
+                questOnRim = d > mm.w * 0.3f && m.place.kind == map::PlaceKind::Dungeon;
+            }
+        }
+        check(inside, "все метки — в круге миникарты");
+        check(questOnRim, "далёкая цель задания — на ободе, в её сторону");
+        // Вперёд (север) — вверху: деревня к северу выше середины.
+        for (const auto& m : marks)
+            if (m.place.kind == map::PlaceKind::Village)
+                check(m.y < mm.y + mm.h * 0.5f, "север — вверху, пока игрок смотрит на север");
+    }
+    // Неизвестного места на миникарте нет.
+    {
+        const map::Place lair{ map::PlaceKind::Lair, 1, { 5, 64, 5 } };
+        bool lairShown = false;
+        for (const auto& m : sys.mapMarks(false)) lairShown |= m.place.kind == map::PlaceKind::Lair;
+        check(!lairShown && !rig.reg.get<map::KnownMap>(pe)->find(lair),
+              "место, о котором участник не знает, не отмечено");
+    }
+
+    // ---- Касание: подпись, второе — описание, мимо — карта крупно ----
+    {
+        auto markOf = [&](const map::Place& p) {
+            for (const auto& m : sys.mapMarks(false))
+                if (m.place.kind == p.kind && m.place.at == p.at) return ui::Rect{ m.x - 1.f, m.y - 1.f, 2.f, 2.f };
+            return ui::Rect{};
+        };
+        rig.tap([&] { return markOf(village); });
+        check(sys.mapPickOn() && !sys.mapPickDetails() && sys.mapPickPlace().at == village.at,
+              "первое касание метки — подпись");
+        rig.tap([&] { return markOf(village); });
+        check(sys.mapPickOn() && sys.mapPickDetails(), "второе касание той же — описание");
+        rig.tap([&] { return markOf(ruin); });
+        check(sys.mapPickOn() && !sys.mapPickDetails() && sys.mapPickPlace().at == ruin.at,
+              "касание другой метки — её подпись");
+        // Середина миникарты — стрелка игрока, меток там нет.
+        rig.tap([&] {
+            const ui::Rect mm = sys.layout().minimap();
+            return ui::Rect{ mm.x + mm.w * 0.5f - 1.f, mm.y + mm.h * 0.5f - 1.f, 2.f, 2.f };
+        });
+        check(sys.screen == ui::Screen::Map, "касание миникарты мимо меток — карта крупно");
+    }
+
+    // ---- Карта крупно ----
+    {
+        rig.frame();
+        check(sys.mapMarks(true).size() == 3, "на карте крупно — те же места");
+        const u32 z0 = sys.mapZoom();
+        rig.tap([&] { return sys.mapZoomButton(true); });
+        check(sys.mapZoom() + 1 == z0, "«+» — крупнее");
+        rig.tap([&] { return sys.mapZoomButton(false); });
+        rig.tap([&] { return sys.mapZoomButton(false); });
+        rig.tap([&] { return sys.mapZoomButton(false); });
+        check(sys.mapZoom() == z0 + 1, "«−» — мельче, но не дальше последней ступени");
+        sys.onBackPressed();
+        check(sys.screen == ui::Screen::Hud, "«назад» — снова в игру");
+    }
+
+    // ---- Выключенная — не рисуется и не нажимается ----
+    config::settings().showMinimap = false;
+    rig.frame();
+    check(sys.mapMarks(false).empty(), "выключенная миникарта меток не рисует");
+    config::settings().showMinimap = true;
+
+    // ---- Компьютер: M — карта, Tab — свободный курсор ----
+    {
+        using K = platform::KeyCode;
+        using Ac = controls::Action;
+        const controls::Bindings b = controls::Bindings::defaults();
+        check(b.actionForKey(K::M) == Ac::Map && b.actionForKey(K::Tab) == Ac::FreeCursor,
+              "по умолчанию M — карта, Tab — свободный курсор");
+        check(!controls::padBindable(Ac::Map) && !controls::padBindable(Ac::FreeCursor),
+              "на кнопки геймпада они не вешаются");
+        controls::CaptureInputs in;
+        in.inGame = true;
+        in.hudOnly = true;
+        check(controls::wantsMouseCapture(in), "в игре мышью курсор захвачен");
+        in.freeCursor = true;
+        check(!controls::wantsMouseCapture(in), "пока держат свободный курсор — он свободен");
+    }
+
+    // ---- Названия и описания — на языке игрока ----
+    {
+        config::L().setLanguage(config::Language::Russian);
+        bool ru = true;
+        for (const char* en : { "Village", "Dungeon", "Tree dungeon", "Castle", "Watchtower", "Ruin",
+                                "Lair", "Wolf den", "Bone field", "Goblin camp", "Slime bog",
+                                "Farmstead", "Stonemason village", "Garrison", "Woodland hamlet",
+                                "Quest goal", "Hostile: expect a fight",
+                                "Friendly: people, trade, tasks", "Landmark: easy to spot from afar",
+                                "You have been here", "Known from a task", "You are here",
+                                "%d m %s", "to the north", "to the north-east", "to the east",
+                                "to the south-east", "to the south", "to the south-west",
+                                "to the west", "to the north-west", "Map", "Free cursor" }) {
+            if (std::string(config::tr(en)) == en) {
+                ru = false;
+                char m[160];
+                std::snprintf(m, sizeof(m), "нет перевода: «%s»", en);
+                check(false, m);
+            }
+        }
+        check(ru, "у названий мест, описаний и сторон света есть перевод");
+        for (u8 st = 0; st < (u8)world::VillageStyle::Count; ++st) {
+            const char* en = world::villageStyleName((world::VillageStyle)st);
+            check(std::string(config::tr(en)) != en, "уклад деревни на карте — по-русски");
+        }
+        config::L().setLanguage(savedCfg.language);
+    }
+    config::settings() = savedCfg;
 }
 
 void testButtonLayoutEditor() {

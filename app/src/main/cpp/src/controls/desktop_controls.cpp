@@ -10,7 +10,7 @@
 namespace controls {
 
 bool wantsMouseCapture(const CaptureInputs& in) {
-    return in.inGame && in.hudOnly && !in.dead && !in.touchLast;
+    return in.inGame && in.hudOnly && !in.dead && !in.touchLast && !in.freeCursor;
 }
 
 LeftClick leftClickAction(bool enemyInReach, bool blockAimed) {

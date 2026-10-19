@@ -89,6 +89,10 @@ enum class Screen {
     /// Полка книг: кнопкой «Книги» из паузы (ROADMAP 3.3.9) — книги
     /// библиотеки участника, книги из сумки и всегда книга-гайд.
     Bookshelf,
+    /// Карта крупно (ROADMAP 3.3.9): та же карта участника, что на
+    /// миникарте, большим окном, север вверху. Клавиша M, на телефоне —
+    /// касание миникарты мимо меток.
+    Map,
 };
 
 /// Файл уведомлений сторонних лицензий в ассетах: сборка кладёт его из
@@ -1494,6 +1498,20 @@ public:
     void layoutSelectHud(u32 item);
     /// Где стоит элемент HUD на экране раскладки — по черновику.
     Rect layoutHudItem(u32 item) const { return layout_.item(item); }
+
+    // ---- Карта (ROADMAP 3.3.9) — для проверок ----
+    /// Метки миникарты и карты крупно последнего кадра: место и где на
+    /// экране.
+    struct MapMarkView { map::Place place; bool quest = false; f32 x = 0.f, y = 0.f; };
+    std::vector<MapMarkView> mapMarks(bool big) const;
+    /// Выбранная метка: есть ли, показано ли описание, какое место.
+    bool mapPickOn() const       { return mapPick_.on; }
+    bool mapPickDetails() const  { return mapPick_.details; }
+    map::Place mapPickPlace() const { return mapPick_.place; }
+    /// Область карты крупно и её кнопки масштаба.
+    Rect mapScreenArea() const;
+    Rect mapZoomButton(bool in) const;
+    u32  mapZoom() const { return mapZoom_; }
     /// Размер выбранной кнопки на шаг больше (`dir` > 0) или меньше.
     void layoutResize(i32 dir);
     static constexpr f32 LAYOUT_SIZE_STEP = 0.1f;
@@ -1842,6 +1860,7 @@ private:
     void drawInputBindsScreen();
     void drawBookScreen();
     void drawBookshelfScreen(player::Player& player);
+    void drawMapScreen(player::Player& player);
     /// Разложить открытую книгу на страницы ширины `w` и высоты `h`
     /// (поле текста страницы): каждая глава — с новой страницы, запись
     /// не рвётся между страницами. У книги с главами впереди —
@@ -1902,6 +1921,28 @@ private:
         f32        r = 0.f;
     };
     std::vector<MapMarkHit> minimapMarks_;
+    std::vector<MapMarkHit> bigMapMarks_;
+    /// Выбранная метка: касанием (подпись, второе касание —
+    /// описание) или щелчком (сразу описание). Гаснет сама.
+    struct MapPick {
+        bool       on = false;
+        bool       details = false;
+        bool       big = false;          ///< на карте крупно, а не на миникарте
+        map::Place place;
+        f32        age = 0.f;
+    };
+    MapPick mapPick_{};
+    /// Карта крупно: ступень масштаба (MAP_RANGES).
+    u32 mapZoom_ = 1;
+    /// Касание или щелчок по карте в (x, y): метка рядом — подпись, по
+    /// ней же второй раз — описание; мимо меток на миникарте — карта
+    /// крупно.
+    void mapTap(bool big, f32 x, f32 y, bool click);
+    /// Ближайшая к (x, y) метка в пределах досягаемости пальца.
+    const MapMarkHit* mapMarkAt(const std::vector<MapMarkHit>& marks, f32 x, f32 y) const;
+    /// Подпись над меткой и описание места.
+    void drawMapInfo(player::Player& player, const std::vector<MapMarkHit>& marks,
+                     bool big, const Rect& bounds);
     /// Куда игрок смотрел по горизонтали в последний раз: глядя прямо
     /// вниз или вверх, направления нет — миникарта держит прежнее.
     glm::vec2 mapHeading_{ 0.f, -1.f };

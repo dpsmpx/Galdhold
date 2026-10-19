@@ -248,6 +248,10 @@ struct Opts {
     bool shelf = false;
     /// Карта участника для миникарты (3.3.9): пробная земля и места.
     bool knownMap = false;
+    /// Метка карты, по которой коснуться после первого кадра; details —
+    /// дважды: описание, а не подпись.
+    i32  pick = -1;
+    bool details = false;
     bool villagerShop = false;    ///< --villager: прилавок селянина из его личного запаса (3.2.9)
     /// Разворот открытой книги (--screen book), с нуля.
     i32  spread = 0;
@@ -488,6 +492,7 @@ int main(int argc, char** argv) {
             else if (v == "debug")      o.screen = ui::Screen::Debug;
             else if (v == "book")       o.screen = ui::Screen::Book;
             else if (v == "shelf")      o.screen = ui::Screen::Bookshelf;
+            else if (v == "map")        o.screen = ui::Screen::Map;
             else if (v == "loading")    o.loading = true;
             else { std::printf("uishot: неизвестный экран «%s»\n", v.c_str()); return 1; }
         }
@@ -503,6 +508,8 @@ int main(int argc, char** argv) {
         else if (k == "--pickups") o.pickups = true;
         else if (k == "--shelf")  o.shelf = true;
         else if (k == "--map")    o.knownMap = true;
+        else if (k == "--pick")   o.pick = std::atoi(next());
+        else if (k == "--details") o.details = true;
         else if (k == "--villager") o.villagerShop = true;
         else if (k == "--spread") o.spread = std::atoi(next());
         else if (k == "--book") {
@@ -1073,6 +1080,20 @@ int main(int argc, char** argv) {
     if (o.scroll > 0.f && o.screen == ui::Screen::Crafting) {
         sys.scrollCraftingTo(o.scroll);
         sys.buildFrame(pl, wd, 60.f);
+    }
+    // Касание метки карты — тем же путём, что палец: подпись, второе —
+    // описание.
+    if (o.pick >= 0) {
+        const auto marks = sys.mapMarks(o.screen == ui::Screen::Map);
+        if ((usize)o.pick < marks.size()) {
+            const f32 x = marks[(usize)o.pick].x, y = marks[(usize)o.pick].y;
+            for (int t = 0; t < (o.details ? 2 : 1); ++t) {
+                sys.routeTouch(1, x, y, 0);
+                sys.buildFrame(pl, wd, 60.f);
+                sys.routeTouch(1, x, y, 1);
+                sys.buildFrame(pl, wd, 60.f);
+            }
+        }
     }
     if (o.spread > 0 && o.screen == ui::Screen::Book) {
         sys.turnBookPage(o.spread);

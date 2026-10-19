@@ -4254,7 +4254,7 @@ struct Engine final : platform::App {
         // в меню — только экраны: ими же экран и закрывают, как клавишей.
         if (!window_.mouseCaptured()) {
             if (b == platform::MouseButton::Left) return false;
-            if (a != A::Inventory && a != A::Quests && a != A::Pause) return false;
+            if (a != A::Inventory && a != A::Quests && a != A::Pause && a != A::Map) return false;
         }
         // В игре кнопка без действия тоже взята: левая иначе пришла бы
         // касанием в середину экрана.
@@ -4405,6 +4405,7 @@ struct Engine final : platform::App {
         in.hudOnly   = ui && ui->screen == ui::Screen::Hud;
         in.dead      = player && player->dead;
         in.touchLast = !mouseLast_;
+        in.freeCursor = held_[(u32)controls::Action::FreeCursor];
         const bool want = hasFocus && controls::wantsMouseCapture(in);
         if (!want) releaseMouseButtons();
         window_.setMouseCaptured(want);
@@ -4463,6 +4464,10 @@ struct Engine final : platform::App {
             case A::Pause:     if (down && ui) ui->togglePause();             break;
             // Тем же переключателем, что экранная кнопка камеры.
             case A::CameraView: touch.injectGamepadButton(btnCamera_, down);   break;
+            // Карта крупно — экран, как сумка (ROADMAP 3.3.9); курсор —
+            // состоянием (held_), его читает updateMouseCapture.
+            case A::Map:        if (down) toggleScreen(ui::Screen::Map);      break;
+            case A::FreeCursor: break;
             default:
                 if (down && a >= A::Hotbar1 && a <= A::Hotbar9)
                     hotbarKey((u32)a - (u32)A::Hotbar1);

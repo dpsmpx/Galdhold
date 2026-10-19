@@ -14,6 +14,7 @@
  * сотни, а не тысячи.
  */
 #include "ui_system_internal.h"
+#include "../world/features.h"
 #include <algorithm>
 #include <cmath>
 
@@ -24,6 +25,12 @@ namespace {
 /// Сколько блоков от середины до края миникарты — при любом её размере:
 /// крупнее миникарта — крупнее земля, а не дальше обзор.
 constexpr f32 MINIMAP_RANGE = 48.f;
+/// Карта крупно: сколько блоков от середины до верхнего края, по
+/// ступеням масштаба.
+constexpr f32 MAP_RANGES[] = { 64.f, 128.f, 256.f };
+constexpr u32 MAP_ZOOMS = sizeof(MAP_RANGES) / sizeof(MAP_RANGES[0]);
+/// Описание места не шире: дальше строки переносятся.
+constexpr f32 MAP_INFO_MAX_W_DP = 240.f;
 
 UiColor colorOf565(u16 c, f32 alpha) {
     const u32 r = ((c >> 11) & 31u) * 255u / 31u;
@@ -43,7 +50,187 @@ UiColor mapMarkColor(map::PlaceCategory c) {
     return theme::MapLandmark;
 }
 
+bool samePlace(const map::Place& a, const map::Place& b) {
+    return a.kind == b.kind && a.at.x == b.at.x && a.at.z == b.at.z;
+}
+
+/// Название места на языке игрока.
+std::string placeTitle(const map::Place& p) {
+    const char* en = "Ruin";
+    switch (p.kind) {
+        case map::PlaceKind::Village:     en = "Village"; break;
+        case map::PlaceKind::Dungeon:     en = "Dungeon"; break;
+        case map::PlaceKind::TreeDungeon: en = "Tree dungeon"; break;
+        case map::PlaceKind::Castle:      en = "Castle"; break;
+        case map::PlaceKind::Watchtower:  en = "Watchtower"; break;
+        case map::PlaceKind::Ruin:
+        case map::PlaceKind::Count:       en = "Ruin"; break;
+        case map::PlaceKind::Lair:
+            switch ((world::LairKind)p.detail) {
+                case world::LairKind::Wolves:    en = "Wolf den"; break;
+                case world::LairKind::Skeletons: en = "Bone field"; break;
+                case world::LairKind::Goblins:   en = "Goblin camp"; break;
+                case world::LairKind::Slimes:    en = "Slime bog"; break;
+                case world::LairKind::None:      en = "Lair"; break;
+            }
+            break;
+    }
+    return cfg::tr(en);
+}
+
+/// Строки описания: что за место, чем оно для игрока, откуда о нём
+/// известно и где оно. Только то, что видно глазами или сказано в
+/// задании: о кладе под руиной — ни слова.
+std::vector<std::string> placeLines(const map::Place& p, u8 how, bool quest,
+                                    const glm::vec3& feet) {
+    std::vector<std::string> out;
+    if (p.kind == map::PlaceKind::Village)
+        out.push_back(cfg::tr(world::villageStyleName((world::VillageStyle)p.detail)));
+    const map::PlaceCategory cat = quest ? map::PlaceCategory::Quest : map::categoryOf(p.kind);
+    switch (cat) {
+        case map::PlaceCategory::Quest:    out.push_back(cfg::tr("Quest goal")); break;
+        case map::PlaceCategory::Hostile:  out.push_back(cfg::tr("Hostile: expect a fight")); break;
+        case map::PlaceCategory::Friendly: out.push_back(cfg::tr("Friendly: people, trade, tasks")); break;
+        case map::PlaceCategory::Landmark:
+        case map::PlaceCategory::Count:    out.push_back(cfg::tr("Landmark: easy to spot from afar")); break;
+    }
+    out.push_back(cfg::tr((how & map::KNOWN_SEEN) ? "You have been here" : "Known from a task"));
+    const f32 dx = (f32)p.at.x + 0.5f - feet.x, dz = (f32)p.at.z + 0.5f - feet.z;
+    const f32 dist = std::sqrt(dx * dx + dz * dz);
+    if (dist < 8.f) {
+        out.push_back(cfg::tr("You are here"));
+    } else {
+        // Румб: север — к −Z, восток — к +X (slice.h); по часовой.
+        static const char* const DIRS[8] = {
+            "to the north", "to the north-east", "to the east", "to the south-east",
+            "to the south", "to the south-west", "to the west", "to the north-west",
+        };
+        const f32 ang = std::atan2(dx, -dz);
+        const i32 k = ((i32)std::lround(ang / 0.785398163f) % 8 + 8) % 8;
+        char buf[96];
+        std::snprintf(buf, sizeof(buf), cfg::tr("%d m %s"),
+                      (int)(std::lround(dist / 5.f) * 5), cfg::tr(DIRS[k]));
+        out.push_back(buf);
+    }
+    return out;
+}
+
 } // namespace
+
+std::vector<UiSystem::MapMarkView> UiSystem::mapMarks(bool big) const {
+    std::vector<MapMarkView> out;
+    for (const MapMarkHit& m : big ? bigMapMarks_ : minimapMarks_)
+        out.push_back({ m.place, m.quest, m.at.x, m.at.y });
+    return out;
+}
+
+const UiSystem::MapMarkHit* UiSystem::mapMarkAt(const std::vector<MapMarkHit>& marks,
+                                                f32 x, f32 y) const {
+    // Метка меньше пальца: берётся ближайшая в пределах половины цели
+    // касания, а не та, в чей крестик попали точно.
+    const MapMarkHit* best = nullptr;
+    f32 bestD = 0.f;
+    for (const MapMarkHit& m : marks) {
+        const f32 reach = std::max(m.r, layout_.dp(theme::TOUCH_MIN_DP) * 0.5f);
+        const f32 d = glm::length(glm::vec2(x, y) - m.at);
+        if (d > reach || (best && d >= bestD)) continue;
+        best = &m;
+        bestD = d;
+    }
+    return best;
+}
+
+void UiSystem::mapTap(bool big, f32 x, f32 y, bool click) {
+    const MapMarkHit* m = mapMarkAt(big ? bigMapMarks_ : minimapMarks_, x, y);
+    if (m) {
+        const bool same = mapPick_.on && mapPick_.big == big && samePlace(mapPick_.place, m->place);
+        // Касание — подпись, второе по той же метке — описание; щелчок
+        // мыши — сразу описание: подпись мышь уже показала наведением.
+        mapPick_.details = click || same;
+        mapPick_.on = true;
+        mapPick_.big = big;
+        mapPick_.place = m->place;
+        mapPick_.age = 0.f;
+        audio::events().uiClick();
+        return;
+    }
+    mapPick_.on = false;
+    // Мимо меток на миникарте — карта крупно (ответ автора 19 октября
+    // 2026: на телефоне так, на компьютере — ещё и клавишей M).
+    if (!big && screen == Screen::Hud) openScreen(Screen::Map);
+}
+
+void UiSystem::drawMapInfo(player::Player& player, const std::vector<MapMarkHit>& marks,
+                           bool big, const Rect& bounds) {
+    // Наведённая мышью метка — подпись, пока над ней курсор; выбранная —
+    // подпись или описание.
+    const MapMarkHit* hover = nullptr;
+    if (ui_.hovering() && bounds.contains(ui_.hoverX(), ui_.hoverY()))
+        hover = mapMarkAt(marks, ui_.hoverX(), ui_.hoverY());
+    const MapMarkHit* pick = nullptr;
+    if (mapPick_.on && mapPick_.big == big)
+        for (const MapMarkHit& m : marks)
+            if (samePlace(m.place, mapPick_.place)) { pick = &m; break; }
+    const f32 pad = layout_.dp(theme::SPACE_S_DP);
+    const f32 sw = (f32)screenW_, sh = (f32)screenH_;
+    auto clampToScreen = [&](Rect r) {
+        r.x = std::clamp(r.x, layout_.safeLeft(), std::max(layout_.safeLeft(), layout_.safeRight() - r.w));
+        r.y = std::clamp(r.y, 0.f, std::max(0.f, sh - r.h));
+        return r;
+    };
+
+    // ---- Подпись ----
+    const MapMarkHit* labelOf = (pick && !mapPick_.details) ? pick : hover;
+    if (labelOf && !(pick && mapPick_.details && labelOf == pick)) {
+        const std::string t = placeTitle(labelOf->place);
+        const f32 ts = theme::TEXT_LABEL;
+        const f32 w = ui_.textWidth(t, ts) + pad * 2.f, h = ui_.textHeight(ts) + pad * 2.f;
+        const Rect r = clampToScreen({ labelOf->at.x - w * 0.5f, labelOf->at.y - labelOf->r - h - pad, w, h });
+        ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), withAlpha(theme::Ink, 235));
+        ui_.text(t, r.x + pad, r.y + pad, ts, theme::TextPrimary);
+    }
+
+    // ---- Описание ----
+    if (!pick || !mapPick_.details) return;
+    const glm::vec3 feet = player.controller.state().position;
+    const std::string title = placeTitle(pick->place);
+    const f32 ts = theme::TEXT_BODY, ls = theme::TEXT_LABEL;
+    // Длинная строка переносится по словам, а не мельчает: панель не
+    // шире maxW.
+    const f32 maxW = layout_.dp(MAP_INFO_MAX_W_DP);
+    std::vector<std::string> lines;
+    for (const std::string& l : placeLines(pick->place, pick->how, pick->quest, feet))
+        for (std::string& part : ui_.wrappedLines(l, maxW - pad * 2.f, ls))
+            lines.push_back(std::move(part));
+    f32 w = ui_.textWidth(title, ts);
+    for (const std::string& l : lines) w = std::max(w, ui_.textWidth(l, ls));
+    w = std::min(w + pad * 2.f, maxW);
+    const f32 h = pad * 2.f + ui_.lineStep(ts) + (f32)lines.size() * ui_.lineStep(ls);
+    // У миникарты — рядом с ней, к середине экрана; на карте крупно — у
+    // метки.
+    Rect r;
+    if (!big) {
+        const bool rightSide = bounds.x + bounds.w * 0.5f > sw * 0.5f;
+        r = { rightSide ? bounds.x - pad - w : bounds.x + bounds.w + pad, bounds.y, w, h };
+    } else {
+        r = { pick->at.x + pick->r + pad, pick->at.y - h * 0.5f, w, h };
+        if (r.x + r.w > bounds.x + bounds.w) r.x = pick->at.x - pick->r - pad - w;
+    }
+    r = clampToScreen(r);
+    const map::PlaceCategory cat = pick->quest ? map::PlaceCategory::Quest
+                                               : map::categoryOf(pick->place.kind);
+    ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_PANEL_DP), withAlpha(theme::Panel, theme::ALPHA_PANEL));
+    ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_PANEL_DP),
+                       layout_.dp(theme::STROKE_DP), mapMarkColor(cat));
+    f32 y = r.y + pad;
+    const f32 tsFit = ui_.fitScale(title, r.w - pad * 2.f, ts);
+    ui_.text(title, r.x + pad, y, tsFit, mapMarkColor(cat));
+    y += ui_.lineStep(ts);
+    for (const std::string& l : lines) {
+        ui_.text(l, r.x + pad, y, ls, theme::TextSecondary);
+        y += ui_.lineStep(ls);
+    }
+}
 
 void UiSystem::drawMapTerrain(const map::KnownMap& km, const MapView& v,
                               f32 rangeX, f32 rangeZ, bool circle, f32 alpha) {
@@ -167,6 +354,14 @@ void UiSystem::drawMinimap(player::Player& player) {
         }
     }
 
+    // Касание и щелчок — только на чистом HUD: под меню миникарту не
+    // трогают, а в «Раскладке интерфейса» её тащат.
+    if (screen == Screen::Hud) {
+        ui_.pushInteractiveRect(r, [this]() {
+            mapTap(false, ui_.pointerX(), ui_.pointerY(), pressSource_ == PressSource::Mouse);
+        });
+    }
+
     // ---- Игрок — стрелка в середине, всегда вверх ----
     {
         const f32 a = std::max(layout_.dp(5.f), rad * 0.11f);
@@ -190,6 +385,106 @@ void UiSystem::drawMinimap(player::Player& player) {
         ui_.circle(at.x, at.y, br, hudTint(theme::Ink), 16);
         ui_.text(north, at.x - tw * 0.5f, at.y - th * 0.5f, ts, hudTint(theme::Accent));
     }
+
+    if (screen == Screen::Hud) drawMapInfo(player, minimapMarks_, false, r);
+}
+
+// ============================================================
+// Карта крупно
+// ============================================================
+
+Rect UiSystem::mapScreenArea() const { return layout_.menuArea(); }
+
+Rect UiSystem::mapZoomButton(bool in) const {
+    const Rect a = mapScreenArea();
+    const f32 s = layout_.dp(theme::TOUCH_REGULAR_DP), g = layout_.dp(theme::SPACE_S_DP);
+    return { a.x + a.w - s - g, a.y + a.h - g - s - (in ? s + g : 0.f), s, s };
+}
+
+void UiSystem::drawMapScreen(player::Player& player) {
+    bigMapMarks_.clear();
+    const Rect a = mapScreenArea();
+    drawMenuBackdrop(T(StrKey::Map_Title), &a);
+    drawCloseButton([this]() { mapPick_.on = false; closeToPrevious(); });
+
+    auto* reg = player.registryHandle();
+    const map::KnownMap* km = reg ? reg->get<map::KnownMap>(player.entity()) : nullptr;
+    if (mapZoom_ >= MAP_ZOOMS) mapZoom_ = 1;
+
+    MapView v;
+    const glm::vec3 feet = player.controller.state().position;
+    v.origin = { feet.x, feet.z };
+    v.center = { a.x + a.w * 0.5f, a.y + a.h * 0.5f };
+    const f32 rz = MAP_RANGES[mapZoom_];
+    v.scale = a.h * 0.5f / rz;
+    const f32 rx = a.w * 0.5f / v.scale;
+
+    ui_.setClip(a);
+    ui_.rect(a.x, a.y, a.w, a.h, theme::Ink);
+    // Касание мимо меток гасит выбранную; по метке — подпись и описание.
+    ui_.pushInteractiveRect(a, [this]() {
+        mapTap(true, ui_.pointerX(), ui_.pointerY(), pressSource_ == PressSource::Mouse);
+    });
+    if (km) drawMapTerrain(*km, v, rx, rz, false, 1.f);
+
+    // ---- Метки ----
+    const f32 ms = layout_.dp(7.f);
+    if (km && reg) {
+        for (const map::KnownPlace& k : km->places) {
+            const bool quest = map::isQuestTarget(*reg, player.entity(), k.place);
+            glm::vec2 at = v.toScreen((f32)k.place.at.x + 0.5f, (f32)k.place.at.z + 0.5f);
+            const f32 in = ms * 1.5f;
+            const bool inside = at.x >= a.x + in && at.x <= a.x + a.w - in &&
+                                at.y >= a.y + in && at.y <= a.y + a.h - in;
+            if (!inside) {
+                if (!quest) continue;
+                // Цель задания за краем — у края, в её сторону.
+                at.x = std::clamp(at.x, a.x + in, a.x + a.w - in);
+                at.y = std::clamp(at.y, a.y + in, a.y + a.h - in);
+            }
+            const map::PlaceCategory cat = quest ? map::PlaceCategory::Quest
+                                                 : map::categoryOf(k.place.kind);
+            drawMapMark(at.x, at.y, ms, mapMarkColor(cat));
+            bigMapMarks_.push_back({ k.place, k.how, quest, at, ms * 2.f });
+        }
+    }
+
+    // ---- Игрок — стрелкой по взгляду ----
+    {
+        const glm::vec3 look = player.lookDir();
+        glm::vec2 f{ look.x, look.z };
+        f = glm::length(f) > 0.05f ? glm::normalize(f) : mapHeading_;
+        const glm::vec2 c = v.toScreen(feet.x, feet.z);
+        const glm::vec2 fw{ f.x, f.y }, rt{ -f.y, f.x };   // экран: Y вниз, север вверху
+        auto arrow = [&](f32 s, UiColor col) {
+            const glm::vec2 tip = c + fw * s, l = c - fw * (s * 0.72f) - rt * (s * 0.72f);
+            const glm::vec2 n = c - fw * (s * 0.32f), r = c - fw * (s * 0.72f) + rt * (s * 0.72f);
+            ui_.quad(tip.x, tip.y, l.x, l.y, n.x, n.y, r.x, r.y, col);
+        };
+        const f32 s = layout_.dp(9.f);
+        arrow(s + layout_.dp(2.f), theme::Ink);
+        arrow(s, theme::TextPrimary);
+    }
+    ui_.clearClip();
+
+    // ---- Север и масштаб ----
+    {
+        // «С» — у верхнего края посередине, на тёмном кружке, как на
+        // миникарте: север здесь всегда вверху.
+        const char* north = T(StrKey::Map_North);
+        const f32 tw = ui_.textWidth(north, theme::TEXT_BODY), th = ui_.textHeight(theme::TEXT_BODY);
+        const f32 br = std::max(tw, th) * 0.5f + layout_.dp(3.f);
+        const f32 cx = a.x + a.w * 0.5f, cy = a.y + layout_.dp(theme::SPACE_S_DP) + br;
+        ui_.circle(cx, cy, br, withAlpha(theme::Ink, 230), 16);
+        ui_.ring(cx, cy, br - layout_.dp(theme::STROKE_DP), br, theme::Stroke, 16);
+        ui_.text(north, cx - tw * 0.5f, cy - th * 0.5f, theme::TEXT_BODY, theme::Accent);
+    }
+    drawButton(mapZoomButton(true), "+", ButtonTone::Normal, mapZoom_ > 0,
+               [this]() { if (mapZoom_ > 0) --mapZoom_; });
+    drawButton(mapZoomButton(false), "-", ButtonTone::Normal, mapZoom_ + 1 < MAP_ZOOMS,
+               [this]() { if (mapZoom_ + 1 < MAP_ZOOMS) ++mapZoom_; });
+
+    drawMapInfo(player, bigMapMarks_, true, a);
 }
 
 } // namespace ui

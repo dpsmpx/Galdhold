@@ -107,6 +107,10 @@ bool UiSystem::routeTouch(i32 id, float px, float py, int phase) {
     // задания — вход в журнал: удар по кнопке не должен открывать
     // журнал посреди боя.
     if (phase == 0 && screen == Screen::Hud && padButtonAt(px, py)) return false;
+    // Касание мимо миникарты гасит подпись её метки (ROADMAP 3.3.9).
+    if (phase == 0 && screen == Screen::Hud && mapPick_.on && !mapPick_.big &&
+        !layout_.minimap().contains(px, py))
+        mapPick_.on = false;
     // Передаём в ui-context (для активного указателя и hit-тестов).
     const bool taken = ui_.handleTouch(id, px, py, phase);
     if (phase != 0 || taken) return taken;
@@ -307,6 +311,11 @@ void UiSystem::notePickup(u16 itemId, u32 count) {
 
 void UiSystem::tickUi(f32 dt) {
     motionAge_ += dt;
+    // Подпись метки карты гаснет сама, описание — позже (ROADMAP 3.3.9).
+    if (mapPick_.on) {
+        mapPick_.age += dt;
+        if (mapPick_.age > (mapPick_.details ? 15.f : 5.f)) mapPick_.on = false;
+    }
     // Журнал: строки проявляются, уходящие уезжают; подъём под новой
     // строкой — за ~0,2 с, в пределах потолка анимации.
     const f32 settle = std::exp(-dt / (theme::ANIM_TOAST_IN_S * 0.4f));
@@ -670,6 +679,10 @@ void UiSystem::buildFrame(player::Player& player,
             drawHud(player, world, fps);
             drawJournal();
             drawBookshelfScreen(player);
+            break;
+        case Screen::Map:
+            drawJournal();
+            drawMapScreen(player);
             break;
         case Screen::Debug:
             // Под окном — игра как есть, без HUD: окно его всё равно

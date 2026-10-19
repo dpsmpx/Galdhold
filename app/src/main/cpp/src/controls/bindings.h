@@ -32,6 +32,10 @@ enum class Action : u8 {
     LookUp, LookDown, LookLeft, LookRight,
     Jump, Attack, Block, Break, Place, Interact, UseItem, Dash, Sprint,
     Inventory, Quests, Pause, CameraView,
+    /// Карта крупно и свободный курсор (ROADMAP 3.3.9): карта — экран,
+    /// курсор — пока держат: камера стоит, мышью наводят на метки
+    /// миникарты и жмут их.
+    Map, FreeCursor,
     Hotbar1, Hotbar2, Hotbar3, Hotbar4, Hotbar5, Hotbar6, Hotbar7, Hotbar8, Hotbar9,
     Count
 };
