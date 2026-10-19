@@ -22,6 +22,14 @@ namespace ui {
 
 namespace {
 
+/// Плитка книги на полке: значок, под ним название и пометка.
+constexpr f32 SHELF_TILE_W_DP = 132.f;
+constexpr f32 SHELF_TILE_H_DP = 112.f;
+constexpr f32 SHELF_ICON_DP   = 56.f;
+constexpr f32 SHELF_PLANK_DP  = 10.f;
+/// Книг в ряд — не больше: дальше ряд перестаёт читаться полкой.
+constexpr u32 SHELF_MAX_COLS  = 5;
+
 /// Шире двух таких страниц экран — разворот, уже — одна страница.
 constexpr f32 BOOK_MIN_PAGE_DP = 260.f;
 /// Страница не шире своей высоты: на мониторе книга не растягивается
@@ -85,12 +93,119 @@ void UiSystem::openBook(books::BookId id) {
     audio::events().turnPage();
 }
 
-void UiSystem::openGuide(bool onShelf, i32 bagSlot) {
-    if (onShelf || bagSlot < 0) { openBook(books::BOOK_GUIDE); return; }
+void UiSystem::openShelfBook(books::BookId id, bool onShelf, i32 bagSlot) {
+    if (onShelf || bagSlot < 0) { openBook(id); return; }
     player::ScreenAction a;
     a.kind = player::ScreenActionKind::UseItem;
     a.slot = (u32)bagSlot;
     act(a);
+}
+
+// ============================================================
+// Полка книг
+// ============================================================
+//
+// Кнопка «Книги» паузы открывает полку, а не сразу книгу (поручение
+// автора 19 октября 2026, ROADMAP 3.3.9): книг будет больше одной, и
+// справка — тоже книга на ней. Прежде прочитанные книги стояли значками
+// прямо в паузе, а справка была отдельной кнопкой и повторяла значок
+// той же книги.
+
+std::vector<books::BookId> shelfBooks(u32 shelf, u32 bag) {
+    std::vector<books::BookId> out{ books::BOOK_GUIDE };
+    for (u8 b = 1; b < books::BOOK_COUNT; ++b) {
+        if (b == books::BOOK_GUIDE) continue;
+        if (((shelf | bag) >> b) & 1u) out.push_back((books::BookId)b);
+    }
+    return out;
+}
+
+BookshelfLayout UiSystem::bookshelfLayout(u32 shelf, u32 bag) const {
+    BookshelfLayout L;
+    const Rect area = layout_.menuArea();
+    const f32 pad   = layout_.dp(theme::PANEL_PAD_DP);
+    const f32 gap   = layout_.dp(theme::SPACE_L_DP);
+    const f32 tileW = layout_.dp(SHELF_TILE_W_DP);
+    const f32 tileH = layout_.dp(SHELF_TILE_H_DP);
+    const f32 plank = layout_.dp(SHELF_PLANK_DP);
+
+    const std::vector<books::BookId> ids = shelfBooks(shelf, bag);
+    const u32 n = (u32)ids.size();
+    const u32 fit = (u32)std::max(1.f, std::floor((area.w - pad * 2.f + gap) / (tileW + gap)));
+    const u32 cols = std::max(1u, std::min({ n, fit, SHELF_MAX_COLS }));
+    const u32 rows = (n + cols - 1u) / cols;
+    const f32 rowStep = tileH + plank + gap;
+    const f32 w = pad * 2.f + (f32)cols * tileW + (f32)(cols - 1u) * gap;
+    const f32 h = pad * 2.f + (f32)rows * rowStep - gap;
+    // По середине области по ширине и сверху: полка растёт вниз, а
+    // заголовок остаётся на месте.
+    L.panel = { area.x + std::max(0.f, (area.w - w) * 0.5f), area.y, std::min(w, area.w), h };
+    for (u32 i = 0; i < n; ++i) {
+        const u32 c = i % cols, r = i / cols;
+        L.books.push_back({ ids[i], Rect{ L.panel.x + pad + (f32)c * (tileW + gap),
+                                          L.panel.y + pad + (f32)r * rowStep, tileW, tileH } });
+    }
+    for (u32 r = 0; r < rows; ++r)
+        L.planks.push_back({ L.panel.x + pad * 0.5f, L.panel.y + pad + (f32)r * rowStep + tileH,
+                             L.panel.w - pad, plank });
+    return L;
+}
+
+void UiSystem::drawBookshelfScreen(player::Player& player) {
+    auto* reg = player.registryHandle();
+    const auto* lib = reg ? reg->get<books::Library>(player.entity()) : nullptr;
+    const auto* inv = player.inventory();
+    const u32 shelf = lib ? lib->shelf : 0u;
+    // Книги в сумке, ещё не прочитанные: с полки их читают тем же
+    // действием, что «Читать» в сумке.
+    u32 bag = 0;
+    i32 bagSlot[books::BOOK_COUNT];
+    for (u8 b = 0; b < books::BOOK_COUNT; ++b) {
+        const u16 item = books::bookRegistry().get((books::BookId)b).item;
+        bagSlot[b] = (b != books::BOOK_NONE && item && inv && !((shelf >> b) & 1u))
+                         ? inv->findItem(item) : -1;
+        if (bagSlot[b] >= 0) bag |= 1u << b;
+    }
+    const BookshelfLayout L = bookshelfLayout(shelf, bag);
+    drawMenuBackdrop(T(StrKey::Menu_Books), &L.panel);
+    drawCloseButton([this]() { closeToPrevious(); });
+
+    // Своей панели нет: подложка меню уже обжимает полку
+    // (drawMenuBackdrop), вторая рамка внутри неё читалась как окно в
+    // окне.
+    // Доски — цветом переплёта: полка того же дерева и кожи, что книги.
+    for (const Rect& p : L.planks) {
+        ui_.rect(p.x, p.y, p.w, p.h, theme::BookCover);
+        ui_.rect(p.x, p.y + p.h - layout_.dp(2.f), p.w, layout_.dp(2.f), theme::BookCoverEdge);
+    }
+
+    for (const auto& slot : L.books) {
+        const books::BookId id = slot.id;
+        const Rect& r = slot.r;
+        const bool onShelf = (shelf >> id) & 1u;
+        const i32 bs = bagSlot[id];
+        const bool pressed = drawButton(r, "", ButtonTone::Normal, true,
+                                        [this, id, onShelf, bs]() { openShelfBook(id, onShelf, bs); });
+        const books::BookDef& def = books::bookRegistry().get(id);
+        const f32 inner = layout_.dp(theme::SPACE_S_DP);
+        const f32 is = layout_.dp(SHELF_ICON_DP);
+        itemIcon(ui_, def.item, r.x + (r.w - is) * 0.5f, r.y + inner, is, COL_WHITE);
+        // Название — под значком, в ширину плитки; непрочитанная книга
+        // из сумки — с пометкой.
+        const std::string title = cfg::tr(def.title.c_str());
+        const f32 tw = r.w - inner * 2.f;
+        const f32 ts = ui_.fitScale(title, tw, theme::TEXT_LABEL);
+        f32 ty = r.y + inner + is + inner;
+        ui_.text(title, r.x + (r.w - ui_.textWidth(title, ts)) * 0.5f, ty, ts,
+                 pressed ? theme::Ink : theme::TextPrimary);
+        if (!onShelf && bs >= 0) {
+            ty += ui_.lineStep(ts);
+            const char* mark = cfg::tr("Unread");
+            const f32 ms = ui_.fitScale(mark, tw, theme::TEXT_CAPTION);
+            ui_.text(mark, r.x + (r.w - ui_.textWidth(mark, ms)) * 0.5f, ty, ms,
+                     pressed ? theme::Ink : theme::Accent);
+        }
+    }
 }
 
 void UiSystem::turnBookPage(i32 d) {

@@ -484,6 +484,7 @@ int main(int argc, char** argv) {
             else if (v == "binds")      o.screen = ui::Screen::InputBinds;
             else if (v == "debug")      o.screen = ui::Screen::Debug;
             else if (v == "book")       o.screen = ui::Screen::Book;
+            else if (v == "shelf")      o.screen = ui::Screen::Bookshelf;
             else if (v == "loading")    o.loading = true;
             else { std::printf("uishot: неизвестный экран «%s»\n", v.c_str()); return 1; }
         }

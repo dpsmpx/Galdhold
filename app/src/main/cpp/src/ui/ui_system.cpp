@@ -665,6 +665,11 @@ void UiSystem::buildFrame(player::Player& player,
             drawJournal();
             drawBookScreen();
             break;
+        case Screen::Bookshelf:
+            drawHud(player, world, fps);
+            drawJournal();
+            drawBookshelfScreen(player);
+            break;
         case Screen::Debug:
             // Под окном — игра как есть, без HUD: окно его всё равно
             // закрывает, а цифры HUD мешали бы читать свои.

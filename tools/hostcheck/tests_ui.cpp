@@ -5157,6 +5157,7 @@ void testMenuFocusNavigation() {
         { ui::Screen::NewWorld, -1, "новый мир" },    { ui::Screen::IsoSnapshot, -1, "снимок" },
         { ui::Screen::GenLayers, -1, "слои" },        { ui::Screen::Legal, -1, "правовая" },
         { ui::Screen::InputBinds, -1, "клавиши" },
+        { ui::Screen::Bookshelf, -1, "полка книг" },
         { ui::Screen::Settings, 0, "настройки: управление" }, { ui::Screen::Settings, 1, "настройки: интерфейс" },
         { ui::Screen::Settings, 2, "настройки: аудио" },      { ui::Screen::Settings, 3, "настройки: игра" },
         { ui::Screen::Settings, 4, "настройки: графика" },
@@ -6502,6 +6503,7 @@ void testMenuWidthLimit() {
         { ui::Screen::Worlds, -1, "миры" },             { ui::Screen::NewWorld, -1, "новый мир" },
         { ui::Screen::Legal, -1, "правовая информация" },
         { ui::Screen::InputBinds, -1, "клавиши и кнопки" },
+        { ui::Screen::Bookshelf, -1, "полка книг" },
     };
     struct Sz { i32 w, h, dpi; bool pc; const char* name; };
     const Sz SIZES[] = {
@@ -6592,6 +6594,7 @@ void testOneLayoutOnEveryScreen() {
         { ui::Screen::Enchant, -1, "зачарование" },     { ui::Screen::Worlds, -1, "миры" },
         { ui::Screen::Legal, -1, "правовая информация" },
         { ui::Screen::InputBinds, -1, "клавиши и кнопки" }, { ui::Screen::Debug, -1, "окно отладки" },
+        { ui::Screen::Bookshelf, -1, "полка книг" },
     };
     struct Sz { i32 w, h, dpi; bool pc; const char* name; };
     const Sz SIZES[] = {
@@ -7972,6 +7975,7 @@ void testEveryTouchTargetIsBigEnough() {
         { ui::Screen::IsoSnapshot, -1, "снимок мира" }, { ui::Screen::GenLayers, -1, "слои" },
         { ui::Screen::Legal, -1, "правовая информация" }, { ui::Screen::MainMenu, -1, "главное меню" },
         { ui::Screen::InputBinds, -1, "клавиши и кнопки" },
+        { ui::Screen::Bookshelf, -1, "полка книг" },
     };
 
     int small = 0, crossed = 0, zones = 0;

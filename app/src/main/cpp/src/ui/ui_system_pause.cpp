@@ -42,8 +42,10 @@ const std::vector<MenuEntry>& menuEntries() {
         { config::StrKey::Menu_Attributes, Screen::Attributes, MenuGroup::Character },
         { config::StrKey::Menu_Skills,     Screen::SkillTree,  MenuGroup::Character },
         { config::StrKey::Menu_Reputation, Screen::Reputation, MenuGroup::World },
-        // Справка — книга-гайд: открывается экраном книги (openGuide).
-        { config::StrKey::Menu_Help,       Screen::Book,       MenuGroup::Help, true },
+        // Книги — полка: на ней и справка, книга-гайд. Своей кнопки у
+        // справки больше нет — она повторяла книгу (поручение автора
+        // 19 октября 2026).
+        { config::StrKey::Menu_Books,      Screen::Bookshelf,  MenuGroup::Library },
     };
     return items;
 }
@@ -55,14 +57,14 @@ config::StrKey groupTitleKey(MenuGroup g) {
     switch (g) {
         case MenuGroup::Character: return config::StrKey::Menu_GroupCharacter;
         case MenuGroup::World:     return config::StrKey::Menu_GroupWorld;
-        case MenuGroup::Help:      return config::StrKey::Menu_GroupHelp;
+        case MenuGroup::Library:   return config::StrKey::Menu_GroupLibrary;
     }
     return config::StrKey::None;
 }
 
 } // namespace
 
-PauseLayout UiSystem::pauseLayout(u32 shelf) const {
+PauseLayout UiSystem::pauseLayout() const {
     PauseLayout L;
     const Rect area = layout_.menuArea();
     L.area = area;
@@ -105,9 +107,6 @@ PauseLayout UiSystem::pauseLayout(u32 shelf) const {
     L.entries.assign(items.size(), Rect{ 0.f, 0.f, 0.f, 0.f });
     f32 y = area.y;
     for (u32 g = 0; g < MENU_GROUPS; ++g) {
-        // «Помощь» (справка) — в правом столбце, под статистикой: в левом
-        // ей места нет — пауза с книгой на полке перестала бы влезать.
-        if ((MenuGroup)g == MenuGroup::Help) continue;
         L.groupTitle[g] = { x0, y, colW, labelH };
         y += labelH;
         for (usize k = 0; k < items.size(); ++k) {
@@ -115,21 +114,6 @@ PauseLayout UiSystem::pauseLayout(u32 shelf) const {
             L.entries[k] = { x0, y, colW, rowH };
             y += rowH + gap;
         }
-        y += gap * 0.5f;
-    }
-    // Библиотека — под разделами: значки прочитанных книг рядом, по
-    // ширине столбца.
-    if (shelf & books::LIBRARY_ALL) {
-        L.libraryTitle = { x0, y, colW, labelH };
-        y += labelH;
-        f32 x = x0;
-        for (u8 b = 1; b < books::BOOK_COUNT; ++b) {
-            if (!((shelf >> b) & 1u)) continue;
-            if (x + rowH > x0 + colW + 0.5f) { x = x0; y += rowH + gap; }
-            L.books.push_back({ (books::BookId)b, Rect{ x, y, rowH, rowH } });
-            x += rowH + gap;
-        }
-        y += rowH + gap;
         y += gap * 0.5f;
     }
     const f32 sectionsBottom = y - gap * 1.5f;
@@ -144,16 +128,7 @@ PauseLayout UiSystem::pauseLayout(u32 shelf) const {
     for (u32 i = 0; i < PAUSE_STATS; ++i)
         L.stats[i] = { x1 + pad, sy + pad + statH * (f32)i, colW - pad * 2.f, statH };
 
-    // Группа «Помощь» — под статистикой, тем же видом, что разделы слева.
-    f32 gy = L.statsPanel.y + L.statsPanel.h + gap * 1.5f;
-    L.groupTitle[(u32)MenuGroup::Help] = { x1, gy, colW, labelH };
-    gy += labelH;
-    for (usize k = 0; k < items.size(); ++k) {
-        if (items[k].group != MenuGroup::Help) continue;
-        L.entries[k] = { x1, gy, colW, rowH };
-        gy += rowH + gap;
-    }
-    const f32 bottom = std::max(sectionsBottom, gy - gap);
+    const f32 bottom = std::max(sectionsBottom, L.statsPanel.y + L.statsPanel.h);
     L.contentH = bottom - area.y;
 
     // Влезает в высоту — блок и по высоте посередине, а подложка
@@ -164,8 +139,6 @@ PauseLayout UiSystem::pauseLayout(u32 shelf) const {
         auto down = [dy](Rect& r) { if (r.w > 0.f) r.y += dy; };
         for (Rect& r : L.groupTitle) down(r);
         for (Rect& r : L.entries)    down(r);
-        down(L.libraryTitle);
-        for (auto& b : L.books)      down(b.second);
         down(L.statsTitle);
         down(L.statsPanel);
         for (Rect& r : L.stats)      down(r);
@@ -216,8 +189,7 @@ void UiSystem::drawMenuBackdrop(const char* title, const Rect* fit) {
 void UiSystem::drawPauseMenu(player::Player& player) {
     // Первое, что должен сообщать экран, — что игра остановлена.
     auto* reg = player.registryHandle();
-    const auto* lib = reg ? reg->get<books::Library>(player.entity()) : nullptr;
-    const PauseLayout L = pauseLayout(lib ? lib->shelf : 0u);
+    const PauseLayout L = pauseLayout();
     drawMenuBackdrop(T(StrKey::Menu_Pause), L.block.w > 0.f ? &L.block : nullptr);
 
     auto* tree = player.skillTree();
@@ -271,24 +243,13 @@ void UiSystem::drawPauseMenu(player::Player& player) {
         if (const Rect r = shift(L.groupTitle[g]); visible(r))
             label(r, T(groupTitleKey((MenuGroup)g)));
 
-    // Где книга-гайд: на полке или в сумке — по нажатию «Справки» её
-    // открывают или читают командой участника (openGuide).
-    const bool guideOnShelf = lib && lib->has(books::BOOK_GUIDE);
-    const u16  guideItem = books::bookRegistry().get(books::BOOK_GUIDE).item;
-    const auto* inv = player.inventory();
-    const i32  guideSlot = (!guideOnShelf && guideItem && inv) ? inv->findItem(guideItem) : -1;
-
     const auto& items = menuEntries();
     for (usize i = 0; i < items.size(); ++i) {
         const Rect r = shift(L.entries[i]);
         if (!visible(r)) continue;
         const Screen target = items[i].target;
-        const bool guide = items[i].guide;
         const bool pressed = drawButton(r, T(items[i].label), ButtonTone::Normal, true,
-                                        [this, target, guide, guideOnShelf, guideSlot]() {
-                                            if (guide) openGuide(guideOnShelf, guideSlot);
-                                            else openScreen(target);
-                                        });
+                                        [this, target]() { openScreen(target); });
         const i32 badge = badgeFor(target);
         if (badge > 0) {
             char b[16];
@@ -298,21 +259,6 @@ void UiSystem::drawPauseMenu(player::Player& player) {
                      r.y + layout_.dp(theme::SPACE_S_DP),
                      theme::TEXT_CAPTION, pressed ? theme::Ink : theme::Accent);
         }
-    }
-
-    // ---- Библиотека ----
-    //
-    // Прочитанная книга — значком: открыть и перечитать в любой момент.
-    if (const Rect r = shift(L.libraryTitle); r.w > 0.f && visible(r))
-        label(r, T(StrKey::Menu_GroupBooks));
-    for (const auto& [book, rect] : L.books) {
-        const Rect r = shift(rect);
-        if (!visible(r)) continue;
-        const books::BookId id = book;
-        drawButton(r, "", ButtonTone::Normal, true, [this, id]() { openBook(id); });
-        const f32 s = r.h * 0.72f;
-        itemIcon(ui_, books::bookRegistry().get(id).item,
-                 r.x + (r.w - s) * 0.5f, r.y + (r.h - s) * 0.5f, s, COL_WHITE);
     }
 
     // ---- Статистика ----

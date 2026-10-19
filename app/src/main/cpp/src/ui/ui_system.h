@@ -81,9 +81,12 @@ enum class Screen {
     /// Клавиши и кнопки: переназначение (К5, W4). Открывается из
     /// настроек, вкладка «Управление».
     InputBinds,
-    /// Развёрнутая книга (books/book.h): из сумки — прочитать, из
-    /// паузы — перечитать.
+    /// Развёрнутая книга (books/book.h): из сумки — прочитать, с
+    /// полки — перечитать.
     Book,
+    /// Полка книг: кнопкой «Книги» из паузы (ROADMAP 3.3.9) — книги
+    /// библиотеки участника, книги из сумки и всегда книга-гайд.
+    Bookshelf,
 };
 
 /// Файл уведомлений сторонних лицензий в ассетах: сборка кладёт его из
@@ -112,8 +115,8 @@ constexpr const char* LEGAL_NOTICES_FILE = "THIRD_PARTY_NOTICES.txt";
 enum class MenuGroup : u8 {
     Character,   ///< развитие персонажа: атрибуты, навыки
     World,       ///< мир вокруг: репутация у фракций
-    Help,        ///< помощь: справка — книга-гайд (ROADMAP 3.3.5); «Игра» —
-                 ///< уже вкладка настроек, имя другое
+    Library,     ///< библиотека: «Книги» — полка книг (ROADMAP 3.3.9);
+                 ///< справка — книга-гайд на ней, своей кнопки у неё нет
 };
 constexpr u32 MENU_GROUPS = 3;
 
@@ -121,9 +124,6 @@ struct MenuEntry {
     config::StrKey label;
     Screen      target;
     MenuGroup   group;
-    /// Раздел — справка: открывает книгу-гайд (UiSystem::openGuide), а
-    /// не экран `target` сам по себе.
-    bool        guide = false;
 };
 const std::vector<MenuEntry>& menuEntries();
 
@@ -196,11 +196,25 @@ struct PauseLayout {
     /// Разделы и статистика целиком; пусто — не влезли и листаются.
     /// По нему подложка обжимает паузу (drawMenuBackdrop).
     Rect block{0.f, 0.f, 0.f, 0.f};
-    /// Библиотека: прочитанные книги значками под разделами (решение
-    /// автора 13 октября 2026). Нет прочитанных — нет и группы.
-    Rect libraryTitle{0.f, 0.f, 0.f, 0.f};
-    std::vector<std::pair<books::BookId, Rect>> books;
 };
+
+/// Полка книг: книга на полке — плитка со значком и названием, под
+/// рядом плиток — доска.
+struct BookshelfLayout {
+    struct Slot {
+        books::BookId id = books::BOOK_NONE;
+        Rect          r{0.f, 0.f, 0.f, 0.f};
+    };
+    Rect panel{0.f, 0.f, 0.f, 0.f};    ///< подложка полки
+    std::vector<Slot> books;
+    std::vector<Rect> planks;          ///< доска под каждым рядом
+};
+
+/// Какие книги стоят на полке и в каком порядке: книга-гайд — всегда и
+/// первой (справка доступна всегда, ROADMAP 3.3.5), дальше — прочитанные
+/// (`shelf`, books::Library) и лежащие в сумке (`bag` — те же биты), по
+/// номеру книги.
+std::vector<books::BookId> shelfBooks(u32 shelf, u32 bag);
 
 /// Раскладка развёрнутой книги: переплёт, страницы и листание.
 ///
@@ -930,9 +944,9 @@ public:
     void setWorldPreviewImage(VkImageView view, VkSampler sampler);
 
     /// Раскладки — ровно те, по которым экраны рисуют и ловят касания.
-    /// `shelf` — библиотека участника (books::Library::shelf): по ней
-    /// значки прочитанных книг.
-    PauseLayout pauseLayout(u32 shelf = 0) const;
+    PauseLayout pauseLayout() const;
+    /// `shelf` и `bag` — как у shelfBooks.
+    BookshelfLayout bookshelfLayout(u32 shelf, u32 bag) const;
     BookLayout bookLayout() const;
     MainMenuLayout mainMenuLayout() const;
     PresentationLayout presentationLayout() const;
@@ -1640,11 +1654,12 @@ public:
     /// открытии: язык и реестры могли смениться. Открытая книга
     /// шелестит страницами (ROADMAP 3.3.8).
     void openBook(books::BookId id);
-    /// Справка: книга-гайд из паузы (ROADMAP 3.3.5). На полке — открыть;
-    /// в сумке (`bagSlot`) — прочитать командой участника, как «Читать»
-    /// в сумке: книга уйдёт на полку и откроется. Нет ни там, ни там —
-    /// просто открыть: справка доступна всегда.
-    void openGuide(bool onShelf, i32 bagSlot);
+    /// Книга с полки (ROADMAP 3.3.9). Прочитана — открыть; в сумке
+    /// (`bagSlot`) — прочитать командой участника, как «Читать» в сумке:
+    /// книга уйдёт в библиотеку и откроется. Нет ни там, ни там —
+    /// просто открыть: так стоит на полке книга-гайд, справка доступна
+    /// всегда.
+    void openShelfBook(books::BookId id, bool onShelf, i32 bagSlot);
     books::BookId openBookId() const { return openBook_.id; }
     /// Разворот, на котором открыта книга, и сколько их — по раскладке
     /// последнего кадра книги.
@@ -1786,6 +1801,7 @@ private:
     void drawLegalScreen();
     void drawInputBindsScreen();
     void drawBookScreen();
+    void drawBookshelfScreen(player::Player& player);
     /// Разложить открытую книгу на страницы ширины `w` и высоты `h`
     /// (поле текста страницы): каждая глава — с новой страницы, запись
     /// не рвётся между страницами. У книги с главами впереди —

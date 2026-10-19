@@ -291,20 +291,26 @@ void testBookScreens() {
         check(rig.sys.bookSpread() == spreads - 1, "за последним разворотом — стоп");
     }
 
-    // ---- 2. Полка в паузе: значок прочитанной книги открывает её ----
+    // ---- 2. Полка: прочитанная книга открывается с неё ----
     {
         UiRig rig(2400, 1080, 420);
-        check(rig.sys.pauseLayout().books.empty(), "не прочитано ничего — полки в паузе нет");
+        check(rig.sys.bookshelfLayout(0u, 0u).books.size() == 1 &&
+                  rig.sys.bookshelfLayout(0u, 0u).books[0].id == books::BOOK_GUIDE,
+              "не прочитано ничего — на полке одна книга-гайд");
         rig.reg.get<books::Library>(rig.pl.entity())->add(books::BOOK_RECIPES);
-        rig.sys.screen = ui::Screen::PauseMenu;
         const u32 shelf = rig.reg.get<books::Library>(rig.pl.entity())->shelf;
-        const ui::PauseLayout L = rig.sys.pauseLayout(shelf);
-        check(L.books.size() == 1 && L.books[0].first == books::BOOK_RECIPES &&
-                  L.libraryTitle.w > 0.f,
-              "прочитанная книга — значком в группе «Книги»");
-        rig.tap([&] { return rig.sys.pauseLayout(shelf).books[0].second; });
+        const ui::BookshelfLayout L = rig.sys.bookshelfLayout(shelf, 0u);
+        check(L.books.size() == 2 && L.books[0].id == books::BOOK_GUIDE &&
+                  L.books[1].id == books::BOOK_RECIPES && !L.planks.empty(),
+              "прочитанная книга — на полке, после книги-гайда");
+        rig.sys.enterGame();
+        rig.sys.openScreen(ui::Screen::PauseMenu);
+        rig.sys.openScreen(ui::Screen::Bookshelf);
+        rig.tap([&] { return rig.sys.bookshelfLayout(shelf, 0u).books[1].r; });
         check(rig.sys.screen == ui::Screen::Book && rig.sys.openBookId() == books::BOOK_RECIPES,
-              "значок в паузе открывает книгу");
+              "плитка полки открывает книгу");
+        rig.sys.onBackPressed();
+        check(rig.sys.screen == ui::Screen::Bookshelf, "«назад» из книги — снова к полке");
     }
 
     // ---- 3. Чтение из сумки: на полку и сразу открыть ----
@@ -472,85 +478,95 @@ void testGuideBook() {
         check(inits >= 2 && given == inits, m);
     }
 
-    // ---- 3. «Справка» в паузе: открыть и переложить на полку ----
+    // ---- 3. «Книги» в паузе: полка, и Записки из сумки — на неё ----
+    // Справки отдельной кнопкой нет (поручение автора 19 октября 2026,
+    // ROADMAP 3.3.9): она повторяла книгу-гайд на полке.
     {
         UiRig rig(2400, 1080, 420);
         rig.pl.inventory()->addItem(items::ITEM_GUIDE_BOOK, 1);
         const auto& items = ui::menuEntries();
-        usize help = items.size();
-        for (usize k = 0; k < items.size(); ++k)
-            if (items[k].label == config::StrKey::Menu_Help) help = k;
-        check(help < items.size() && items[help].group == ui::MenuGroup::Help,
-              "в паузе — «Справка» в группе «Помощь»");
+        usize booksIdx = items.size();
+        for (usize k = 0; k < items.size(); ++k) {
+            if (items[k].target == ui::Screen::Bookshelf) booksIdx = k;
+            check(items[k].target != ui::Screen::Book, "в паузе нет кнопки, открывающей книгу сразу");
+        }
+        check(booksIdx < items.size() && items[booksIdx].label == config::StrKey::Menu_Books &&
+                  items[booksIdx].group == ui::MenuGroup::Library,
+              "в паузе — «Книги» в группе «Библиотека»");
         {
             // По-английски, без учёта регистра: «ИГРА» и «Игра» — одно имя.
             const config::Language was = config::settingsConst().language;
-            config::L().setLanguage(config::Language::English);
             auto low = [](std::string t) {
                 for (char& c : t) c = (char)std::tolower((unsigned char)c);
                 return t;
             };
-            check(low(config::T(config::StrKey::Menu_GroupHelp)) !=
-                      low(config::T(config::StrKey::Settings_Game)),
-                  "группа паузы и вкладка настроек называются по-разному");
-            // И группа не повторяет свою единственную кнопку — ни на одном
-            // языке (проверяющий PR #197: по-английски обе были «HELP»).
+            // Группа не повторяет свою единственную кнопку и не зовётся
+            // как вкладка настроек — ни на одном языке (проверяющий
+            // PR #197: по-английски группа и кнопка были «HELP»).
             bool distinct = true;
             for (config::Language lang : { config::Language::English, config::Language::Russian }) {
                 config::L().setLanguage(lang);
-                distinct = distinct && low(config::T(config::StrKey::Menu_GroupHelp)) !=
-                                           low(config::T(config::StrKey::Menu_Help));
+                const std::string g = low(config::T(config::StrKey::Menu_GroupLibrary));
+                distinct = distinct && g != low(config::T(config::StrKey::Menu_Books)) &&
+                           g != low(config::T(config::StrKey::Settings_Game));
             }
-            check(distinct, "группа «Помощь» и кнопка «Справка» называются по-разному");
+            check(distinct, "группа «Библиотека», кнопка «Книги» и вкладка «Игра» называются по-разному");
             config::L().setLanguage(was);
         }
-        if (help < items.size()) {
-            // Раскладка — с полкой участника, как её рисует пауза: значок
-            // книги удлиняет левый столбец и сдвигает блок.
-            const auto helpRect = [&] {
-                const auto* l = rig.reg.get<books::Library>(rig.pl.entity());
-                return rig.sys.pauseLayout(l ? l->shelf : 0u).entries[help];
-            };
+        if (booksIdx < items.size()) {
             rig.sys.enterGame();
             rig.sys.openScreen(ui::Screen::PauseMenu);
             rig.frame();
-            rig.tap(helpRect);
+            rig.tap([&] { return rig.sys.pauseLayout().entries[booksIdx]; });
+            check(rig.sys.screen == ui::Screen::Bookshelf, "«Книги» открывают полку, а не книгу");
+            // Записки в сумке: на полке — первыми, с пометкой «не прочитана».
+            const u32 bag = 1u << books::BOOK_GUIDE;
+            const ui::BookshelfLayout L = rig.sys.bookshelfLayout(0u, bag);
+            check(L.books.size() == 1 && L.books[0].id == books::BOOK_GUIDE,
+                  "Записки из сумки — на полке");
+            rig.tap([&] { return rig.sys.bookshelfLayout(0u, bag).books[0].r; });
             check(rig.sys.screen == ui::Screen::Book && rig.sys.openBookId() == books::BOOK_GUIDE,
-                  "«Справка» открывает Записки путника");
+                  "с полки Записки открываются");
             check(rig.pl.inventory()->countOf(items::ITEM_GUIDE_BOOK) == 0 &&
                       rig.reg.get<books::Library>(rig.pl.entity())->has(books::BOOK_GUIDE),
-                  "и перекладывает их из сумки на полку");
+                  "и перекладываются из сумки в библиотеку");
             rig.sys.onBackPressed();
-            check(rig.sys.screen == ui::Screen::PauseMenu, "«назад» — снова в паузу");
+            check(rig.sys.screen == ui::Screen::Bookshelf, "«назад» — снова к полке");
+            rig.sys.onBackPressed();
+            check(rig.sys.screen == ui::Screen::PauseMenu, "ещё «назад» — в паузу");
 
-            // С полки «Справка» открывает книгу сразу; прочитанные
-            // Записки — значком на полке паузы, как другие книги (§8.5).
-            rig.frame();
-            rig.tap(helpRect);
-            check(rig.sys.screen == ui::Screen::Book && rig.sys.openBookId() == books::BOOK_GUIDE,
-                  "с полки «Справка» открывает Записки сразу");
-            rig.sys.onBackPressed();
-            const auto* lib = rig.reg.get<books::Library>(rig.pl.entity());
-            bool guideIcon = false;
-            for (const auto& b : rig.sys.pauseLayout(lib ? lib->shelf : 0u).books)
-                guideIcon |= b.first == books::BOOK_GUIDE;
-            check(guideIcon, "прочитанные Записки — значком на полке паузы");
+            // Ни в сумке, ни в библиотеке — Записки всё равно на полке:
+            // справка доступна всегда.
+            UiRig bare(2400, 1080, 420);
+            bare.sys.enterGame();
+            bare.sys.openScreen(ui::Screen::PauseMenu);
+            bare.sys.openScreen(ui::Screen::Bookshelf);
+            bare.tap([&] { return bare.sys.bookshelfLayout(0u, 0u).books[0].r; });
+            check(bare.sys.screen == ui::Screen::Book && bare.sys.openBookId() == books::BOOK_GUIDE,
+                  "Записок нет нигде — с полки они открываются всё равно");
         }
     }
 
-    // ---- 4. Пауза с «Справкой» и полкой влезает (находка проверяющего) ----
-    // 960×540 dp: группа «Помощь» — под статистикой, а не под разделами.
+    // ---- 4. Пауза и полка влезают (находка проверяющего) ----
+    // 960×540 dp — самый тесный холст.
     {
         UiRig rig(1920, 1080, 320);
         rig.sys.enterGame();
         rig.sys.openScreen(ui::Screen::PauseMenu);
         rig.frame();
-        const u32 shelf = (1u << books::BOOK_RECIPES) | (1u << books::BOOK_GUIDE);
-        const ui::PauseLayout L = rig.sys.pauseLayout(shelf);
+        const ui::PauseLayout L = rig.sys.pauseLayout();
         char m[200];
-        std::snprintf(m, sizeof(m), "960x540 dp: пауза с полкой и «Справкой» влезает (%.0f из %.0f px)",
+        std::snprintf(m, sizeof(m), "960x540 dp: пауза влезает (%.0f из %.0f px)",
                       (double)L.contentH, (double)L.area.h);
         check(L.columns && L.contentH <= L.area.h + 0.5f && L.block.w > 0.f, m);
+        const u32 all = books::LIBRARY_ALL;
+        const ui::BookshelfLayout S = rig.sys.bookshelfLayout(all, 0u);
+        const ui::Rect area = rig.sys.layout().menuArea();
+        bool inside = S.panel.y + S.panel.h <= area.y + area.h + 0.5f &&
+                      S.panel.x >= area.x - 0.5f && S.panel.x + S.panel.w <= area.x + area.w + 0.5f;
+        for (const auto& b : S.books)
+            inside = inside && b.r.x >= S.panel.x && b.r.x + b.r.w <= S.panel.x + S.panel.w + 0.5f;
+        check(inside, "960x540 dp: полка со всеми книгами влезает");
     }
 }
 
