@@ -525,6 +525,7 @@ void UiSystem::buildFrame(player::Player& player,
                           f32 fps)
 {
     ui_.beginFrame();
+    syncHudItems();
     actor_ = &player;
     world_ = &world;
     scrollMarks_.clear();
@@ -866,7 +867,11 @@ void UiSystem::drawLoadingOverlay() {
 // прыгали бы друг относительно друга, а читаются они столбиком.
 void UiSystem::drawDebugLine(u32 line, const char* text, f32 scale, UiColor c) {
     const Rect r = layout_.debugLine(line);
-    ui_.text(text, r.x, r.y + (r.h - ui_.textHeight(scale)) * 0.5f, scale, c);
+    // Размер — из «Раскладки интерфейса»; у правого края строка прижата
+    // вправо, к кнопкам меню и сумки (ROADMAP 3.3.9).
+    const f32 s = scale * layout_.itemPlace(HudLayout::ITEM_DEBUG).size;
+    const f32 x = layout_.debugAlignRight() ? r.x + r.w - ui_.textWidth(text, s) : r.x;
+    ui_.text(text, x, r.y + (r.h - ui_.textHeight(s)) * 0.5f, s, c);
 }
 
 // Недоступное — не только цветом ×0.45, но и штриховкой (дизайн-

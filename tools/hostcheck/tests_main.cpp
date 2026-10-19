@@ -85,6 +85,7 @@ void testOblivionElixirIsEarned();
 void testSaveKeepsPointsHonest();
 void testButtonLayoutEditor();
 void testButtonLayoutShowsButtons();
+void testInterfaceLayoutHudItems();
 void testPauseShowsWorldStats();
 void testFlyingThingsAreModels();
 void testTradeTellsTruePrice();
@@ -491,6 +492,7 @@ int main(int argc, char** argv) {
     RUN(testSaveKeepsPointsHonest);
     RUN(testButtonLayoutEditor);
     RUN(testButtonLayoutShowsButtons);
+    RUN(testInterfaceLayoutHudItems);
     RUN(testPauseShowsWorldStats);
     RUN(testFlyingThingsAreModels);
     RUN(testTradeTellsTruePrice);

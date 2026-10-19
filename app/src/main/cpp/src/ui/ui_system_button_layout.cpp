@@ -14,8 +14,19 @@ namespace ui {
 // вкладок ложился прямо на слово «НАСТРОЙКИ». Теперь их отмеряет
 // раскладка, как вкладки торговли.
 // ============================================================
-// Редактор раскладки кнопок
+// Раскладка интерфейса: экранные кнопки и элементы HUD
 // ============================================================
+//
+// Была «Раскладкой кнопок»: двигались только экранные кнопки. Теперь
+// здесь же двигаются и меняют размер миникарта и служебная строка
+// (поручение автора 19 октября 2026, ROADMAP 3.3.9). Кнопки тащит ввод
+// (input::TouchInput, режим раскладки), элементы HUD — сам интерфейс:
+// они его, и касание им достаётся первым.
+static_assert(HudLayout::ITEMS == config::Settings::HUD_ITEMS &&
+              HudLayout::ITEM_MINIMAP == config::Hud_Minimap &&
+              HudLayout::ITEM_DEBUG == config::Hud_DebugLines,
+              "элементы HUD: номера раскладки и настроек — одни");
+
 void UiSystem::openButtonLayout() {
     const auto& s = cfg::settingsConst();
     for (u32 i = 0; i < cfg::Settings::BUTTON_SLOTS; ++i) {
@@ -23,11 +34,30 @@ void UiSystem::openButtonLayout() {
         layoutOrig.offY[i] = s.buttonOffsetY[i];
         layoutOrig.size[i] = s.buttonSize[i];
     }
+    for (u32 i = 0; i < cfg::Settings::HUD_ITEMS; ++i) {
+        layoutOrig.hudX[i]    = s.hudItemX[i];
+        layoutOrig.hudY[i]    = s.hudItemY[i];
+        layoutOrig.hudSize[i] = s.hudItemSize[i];
+    }
     layoutEdit = layoutOrig;
     layoutSelSlot = -1;
     layoutSelId = 0;
+    layoutSelHud = -1;
+    hudDrag_ = HudDrag{};
     ++layoutVersion;
     openScreen(Screen::ButtonLayout);
+}
+
+void UiSystem::syncHudItems() {
+    const bool editing = screen == Screen::ButtonLayout;
+    const auto& s = cfg::settingsConst();
+    for (u32 i = 0; i < HudLayout::ITEMS; ++i) {
+        HudLayout::ItemPlace p;
+        p.dx   = editing ? layoutEdit.hudX[i]    : s.hudItemX[i];
+        p.dy   = editing ? layoutEdit.hudY[i]    : s.hudItemY[i];
+        p.size = editing ? layoutEdit.hudSize[i] : s.hudItemSize[i];
+        layout_.setItemPlace(i, p);
+    }
 }
 
 void UiSystem::layoutPicked(u32 slot, u32 id, f32 offX, f32 offY) {
@@ -36,6 +66,14 @@ void UiSystem::layoutPicked(u32 slot, u32 id, f32 offX, f32 offY) {
     layoutEdit.offY[slot] = offY;
     layoutSelSlot = (i32)slot;
     layoutSelId = id;
+    layoutSelHud = -1;
+}
+
+void UiSystem::layoutSelectHud(u32 item) {
+    if (item >= cfg::Settings::HUD_ITEMS) return;
+    layoutSelHud = (i32)item;
+    layoutSelSlot = -1;
+    layoutSelId = 0;
 }
 
 void UiSystem::layoutApply() {
@@ -45,12 +83,18 @@ void UiSystem::layoutApply() {
         s.buttonOffsetY[i] = layoutEdit.offY[i];
         s.buttonSize[i]    = layoutEdit.size[i];
     }
+    for (u32 i = 0; i < cfg::Settings::HUD_ITEMS; ++i) {
+        s.hudItemX[i]    = layoutEdit.hudX[i];
+        s.hudItemY[i]    = layoutEdit.hudY[i];
+        s.hudItemSize[i] = layoutEdit.hudSize[i];
+    }
     s.clamp();
     // Сохраняет тот же обработчик, что и любую настройку: в тот же
     // settings.cfg, где лежат все остальные.
     notifySettingsChanged();
     layoutSelSlot = -1;
     layoutSelId = 0;
+    layoutSelHud = -1;
     // И сразу в игру — не обратно в настройки.
     resetTo(baseScreen());
 }
@@ -64,12 +108,16 @@ void UiSystem::layoutDefaults() {
     layoutEdit.offX.fill(0.f);
     layoutEdit.offY.fill(0.f);
     layoutEdit.size.fill(1.f);
+    layoutEdit.hudX.fill(0.f);
+    layoutEdit.hudY.fill(0.f);
+    layoutEdit.hudSize.fill(1.f);
     ++layoutVersion;
 }
 
 void UiSystem::layoutResize(i32 dir) {
-    if (layoutSelSlot < 0) return;
-    f32& v = layoutEdit.size[(u32)layoutSelSlot];
+    if (layoutSelSlot < 0 && layoutSelHud < 0) return;
+    f32& v = layoutSelHud >= 0 ? layoutEdit.hudSize[(u32)layoutSelHud]
+                               : layoutEdit.size[(u32)layoutSelSlot];
     // Шаг — ровно десятая: копится без хвостов, 0.1 + 0.1 + … не
     // уходит в 0.9999, и проценты на кнопке всегда круглые.
     const i32 tenths = (i32)std::lround(v * 10.f) + (dir > 0 ? 1 : -1);
@@ -133,6 +181,14 @@ ButtonLayoutUi UiSystem::buttonLayoutUi() const {
         const Rect n = layout_.navButton(0);
         if (n.x + n.w * 0.5f > (f32)screenW_ * 0.5f) hi = std::min(hi, n.x - edge);
         else                                         lo = std::max(lo, n.x + n.w + edge);
+        // Миникарта и служебная строка — тоже то, что раскладывают:
+        // панель их не закрывает, если они у своего края.
+        for (u32 k = 0; k < HudLayout::ITEMS; ++k) {
+            const Rect r = layout_.item(k);
+            if (r.y > (f32)screenH_ * 0.5f) continue;
+            if (r.x + r.w * 0.5f > (f32)screenW_ * 0.5f) hi = std::min(hi, r.x - edge);
+            else                                         lo = std::max(lo, r.x + r.w + edge);
+        }
         if (hi - lo < h * 4.f) { lo = safeLo; hi = safeHi; }
     }
     const f32 band = hi - lo;
@@ -205,10 +261,16 @@ ButtonLayoutUi UiSystem::buttonLayoutUi() const {
             layout_.hotbar().y - ui_.textHeight(theme::TEXT_LABEL) - edge - panelH,
         };
         auto covered = [&](u32 i) {
-            if (!touch_) return 0.f;
             const Rect p{ lo + (band - panelW) * 0.5f, tops[i] - (i == 2 ? outerHint : 0.f),
                           panelW, panelH + outerHint };
             f32 area = 0.f;
+            for (u32 k = 0; k < HudLayout::ITEMS; ++k) {
+                const Rect r = layout_.item(k);
+                const f32 w = std::min(p.x + p.w, r.x + r.w) - std::max(p.x, r.x);
+                const f32 hh = std::min(p.y + p.h, r.y + r.h) - std::max(p.y, r.y);
+                if (w > 0.f && hh > 0.f) area += w * hh;
+            }
+            if (!touch_) return area;
             for (const auto& b : touch_->buttons()) {
                 if (!b.visible) continue;
                 const glm::vec2 c = touch_->buttonCenterPx(b.id);
@@ -277,9 +339,63 @@ ButtonLayoutUi UiSystem::buttonLayoutUi() const {
 }
 
 void UiSystem::drawButtonLayoutEditor() {
-    // Пока кнопку тащат, панели нет: палец может вести кнопку куда
-    // угодно, в том числе туда, где панель стоит.
-    const bool dragging = touch_ && touch_->layoutDragging();
+    // ---- Элементы HUD: миникарта и служебная строка ----
+    //
+    // Тащит их палец или мышь: взятый элемент идёт за указателем, пока
+    // его не отпустят, и остаётся в пределах безопасной области
+    // (HudLayout::item). Отпущенный — выбранный: «−» и «+» — его размер.
+    if (hudDrag_.active) {
+        if (ui_.hasActivePointer()) {
+            const u32 k = hudDrag_.item;
+            const f32 sz = layoutEdit.hudSize[k];
+            HudLayout::ItemPlace p = layout_.itemPlaceAt(
+                k, sz, ui_.pointerX() - hudDrag_.grabX, ui_.pointerY() - hudDrag_.grabY);
+            layout_.setItemPlace(k, p);
+            // В черновик — уже прижатое к краям: сдвиг за край в файле
+            // ничего бы не значил, а «Отменить правки» сравнивает числа.
+            const Rect r = layout_.item(k);
+            p = layout_.itemPlaceAt(k, sz, r.x, r.y);
+            layoutEdit.hudX[k] = p.dx;
+            layoutEdit.hudY[k] = p.dy;
+            syncHudItems();
+        } else {
+            hudDrag_.active = false;
+        }
+    }
+    for (u32 k = 0; k < HudLayout::ITEMS; ++k) {
+        const Rect r = layout_.item(k);
+        const bool selHud = layoutSelHud == (i32)k;
+        const f32 w = layout_.dp(selHud ? theme::STROKE_SELECTED_DP : theme::STROKE_DP);
+        const UiColor edge = selHud ? theme::Accent : theme::Stroke;
+        // Что это за элемент — видно и тогда, когда он выключен в
+        // настройках: раскладывают место, а не то, что в нём сейчас.
+        if (k == HudLayout::ITEM_MINIMAP) {
+            const f32 cx = r.x + r.w * 0.5f, cy = r.y + r.h * 0.5f, rad = r.w * 0.5f;
+            ui_.circle(cx, cy, rad, withAlpha(theme::Panel, theme::ALPHA_PANEL), 40);
+            ui_.ring(cx, cy, rad - w, rad, edge, 40);
+            const char* t = T(StrKey::Settings_Minimap);
+            const f32 ts = ui_.fitScale(t, r.w * 0.85f, theme::TEXT_LABEL);
+            ui_.text(t, cx - ui_.textWidth(t, ts) * 0.5f, cy - ui_.textHeight(ts) * 0.5f, ts,
+                     theme::TextSecondary);
+        } else {
+            ui_.rect(r.x, r.y, r.w, r.h, withAlpha(theme::Panel, theme::ALPHA_PANEL));
+            ui_.rectOutline(r.x, r.y, r.w, r.h, w, edge);
+            drawDebugLine(0, "FPS 60", theme::TEXT_BODY, COL_YELLOW);
+            drawDebugLine(1, "XYZ 0.0 64.0 0.0", theme::TEXT_LABEL, COL_WHITE);
+        }
+        const int idx = ui_.pushInteractiveRect(r, [this, k]() { layoutSelectHud(k); });
+        if (!hudDrag_.active && ui_.isInteractivePressed(idx) && ui_.hasActivePointer()) {
+            hudDrag_.active = true;
+            hudDrag_.item = k;
+            hudDrag_.grabX = ui_.pointerX() - r.x;
+            hudDrag_.grabY = ui_.pointerY() - r.y;
+            layoutSelectHud(k);
+        }
+    }
+
+    // Пока кнопку или элемент тащат, панели нет: палец может вести их
+    // куда угодно, в том числе туда, где панель стоит.
+    const bool dragging = (touch_ && touch_->layoutDragging()) || hudDrag_.active;
 
     // Каждая кнопка в рамке: так видно, что её можно взять. Выбранная
     // — в рамке акцента, как выбранное везде в интерфейсе.
@@ -304,7 +420,8 @@ void UiSystem::drawButtonLayoutEditor() {
                     layout_.dp(theme::STROKE_DP), theme::Stroke);
 
     auto same = [](const ButtonLayoutDraft& a, const ButtonLayoutDraft& b) {
-        return a.offX == b.offX && a.offY == b.offY && a.size == b.size;
+        return a.offX == b.offX && a.offY == b.offY && a.size == b.size &&
+               a.hudX == b.hudX && a.hudY == b.hudY && a.hudSize == b.hudSize;
     };
     const ButtonLayoutDraft factory;
 
@@ -313,8 +430,9 @@ void UiSystem::drawButtonLayoutEditor() {
     drawButton(L.defaults, T(StrKey::Settings_ResetLayout), ButtonTone::Normal,
                !same(layoutEdit, factory), [this]() { layoutDefaults(); });
 
-    const bool sel = layoutSelSlot >= 0;
-    const f32 size = sel ? layoutEdit.size[(u32)layoutSelSlot] : 1.f;
+    const bool sel = layoutSelSlot >= 0 || layoutSelHud >= 0;
+    const f32 size = layoutSelHud >= 0  ? layoutEdit.hudSize[(u32)layoutSelHud]
+                   : layoutSelSlot >= 0 ? layoutEdit.size[(u32)layoutSelSlot] : 1.f;
     drawButton(L.minus, "-", ButtonTone::Normal,
                sel && size > input::BUTTON_SIZE_MIN + 1e-3f,
                [this]() { layoutResize(-1); });

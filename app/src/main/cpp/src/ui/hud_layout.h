@@ -267,17 +267,19 @@ public:
     /// середина — место важных уведомлений, и делить её со счётчиком
     /// кадров незачем.
     static constexpr u32 DEBUG_LINES = 2;   ///< кадры, координаты
+    /// Строка служебного блока (кадры, координаты): блок — элемент
+    /// «Раскладки интерфейса» (item, ITEM_DEBUG), строки делят его
+    /// поровну.
     Rect debugLine(u32 i) const {
-        const Rect lp = loadingPanel();
-        const f32 h = dp(DEBUG_LINE_H_DP);
-        // Отступ считается в НЕзеркальных координатах: resourceBar
-        // отдаёт прямоугольник уже отражённым, и складывать его x с
-        // шириной значило бы отражать дважды — строка уезжала за
-        // правый край экрана.
-        const f32 x = left() + dp(theme::SPACE_L_DP) + dp(RES_BAR_W_DP)
-                    + dp(theme::SPACE_L_DP);
-        return flip({ x, lp.y + lp.h + dp(theme::SPACE_S_DP) + (f32)i * h,
-                      dp(DEBUG_W_DP), h });
+        const Rect b = item(ITEM_DEBUG);
+        const f32 h = b.h / (f32)DEBUG_LINES;
+        return { b.x, b.y + (f32)i * h, b.w, h };
+    }
+    /// Служебные строки — к ближнему краю экрана: у правого края
+    /// текст прижат вправо, к кнопкам меню и сумки.
+    bool debugAlignRight() const {
+        const Rect b = item(ITEM_DEBUG);
+        return b.x + b.w * 0.5f > w_ * 0.5f;
     }
 
     /// Нижняя граница служебных строк. Важные уведомления всплывают
@@ -286,6 +288,122 @@ public:
         const Rect last = debugLine(DEBUG_LINES - 1);
         return last.y + last.h;
     }
+
+    // ---- элементы «Раскладки интерфейса» (ROADMAP 3.3.9) ----
+    //
+    // Миникарта и служебная строка (счётчик кадров, координаты) стоят
+    // у столбца навигации — рядом с кнопками меню и сумки, под значками
+    // состояний (решение автора 19 октября 2026), а игрок двигает их и
+    // меняет им размер на экране раскладки, как экранные кнопки. Сдвиг —
+    // в точках холста от места по умолчанию и как у правши: у левши он
+    // отражается вместе со всем HUD, и одно и то же место выходит на
+    // любом экране (Р16). Элемент целиком в безопасной области: за край
+    // его не утащить.
+    //
+    // Номера — те же, что cfg::HudItemSlot (порядок хранения в
+    // settings.cfg).
+    static constexpr u32 ITEM_MINIMAP = 0;
+    static constexpr u32 ITEM_DEBUG   = 1;
+    static constexpr u32 ITEMS        = 2;
+    struct ItemPlace { f32 dx = 0.f, dy = 0.f, size = 1.f; };
+    void setItemPlace(u32 i, ItemPlace p) { if (i < ITEMS) items_[i] = p; }
+    ItemPlace itemPlace(u32 i) const { return i < ITEMS ? items_[i] : ItemPlace{}; }
+
+    /// Сторона значка состояния — она же высота их ряда.
+    f32 statusIconSize() const {
+        // Не уже подписи при самом мелком шрифте: на маленьком экране у
+        // нижней границы масштаба (Р16) пиксель шрифта не мельчает
+        // дальше одного пикселя экрана, а значок в 24 точки — мельчает,
+        // и «FIRE» вылезал за рамку.
+        const f32 label = (f32)STATUS_LABEL_CHARS * 6.f * glyphPx(theme::TEXT_CAPTION)
+                        + dp(2.f) * 2.f;
+        return std::max(dp(STATUS_ICON_DP), label);
+    }
+
+    /// Места элементов по умолчанию при штатном размере — ещё не
+    /// отражённые (как у правши).
+    ///
+    /// Служебная строка — у столбца навигации, под рядом значков
+    /// состояний; в ширину — не дальше плашки подгрузки (на тесном
+    /// экране середина верха ей не отдаётся). Миникарта — под строкой у
+    /// того же края. Если там круглые кнопки (тесный экран — они
+    /// поднимаются к верху), миникарта встаёт на место строки, меньше
+    /// — сколько есть до кнопок, но не меньше MINIMAP_MIN_DP, а строка
+    /// — левее неё.
+    struct ItemHomes { Rect debug, minimap; };
+    ItemHomes itemHomes() const {
+        const f32 gap = dp(theme::SPACE_S_DP);
+        const f32 navLeft = right() - dp(theme::SPACE_L_DP) - dp(theme::TOUCH_REGULAR_DP);
+        const f32 edge = navLeft - gap;
+        const Rect xl = xpLine();
+        const f32 top = xl.y + xl.h + dp(theme::SPACE_XS_DP) + statusIconSize() + gap;
+        const f32 dh = dp(DEBUG_LINE_H_DP) * (f32)DEBUG_LINES;
+        // Правый край плашки подгрузки, как у правши: она по середине.
+        const f32 lpRight = left() + (right() - left() + dp(LOADING_W_DP)) * 0.5f + gap;
+        auto debugTo = [&](f32 rightEdge) {
+            const f32 w = std::clamp(rightEdge - lpRight, dp(DEBUG_MIN_W_DP), dp(DEBUG_W_DP));
+            return Rect{ rightEdge - w, top, w, dh };
+        };
+        // Самый высокий верх круглой кнопки в полосе [x0, x1] ниже y0.
+        auto padTop = [&](f32 x0, f32 x1, f32 y0) {
+            f32 t = h_;
+            for (u32 i = 0; padOnHud_ && i < PAD_BUTTON_COUNT; ++i) {
+                const PadCircle c = padButton(i);
+                const f32 cx = mirror_ ? w_ - c.cx : c.cx;   // как у правши
+                if (cx + c.r <= x0 || cx - c.r >= x1 || c.cy + c.r <= y0) continue;
+                t = std::min(t, c.cy - c.r);
+            }
+            return t - dp(PAD_CLEAR_DP);
+        };
+        const f32 d0 = dp(MINIMAP_DP);
+        ItemHomes h;
+        h.debug = debugTo(edge);
+        const f32 under = top + dh + gap;
+        if (padTop(edge - d0, edge, under) >= under + d0) {
+            h.minimap = { edge - d0, under, d0, d0 };
+            return h;
+        }
+        const f32 d = std::clamp(padTop(edge - d0, edge, top) - top, dp(MINIMAP_MIN_DP), d0);
+        h.minimap = { edge - d, top, d, d };
+        h.debug = debugTo(h.minimap.x - gap);
+        return h;
+    }
+
+    /// Место элемента по умолчанию при размере `size` — уже отражённое.
+    /// Размер растёт от угла у столбца навигации: правый верхний у
+    /// правши остаётся на месте.
+    Rect itemHome(u32 i, f32 size) const {
+        const ItemHomes hs = itemHomes();
+        const Rect b = i == ITEM_DEBUG ? hs.debug : hs.minimap;
+        const f32 w = b.w * size, hh = b.h * size;
+        return flip({ b.x + b.w - w, b.y, w, hh });
+    }
+
+    /// Где элемент стоит: место по умолчанию, сдвиг и размер игрока, в
+    /// пределах безопасной области.
+    Rect item(u32 i) const {
+        const ItemPlace p = itemPlace(i);
+        Rect r = itemHome(i, p.size);
+        r.x += dp(mirror_ ? -p.dx : p.dx);
+        r.y += dp(p.dy);
+        r.x = std::clamp(r.x, safeLeft(), std::max(safeLeft(), safeRight() - r.w));
+        r.y = std::clamp(r.y, safeTop(), std::max(safeTop(), safeBottom() - r.h));
+        return r;
+    }
+    /// Сдвиг (как у правши, в точках холста), при котором элемент
+    /// размера `size` встанет левым верхним углом в (x, y) экрана.
+    ItemPlace itemPlaceAt(u32 i, f32 size, f32 x, f32 y) const {
+        const Rect h = itemHome(i, size);
+        const f32 one = dp(1.f);
+        ItemPlace p;
+        p.dx = (mirror_ ? h.x - x : x - h.x) / one;
+        p.dy = (y - h.y) / one;
+        p.size = size;
+        return p;
+    }
+
+    /// Миникарта — круг, вписанный в свой квадрат.
+    Rect minimap() const { return item(ITEM_MINIMAP); }
 
     // ---- две кнопки навигации справа вверху ----
     //
@@ -518,13 +636,7 @@ public:
     /// Подпись значка — до четырёх букв («FIRE», «COLD»).
     static constexpr u32 STATUS_LABEL_CHARS = 4;
     Rect statusIcon(u32 i) const {
-        // Не уже подписи при самом мелком шрифте: на маленьком экране у
-        // нижней границы масштаба (Р16) пиксель шрифта не мельчает
-        // дальше одного пикселя экрана, а значок в 24 точки — мельчает,
-        // и «FIRE» вылезал за рамку.
-        const f32 label = (f32)STATUS_LABEL_CHARS * 6.f * glyphPx(theme::TEXT_CAPTION)
-                        + dp(2.f) * 2.f;
-        const f32 s = std::max(dp(STATUS_ICON_DP), label), g = dp(theme::SPACE_XS_DP);
+        const f32 s = statusIconSize(), g = dp(theme::SPACE_XS_DP);
         // Под строкой уровня, а не на ней: прежде значки стояли сразу
         // под полосой опыта и закрывали «УР 1 ОПЫТ 0 / 150».
         const Rect xl = xpLine();
@@ -1595,6 +1707,12 @@ public:
     static constexpr f32 PAD_CLEAR_DP    =  6.f;
     static constexpr f32 DEBUG_LINE_H_DP = 15.f;
     static constexpr f32 DEBUG_W_DP      = 200.f;
+    /// Миникарта штатного размера: поперечник круга (ROADMAP 3.3.9).
+    static constexpr f32 MINIMAP_DP      = 104.f;
+    /// Меньше на тесном экране она не бывает: ниже не прочесть.
+    static constexpr f32 MINIMAP_MIN_DP  =  64.f;
+    /// Служебная строка уже — «FPS 60» ещё помещается.
+    static constexpr f32 DEBUG_MIN_W_DP  =  90.f;
     static constexpr f32 HOTBAR_GAP_DP =  10.f;
     /// Дуга пояса: насколько середина выше краёв.
     static constexpr f32 HOTBAR_ARC_DP  =  6.f;
@@ -1623,6 +1741,7 @@ private:
     bool           hudCompact_ = false;
     bool           menuOverHotbar_ = false;
     bool           padOnHud_ = true;
+    ItemPlace      items_[ITEMS]{};
 };
 
 } // namespace ui

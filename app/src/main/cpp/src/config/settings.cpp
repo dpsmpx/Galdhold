@@ -139,6 +139,13 @@ void Settings::clamp() {
         buttonOffsetY[i] = std::clamp(buttonOffsetY[i], -2.f, 2.f);
         buttonSize[i]    = std::clamp(buttonSize[i], 0.6f, 1.6f);
     }
+    // Элемент на экране держит раскладка (HudLayout): здесь — только
+    // предел, за которым число заведомо испорчено.
+    for (u32 i = 0; i < HUD_ITEMS; ++i) {
+        hudItemX[i]    = std::clamp(hudItemX[i], -4000.f, 4000.f);
+        hudItemY[i]    = std::clamp(hudItemY[i], -4000.f, 4000.f);
+        hudItemSize[i] = std::clamp(hudItemSize[i], 0.6f, 1.6f);
+    }
     uiScale            = std::clamp(uiScale, 0.85f, 1.30f);   // ui::theme::USER_SCALE_*
     uiOpacity          = std::clamp(uiOpacity, 0.4f, 1.0f);
     masterVolume       = std::clamp(masterVolume, 0.f, 1.f);
@@ -224,6 +231,14 @@ bool Settings::save(const std::string& path) const {
     wf("ui_opacity",         uiOpacity);
     wb("show_fps",           showFps);
     wb("show_coordinates",   showCoordinates);
+    // «Раскладка интерфейса»: миникарта и служебная строка (3.3.9).
+    for (u32 i = 0; i < HUD_ITEMS; ++i) {
+        char key[32];
+        std::snprintf(key, sizeof(key), "hud_%u_offset", i);
+        std::fprintf(f, "%s=%.2f,%.2f\n", key, hudItemX[i], hudItemY[i]);
+        std::snprintf(key, sizeof(key), "hud_%u_size", i);
+        std::fprintf(f, "%s=%.3f\n", key, hudItemSize[i]);
+    }
     wb("show_target_outline", showTargetOutline);
     wb("fullscreen",         fullscreen);
     wi("window_width",       windowW);
@@ -373,6 +388,20 @@ bool Settings::load(const std::string& path) {
             uiOpacity = readF32(kv.value, uiOpacity);
         else if (std::strcmp(kv.key, "show_fps") == 0)
             showFps = readBool(kv.value, showFps);
+        else if (std::strncmp(kv.key, "hud_", 4) == 0 && std::strstr(kv.key, "_size")) {
+            // hud_<N>_size=s
+            const u32 idx = (u32)std::atoi(kv.key + 4);
+            if (idx < HUD_ITEMS) hudItemSize[idx] = readF32(kv.value, hudItemSize[idx]);
+        }
+        else if (std::strncmp(kv.key, "hud_", 4) == 0 && std::strstr(kv.key, "_offset")) {
+            // hud_<N>_offset=x,y
+            const u32 idx = (u32)std::atoi(kv.key + 4);
+            const char* comma = std::strchr(kv.value, ',');
+            if (idx < HUD_ITEMS && comma) {
+                hudItemX[idx] = (f32)std::atof(kv.value);
+                hudItemY[idx] = (f32)std::atof(comma + 1);
+            }
+        }
         else if (std::strcmp(kv.key, "show_coordinates") == 0)
             showCoordinates = readBool(kv.value, showCoordinates);
         else if (std::strcmp(kv.key, "show_target_outline") == 0)

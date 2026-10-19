@@ -291,8 +291,9 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
                              0.2f, 1.0f, T(StrKey::Settings_ButtonOpacity),
                              0.05f, [this](float v){ cfg::settings().buttonOpacity = v; notifySettingsChanged(); }, SliderUnit::Percent);
             }
-            // Раскладка кнопок (ТЗ 5.2): нажал — и сразу видишь HUD,
-            // по которому раскладываешь. Тумблер «режим перемещения»
+            // Раскладка интерфейса (ТЗ 5.2; было «Раскладка кнопок»,
+            // ROADMAP 3.3.9): нажал — и сразу видишь HUD, по которому
+            // раскладываешь: кнопки, миникарту и служебную строку. Тумблер «режим перемещения»
             // заставлял выходить из настроек, чтобы увидеть, что вышло.
             if (Rect r; nextRow(r)) {
                 drawButton(r, T(StrKey::Settings_ButtonLayout), ButtonTone::Normal,

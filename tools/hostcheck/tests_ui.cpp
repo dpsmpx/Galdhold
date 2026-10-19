@@ -2725,6 +2725,10 @@ void testHudAndButtonsDoNotOverlap() {
         };
         for (u32 i = 0; i < ui::HudLayout::STATUS_ICONS; ++i)
             rects.push_back({ "значок состояния", L.statusIcon(i) });
+        // Миникарта (3.3.9) — на месте по умолчанию: ни на что не
+        // налезает и кнопками не накрыта (поручение автора: «не должна
+        // перекрывать другие части интерфейса»).
+        rects.push_back({ "миникарта", L.minimap() });
         for (u32 i = 0; i < L.hotbarVisibleSlots(); ++i)
             rects.push_back({ "ячейка пояса", L.hotbarSlot(i) });
 
@@ -2916,33 +2920,42 @@ void testHudAndButtonsDoNotOverlap() {
     check(problems == 0,
           "на семи экранах: ни наложений, ни целей мельче 48 dp");
 
-    // Счётчик кадров — СЛЕВА и крупнее подписи.
+    // Счётчик кадров — у кнопок меню и сумки, с их стороны (поручение
+    // автора 19 октября 2026, ROADMAP 3.3.9).
     //
     // Стоял он по постоянной 180-й точке от верха и лежал прямо на
-    // полосе выносливости; потом переехал в верхнюю середину, а
-    // середина отведена важным уведомлениям. Теперь — левый край,
-    // сразу за столбцом полос, где пусто при любом размере экрана.
+    // полосе выносливости; потом — в верхней середине, отведённой
+    // важным уведомлениям; потом — за столбцом полос, на другой стороне
+    // от кнопок. Теперь — у столбца навигации, под рядом значков
+    // состояний; миникарта — там же (на тесном экране — между ними).
     {
-        for (const auto& sz : sizes) {
+        for (const auto& sz : sizes)
+          for (int mirror = 0; mirror < 2; ++mirror) {
             const ui::HudLayout L(sz.w, sz.h,
                                   ui::theme::Metrics::fromDensityDpi(sz.dpi),
-                                  ui::SafeInsets{});
+                                  ui::SafeInsets{}, mirror != 0);
             const ui::Rect d = L.debugLine(0);
-            const ui::Rect bar = L.resourceBar(0);
-            char msg[200];
+            const ui::Rect nav = L.navButton(0);
+            const ui::Rect mm = L.minimap();
+            const f32 gapMax = L.dp(ui::theme::SPACE_L_DP) * 2.f;
+            // Расстояние от служебной строки до столбца — пустое или
+            // через миникарту.
+            const f32 dist = mirror ? d.x - (nav.x + nav.w) : nav.x - (d.x + d.w);
+            const f32 viaMap = mm.w + gapMax;
+            char msg[220];
             std::snprintf(msg, sizeof(msg),
-                          "%s: счётчик слева (x %.0f при середине %.0f)",
-                          sz.name, (double)d.x, (double)(sz.w * 0.5f));
-            check(d.x < sz.w * 0.5f, msg);
-            // Не просто «левее середины», а ПРИЖАТ к столбцу полос.
-            // Плашка по центру верха тоже начинается левее середины,
-            // и одним этим условием их не различить.
-            const f32 limit = bar.x + bar.w + L.dp(ui::theme::SPACE_L_DP) * 2.f;
-            std::snprintf(msg, sizeof(msg),
-                          "%s: и прижат к столбцу полос (%.0f при пределе %.0f)",
-                          sz.name, (double)d.x, (double)limit);
-            check(d.x >= bar.x + bar.w && d.x <= limit, msg);
-        }
+                          "%s%s: счётчик у кнопок меню и сумки (зазор %.0f, предел %.0f)",
+                          sz.name, mirror ? " (левша)" : "", (double)dist, (double)viaMap);
+            check(dist >= 0.f && dist <= viaMap, msg);
+            std::snprintf(msg, sizeof(msg), "%s%s: счётчик — под строкой уровня и значками",
+                          sz.name, mirror ? " (левша)" : "");
+            check(d.y >= L.statusIcon(0).y + L.statusIcon(0).h && d.y < nav.y + nav.h * 2.f, msg);
+            const f32 mdist = mirror ? mm.x - (nav.x + nav.w) : nav.x - (mm.x + mm.w);
+            std::snprintf(msg, sizeof(msg), "%s%s: миникарта у столбца навигации (%.0f)",
+                          sz.name, mirror ? " (левша)" : "", (double)mdist);
+            check(mdist >= 0.f && mdist <= gapMax && mm.w >= L.dp(ui::HudLayout::MINIMAP_MIN_DP) - 0.5f,
+                  msg);
+          }
         const std::string uis = readUiSystemSource();
         check(uis.find("drawDebugLine(0, buf, theme::TEXT_BODY") != std::string::npos,
               "и набран основным кеглем, а не подписью");
@@ -11821,6 +11834,126 @@ void testButtonLayoutShowsButtons() {
           "в редакторе, открытом из главного меню, — видны");
     check(sys.paused(), "а управления в редакторе нет: игра стоит");
     config::settings() = savedCfg;
+}
+
+// ------------------------------------------------------------
+// Раскладка интерфейса (ROADMAP 3.3.9): кроме кнопок двигаются и меняют
+// размер миникарта и служебная строка — пальцем и мышью, в черновике до
+// «Применить», в пределах экрана; место — в точках холста от места по
+// умолчанию, у левши — отражённое.
+// ------------------------------------------------------------
+void testInterfaceLayoutHudItems() {
+    group("раскладка интерфейса: миникарта и служебная строка двигаются");
+    const config::Settings savedCfg = config::settingsConst();
+    config::settings() = config::Settings{};
+    config::L().setLanguage(config::Language::Russian);
+    check(std::string(config::T(config::StrKey::Settings_ButtonLayout)) == "Раскладка интерфейса",
+          "пункт настроек — «Раскладка интерфейса»");
+    config::L().setLanguage(config::Language::English);
+    check(std::string(config::T(config::StrKey::Settings_ButtonLayout)) == "Interface Layout",
+          "и по-английски");
+    config::L().setLanguage(savedCfg.language);
+
+    for (int desktop = 0; desktop < 2; ++desktop)
+      for (int mirror = 0; mirror < 2; ++mirror) {
+        config::settings() = config::Settings{};
+        config::settings().joystickLeftHanded = mirror == 0;
+        UiRig rig(2400, 1080, 420, desktop != 0);
+        auto& sys = rig.sys;
+        int saved = 0;
+        sys.onSettingsChanged = [&saved]() { ++saved; };
+        sys.enterGame();
+        rig.frame();
+        const char* tag = desktop ? (mirror ? "монитор, левша" : "монитор")
+                                  : (mirror ? "телефон, левша" : "телефон");
+        char msg[200];
+        const ui::Rect home = sys.layoutHudItem(config::Hud_Minimap);
+        sys.openButtonLayout();
+        rig.frame();
+        check(sys.screen == ui::Screen::ButtonLayout, "редактор открыт");
+
+        // Тащим миникарту: палец (мышь) вниз в её середине, ведём, отпускаем.
+        const f32 cx = home.x + home.w * 0.5f, cy = home.y + home.h * 0.5f;
+        sys.routeTouch(1, cx, cy, 0);
+        rig.frame();
+        sys.routeTouch(1, cx - 300.f, cy + 120.f, 2);
+        rig.frame();
+        sys.routeTouch(1, cx - 300.f, cy + 120.f, 1);
+        rig.frame();
+        const ui::Rect moved = sys.layoutHudItem(config::Hud_Minimap);
+        std::snprintf(msg, sizeof(msg), "%s: миникарта уехала за пальцем (%.0f, %.0f)",
+                      tag, (double)(moved.x - home.x), (double)(moved.y - home.y));
+        check(std::fabs(moved.x - (home.x - 300.f)) < 1.f && std::fabs(moved.y - (home.y + 120.f)) < 1.f,
+              msg);
+        check(sys.layoutSelHud == (i32)config::Hud_Minimap && sys.layoutSelSlot < 0,
+              "отпущенная — выбранная");
+        check(config::settingsConst().hudItemX[config::Hud_Minimap] == 0.f,
+              "до «Применить» настройки не тронуты");
+
+        // Размер: «+» — у выбранной миникарты.
+        rig.tap([&] { return sys.buttonLayoutUi().plus; });
+        check(std::fabs(sys.layoutEdit.hudSize[config::Hud_Minimap] - 1.1f) < 1e-4f,
+              "«+» увеличивает миникарту на десятую");
+
+        // За край не утащить.
+        {
+            const ui::Rect d0 = sys.layoutHudItem(config::Hud_DebugLines);
+            const f32 x = d0.x + 4.f, y = d0.y + 4.f;
+            sys.routeTouch(2, x, y, 0);
+            rig.frame();
+            sys.routeTouch(2, 5000.f, -900.f, 2);
+            rig.frame();
+            sys.routeTouch(2, 5000.f, -900.f, 1);
+            rig.frame();
+            const ui::Rect d1 = sys.layoutHudItem(config::Hud_DebugLines);
+            std::snprintf(msg, sizeof(msg), "%s: служебная строка за край не уходит", tag);
+            check(d1.x + d1.w <= 2400.f + 0.5f && d1.y >= -0.5f, msg);
+        }
+
+        // «Применить» — в настройки и в игру; место то же, что в черновике.
+        rig.tap([&] { return sys.buttonLayoutUi().apply; });
+        check(saved == 1 && sys.screen == ui::Screen::Hud, "«Применить» сохраняет и ведёт в игру");
+        const auto& st = config::settingsConst();
+        const f32 sign = mirror ? -1.f : 1.f;
+        std::snprintf(msg, sizeof(msg), "%s: сдвиг — в точках и как у правши (%.1f)",
+                      tag, (double)st.hudItemX[config::Hud_Minimap]);
+        check(sign * st.hudItemX[config::Hud_Minimap] < 0.f && st.hudItemY[config::Hud_Minimap] > 0.f &&
+                  std::fabs(st.hudItemSize[config::Hud_Minimap] - 1.1f) < 1e-4f, msg);
+        const ui::Rect inGame = sys.layoutHudItem(config::Hud_Minimap);
+        check(std::fabs(inGame.y - moved.y) < 1.f && inGame.w > moved.w,
+              "в игре миникарта там, где её оставили, и крупнее");
+
+        // «По умолчанию» — всё на места.
+        sys.openButtonLayout();
+        rig.frame();
+        rig.tap([&] { return sys.buttonLayoutUi().defaults; });
+        const ui::Rect back = sys.layoutHudItem(config::Hud_Minimap);
+        check(std::fabs(back.x - home.x) < 0.5f && std::fabs(back.y - home.y) < 0.5f &&
+                  std::fabs(back.w - home.w) < 0.5f,
+              "«По умолчанию» возвращает миникарту на место");
+        sys.onBackPressed();
+        rig.frame();
+        check(std::fabs(sys.layoutHudItem(config::Hud_Minimap).w - inGame.w) < 0.5f,
+              "«назад» без «Применить» оставляет прежнюю раскладку");
+      }
+
+    // ---- Место переживает settings.cfg ----
+    {
+        const std::string path = "build/hostcheck/hud_items_settings.cfg";
+        config::Settings a;
+        a.hudItemX[config::Hud_Minimap] = -123.5f;
+        a.hudItemY[config::Hud_Minimap] = 40.f;
+        a.hudItemSize[config::Hud_DebugLines] = 1.4f;
+        a.save(path);
+        config::Settings b;
+        b.load(path);
+        check(std::fabs(b.hudItemX[config::Hud_Minimap] + 123.5f) < 0.01f &&
+                  std::fabs(b.hudItemY[config::Hud_Minimap] - 40.f) < 0.01f &&
+                  std::fabs(b.hudItemSize[config::Hud_DebugLines] - 1.4f) < 1e-3f,
+              "место и размер элементов HUD переживают settings.cfg");
+    }
+    config::settings() = savedCfg;
+    config::L().setLanguage(savedCfg.language);
 }
 
 void testButtonLayoutEditor() {
