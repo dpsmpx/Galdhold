@@ -370,13 +370,20 @@ void UiSystem::drawButtonLayoutEditor() {
         // Что это за элемент — видно и тогда, когда он выключен в
         // настройках: раскладывают место, а не то, что в нём сейчас.
         if (k == HudLayout::ITEM_MINIMAP) {
+            // Включённая — та самая миникарта; выключенная — место под
+            // неё с подписью.
             const f32 cx = r.x + r.w * 0.5f, cy = r.y + r.h * 0.5f, rad = r.w * 0.5f;
-            ui_.circle(cx, cy, rad, withAlpha(theme::Panel, theme::ALPHA_PANEL), 40);
+            const bool on = cfg::settingsConst().showMinimap && actor_;
+            if (on) {
+                drawMinimap(*actor_);
+            } else {
+                ui_.circle(cx, cy, rad, withAlpha(theme::Panel, theme::ALPHA_PANEL), 40);
+                const char* t = T(StrKey::Settings_Minimap);
+                const f32 ts = ui_.fitScale(t, r.w * 0.85f, theme::TEXT_LABEL);
+                ui_.text(t, cx - ui_.textWidth(t, ts) * 0.5f, cy - ui_.textHeight(ts) * 0.5f, ts,
+                         theme::TextSecondary);
+            }
             ui_.ring(cx, cy, rad - w, rad, edge, 40);
-            const char* t = T(StrKey::Settings_Minimap);
-            const f32 ts = ui_.fitScale(t, r.w * 0.85f, theme::TEXT_LABEL);
-            ui_.text(t, cx - ui_.textWidth(t, ts) * 0.5f, cy - ui_.textHeight(ts) * 0.5f, ts,
-                     theme::TextSecondary);
         } else {
             ui_.rect(r.x, r.y, r.w, r.h, withAlpha(theme::Panel, theme::ALPHA_PANEL));
             ui_.rectOutline(r.x, r.y, r.w, r.h, w, edge);

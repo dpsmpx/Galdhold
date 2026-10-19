@@ -231,6 +231,7 @@ bool Settings::save(const std::string& path) const {
     wf("ui_opacity",         uiOpacity);
     wb("show_fps",           showFps);
     wb("show_coordinates",   showCoordinates);
+    wb("show_minimap",       showMinimap);
     // «Раскладка интерфейса»: миникарта и служебная строка (3.3.9).
     for (u32 i = 0; i < HUD_ITEMS; ++i) {
         char key[32];
@@ -388,6 +389,8 @@ bool Settings::load(const std::string& path) {
             uiOpacity = readF32(kv.value, uiOpacity);
         else if (std::strcmp(kv.key, "show_fps") == 0)
             showFps = readBool(kv.value, showFps);
+        else if (std::strcmp(kv.key, "show_minimap") == 0)
+            showMinimap = readBool(kv.value, showMinimap);
         else if (std::strncmp(kv.key, "hud_", 4) == 0 && std::strstr(kv.key, "_size")) {
             // hud_<N>_size=s
             const u32 idx = (u32)std::atoi(kv.key + 4);

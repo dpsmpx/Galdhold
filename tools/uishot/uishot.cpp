@@ -14,6 +14,7 @@
  * не хватало, — это сотня строк растеризатора и уже написанный
  * кодировщик PNG.
  */
+#include "map/known_map.h"
 #include "ui/ui_system.h"
 #include "ui/ui_atlas.h"
 #include "ui/game_atlas.h"
@@ -245,6 +246,8 @@ struct Opts {
     bool pickups = false;
     /// Книга рецептов на полке: значок в паузе и в заголовке ремесла.
     bool shelf = false;
+    /// Карта участника для миникарты (3.3.9): пробная земля и места.
+    bool knownMap = false;
     bool villagerShop = false;    ///< --villager: прилавок селянина из его личного запаса (3.2.9)
     /// Разворот открытой книги (--screen book), с нуля.
     i32  spread = 0;
@@ -499,6 +502,7 @@ int main(int argc, char** argv) {
         else if (k == "--mining") o.mining = (f32)std::atof(next());
         else if (k == "--pickups") o.pickups = true;
         else if (k == "--shelf")  o.shelf = true;
+        else if (k == "--map")    o.knownMap = true;
         else if (k == "--villager") o.villagerShop = true;
         else if (k == "--spread") o.spread = std::atoi(next());
         else if (k == "--book") {
@@ -813,6 +817,36 @@ int main(int argc, char** argv) {
     if (o.shelf) {
         if (!reg.get<books::Library>(pl.entity())) reg.add(pl.entity(), books::Library{});
         reg.get<books::Library>(pl.entity())->add(o.book);
+    }
+    if (o.knownMap) {
+        // Пробная карта: луг, река с песчаным берегом, тропа, лес и
+        // неоткрытый край; места — деревня рядом, подземелье — цель
+        // задания (за краем, на ободе), руина и логово.
+        map::KnownMap km;
+        for (i32 cz = -30; cz <= 30; ++cz)
+            for (i32 cx = -30; cx <= 30; ++cx) {
+                if (cx * cx + cz * cz > 20 * 20 && cx > 4) continue;   // не был
+                u16 block = world::GRASS;
+                const i32 river = (i32)std::lround(std::sin((f32)cz * 0.25f) * 3.f) + 6;
+                if (std::abs(cx - river) <= 1)      block = world::WATER;
+                else if (std::abs(cx - river) == 2) block = world::SAND;
+                else if (cx < -8 && (cx + cz) % 3)  block = world::LEAVES;
+                else if (cz == -2 && cx < 4)        block = world::DIRT;
+                km.setCell(cx, cz, map::mapColor(block, 64 + (cx + cz) / 4));
+            }
+        km.learn({ map::PlaceKind::Village, 0, { -20, 64, -14 } }, map::KNOWN_SEEN);
+        km.learn({ map::PlaceKind::Ruin, 0, { 18, 64, 22 } }, map::KNOWN_SEEN);
+        km.learn({ map::PlaceKind::Lair, 1, { -28, 64, 26 } }, map::KNOWN_SEEN);
+        km.learn({ map::PlaceKind::Dungeon, 0, { 150, 60, -90 } }, map::KNOWN_TOLD);
+        reg.add(pl.entity(), std::move(km));
+        if (!reg.get<quests::QuestLog>(pl.entity())) reg.add(pl.entity(), quests::QuestLog{});
+        const ecs::Entity qe = reg.create();
+        quests::Quest q;
+        q.tmpl.type = quests::QuestType::Explore;
+        q.tmpl.targetLocation = { 150, 60, -90 };
+        q.state = quests::QuestState::Active;
+        reg.add(qe, q);
+        reg.get<quests::QuestLog>(pl.entity())->addActive(qe);
     }
     // Книга — открыта на заданном развороте: раскладка страниц — по
     // первому кадру, поэтому листают после него (см. ниже).

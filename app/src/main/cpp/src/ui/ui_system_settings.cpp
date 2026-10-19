@@ -21,9 +21,9 @@ u32 settingsRowCount(SettingsTab tab, bool desktop) {
         // редактор раскладки и в «Клавиши и кнопки» (К5, W4).
         case SettingsTab::Input:  return 11u;
         // Масштаб, прозрачность, кадры в секунду, координаты, рамка
-        // цели (3.3.5), вход в окно отладки; на компьютере — ещё полный
-        // экран (К5, W5).
-        case SettingsTab::Ui:     return 6u + (desktop ? 1u : 0u);
+        // цели (3.3.5), миникарта (3.3.9), вход в окно отладки; на
+        // компьютере — ещё полный экран (К5, W5).
+        case SettingsTab::Ui:     return 7u + (desktop ? 1u : 0u);
         case SettingsTab::Audio:  return 3u;
         // Язык, автосейв, его интервал, журнал; снимок мира и слои
         // генерации — кнопками. Правовая информация — в главном меню.
@@ -181,6 +181,7 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
             StrKey::Binds_Title,
             StrKey::Settings_UiScale,      StrKey::Settings_UiOpacity,
             StrKey::Settings_ShowFps,      StrKey::Settings_ShowCoordinates,
+            StrKey::Settings_Minimap,
             StrKey::Settings_Master,       StrKey::Settings_Music,
             StrKey::Settings_Sfx,          StrKey::Settings_Language,
             StrKey::Settings_Autosave,     StrKey::Settings_AutosaveInterval,
@@ -358,6 +359,15 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
                     });
                     toggleWidget(ui_, r, idx, &s.fullscreen, T(StrKey::Settings_Fullscreen));
                 }
+            }
+            // Миникарта (3.3.9) — опциональная, по умолчанию включена;
+            // где она и какого размера — в «Раскладке интерфейса».
+            if (Rect r; nextRow(r)) {
+                int idx = ui_.pushInteractiveRect(r, [this]() {
+                    cfg::settings().showMinimap = !cfg::settings().showMinimap;
+                    notifySettingsChanged();
+                });
+                toggleWidget(ui_, r, idx, &s.showMinimap, T(StrKey::Settings_Minimap));
             }
             // Окно отладки — рядом с остальной служебной информацией.
             // Есть в любой сборке, выпуск тоже: это функция игры

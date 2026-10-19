@@ -230,6 +230,7 @@ add_library(native-lib SHARED
     src/ui/ui_system_button_layout.cpp
     src/ui/ui_system_craft.cpp
     src/ui/ui_system_hud.cpp
+    src/ui/ui_system_map.cpp
     src/ui/ui_system_inventory.cpp
     src/ui/ui_system_menu.cpp
     src/ui/ui_system_pause.cpp

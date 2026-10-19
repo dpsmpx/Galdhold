@@ -17,6 +17,7 @@
 #include "../player/player.h"
 #include "../player/screen_action.h"
 #include "../books/book.h"
+#include "../map/known_map.h"
 #include "../world/chunk_manager.h"
 #include "../save/save_slot.h"
 #include "../items/inventory.h"
@@ -1702,6 +1703,30 @@ private:
     void drawTargetBar();
     void drawResonanceBar(player::Player& player);
     void drawStatusIcons(player::Player& player);
+    // ---- Карта (ROADMAP 3.3.9; ui_system_map.cpp) ----
+    /// Как мир ложится на экран: точка мира под серединой, масштаб и
+    /// базис «вперёд — вверх» (у миникарты — взгляд игрока, у карты
+    /// крупно — север).
+    struct MapView {
+        glm::vec2 origin{ 0.f };     ///< мир (x, z) под серединой
+        glm::vec2 center{ 0.f };     ///< середина на экране
+        f32       scale = 1.f;       ///< точек экрана на блок
+        glm::vec2 fw{ 0.f, -1.f };   ///< мир: что вверху экрана
+        glm::vec2 right{ 1.f, 0.f }; ///< мир: что справа
+        glm::vec2 toScreen(f32 wx, f32 wz) const {
+            const glm::vec2 d{ wx - origin.x, wz - origin.y };
+            return center + glm::vec2(glm::dot(d, right), -glm::dot(d, fw)) * scale;
+        }
+    };
+    /// Исследованная земля: ряды ячеек одного цвета — по
+    /// четырёхугольнику. `circle` — круг радиуса `rangeZ` блоков,
+    /// иначе прямоугольник ±rangeX × ±rangeZ (только без поворота).
+    void drawMapTerrain(const map::KnownMap& km, const MapView& v,
+                        f32 rangeX, f32 rangeZ, bool circle, f32 alpha);
+    /// Метка «✕» с тёмной обводкой; `s` — полуразмах.
+    void drawMapMark(f32 x, f32 y, f32 s, UiColor c);
+    /// Миникарта на HUD — в своём месте раскладки (HudLayout::minimap).
+    void drawMinimap(player::Player& player);
     /// Подсказка «использовать»: отпирает ремесло и зачарование.
     void drawInteractPrompt();
     void drawHudResources(player::Player& player);
@@ -1867,6 +1892,19 @@ private:
         f32  grabX = 0.f, grabY = 0.f;
     };
     HudDrag hudDrag_{};
+    /// Метка карты, как её нарисовали в этом кадре: для касаний и
+    /// наведения (шаги 5–6 ROADMAP 3.3.9).
+    struct MapMarkHit {
+        map::Place place;
+        u8         how = 0;
+        bool       quest = false;
+        glm::vec2  at{ 0.f };
+        f32        r = 0.f;
+    };
+    std::vector<MapMarkHit> minimapMarks_;
+    /// Куда игрок смотрел по горизонтали в последний раз: глядя прямо
+    /// вниз или вверх, направления нет — миникарта держит прежнее.
+    glm::vec2 mapHeading_{ 0.f, -1.f };
     /// Сказать игре, что настройки поменялись.
     ///
     /// Раньше это был лямбда-объект на стеке drawSettingsScreen, и

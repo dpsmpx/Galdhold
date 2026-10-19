@@ -4552,8 +4552,8 @@ void testDebugWindow() {
             readSource("app/src/main/cpp/src/main.cpp");
         check(src.find("VOXEL_DEV_TOOLS") == std::string::npos,
               "вход в окно отладки не зависит от флага сборки — он есть и в выпуске");
-        check(ui::settingsRowCount(ui::SettingsTab::Ui) == 6 &&
-              ui::settingsRowCount(ui::SettingsTab::Ui, true) == 7,
+        check(ui::settingsRowCount(ui::SettingsTab::Ui) == 7 &&
+              ui::settingsRowCount(ui::SettingsTab::Ui, true) == 8,
               "строка входа — во вкладке «Интерфейс» на телефоне и на компьютере");
     }
 
@@ -9793,6 +9793,8 @@ void testSettingsButtonsWork() {
           "координаты" },
         { ui::SettingsTab::Ui,     4, &config::Settings::showTargetOutline,
           "рамка цели" },
+        { ui::SettingsTab::Ui,     5, &config::Settings::showMinimap,
+          "миникарта" },
         { ui::SettingsTab::Game,   1, &config::Settings::autosaveEnabled,
           "автосохранение" },
     };

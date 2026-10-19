@@ -68,6 +68,11 @@ void UiSystem::drawHud(player::Player& player,
     drawHudResources(player);
     drawResonanceBar(player);
     drawStatusIcons(player);
+    // Миникарта (ROADMAP 3.3.9) — опциональная; на экране раскладки
+    // её рисует редактор, в своей рамке.
+    if (cfg::settingsConst().showMinimap && !layout_.hudCompact() &&
+        screen != Screen::ButtonLayout)
+        drawMinimap(player);
     // Где меню заняло место пояса (пауза), пояса нет: тусклые ячейки
     // под кнопками меню читались как часть меню.
     if (!layout_.menuOverHotbar()) drawHotbar(player);
