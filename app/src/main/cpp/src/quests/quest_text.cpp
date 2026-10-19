@@ -92,7 +92,7 @@ std::string questDescription(const Quest& q) {
             if (q.tmpl.type == QuestType::Kill)
                 s += config::trf("Need %d.", q.tmpl.requiredCount);
             else if (q.tmpl.type == QuestType::Collect)
-                s += config::trf("Bring: %s × %d.", collectTargetName(q), q.tmpl.requiredCount);
+                s += config::trf("Bring: %s, %d.", collectTargetName(q), q.tmpl.requiredCount);
             else
                 s += config::trf("Head for (%d, %d).",
                                  q.tmpl.targetLocation.x,

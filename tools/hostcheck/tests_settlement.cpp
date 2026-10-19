@@ -5006,6 +5006,13 @@ void testStoryChapterFromVillage() {
             for (u16 mob = 1; mob < mobs::MOB_COUNT && !can; ++mob)
                 for (const items::LootEntry& e : items::LootRegistry::instance().get(mob).entries)
                     can = can || e.itemId == id;
+            // Собирательство: ягоды кустов, цветы, сорванное и срезанное.
+            const items::GatheringDef& g = items::gathering();
+            for (const u16 b : g.berry) can = can || b == id;
+            for (const u16 f : g.flower) can = can || f == id;
+            for (const auto* tables : { &g.pick, &g.cut })
+                for (const items::LootTable& t : *tables)
+                    for (const items::LootEntry& e : t.entries) can = can || e.itemId == id;
             if (!can) missing += std::string(" ") + items::itemKey(id);
         }
         std::snprintf(m, sizeof(m), "всё из need_items игрок добывает или делает сам%s%s",
