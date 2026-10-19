@@ -755,6 +755,10 @@ public:
     /// переназначить: на компьютере все, на телефоне — с кнопкой
     /// геймпада (клавиатуры там почти не бывает).
     std::vector<controls::Action> bindRows() const;
+    /// Чем сделать действие на устройстве, которым играют сейчас
+    /// (navSource): кнопка геймпада, а с клавиатурой — кнопка мыши или
+    /// клавиша; пусто — ничем. Подсказка, где экранных кнопок нет.
+    std::string controlLabel(controls::Action a) const;
     BindsLayout bindsLayout() const;
     Scroll bindsScroll;
 

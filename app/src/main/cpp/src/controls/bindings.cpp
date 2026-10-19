@@ -42,6 +42,9 @@ constexpr ActionDef DEFS[ACTION_COUNT] = {
     { "interact",     "Interact",     K::E,     true,  P::PadY },
     { "use_item",     "Use item",     K::Q,     true,  P::PadB },
     { "dash",         "Dash",         K::LCtrl, true,  P::PadL2 },
+    // Без клавиши: средняя кнопка мыши и R3 (решение автора 19 октября
+    // 2026).
+    { "finisher",     "Finisher",     K::Unknown, true, P::PadThumbR },
     { "sprint",       "Sprint",       K::LShift, true, P::PadThumbL },
     { "inventory",    "Bag",          K::I,     false, P::PadA },
     { "quests",       "Quest log",    K::J,     false, P::PadA },
@@ -138,6 +141,10 @@ Bindings Bindings::defaults() {
     b.mouse[(u32)Action::Attack] = platform::MouseButton::Left;
     b.hasMouse[(u32)Action::Block] = true;
     b.mouse[(u32)Action::Block] = platform::MouseButton::Right;
+    // Финишер — средняя (решение автора 19 октября 2026): под тем же
+    // пальцем, что целится.
+    b.hasMouse[(u32)Action::Finisher] = true;
+    b.mouse[(u32)Action::Finisher] = platform::MouseButton::Middle;
     return b;
 }
 
@@ -152,7 +159,10 @@ Bindings Bindings::from(const config::Settings& s) {
         Action a;
         if (name.rfind(KEY_PREFIX, 0) == 0) {
             if (!actionById(name.c_str() + std::strlen(KEY_PREFIX), a)) continue;
-            b.bindKey(a, platform::keyCodeByName(value.c_str()));   // закреплённую — нет
+            // «None» — без клавиши: её отдали обменом действию, у
+            // которого клавиши не было.
+            if (value == "None") b.key[(u32)a] = K::Unknown;
+            else b.bindKey(a, platform::keyCodeByName(value.c_str()));   // закреплённую — нет
         } else if (name.rfind(PAD_PREFIX, 0) == 0) {
             if (!actionById(name.c_str() + std::strlen(PAD_PREFIX), a) || !padBindable(a)) continue;
             P p;
@@ -177,7 +187,8 @@ void Bindings::storeTo(config::Settings& s) const {
     const Bindings def = defaults();
     for (u32 i = 0; i < ACTION_COUNT; ++i) {
         if (key[i] != def.key[i])
-            v.emplace_back(std::string(KEY_PREFIX) + DEFS[i].id, platform::keyCodeName(key[i]));
+            v.emplace_back(std::string(KEY_PREFIX) + DEFS[i].id,
+                           key[i] == K::Unknown ? "None" : platform::keyCodeName(key[i]));
         if (hasMouse[i] != def.hasMouse[i] || (hasMouse[i] && mouse[i] != def.mouse[i]))
             v.emplace_back(std::string(MOUSE_PREFIX) + DEFS[i].id,
                            hasMouse[i] ? mouseName(mouse[i]) : "None");

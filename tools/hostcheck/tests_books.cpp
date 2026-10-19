@@ -391,8 +391,8 @@ void testBookScreens() {
 
 // ------------------------------------------------------------
 // Записки путника — книга-гайд, она же справка (ROADMAP 3.3.5,
-// решение автора 17 октября 2026): в сумке нового мира, кнопкой
-// «Справка» — из паузы; одна книга — один текст в одном месте.
+// решение автора 17 октября 2026): в сумке нового мира, с полки —
+// кнопкой «Книги» в паузе; одна книга — один текст в одном месте.
 // ------------------------------------------------------------
 void testGuideBook() {
     group("книги: Записки путника — гайд нового мира, он же справка");
@@ -435,6 +435,22 @@ void testGuideBook() {
                       left.empty() ? "" : "; осталось: ", left.c_str());
         check(left.empty(), m);
         check(icons >= 20, "значки предметов стоят прямо в тексте");
+    }
+    {
+        // Финишер — чем бить на каждом устройстве (поручение автора 19
+        // октября 2026): на компьютере его иначе не найти. «Справки» в
+        // паузе нет — книга на полке.
+        const books::Book b = books::compose(books::BOOK_GUIDE);
+        bool mouse = false, pad = false, shelf = false, help = false;
+        for (const books::Chapter& c : b.chapters)
+            for (const books::Block& k : c.blocks) {
+                mouse |= k.text.find("middle mouse button") != std::string::npos;
+                pad   |= k.text.find("R3") != std::string::npos;
+                shelf |= k.text.find("Books button") != std::string::npos;
+                help  |= k.text.find("Help button") != std::string::npos;
+            }
+        check(mouse && pad, "книга говорит, чем бить финишер мышью и геймпадом");
+        check(shelf && !help, "книга зовёт к полке «Книги», а не к убранной «Справке»");
     }
 
     // ---- 2. В сумке нового участника — один раз ----

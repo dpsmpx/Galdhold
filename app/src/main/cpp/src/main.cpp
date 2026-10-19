@@ -4242,6 +4242,7 @@ struct Engine final : platform::App {
             if (down) ui->captureMouse(b);
             return true;
         }
+        if (down && ui) ui->noteNavSource(ui::UiSystem::NavSource::Keys);
         // Нажатие — по раскладке, отпускание — то, что взяли при нажатии.
         const controls::MouseHold step = controls::mouseStep(binds_, mouseHolds_, b, down);
         if (!down) {
@@ -4347,6 +4348,8 @@ struct Engine final : platform::App {
         // Остальное — по раскладке игрока (К5, W4). Клавиша без действия
         // тоже взята: иначе платформа прочла бы её «как геймпад» по
         // прежним местам, мимо переназначения.
+        // Подсказки (меню, «финишер готов») — клавиатурой, раз играют ею.
+        if (down && ui) ui->noteNavSource(ui::UiSystem::NavSource::Keys);
         const controls::Action a = binds_.actionForKey(k);
         if (a != controls::Action::Count) performAction(a, down);
         return true;
@@ -4458,6 +4461,9 @@ struct Engine final : platform::App {
             case A::Interact: touch.injectGamepadButton(btnInteract_, down); break;
             case A::UseItem:  touch.injectGamepadButton(btnUseItem_, down);  break;
             case A::Dash:     touch.injectGamepadButton(btnDash_, down);     break;
+            // Та же экранная кнопка, что на телефоне: способность и
+            // готовность проверяет игрок (решение автора 19 октября 2026).
+            case A::Finisher: touch.injectGamepadButton(btnFinisher_, down); break;
             case A::Sprint:   touch.injectGamepadSprint(down);               break;
             case A::Inventory: if (down) toggleScreen(ui::Screen::Inventory); break;
             case A::Quests:    if (down) toggleScreen(ui::Screen::QuestLog);  break;
@@ -4517,6 +4523,8 @@ struct Engine final : platform::App {
                 // курке, под тем же пальцем, что стик направления: рвутся
                 // туда, куда идут; защита — на правом, под тем же
                 // пальцем, что удар на X: блок и удар чередуют одной рукой.
+                // Подсказки — кнопками геймпада, раз играют им.
+                if (down && ui) ui->noteNavSource(ui::UiSystem::NavSource::Pad);
                 const controls::Action a = binds_.actionForPad(k);
                 if (a != controls::Action::Count) performAction(a, down);
                 return true;

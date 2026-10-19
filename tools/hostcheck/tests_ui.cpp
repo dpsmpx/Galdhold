@@ -5877,6 +5877,44 @@ void testDesktopKeysAndPadButtons() {
     check(b.actionForKey(K::Escape) == Ac::Count && b.actionForKey(K::F3) == Ac::Count &&
           b.actionForKey(K::F11) == Ac::Count, "Esc, F3, F11 — закреплены, не действия");
 
+    // Финишер — средняя кнопка мыши и R3, клавиши нет (решение автора
+    // 19 октября 2026): до того на компьютере и геймпаде его не было.
+    {
+        using P = platform::Key;
+        using M = platform::MouseButton;
+        const u32 f = (u32)Ac::Finisher;
+        check(b.key[f] == K::Unknown && b.actionForKey(K::Unknown) == Ac::Count &&
+                  b.hasMouse[f] && b.actionForMouse(M::Middle) == Ac::Finisher &&
+                  controls::padBindable(Ac::Finisher) && b.actionForPad(P::PadThumbR) == Ac::Finisher,
+              "финишер — средняя кнопка мыши и R3, без клавиши");
+        const std::string mc = readSource("app/src/main/cpp/src/main.cpp");
+        check(mc.find("case A::Finisher: touch.injectGamepadButton(btnFinisher_, down);") !=
+                  std::string::npos,
+              "действие жмёт ту же кнопку финишера, что палец на экране");
+
+        // Подсказка «финишер готов» — чем бить на устройстве игрока.
+        UiRig rig(1920, 1080, 160);
+        const auto saved = config::settings().inputBinds;
+        config::settings().inputBinds.clear();
+        rig.sys.noteNavSource(ui::UiSystem::NavSource::Keys);
+        const bool mouse = rig.sys.controlLabel(Ac::Finisher) == ui::mouseLabel(M::Middle);
+        rig.sys.noteNavSource(ui::UiSystem::NavSource::Pad);
+        const bool pad = rig.sys.controlLabel(Ac::Finisher) == "R3";
+        // Средняя ушла прыжку — у финишера ни мыши, ни клавиши.
+        config::settings().inputBinds = { { "bind_mouse_jump", "MouseMiddle" } };
+        rig.sys.noteNavSource(ui::UiSystem::NavSource::Keys);
+        const bool nothing = rig.sys.controlLabel(Ac::Finisher).empty();
+        config::settings().inputBinds = { { "bind_key_finisher", "G" },
+                                       { "bind_mouse_jump", "MouseMiddle" } };
+        const bool key = rig.sys.controlLabel(Ac::Finisher) == "G";
+        config::settings().inputBinds = saved;
+        check(mouse && pad && nothing && key,
+              "подсказка — кнопкой мыши, клавишей или геймпада, чем играют");
+        const std::string hud = readSource("app/src/main/cpp/src/ui/ui_system_hud.cpp");
+        check(hud.find("controlLabel(controls::Action::Finisher)") != std::string::npos,
+              "«финишер готов» без экранных кнопок называет кнопку");
+    }
+
     check(controls::padButtonsShown(false, true, false), "играют пальцем — кнопки видны");
     check(!controls::padButtonsShown(false, false, false),
           "мышью, клавиатурой, геймпадом — спрятаны");
@@ -6776,6 +6814,25 @@ void testInputBindings() {
     controls::Bindings::defaults().storeTo(r);
     check(r.inputBinds.empty(), "умолчания — пустой список");
 
+    // Действие без клавиши (финишер): тот, у кого её взяли, остаётся
+    // без клавиши — как с кнопками мыши и геймпада, — и это переживает
+    // файл.
+    {
+        controls::Bindings nb = controls::Bindings::defaults();
+        check(nb.bindKey(Ac::Finisher, K::F) && nb.actionForKey(K::F) == Ac::Finisher &&
+                  nb.key[(u32)Ac::Attack] == K::Unknown && nb.hasMouse[(u32)Ac::Attack],
+              "финишер на F — удар без клавиши, мышь у него своя");
+        config::Settings ns;
+        nb.storeTo(ns);
+        bool none = false;
+        for (const auto& kv : ns.inputBinds)
+            none |= kv.first == "bind_key_attack" && kv.second == "None";
+        check(ns.inputBinds.size() == 2 && none, "в настройках — клавиша финишера и «None» у удара");
+        const controls::Bindings nback = controls::Bindings::from(ns);
+        check(nback.key[(u32)Ac::Finisher] == K::F && nback.key[(u32)Ac::Attack] == K::Unknown,
+              "действие без клавиши переживает settings.cfg");
+    }
+
     // Мусор из файла не ломает раскладку.
     config::Settings junk;
     junk.inputBinds = { { "bind_key_jump", "Esc" }, { "bind_key_nonsense", "W" },
@@ -6805,9 +6862,9 @@ void testInputBindings() {
         using M = platform::MouseButton;
         controls::Bindings mb = controls::Bindings::defaults();
         check(mb.actionForMouse(M::Left) == Ac::Attack && mb.actionForMouse(M::Right) == Ac::Block &&
-              mb.actionForMouse(M::Middle) == Ac::Count && mb.actionForMouse(M::X1) == Ac::Count &&
+              mb.actionForMouse(M::Middle) == Ac::Finisher && mb.actionForMouse(M::X1) == Ac::Count &&
               mb.actionForMouse(M::X2) == Ac::Count,
-              "мышь по умолчанию: левая — удар, правая — защита, прочие свободны");
+              "мышь по умолчанию: левая — удар, правая — защита, средняя — финишер, боковые свободны");
         check(!mb.bindMouse(Ac::LookUp, M::X1) && !mb.hasMouse[(u32)Ac::LookUp],
               "взгляд — у самой мыши: на кнопку его не повесить");
         check(mb.bindMouse(Ac::Dash, M::X1) && mb.actionForMouse(M::X1) == Ac::Dash,

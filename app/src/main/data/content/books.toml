@@ -34,8 +34,8 @@ text = [
 ]
 
 # Записки путника — книга-гайд, она же справка (ROADMAP 3.3.5, решение
-# автора 17 октября 2026): в сумке каждого нового участника, кнопкой
-# «Справка» — из паузы. Сначала — с чего начать и кто ты в мире,
+# автора 17 октября 2026): в сумке каждого нового участника, с полки
+# — кнопкой «Книги» в паузе (ROADMAP 3.3.9). Сначала — с чего начать и кто ты в мире,
 # дальше — по механикам. Пишется по коду: книга не обещает того, чего
 # в игре нет; кнопки — как они подписаны на экране.
 [guide]
@@ -47,7 +47,7 @@ title = "The road begins here"
 text = [
     "You are a traveller at the edge of the settled lands. A few villages and the roads between them are near; beyond them the land grows wild, and under its hills sleep old ruins, lairs and dungeons.",
     "Further still lies the Black Forest, where the land itself has gone wrong. What waits there, the road will show.",
-    "These notes tell how to live on the road. Once read, the book leaves your bag; the Help button in the pause menu opens it any time.",
+    "These notes tell how to live on the road. Once read, the book leaves your bag for the shelf: the Books button in the pause menu opens it any time.",
 ]
 
 [[guide.chapter]]
@@ -113,6 +113,7 @@ text = [
     "Strike with Attack. Hold Guard to take blows on your weapon; under guard you walk slowly, and no guard covers your back. Once a guard has taught you, raise it right as a blow comes, and you parry: the attacker is stunned.",
     "Hits in a row build Resonance: five steps, and each makes you stronger and quicker. Three seconds without a hit, and it fades.",
     "At full Resonance the Finisher is ready: a great blow shaped by the weapon in hand — a sweep of the sword, a crash of the axe, a long thrust of the spear.",
+    "Strike it with the Finisher button on the screen; on a computer, with the middle mouse button; on a gamepad, with R3, a press of the right stick. While it is ready, the words above the Resonance bar name the button. Each can be changed on the Keys and buttons screen.",
     "The dash is learned on the road: a short burst that carries you out of harm's way.",
 ]
 

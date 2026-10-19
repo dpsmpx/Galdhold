@@ -584,6 +584,15 @@ const char* mouseLabel(platform::MouseButton b) {
     return "—";
 }
 
+std::string UiSystem::controlLabel(controls::Action a) const {
+    const u32 i = (u32)a;
+    if (i >= controls::ACTION_COUNT) return {};
+    const controls::Bindings b = controls::Bindings::from(cfg::settingsConst());
+    if (navSource_ == NavSource::Pad) return b.hasPad[i] ? padLabel(b.pad[i]) : std::string();
+    if (b.hasMouse[i]) return mouseLabel(b.mouse[i]);
+    return b.key[i] != platform::KeyCode::Unknown ? keyLabel(b.key[i]) : std::string();
+}
+
 std::vector<controls::Action> UiSystem::bindRows() const {
     std::vector<controls::Action> rows;
     for (u32 i = 0; i < controls::ACTION_COUNT; ++i) {

@@ -839,9 +839,16 @@ void UiSystem::drawResonanceBar(player::Player& player) {
     auto* reg = player.registryHandle();
     const auto* ab = reg ? reg->get<progression::Abilities>(player.entity()) : nullptr;
     if (res.finisherReady && ab && ab->has(progression::ABILITY_FINISHER)) {
-        const char* txt = T(StrKey::Hud_FinisherReady);
-        const float tw = ui_.textWidth(txt, theme::TEXT_LABEL);
-        ui_.text(txt, bx + bw - tw, by - layout_.dp(theme::SPACE_L_DP),
+        // Экранной кнопки нет (компьютер, геймпад) — подпись называет,
+        // чем бить: иначе финишер там не найти (поручение автора 19
+        // октября 2026).
+        std::string txt = T(StrKey::Hud_FinisherReady);
+        if (!padOnHud_) {
+            const std::string how = controlLabel(controls::Action::Finisher);
+            if (!how.empty()) txt += " — " + how;
+        }
+        const float tw = ui_.textWidth(txt.c_str(), theme::TEXT_LABEL);
+        ui_.text(txt.c_str(), bx + bw - tw, by - layout_.dp(theme::SPACE_L_DP),
                  theme::TEXT_LABEL, hudTint(rgba(255, 220, 60, 255)));
     }
 }
