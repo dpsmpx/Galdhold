@@ -12,6 +12,8 @@
 #include "../world/terrain.h"
 #include <algorithm>
 #include <cmath>
+#include <unordered_map>
+#include <vector>
 
 namespace map {
 
