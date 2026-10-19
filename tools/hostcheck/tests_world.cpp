@@ -9074,6 +9074,18 @@ void testKnownMap() {
             same = same && it != back.tiles.end() && it->second == t;
         }
         check(same, "карта переживает сохранение: места, способ узнать и каждая ячейка");
+        // Рамка исследованного (предел карты крупно) — та же после
+        // чтения, хоть и не пишется; и в ней — каждая открытая ячейка.
+        bool framed = src.bounds.any && back.bounds.any &&
+                      back.bounds.cx0 == src.bounds.cx0 && back.bounds.cz0 == src.bounds.cz0 &&
+                      back.bounds.cx1 == src.bounds.cx1 && back.bounds.cz1 == src.bounds.cz1;
+        for (i32 cz = src.bounds.cz0 - 2; framed && cz <= src.bounds.cz1 + 2; ++cz)
+            for (i32 cx = src.bounds.cx0 - 2; cx <= src.bounds.cx1 + 2; ++cx) {
+                const bool in = cx >= src.bounds.cx0 && cx <= src.bounds.cx1 &&
+                                cz >= src.bounds.cz0 && cz <= src.bounds.cz1;
+                if (src.cell(cx, cz) && !in) framed = false;
+            }
+        check(framed, "рамка исследованного обнимает каждую открытую ячейку и переживает сохранение");
         // Серии — короче сырых ячеек: неоткрытое идёт длинными кусками.
         char m[160];
         std::snprintf(m, sizeof(m), "плиток %zu — %zu байт (сырых было бы %zu)",

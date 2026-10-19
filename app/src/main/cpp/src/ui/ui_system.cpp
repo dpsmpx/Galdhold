@@ -111,8 +111,15 @@ bool UiSystem::routeTouch(i32 id, float px, float py, int phase) {
     if (phase == 0 && screen == Screen::Hud && mapPick_.on && !mapPick_.big &&
         !layout_.minimap().contains(px, py))
         mapPick_.on = false;
+    // Карта крупно: палец и мышь ведут её, два пальца щиплют (ROADMAP
+    // 3.3.9). Второй палец интерфейс не берёт (у него одно нажатие за
+    // раз) — его берёт карта.
+    const bool mapTouch = screen == Screen::Map && mapGestureTouch(id, px, py, phase);
+    // Второй палец щипка — не нажатие: интерфейсу его не отдать, иначе
+    // при отпускании он нажал бы карту.
+    if (mapTouch && phase == 0 && mapGesture_.id[0] >= 0 && mapGesture_.id[1] >= 0) return true;
     // Передаём в ui-context (для активного указателя и hit-тестов).
-    const bool taken = ui_.handleTouch(id, px, py, phase);
+    const bool taken = ui_.handleTouch(id, px, py, phase) || mapTouch;
     if (phase != 0 || taken) return taken;
     // Палец лёг мимо нажимаемого. На окне списка это прокрутка, и
     // касание — интерфейса: иначе TouchInput не пришлёт ни хода пальца,

@@ -85,6 +85,14 @@ struct KnownMap {
     std::unordered_map<u64, std::vector<u16>> tiles;
     /// Открытые места — в том порядке, в каком открывались.
     std::vector<KnownPlace> places;
+    /// Рамка исследованной земли в ячейках, края включительно: карта
+    /// крупно не уходит за неё (решение автора 19 октября 2026). Не
+    /// пишется в сохранение — её пополняет setCell и считает read.
+    struct Bounds {
+        bool any = false;
+        i32  cx0 = 0, cz0 = 0, cx1 = 0, cz1 = 0;
+    };
+    Bounds bounds;
 
     static u64 tileKey(i32 tx, i32 tz) {
         return ((u64)(u32)tx << 32) | (u64)(u32)tz;

@@ -118,6 +118,15 @@ void KnownMap::setCell(i32 cx, i32 cz, u16 color) {
     const i32 lx = cx - floorDiv(cx, TILE_CELLS) * TILE_CELLS;
     const i32 lz = cz - floorDiv(cz, TILE_CELLS) * TILE_CELLS;
     t[(usize)(lz * TILE_CELLS + lx)] = color;
+    if (!color) return;
+    if (!bounds.any) {
+        bounds = Bounds{ true, cx, cz, cx, cz };
+        return;
+    }
+    bounds.cx0 = std::min(bounds.cx0, cx);
+    bounds.cz0 = std::min(bounds.cz0, cz);
+    bounds.cx1 = std::max(bounds.cx1, cx);
+    bounds.cz1 = std::max(bounds.cz1, cz);
 }
 
 const KnownPlace* KnownMap::find(const Place& p) const {
@@ -302,6 +311,16 @@ bool read(save::ByteReader& r, KnownMap& m) {
             if (!r.varU32v(run) || !r.u16v(v)) return false;
             if (run == 0 || t.size() + run > (usize)TILE_LEN) return false;
             t.insert(t.end(), run, v);
+        }
+        // Рамка — по ячейкам плитки, как их пополнял бы setCell.
+        for (i32 i = 0; i < TILE_LEN; ++i) {
+            if (!t[(usize)i]) continue;
+            const i32 cx = tx * TILE_CELLS + i % TILE_CELLS, cz = tz * TILE_CELLS + i / TILE_CELLS;
+            if (!m.bounds.any) { m.bounds = KnownMap::Bounds{ true, cx, cz, cx, cz }; continue; }
+            m.bounds.cx0 = std::min(m.bounds.cx0, cx);
+            m.bounds.cz0 = std::min(m.bounds.cz0, cz);
+            m.bounds.cx1 = std::max(m.bounds.cx1, cx);
+            m.bounds.cz1 = std::max(m.bounds.cz1, cz);
         }
         if (!m.tiles.emplace(KnownMap::tileKey(tx, tz), std::move(t)).second) return false;
     }

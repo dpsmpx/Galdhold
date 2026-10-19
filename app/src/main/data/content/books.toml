@@ -66,6 +66,7 @@ text = [
     "Some buttons appear only when they are needed: Finisher once you have earned it, Guard and Dash when you learn them, Place block and Use item when your hand holds something to place or use. Holding a button shows its name.",
     "Look at a villager, a workbench or a plant and press Interact: to talk, to work at a station, to pick berries.",
     "The belt is the lower row of the bag: what lies there is at hand. In the settings the buttons can be moved and the stick put on the right; on a computer, keys and mouse buttons are set there too, on the Keys and buttons screen.",
+    "The round map shows only the land you have walked and the places you have found. Touch a mark for its name, touch it again for more; touch the map elsewhere to open it large, where a finger drags it and a pinch zooms. On a computer M opens the large map, the wheel zooms and the mouse drags it; hold Tab to point at the marks of the small one. It can be turned off on the UI tab of the settings.",
 ]
 
 [[guide.chapter]]

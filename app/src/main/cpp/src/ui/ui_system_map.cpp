@@ -25,10 +25,16 @@ namespace {
 /// Сколько блоков от середины до края миникарты — при любом её размере:
 /// крупнее миникарта — крупнее земля, а не дальше обзор.
 constexpr f32 MINIMAP_RANGE = 48.f;
-/// Карта крупно: сколько блоков от середины до верхнего края, по
-/// ступеням масштаба.
-constexpr f32 MAP_RANGES[] = { 64.f, 128.f, 256.f };
-constexpr u32 MAP_ZOOMS = sizeof(MAP_RANGES) / sizeof(MAP_RANGES[0]);
+/// Карта крупно: сколько блоков от середины до верхнего края — не
+/// ближе и не дальше этого; дальше держит и рамка исследованного.
+constexpr f32 MAP_RANGE_MIN = 24.f;
+constexpr f32 MAP_RANGE_MAX = 1024.f;
+/// Отдалённая до упора — рамка исследованного целиком и поле вокруг.
+constexpr f32 MAP_FIT_MARGIN = 1.1f;
+/// Щелчок колеса — во столько раз ближе или дальше; кнопки «+» и «−» —
+/// вдвое.
+constexpr f32 MAP_WHEEL_STEP = 1.25f;
+constexpr f32 MAP_BUTTON_STEP = 2.f;
 /// Описание места не шире: дальше строки переносятся.
 constexpr f32 MAP_INFO_MAX_W_DP = 240.f;
 
@@ -235,11 +241,18 @@ void UiSystem::drawMapInfo(player::Player& player, const std::vector<MapMarkHit>
 void UiSystem::drawMapTerrain(const map::KnownMap& km, const MapView& v,
                               f32 rangeX, f32 rangeZ, bool circle, f32 alpha) {
     const i32 C = map::CELL;
+    // Мелко — берётся каждая k-я ячейка (шаг — не меньше двух точек
+    // экрана): карта крупно на ±1024 блоках иначе спрашивала бы
+    // полмиллиона ячеек за кадр, а различить их всё равно нельзя.
+    i32 k = 1;
+    while (k < 16 && v.scale * (f32)(C * k) < 2.f) k *= 2;
+    auto floorTo = [k](i32 c) { return c >= 0 ? c / k * k : -((-c + k - 1) / k) * k; };
+    auto sample = [&](i32 cx, i32 cz) { return km.cell(cx + k / 2, cz + k / 2); };
     const f32 R = rangeZ;
-    const i32 cz0 = map::cellOf((i32)std::floor(v.origin.y - R));
+    const i32 cz0 = floorTo(map::cellOf((i32)std::floor(v.origin.y - R)));
     const i32 cz1 = map::cellOf((i32)std::floor(v.origin.y + R));
-    for (i32 cz = cz0; cz <= cz1; ++cz) {
-        f32 z0 = (f32)(cz * C), z1 = z0 + (f32)C;
+    for (i32 cz = cz0; cz <= cz1; cz += k) {
+        f32 z0 = (f32)(cz * C), z1 = z0 + (f32)(C * k);
         // Полуширина ряда: у круга — хорда по дальнему от середины краю
         // ряда (тогда ряд целиком в круге, и уголки ячеек не торчат за
         // обод), у прямоугольника — вся.
@@ -254,27 +267,28 @@ void UiSystem::drawMapTerrain(const map::KnownMap& km, const MapView& v,
             if (z1 <= z0) continue;
         }
         const f32 xa = v.origin.x - half, xb = v.origin.x + half;
-        const i32 cx0 = map::cellOf((i32)std::floor(xa));
+        const i32 cx0 = floorTo(map::cellOf((i32)std::floor(xa)));
         const i32 cx1 = map::cellOf((i32)std::floor(xb));
         auto flush = [&](i32 from, i32 to, u16 color) {
             if (!color) return;
             const f32 x0 = std::max((f32)(from * C), xa);
-            const f32 x1 = std::min((f32)((to + 1) * C), xb);
+            const f32 x1 = std::min((f32)((to + k) * C), xb);
             if (x1 <= x0) return;
             const glm::vec2 a = v.toScreen(x0, z0), b = v.toScreen(x1, z0);
             const glm::vec2 c = v.toScreen(x1, z1), d = v.toScreen(x0, z1);
             ui_.quad(a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y, colorOf565(color, alpha));
         };
         i32 start = cx0;
-        u16 run = km.cell(cx0, cz);
-        for (i32 cx = cx0 + 1; cx <= cx1; ++cx) {
-            const u16 c = km.cell(cx, cz);
+        u16 run = sample(cx0, cz);
+        i32 cx = cx0 + k;
+        for (; cx <= cx1; cx += k) {
+            const u16 c = sample(cx, cz);
             if (c == run) continue;
-            flush(start, cx - 1, run);
+            flush(start, cx - k, run);
             start = cx;
             run = c;
         }
-        flush(start, cx1, run);
+        flush(start, cx - k, run);
     }
 }
 
@@ -401,6 +415,115 @@ Rect UiSystem::mapZoomButton(bool in) const {
     return { a.x + a.w - s - g, a.y + a.h - g - s - (in ? s + g : 0.f), s, s };
 }
 
+f32 UiSystem::mapRangeNow() const {
+    return std::clamp(mapRange_, MAP_RANGE_MIN, std::max(MAP_RANGE_MIN, mapRangeMax_));
+}
+
+f32 UiSystem::mapScale() const {
+    return mapScreenArea().h * 0.5f / mapRangeNow();
+}
+
+void UiSystem::mapZoomAt(f32 k, f32 x, f32 y) {
+    if (!mapCamSet_ || !(k > 0.f)) return;
+    // Точка мира под (x, y) остаётся под ним: приближают туда, куда
+    // смотрят, а не в середину.
+    const Rect a = mapScreenArea();
+    const glm::vec2 c{ a.x + a.w * 0.5f, a.y + a.h * 0.5f }, p{ x, y };
+    const glm::vec2 w = mapOrigin_ + (p - c) / mapScale();
+    mapRange_ = std::clamp(mapRangeNow() * k, MAP_RANGE_MIN, std::max(MAP_RANGE_MIN, mapRangeMax_));
+    mapOrigin_ = w - (p - c) / mapScale();
+}
+
+void UiSystem::mapPan(f32 dx, f32 dy) {
+    if (!mapCamSet_) return;
+    // Север вверху: вправо по экрану — +X мира, вниз — +Z.
+    mapOrigin_ -= glm::vec2(dx, dy) / mapScale();
+}
+
+bool UiSystem::mapWheel(f32 dy) {
+    if (screen != Screen::Map || !hoverOn_ || !mapScreenArea().contains(hoverX_, hoverY_))
+        return false;
+    // От себя — ближе (поручение автора 19 октября 2026: «масштабироваться
+    // по ролику мыши»).
+    mapZoomAt(std::pow(MAP_WHEEL_STEP, -dy), hoverX_, hoverY_);
+    return true;
+}
+
+bool UiSystem::mapGestureTouch(i32 id, f32 px, f32 py, int phase) {
+    MapGesture& g = mapGesture_;
+    i32 slot = g.id[0] == id ? 0 : g.id[1] == id ? 1 : -1;
+    const glm::vec2 p{ px, py };
+    if (phase == 0) {
+        if (slot >= 0) return true;
+        // Кнопки масштаба жмут, а не тащат.
+        if (!mapScreenArea().contains(px, py) || mapZoomButton(true).contains(px, py) ||
+            mapZoomButton(false).contains(px, py))
+            return false;
+        slot = g.id[0] < 0 ? 0 : g.id[1] < 0 ? 1 : -1;
+        if (slot < 0) return false;
+        g.id[slot] = id;
+        g.at[slot] = p;
+        if (g.id[1 - slot] >= 0) {
+            // Второй палец — щипок: первый уже не нажмёт метку.
+            g.moved = true;
+            ui_.cancelPress();
+        } else {
+            g.start = p;
+            g.moved = false;
+        }
+        return true;
+    }
+    if (slot < 0) return false;
+    if (phase == 1) {   // отпустили
+        g.id[slot] = -1;
+        return true;
+    }
+    const i32 other = 1 - slot;
+    if (g.id[other] >= 0) {
+        // Два пальца: середина между ними ведёт карту, расстояние —
+        // масштаб (ответ автора 19 октября 2026: ведение и щипок).
+        const glm::vec2 q = g.at[other];
+        const glm::vec2 m0 = (g.at[slot] + q) * 0.5f, m1 = (p + q) * 0.5f;
+        const f32 d0 = glm::length(g.at[slot] - q), d1 = glm::length(p - q);
+        mapPan(m1.x - m0.x, m1.y - m0.y);
+        if (d0 > 1.f && d1 > 1.f) mapZoomAt(d0 / d1, m1.x, m1.y);
+    } else if (!g.moved) {
+        // Повели дальше касания — карту тащат, и метка под пальцем при
+        // отпускании не нажимается.
+        if (glm::length(p - g.start) > layout_.dp(theme::SPACE_S_DP)) {
+            g.moved = true;
+            ui_.cancelPress();
+            mapPan(p.x - g.start.x, p.y - g.start.y);
+        }
+    } else {
+        mapPan(p.x - g.at[slot].x, p.y - g.at[slot].y);
+    }
+    g.at[slot] = p;
+    return true;
+}
+
+void UiSystem::clampMapCam(const map::KnownMap* km, const glm::vec2& feet) {
+    const Rect a = mapScreenArea();
+    const f32 aspect = a.h > 0.f ? a.w / a.h : 1.f;
+    // Рамка исследованного, блоков; не открыто ничего — точка игрока.
+    glm::vec2 lo = feet, hi = feet;
+    if (km && km->bounds.any) {
+        lo = { (f32)(km->bounds.cx0 * map::CELL), (f32)(km->bounds.cz0 * map::CELL) };
+        hi = { (f32)((km->bounds.cx1 + 1) * map::CELL), (f32)((km->bounds.cz1 + 1) * map::CELL) };
+    }
+    // Отдаление — пока рамка не поместится вся, с полем; не листают
+    // пустоту (поручение автора 19 октября 2026).
+    const f32 fit = std::max((hi.y - lo.y) * 0.5f, (hi.x - lo.x) * 0.5f / aspect) * MAP_FIT_MARGIN;
+    mapRangeMax_ = std::clamp(fit, MAP_RANGE_MIN, MAP_RANGE_MAX);
+    // Край окна — в рамке; окно шире рамки — рамка посередине.
+    const f32 hz = mapRangeNow(), hx = hz * aspect;
+    auto axis = [](f32 o, f32 l, f32 h, f32 half) {
+        return h - l <= half * 2.f ? (l + h) * 0.5f : std::clamp(o, l + half, h - half);
+    };
+    mapOrigin_.x = axis(mapOrigin_.x, lo.x, hi.x, hx);
+    mapOrigin_.y = axis(mapOrigin_.y, lo.y, hi.y, hz);
+}
+
 void UiSystem::drawMapScreen(player::Player& player) {
     bigMapMarks_.clear();
     const Rect a = mapScreenArea();
@@ -409,19 +532,27 @@ void UiSystem::drawMapScreen(player::Player& player) {
 
     auto* reg = player.registryHandle();
     const map::KnownMap* km = reg ? reg->get<map::KnownMap>(player.entity()) : nullptr;
-    if (mapZoom_ >= MAP_ZOOMS) mapZoom_ = 1;
+
+    // Открыли — середина на игроке; дальше её ведут палец и мышь, а
+    // рамка исследованного держит.
+    const glm::vec3 feet = player.controller.state().position;
+    if (!mapCamSet_) {
+        mapOrigin_ = { feet.x, feet.z };
+        mapCamSet_ = true;
+    }
+    clampMapCam(km, { feet.x, feet.z });
 
     MapView v;
-    const glm::vec3 feet = player.controller.state().position;
-    v.origin = { feet.x, feet.z };
+    v.origin = mapOrigin_;
     v.center = { a.x + a.w * 0.5f, a.y + a.h * 0.5f };
-    const f32 rz = MAP_RANGES[mapZoom_];
-    v.scale = a.h * 0.5f / rz;
+    const f32 rz = mapRangeNow();
+    v.scale = mapScale();
     const f32 rx = a.w * 0.5f / v.scale;
 
     ui_.setClip(a);
     ui_.rect(a.x, a.y, a.w, a.h, theme::Ink);
     // Касание мимо меток гасит выбранную; по метке — подпись и описание.
+    // Повели — карту тащат (mapGestureTouch), и касание не срабатывает.
     ui_.pushInteractiveRect(a, [this]() {
         mapTap(true, ui_.pointerX(), ui_.pointerY(), pressSource_ == PressSource::Mouse);
     });
@@ -479,10 +610,11 @@ void UiSystem::drawMapScreen(player::Player& player) {
         ui_.ring(cx, cy, br - layout_.dp(theme::STROKE_DP), br, theme::Stroke, 16);
         ui_.text(north, cx - tw * 0.5f, cy - th * 0.5f, theme::TEXT_BODY, theme::Accent);
     }
-    drawButton(mapZoomButton(true), "+", ButtonTone::Normal, mapZoom_ > 0,
-               [this]() { if (mapZoom_ > 0) --mapZoom_; });
-    drawButton(mapZoomButton(false), "-", ButtonTone::Normal, mapZoom_ + 1 < MAP_ZOOMS,
-               [this]() { if (mapZoom_ + 1 < MAP_ZOOMS) ++mapZoom_; });
+    // «+» и «−» — вдвое к середине: пальцем без щипка и мышью без колеса.
+    drawButton(mapZoomButton(true), "+", ButtonTone::Normal, rz > MAP_RANGE_MIN * 1.001f,
+               [this, v]() { mapZoomAt(1.f / MAP_BUTTON_STEP, v.center.x, v.center.y); });
+    drawButton(mapZoomButton(false), "-", ButtonTone::Normal, rz < mapRangeMax_ * 0.999f,
+               [this, v]() { mapZoomAt(MAP_BUTTON_STEP, v.center.x, v.center.y); });
 
     drawMapInfo(player, bigMapMarks_, true, a);
 }

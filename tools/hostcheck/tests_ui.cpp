@@ -12124,15 +12124,96 @@ void testMinimapAndMap() {
     {
         rig.frame();
         check(sys.mapMarks(true).size() == 3, "на карте крупно — те же места");
-        const u32 z0 = sys.mapZoom();
+
+        // Рамка исследованного — ячейки −12…12: блоки −48…52.
+        const ui::Rect a = sys.mapScreenArea();
+        const f32 aspect = a.w / a.h;
+        const f32 lo = -48.f, hi = 52.f;
+        auto viewInside = [&] {
+            const glm::vec2 o = sys.mapOrigin();
+            const f32 hz = sys.mapRange(), hx = hz * aspect;
+            auto axis = [](f32 c, f32 half, f32 l, f32 h) {
+                return h - l <= half * 2.f ? std::fabs(c - (l + h) * 0.5f) < 0.01f
+                                           : c - half >= l - 0.01f && c + half <= h + 0.01f;
+            };
+            return axis(o.x, hx, lo, hi) && axis(o.y, hz, lo, hi);
+        };
+        check(sys.mapRange() <= sys.mapRangeMax() + 0.01f &&
+                  sys.mapRangeMax() <= (hi - lo) * 0.5f * 1.2f && viewInside(),
+              "отдалённая до упора — исследованное целиком, а не пустота вокруг");
+
+        // Колесо — к точке под курсором; дальше рамки — нет.
+        const f32 cx = a.x + a.w * 0.5f, cy = a.y + a.h * 0.5f;
+        sys.setHover(cx, cy);
+        const f32 r0 = sys.mapRange();
+        check(sys.wheelScroll(1.f) && std::fabs(sys.mapRange() - r0 / 1.25f) < 0.01f,
+              "колесо от себя — ближе");
+        sys.wheelScroll(-20.f);
+        rig.frame();
+        check(std::fabs(sys.mapRange() - sys.mapRangeMax()) < 0.01f && viewInside(),
+              "колесо на себя — дальше, но не дальше рамки исследованного");
         rig.tap([&] { return sys.mapZoomButton(true); });
-        check(sys.mapZoom() + 1 == z0, "«+» — крупнее");
+        check(std::fabs(sys.mapRange() - sys.mapRangeMax() * 0.5f) < 0.01f, "«+» — вдвое ближе");
         rig.tap([&] { return sys.mapZoomButton(false); });
-        rig.tap([&] { return sys.mapZoomButton(false); });
-        rig.tap([&] { return sys.mapZoomButton(false); });
-        check(sys.mapZoom() == z0 + 1, "«−» — мельче, но не дальше последней ступени");
+        check(std::fabs(sys.mapRange() - sys.mapRangeMax()) < 0.01f, "«−» — вдвое дальше");
+
+        // Ведение: зажать и вести — карта едет; за рамку не уходит; с
+        // метки — метка не нажимается.
+        sys.wheelScroll(20.f);
+        rig.frame();
+        const f32 rNear = sys.mapRange();
+        check(rNear * aspect * 2.f < hi - lo, "приближенная карта уже рамки — её можно вести");
+        // Где на карте крупно метка места этого вида; нет — false.
+        auto markOn = [&](map::PlaceKind kind, glm::vec2& out) {
+            for (const auto& m : sys.mapMarks(true))
+                if (m.place.kind == kind && !m.quest) { out = { m.x, m.y }; return true; }
+            return false;
+        };
+        glm::vec2 mk{ 0.f };
+        const bool ruinShown = markOn(map::PlaceKind::Ruin, mk);
+        const glm::vec2 o0 = sys.mapOrigin();
+        sys.routeTouch(1, mk.x, mk.y, 0);
+        for (i32 i = 1; i <= 4; ++i) sys.routeTouch(1, mk.x - 20.f * (f32)i, mk.y, 2);
+        sys.routeTouch(1, mk.x - 80.f, mk.y, 1);
+        rig.frame();
+        check(ruinShown && sys.mapOrigin().x > o0.x + 0.5f && !sys.mapPickOn(),
+              "повели влево с метки — карта ушла к востоку, метка не нажата");
+        sys.routeTouch(1, cx, cy, 0);
+        sys.routeTouch(1, cx - 5000.f, cy - 5000.f, 2);
+        sys.routeTouch(1, cx - 5000.f, cy - 5000.f, 1);
+        rig.frame();
+        check(viewInside() && std::fabs(sys.mapOrigin().x + sys.mapRange() * aspect - hi) < 0.05f,
+              "увели далеко — край окна стоит на краю исследованного");
+
+        // Щипок: два пальца врозь — ближе, вдвое дальше друг от друга — вдвое.
+        sys.wheelScroll(-20.f);
+        rig.frame();
+        const f32 rFar = sys.mapRange();
+        sys.routeTouch(2, cx - 50.f, cy, 0);
+        sys.routeTouch(3, cx + 50.f, cy, 0);
+        sys.routeTouch(3, cx + 150.f, cy, 2);
+        sys.routeTouch(3, cx + 150.f, cy, 1);
+        sys.routeTouch(2, cx - 50.f, cy, 1);
+        rig.frame();
+        check(std::fabs(sys.mapRange() - rFar * 0.5f) < 0.05f && !sys.mapPickOn(),
+              "щипок врозь — ближе, касание при этом не срабатывает");
+
+        // Касание метки на месте — по-прежнему подпись.
+        sys.wheelScroll(-20.f);
+        rig.frame();
+        const bool villageShown = markOn(map::PlaceKind::Village, mk);
+        rig.tap([&] { return ui::Rect{ mk.x - 1.f, mk.y - 1.f, 2.f, 2.f }; });
+        check(villageShown && sys.mapPickOn() && sys.mapPickPlace().at == village.at,
+              "касание метки — подпись");
         sys.onBackPressed();
         check(sys.screen == ui::Screen::Hud, "«назад» — снова в игру");
+
+        // Открыли снова — середина опять на игроке (в рамке).
+        sys.openScreen(ui::Screen::Map);
+        rig.frame();
+        check(viewInside(), "открыта снова — в рамке исследованного");
+        sys.onBackPressed();
+        sys.clearHover();
     }
 
     // ---- Выключенная — не рисуется и не нажимается ----

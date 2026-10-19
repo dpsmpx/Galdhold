@@ -1515,7 +1515,14 @@ public:
     /// Область карты крупно и её кнопки масштаба.
     Rect mapScreenArea() const;
     Rect mapZoomButton(bool in) const;
-    u32  mapZoom() const { return mapZoom_; }
+    /// Карта крупно: блоков от середины до верхнего края, предел
+    /// отдаления и что под серединой — как в последнем кадре.
+    f32       mapRange() const    { return mapRangeNow(); }
+    f32       mapRangeMax() const { return mapRangeMax_; }
+    glm::vec2 mapOrigin() const   { return mapOrigin_; }
+    /// Колесо мыши над картой крупно: масштаб к точке под курсором.
+    /// false — курсор не над ней.
+    bool mapWheel(f32 dy);
     /// Размер выбранной кнопки на шаг больше (`dir` > 0) или меньше.
     void layoutResize(i32 dir);
     static constexpr f32 LAYOUT_SIZE_STEP = 0.1f;
@@ -1560,6 +1567,8 @@ public:
         if (s == screen) return;
         // Черновик атрибутов живёт один заход на экран.
         if (s == Screen::Attributes) attrDraft = {};
+        // Карта крупно открывается на игроке; масштаб помнится.
+        if (s == Screen::Map) { mapCamSet_ = false; mapGesture_ = MapGesture{}; }
         for (u32 i = 0; i < navDepth; ++i) {
             if (navStack[i] == s) { navDepth = i; screen = s; return; }
         }
@@ -1936,8 +1945,38 @@ private:
         f32        age = 0.f;
     };
     MapPick mapPick_{};
-    /// Карта крупно: ступень масштаба (MAP_RANGES).
-    u32 mapZoom_ = 1;
+    /// Карта крупно: что под серединой (мир x, z) и сколько блоков от
+    /// середины до верхнего края, как его выбрал игрок. Открыли заново —
+    /// середина на игроке (mapCamSet_), масштаб помнится. На экране —
+    /// mapRangeNow(): не дальше mapRangeMax_, рамки исследованного
+    /// (решение автора 19 октября 2026).
+    glm::vec2 mapOrigin_{ 0.f };
+    f32       mapRange_ = 128.f;
+    f32       mapRangeMax_ = 128.f;
+    bool      mapCamSet_ = false;
+    f32  mapRangeNow() const;
+    /// Точек экрана на блок на карте крупно.
+    f32  mapScale() const;
+    /// Пальцы и мышь на карте крупно: один ведёт карту, два — ещё и
+    /// щиплют. Повели дальше касания — это не нажатие метки.
+    struct MapGesture {
+        i32       id[2] = { -1, -1 };
+        glm::vec2 at[2]{};
+        glm::vec2 start{ 0.f };
+        bool      moved = false;
+    };
+    MapGesture mapGesture_{};
+    /// Касание на карте крупно (phase — как у routeTouch); true — оно
+    /// карты: ведение или щипок.
+    bool mapGestureTouch(i32 id, f32 px, f32 py, int phase);
+    /// Приблизить (k < 1) или отдалить (k > 1) карту крупно, не сдвигая
+    /// точку экрана (x, y).
+    void mapZoomAt(f32 k, f32 x, f32 y);
+    /// Сдвинуть карту крупно за пальцем на (dx, dy) точек экрана.
+    void mapPan(f32 dx, f32 dy);
+    /// Держать карту крупно в рамке исследованного: край окна не выходит
+    /// за неё, отдаление — пока она не поместится вся.
+    void clampMapCam(const map::KnownMap* km, const glm::vec2& feet);
     /// Касание или щелчок по карте в (x, y): метка рядом — подпись, по
     /// ней же второй раз — описание; мимо меток на миникарте — карта
     /// крупно.

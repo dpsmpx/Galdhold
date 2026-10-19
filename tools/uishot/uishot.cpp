@@ -252,6 +252,10 @@ struct Opts {
     /// дважды: описание, а не подпись.
     i32  pick = -1;
     bool details = false;
+    /// Карта крупно: щелчков колеса к середине (от себя — ближе) и
+    /// перетаскивание мышью на (dragX, dragY) точек — после первого кадра.
+    f32  wheel = 0.f;
+    f32  dragX = 0.f, dragY = 0.f;
     bool villagerShop = false;    ///< --villager: прилавок селянина из его личного запаса (3.2.9)
     /// Разворот открытой книги (--screen book), с нуля.
     i32  spread = 0;
@@ -510,6 +514,8 @@ int main(int argc, char** argv) {
         else if (k == "--map")    o.knownMap = true;
         else if (k == "--pick")   o.pick = std::atoi(next());
         else if (k == "--details") o.details = true;
+        else if (k == "--wheel")  o.wheel = (f32)std::atof(next());
+        else if (k == "--drag")   { o.dragX = (f32)std::atof(next()); o.dragY = (f32)std::atof(next()); }
         else if (k == "--villager") o.villagerShop = true;
         else if (k == "--spread") o.spread = std::atoi(next());
         else if (k == "--book") {
@@ -1080,6 +1086,24 @@ int main(int argc, char** argv) {
     if (o.scroll > 0.f && o.screen == ui::Screen::Crafting) {
         sys.scrollCraftingTo(o.scroll);
         sys.buildFrame(pl, wd, 60.f);
+    }
+    // Колесо и перетаскивание на карте крупно — тем же путём, что мышь.
+    if (o.screen == ui::Screen::Map && (o.wheel != 0.f || o.dragX != 0.f || o.dragY != 0.f)) {
+        const ui::Rect a = sys.mapScreenArea();
+        const f32 cx = a.x + a.w * 0.5f, cy = a.y + a.h * 0.5f;
+        if (o.wheel != 0.f) {
+            sys.setHover(cx, cy);
+            sys.wheelScroll(o.wheel);
+            sys.clearHover();
+            sys.buildFrame(pl, wd, 60.f);
+        }
+        if (o.dragX != 0.f || o.dragY != 0.f) {
+            sys.routeTouch(1, cx, cy, 0);
+            for (int i = 1; i <= 8; ++i)
+                sys.routeTouch(1, cx + o.dragX * (f32)i / 8.f, cy + o.dragY * (f32)i / 8.f, 2);
+            sys.routeTouch(1, cx + o.dragX, cy + o.dragY, 1);
+            sys.buildFrame(pl, wd, 60.f);
+        }
     }
     // Касание метки карты — тем же путём, что палец: подпись, второе —
     // описание.
