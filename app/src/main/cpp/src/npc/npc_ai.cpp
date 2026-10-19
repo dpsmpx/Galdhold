@@ -351,10 +351,10 @@ void updateNpcs(world::ChunkManager& world,
     // Тревога — свойство деревни, не жителя: ответ один на всех её
     // жителей, а стоит он прохода по журналу. Спрашиваем раз на
     // деревню за кадр.
-    settlement::SettlementId alarmOf = 0;
+    settlement::SettlementId alarmOf = settlement::NO_SETTLEMENT;
     bool alarmAnswer = false;
     auto alarmed = [&](settlement::SettlementId home) {
-        if (!settlements || !home) return false;
+        if (!settlements || home == settlement::NO_SETTLEMENT) return false;
         if (home != alarmOf) {
             alarmOf = home;
             alarmAnswer = settlements->alarmed(home, ALARM_DAYS);
@@ -367,7 +367,7 @@ void updateNpcs(world::ChunkManager& world,
     // вечером дома. Проход по журналу — только тем, кто решает, где
     // провести вечер.
     auto grieving = [&](const NpcTag* tag) {
-        return settlements && tag && tag->home && tag->persistKey &&
+        return settlements && tag && hasHome(*tag) && tag->persistKey &&
                settlement::grieves(*settlements, tag->home, tag->persistKey);
     };
 
@@ -377,7 +377,7 @@ void updateNpcs(world::ChunkManager& world,
     // (Settlement::threatMemo): поселение принадлежит своему миру, и
     // два мира в одном процессе друг другу не мешают.
     auto threatLevel = [&](settlement::SettlementId home) -> u8 {
-        if (!settlements || !home) return 0;
+        if (!settlements || home == settlement::NO_SETTLEMENT) return 0;
         const settlement::Settlement* s = settlements->find(home);
         if (!s) return 0;
         const u64 today = settlement::dayOf(settlements->time());
@@ -573,7 +573,7 @@ void updateNpcs(world::ChunkManager& world,
             //
             // В тревоге вечернего сбора нет: соседа убили или он умер
             // от голода — и деревня сидит по домам, а не стоит на миру.
-            if (settlements && tag->home && !def.defender) {
+            if (settlements && hasHome(*tag) && !def.defender) {
                 const bool fear = alarmed(tag->home) ||
                                   (part == Daypart::Evening && grieving(tag));
                 // Трактирщик вечером — в зале, у себя, а не на миру:
@@ -604,7 +604,7 @@ void updateNpcs(world::ChunkManager& world,
 
             // Работник днём уходит на своё место: приказ даёт поселение
             // (рабочие часы, жив, ещё не работал в эти сутки).
-            if (settlements && tag->home && ai->workCheck <= 0.f) {
+            if (settlements && hasHome(*tag) && ai->workCheck <= 0.f) {
                 ai->workCheck = 2.f;
                 // Вернулся в мир с грузом в руках (ушёл из виду по
                 // дороге) — он дома: груз на склад.
@@ -628,7 +628,7 @@ void updateNpcs(world::ChunkManager& world,
             // поводке. Остальные живут у своего места, как прежде.
             u8 threat = 0;
             glm::vec3 anchor = ai->homePos;
-            if (def.defender && tag && tag->home) {
+            if (def.defender && tag && hasHome(*tag)) {
                 glm::vec3 well;
                 threat = threatLevel(tag->home);
                 if (threat > 0 && settlements->wellOf(tag->home, well))

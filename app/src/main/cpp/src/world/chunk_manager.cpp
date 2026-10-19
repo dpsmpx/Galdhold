@@ -7,6 +7,7 @@
 #include "../core/det_math.h"
 STRICT_FP_BEGIN
 #include "chunk_manager.h"
+#include "features.h"
 #include "flora.h"
 #include "../debug/game_metrics.h"
 #include "../physics/raycast.h"
@@ -21,6 +22,38 @@ namespace world {
 
 ChunkManager::ChunkManager(u64 seed, i32 viewDistance)
     : VoxelWorld(std::make_unique<TerrainSource>(seed), viewDistance) {}
+
+bool ChunkManager::roofed(const glm::vec3& feet) const {
+    const i32 x = (i32)std::floor(feet.x);
+    const i32 z = (i32)std::floor(feet.z);
+    for (i32 y = (i32)std::floor(feet.y) + 2; y < CHUNK_SIZE_Y; ++y) {
+        const u16 b = getVoxel(x, y, z);
+        if (b != AIR && !blocks().isTransparent(b)) return true;
+    }
+    return false;
+}
+
+bool ChunkManager::insideHallBuilding(const glm::vec3& feet) const {
+    const i32 x = (i32)std::floor(feet.x);
+    const i32 z = (i32)std::floor(feet.z);
+    const i32 sx = (i32)std::floor((f32)x / (f32)SUPER_CHUNK_BLOCKS);
+    const i32 sz = (i32)std::floor((f32)z / (f32)SUPER_CHUNK_BLOCKS);
+    const TerrainGenerator& g = generator();
+    if (const DungeonSite t = treeDungeonAt(sx, sz, seed(), &g); t.exists)
+        if (std::abs(x - t.center.x) <= TREE_HALL_REACH && std::abs(z - t.center.z) <= TREE_HALL_REACH)
+            return true;
+    if (const CastleSite c = castleAt(sx, sz, seed(), &g); c.exists)
+        if (std::abs(x - c.center.x) <= CASTLE_HALF && std::abs(z - c.center.z) <= CASTLE_HALF)
+            return true;
+    return false;
+}
+
+bool ChunkManager::underground(const glm::vec3& feet) const {
+    const i32 x = (i32)std::floor(feet.x);
+    const i32 z = (i32)std::floor(feet.z);
+    if ((i32)std::floor(feet.y) > generator().surfaceHeight(x, z) - UNDERGROUND_DEPTH) return false;
+    return roofed(feet);
+}
 
 ChunkManager::~ChunkManager() = default;
 

@@ -114,6 +114,7 @@ SaveStatus SaveManager::save(const SaveSlot& slot,
         serializeTreasures(w, treasures);
         serializeBosses(w, mobSpawner);
         serializeSprung(w, mobSpawner);
+        serializeGarrisons(w, mobSpawner, registry);
         serializePickups(w, registry);
         parts.push_back({ WORLD_PART, std::move(w.data()) });
     }
@@ -226,6 +227,10 @@ SaveStatus readParts(const std::vector<CatalogPart>& parts, Into to) {
         }
         if (!deserializeSprung(br, to.bosses)) {
             LOGE("Save: ambush and raid deserialize failed");
+            return SaveStatus::CorruptedData;
+        }
+        if (!deserializeGarrisons(br, to.bosses, to.registry)) {
+            LOGE("Save: cleared garrisons deserialize failed");
             return SaveStatus::CorruptedData;
         }
         if (!deserializePickups(br, to.registry)) {

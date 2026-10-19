@@ -5,6 +5,7 @@
 #pragma once
 #include "../core/types.h"
 #include "../factions/faction.h"
+#include "../settlement/event.h"
 #include "../physics/creature_motion.h"
 #include "../combat/swing.h"
 #include "../world/ai/pathfinding.h"
@@ -129,9 +130,13 @@ struct NpcTag {
     u64 persistKey = 0;
 
     /// Поселение, жителем которого он вселён (settlement::SettlementId);
-    /// 0 — ничей (посыльный). Смерть пишется туда.
-    u64 home = 0;
+    /// NO_SETTLEMENT — ничей (а не 0: 0 — стартовая деревня). Смерть
+    /// пишется туда.
+    u64 home = settlement::NO_SETTLEMENT;
 };
+
+/// Житель ли он поселения (NpcTag::home).
+inline bool hasHome(const NpcTag& t) { return t.home != settlement::NO_SETTLEMENT; }
 
 /// FSM-состояние NPC
 struct NpcAI {

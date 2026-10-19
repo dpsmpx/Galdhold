@@ -1224,3 +1224,75 @@ void testAudioMixer() {
     for (f32 x : buf) if (!(x >= -1.0001f && x <= 1.0001f)) finite = false;
     check(finite, "сигнал не выходит за пределы даже при переполнении голосов");
 }
+
+// ------------------------------------------------------------
+// Музыка по месту (аудит связности): в доме под соломенной крышей
+// играла музыка подземелья — «под землёй» было любым перекрытием над
+// головой; а боем считалась любая погоня, и ступенчатое «враги рядом»
+// не звучало никогда.
+// ------------------------------------------------------------
+void testMusicPlaceFromWorld() {
+    group("музыка: дом — не подземелье, бой — когда бьют");
+    world::blocks();
+    jobs::gJobs.start(2);
+    {
+        world::ChunkManager world(0x40F5, 2);
+        bool ready = false;
+        for (int i = 0; i < 600 && !ready; ++i) {
+            world.update({ 8.f, 70.f, 8.f });
+            ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
+            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        check(ready, "мир построен");
+        if (ready) {
+            const i32 s = world.generator().surfaceHeight(8, 8);
+            // Под открытым небом — не под землёй.
+            // Столб над точкой — пустой до потолка мира: дом деревни или
+            // крона над ним решали бы за проверку.
+            for (i32 y = s + 1; y < world::CHUNK_SIZE_Y; ++y) world.setVoxel(8, y, 8, world::AIR);
+            const glm::vec3 feet{ 8.5f, (f32)(s + 1), 8.5f };
+            const bool open = world.underground(feet);
+            // Соломенная крыша над головой — дом, не подземелье.
+            world.setVoxel(8, s + 4, 8, world::THATCH);
+            const bool house = world.underground(feet);
+            const bool roof = world.roofed(feet);
+            // Яма в пять блоков под поверхностью: без свода — карьер, не
+            // подземелье; со сводом — подземелье.
+            world.setVoxel(8, s + 4, 8, world::AIR);
+            for (i32 y = s - 5; y <= s; ++y) world.setVoxel(8, y, 8, world::AIR);
+            const glm::vec3 bottom{ 8.5f, (f32)(s - 5), 8.5f };
+            const bool quarry = world.underground(bottom);
+            world.setVoxel(8, s, 8, world::STONE);
+            const bool pit = world.underground(bottom);
+            check(!open && !house && roof && !quarry && pit,
+                  "небо — нет, соломенная крыша над поверхностью — нет (но крыша есть), "
+                  "открытая яма — нет, свод ниже поверхности — да");
+        }
+    }
+    jobs::gJobs.stop();
+    const std::string src = readSource("app/src/main/cpp/src/main.cpp");
+    check(src.find("world->underground(pos) || (world->roofed(pos) && world->insideHallBuilding(pos))") !=
+              std::string::npos,
+          "музыка: подземелье — под землёй или под крышей дерева-подземелья и замка; "
+          "под другой крышей (дом, башня, навес) — нет");
+    // Дерево-подземелье и замок по сетке построек: внутри — да, рядом с
+    // деревней — нет.
+    {
+        world::ChunkManager wd(0x7AEE, 1);
+        const auto& gen = wd.generator();
+        bool tree = false, castle = false, village = true;
+        for (i32 sz = -12; sz <= 12; ++sz)
+            for (i32 sx = -12; sx <= 12; ++sx) {
+                if (const world::DungeonSite t = world::treeDungeonAt(sx, sz, wd.seed(), &gen); t.exists && !tree)
+                    tree = wd.insideHallBuilding(glm::vec3(t.center) + glm::vec3(0.5f, 0.f, 0.5f));
+                if (const world::CastleSite c = world::castleAt(sx, sz, wd.seed(), &gen); c.exists && !castle)
+                    castle = wd.insideHallBuilding(glm::vec3(c.center) + glm::vec3(0.5f, 0.f, 0.5f));
+                if (const world::VillageSite v = world::villageAt(sx, sz, wd.seed(), &gen); v.exists)
+                    village = village && !wd.insideHallBuilding(glm::vec3(v.center) + glm::vec3(0.5f, 1.f, 0.5f));
+            }
+        check(tree && castle && village,
+              "внутри дерева-подземелья и замка — «зал», у колодца деревни — нет");
+    }
+    check(src.find("musicCtx.inCombat = cachedAttacking_ > 0;") != std::string::npos,
+          "бой для музыки — когда бьют, погоня — ступенчатое «враги рядом»");
+}

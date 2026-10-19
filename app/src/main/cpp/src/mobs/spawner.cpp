@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <unordered_set>
 #include <vector>
 
 namespace mobs {
@@ -659,6 +660,43 @@ void Spawner::setSprungKeys(std::vector<u64> keys) {
     raid_.clear();
     raidLeft_ = 0;
     raidEnded_  = false;
+}
+
+namespace {
+/// Жив ли тварь гарнизона: есть в реестре, не пала, здоровье не на нуле.
+/// Тело павшего лежит ещё полторы секунды — оно уже не живой.
+bool garrisonLiving(const ecs::Registry& reg, u64 entityKey) {
+    auto& r = const_cast<ecs::Registry&>(reg);
+    const ecs::Entity e{ (u32)(entityKey & 0xFFFFFFFFu), (u32)(entityKey >> 32) };
+    if (!r.alive(e)) return false;
+    if (const auto* a = r.get<ecs::AIAgent>(e); a && a->state == ecs::AIAgent::Dead) return false;
+    const auto* hp = r.get<ecs::Health>(e);
+    return !hp || hp->current > 0.f;
+}
+} // namespace
+
+std::vector<u64> Spawner::clearedGarrisons(const ecs::Registry& reg) const {
+    std::vector<u64> out;
+    for (const u64 place : garrisonPlaced_) {
+        const bool someone = std::any_of(roomOf_.begin(), roomOf_.end(), [&](const auto& kv) {
+            return kv.second == place && garrisonLiving(reg, kv.first);
+        });
+        if (!someone) out.push_back(place);
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+void Spawner::setClearedGarrisons(std::vector<u64> keys, const ecs::Registry& reg) {
+    garrisonPlaced_.clear();
+    garrisonPlaced_.insert(keys.begin(), keys.end());
+    // Место держат только живые нынешнего реестра. Павший (тело лежит)
+    // его не держит: иначе гарнизон, живой в сохранении, не встал бы
+    // больше никогда. Место, вычищенное в сохранении, — уже не их.
+    std::erase_if(roomOf_, [&](const auto& kv) {
+        return garrisonPlaced_.count(kv.second) || !garrisonLiving(reg, kv.first);
+    });
+    for (const auto& kv : roomOf_) garrisonPlaced_.insert(kv.second);
 }
 
 void Spawner::setDefeatedBosses(std::vector<u64> keys) {

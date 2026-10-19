@@ -92,8 +92,7 @@ bool notifyMobKilled(ecs::Registry& reg, u32 playerEntity,
     return changed;
 }
 
-/// Какой предмет соответствует цели «принеси этот блок».
-static u16 carriedItemOf(const Quest& q) {
+u16 carriedItemOf(const Quest& q) {
     if (q.tmpl.type != QuestType::Collect) return items::ITEM_NONE;
     if (q.tmpl.targetItemId != items::ITEM_NONE) return q.tmpl.targetItemId;
     return items::items().blockToItem(q.tmpl.targetBlockId);
@@ -174,7 +173,9 @@ bool notifyLocationReached(ecs::Registry& reg, u32 playerEntity,
         auto* q = reg.get<Quest>(qe);
         if (!q) continue;
         if (q->state != QuestState::Active) continue;
-        if (q->tmpl.type != QuestType::Explore) continue;
+        // Место — у «дойди» и у клада: докопался до тайника — нашёл
+        // (прежде клад не закрывало ничто, аудит связности).
+        if (q->tmpl.type != QuestType::Explore && q->tmpl.type != QuestType::Treasure) continue;
 
         const glm::ivec3& t = q->tmpl.targetLocation;
         i32 dx = position.x - t.x;
@@ -184,7 +185,7 @@ bool notifyLocationReached(ecs::Registry& reg, u32 playerEntity,
         f32 radius = (f32)q->tmpl.targetRadius;
 
         if (distSq <= radius * radius) {
-            q->progress = q->tmpl.requiredCount;
+            q->progress = std::max(q->tmpl.requiredCount, 1);
             checkCompletion(*q);
             changed = true;
         }

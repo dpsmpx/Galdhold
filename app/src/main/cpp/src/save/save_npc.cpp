@@ -74,4 +74,15 @@ bool deserializeSprung(ByteReader& r, mobs::Spawner* spawner) {
     return true;
 }
 
+void serializeGarrisons(ByteWriter& w, const mobs::Spawner* spawner, const ecs::Registry& reg) {
+    writeKeys(w, spawner ? spawner->clearedGarrisons(reg) : std::vector<u64>{});
+}
+
+bool deserializeGarrisons(ByteReader& r, mobs::Spawner* spawner, const ecs::Registry& reg) {
+    std::vector<u64> keys;
+    if (!readKeys(r, keys)) return false;
+    if (spawner) spawner->setClearedGarrisons(std::move(keys), reg);
+    return true;
+}
+
 } // namespace save

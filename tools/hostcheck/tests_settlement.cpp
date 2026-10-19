@@ -4857,3 +4857,116 @@ void testBossSlainNews() {
     check(speak > 0 && told == speak, m);
 }
 
+
+// ------------------------------------------------------------
+// Принесённое для задания и плата лекарю — на склад и в казну деревни,
+// награда золотом — из казны, сколько в ней есть (аудит связности;
+// решение автора 18 октября 2026). Прежде принесённое исчезало, плата
+// лекарю пропадала, а золото награды бралось из ниоткуда.
+// ------------------------------------------------------------
+void testQuestGoodsReachTheVillage() {
+    group("деревня: принесённое — на склад, плата — в казну, награда — из казны");
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+    // Стартовая деревня среза — в ячейке (0, 0), и номер её — ноль:
+    // прежде он читался как «ничей», и её жители выпадали из памяти,
+    // тревоги, работы, угрозы стражи и казны (аудит связности).
+    npc::NpcTag stray, local;
+    local.home = settlement::settlementId(0, 0);
+    check(!npc::hasHome(stray) && npc::hasHome(local) && local.home == 0,
+          "житель без деревни — «ничей», житель стартовой деревни (номер 0) — свой");
+    // Мир, чья стартовая деревня — в основной ячейке (0, 0) (у среза есть
+    // и запасные — тогда номер не ноль, и проверка была бы не о том).
+    u64 SEED = 0;
+    for (u64 k = 0; k < 40 && SEED == 0; ++k) {
+        const u64 s = 0x71A6Eull + k * 7919ull;
+        const world::SliceSite& st = world::slicePlan(s).at(world::SliceRole::StartVillage);
+        // Ненайденная роль тоже числится в своей основной ячейке — (0, 0).
+        if (st.exists && st.cell == glm::ivec2(0, 0)) SEED = s;
+    }
+    check(SEED != 0, "мир со стартовой деревней в ячейке (0, 0) нашёлся");
+    if (SEED == 0) return;
+    world::TerrainGenerator gen(SEED);
+    const i32 sx0 = 0, sz0 = 0;
+    check(world::villageAt(sx0, sz0, SEED, &gen).exists, "стартовая деревня — в ячейке (0, 0)");
+    settlement::Settlements store;
+    settlement::Settlement* live = store.at(gen, sx0, sz0, SEED);
+    check(live != nullptr && live->id == 0, "поселение построено, номер — ноль");
+    if (!live) return;
+
+    world::ChunkManager wd(SEED, 1);
+    ecs::Registry reg;
+    reg.setService(&store);
+    player::Player pl;
+    pl.init(reg, glm::vec3((f32)live->site.center.x, (f32)live->site.center.y + 1.f,
+                           (f32)live->site.center.z));
+    const ecs::Entity p = pl.entity();
+    auto makeNpc = [&](u16 id) {
+        const ecs::Entity e = reg.create();
+        reg.add(e, ecs::Transform{ glm::vec3((f32)live->site.center.x + 2.f, (f32)live->site.center.y + 1.f,
+                                             (f32)live->site.center.z) });
+        npc::NpcTag tag;
+        tag.id = id;
+        tag.home = live->id;
+        reg.add(e, tag);
+        reg.add(e, npc::NpcAI{});
+        return e;
+    };
+
+    // ---- Сдача «принеси» ----
+    {
+        const ecs::Entity giver = makeNpc(npc::NPC_QUEST_GIVER);
+        const ecs::Entity qe = reg.create();
+        quests::Quest q{};
+        q.id = 880001u;
+        q.state = quests::QuestState::Completed;
+        q.tmpl.type = quests::QuestType::Collect;
+        q.tmpl.targetItemId = items::ITEM_WOOD;
+        q.tmpl.requiredCount = 5;
+        q.rewards.gold = 40;
+        q.giverId = 0;
+        reg.add(qe, q);
+        reg.get<quests::QuestLog>(p)->addActive(qe);
+        reg.get<items::Inventory>(p)->addItem(items::ITEM_WOOD, 5);
+        const u32 woodBefore = live->stockOf(items::ITEM_WOOD);
+        live->put(items::ITEM_GOLD_COIN, 100);
+        const u32 coinsBefore = live->stockOf(items::ITEM_GOLD_COIN);
+        const u64 purseBefore = reg.get<items::Wallet>(p)->gold;
+        npc::ActiveDialogue d;
+        d.active = true;
+        d.npcEntity = (u32)giver;
+        d.playerEntity = (u32)p;
+        npc::DialogueChoice turnIn;
+        turnIn.action = npc::DialogueAction::CompleteQuest;
+        npc::applyChoice(reg, wd, d, turnIn);
+        char m[200];
+        std::snprintf(m, sizeof(m), "дерево на складе %u → %u, казна %u → %u, кошелёк +%llu",
+                      woodBefore, live->stockOf(items::ITEM_WOOD), coinsBefore,
+                      live->stockOf(items::ITEM_GOLD_COIN),
+                      (unsigned long long)(reg.get<items::Wallet>(p)->gold - purseBefore));
+        check(live->stockOf(items::ITEM_WOOD) == woodBefore + 5 &&
+                  live->stockOf(items::ITEM_GOLD_COIN) == coinsBefore - 40 &&
+                  reg.get<items::Wallet>(p)->gold == purseBefore + 40,
+              m);
+    }
+
+    // ---- Лекарь ----
+    {
+        const ecs::Entity healer = makeNpc(npc::NPC_HEALER);
+        auto* hp = reg.get<ecs::Health>(p);
+        hp->current = hp->max * 0.5f;
+        reg.get<items::Wallet>(p)->receive(200);
+        const u32 coinsBefore = live->stockOf(items::ITEM_GOLD_COIN);
+        npc::ActiveDialogue d;
+        d.active = true;
+        d.npcEntity = (u32)healer;
+        d.playerEntity = (u32)p;
+        npc::DialogueChoice heal;
+        heal.action = npc::DialogueAction::Heal;
+        npc::applyChoice(reg, wd, d, heal);
+        check(hp->current >= hp->max && live->stockOf(items::ITEM_GOLD_COIN) == coinsBefore + npc::HEAL_COST,
+              "лекарь вылечил, плата — в казну деревни");
+    }
+    reg.setService<settlement::Settlements>(nullptr);
+}

@@ -698,6 +698,41 @@ void testStoryChainRunsInOrder() {
         check(sq != nullptr, "побочное поручение выдаётся по-прежнему");
         if (sq) check(!sq->isStory(), "и сюжетным оно не притворяется");
     }
+
+    // ---- 8. «Убей» и «собери» без срока ----
+    //
+    // Срок нигде не был виден, таймер не заводился, и такое поручение
+    // проваливалось первым же тактом после взятия (аудит связности;
+    // решение автора 18 октября 2026 — сроков нет).
+    {
+        bool none = true, alive = true;
+        u32 seen = 0;
+        for (u64 s = 1; s <= 40 && seen < 6; ++s) {
+            ecs::Registry sreg;
+            const ecs::Entity who = sreg.create();
+            sreg.add(who, ecs::Transform{});
+            sreg.add(who, quests::QuestLog{});
+            quests::QuestGenOptions opts{};
+            opts.giverPos     = home;
+            opts.playerLevel  = 3;
+            opts.allowKill    = true;
+            opts.allowCollect = true;
+            opts.seed         = s * 7919u;
+            const ecs::Entity se = quests::generateQuest(sreg, world, opts);
+            auto* sq = sreg.get<quests::Quest>(se);
+            if (!sq || (sq->tmpl.type != quests::QuestType::Kill &&
+                        sq->tmpl.type != quests::QuestType::Collect)) continue;
+            ++seen;
+            none = none && sq->tmpl.timeLimit <= 0.f;
+            sq->state = quests::QuestState::Active;
+            sreg.get<quests::QuestLog>(who)->addActive(se);
+            for (int t = 0; t < 120; ++t) quests::tickQuestTime(sreg, (u32)who, 1.f);
+            alive = alive && sq->state == quests::QuestState::Active;
+        }
+        char mm[160];
+        std::snprintf(mm, sizeof(mm), "«убей» и «собери» (%u шт.) — без срока и живы через две минуты", seen);
+        check(seen >= 2 && none && alive, mm);
+    }
 }
 
 // ------------------------------------------------------------
@@ -1941,4 +1976,154 @@ void testWholeBagIsOffered() {
 
     config::settings() = savedCfg;
     config::L().setLanguage(savedCfg.language);
+}
+
+// ------------------------------------------------------------
+// Цепочка среза — настоящим путём (аудит связности, 18 октября 2026):
+// взять главу у раздатчика, дойти до места, вернуться и сдать. Прежде
+// главы-места не закрывались вовсе (requiredCount 0), клад не
+// засчитывался, а проверки звали completeStoryChapter напрямую — и
+// рывок за вторую главу был недостижим.
+// ------------------------------------------------------------
+void testStoryChainRealPath() {
+    group("сюжет: глава берётся, место засчитывается, сдача — у раздатчика");
+    world::blocks();
+    items::items();
+    char m[200];
+    i32 walked = 0, worlds = 0;
+    for (i32 k = 0; k < 3; ++k) {
+        const u64 seed = (u64)(k + 21) * 0x2545F4914F6CDD1Dull + 5;
+        world::ChunkManager wd(seed, 1);
+        const world::SlicePlan& plan = world::slicePlan(seed);
+        const glm::ivec3 home = plan.at(world::SliceRole::StartVillage).center;
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(home) + glm::vec3(0.5f, 1.f, 0.5f));
+        const ecs::Entity p = pl.entity();
+        const ecs::Entity giver = reg.create();
+        reg.add(giver, ecs::Transform{ glm::vec3(home) + glm::vec3(2.5f, 1.f, 0.5f) });
+        npc::NpcTag tag; tag.id = npc::NPC_QUEST_GIVER;
+        reg.add(giver, tag);
+        reg.add(giver, npc::NpcAI{});
+        const char* root = npc::npcRegistry().get(npc::NPC_QUEST_GIVER).dialogueRoot;
+        auto choose = [&](npc::DialogueAction want) {
+            if (!npc::startDialogue(reg, wd, (u32)p, (u32)giver, root)) return false;
+            auto* d = reg.get<npc::ActiveDialogue>(p);
+            for (int step = 0; d && d->active && step < 6; ++step) {
+                const npc::DialogueNode* n = d->findNode(d->currentNodeId);
+                if (!n) break;
+                const npc::DialogueChoice* pick = nullptr;
+                for (const npc::DialogueChoice& c : n->choices)
+                    if (c.action == want) pick = &c;
+                if (pick) {
+                    npc::applyChoice(reg, wd, *d, *pick);
+                    npc::endDialogue(reg, (u32)p);
+                    return true;
+                }
+                // Нужного ответа на этом узле нет — дальше по первому,
+                // что ведёт к другому узлу.
+                const npc::DialogueChoice* next = nullptr;
+                for (const npc::DialogueChoice& c : n->choices)
+                    if (c.action == npc::DialogueAction::None && c.nextNodeId != 0) { next = &c; break; }
+                if (!next) break;
+                npc::applyChoice(reg, wd, *d, *next);
+            }
+            npc::endDialogue(reg, (u32)p);
+            return false;
+        };
+        // Прогресс сюжета заводит первая выданная глава.
+        quests::StoryProgress* sp = nullptr;
+        auto* ab = reg.get<progression::Abilities>(p);
+        bool ok = ab != nullptr;
+        const char* stage = "нет способностей";
+        int atChapter = -1;
+        ++worlds;
+        // Две первые главы: к соседям и на башню (за неё — рывок).
+        for (int ch = 0; ok && ch < 2; ++ch) {
+            atChapter = ch;
+            if (auto* ai = reg.get<npc::NpcAI>(giver)) { ai->offeredQuest = 0; ai->offerCooldown = 0.f; }
+            ok = choose(npc::DialogueAction::AcceptQuest);
+            stage = "не взята у раздатчика";
+            sp = reg.get<quests::StoryProgress>(p);
+            ok = ok && sp != nullptr;
+            const quests::Quest* q = nullptr;
+            for (const ecs::Entity qe : reg.get<quests::QuestLog>(p)->activeQuests)
+                if (auto* qq = reg.get<quests::Quest>(qe); qq && qq->isStory()) q = qq;
+            ok = ok && q && q->state == quests::QuestState::Active;
+            if (!ok) { stage = "в журнале нет активной главы"; break; }
+            // Не дошёл — не засчитано; дошёл — засчитано.
+            quests::notifyLocationReached(reg, (u32)p, home);
+            const bool earlyDone = q->state == quests::QuestState::Completed;
+            quests::notifyLocationReached(reg, (u32)p, q->tmpl.targetLocation);
+            ok = !earlyDone && q->state == quests::QuestState::Completed;
+            if (!ok) { stage = earlyDone ? "засчитана, не дойдя" : "у цели не засчитана"; break; }
+            const u8 before = sp->chapter;
+            ok = choose(npc::DialogueAction::CompleteQuest) && sp->chapter == before + 1;
+            if (!ok) stage = "не сдана раздатчику";
+        }
+        if (ok && ab->has(progression::ABILITY_DASH)) ++walked;
+        if (ok && !ab->has(progression::ABILITY_DASH)) stage = "рывка нет";
+        std::snprintf(m, sizeof(m), "мир %d: глав по-настоящему сдано до рывка — %s (глава %d: %s)", k,
+                      ok && ab->has(progression::ABILITY_DASH) ? "да" : "нет", atChapter + 1,
+                      ok && ab->has(progression::ABILITY_DASH) ? "—" : stage);
+        check(ok && ab->has(progression::ABILITY_DASH), m);
+    }
+    check(walked == worlds, "во всех мирах цепочка идёт настоящим путём, рывок — за башню");
+
+    // Клад: «докопаться» до тайника — задание засчитано.
+    {
+        ecs::Registry reg;
+        const ecs::Entity p = reg.create();
+        reg.add(p, quests::QuestLog{});
+        const ecs::Entity qe = reg.create();
+        quests::Quest q{};
+        q.id = 777001u;
+        q.state = quests::QuestState::Active;
+        q.tmpl.type = quests::QuestType::Treasure;
+        q.tmpl.requiredCount = 1;
+        q.tmpl.targetLocation = { 40, 30, 40 };
+        q.tmpl.targetRadius = 3;
+        reg.add(qe, q);
+        reg.get<quests::QuestLog>(p)->addActive(qe);
+        quests::notifyLocationReached(reg, (u32)p, { 40, 60, 40 });
+        const bool far = reg.get<quests::Quest>(qe)->state == quests::QuestState::Active;
+        quests::notifyLocationReached(reg, (u32)p, { 41, 31, 40 });
+        check(far && reg.get<quests::Quest>(qe)->state == quests::QuestState::Completed,
+              "клад: сверху — не найден, докопался до тайника — найден");
+    }
+}
+
+// ------------------------------------------------------------
+// Голый номер сущности — только через reg.fromId (найдено проверкой
+// настоящего пути цепочки, 18 октября 2026): `(ecs::Entity)номер` даёт
+// поколение 0, а реестр сверяет поколение. Сданное задание уничтожается,
+// его номер достаётся следующему с новым поколением — и взятое задание
+// ложилось в журнал невидимым: не показывалось и не двигалось. Так же
+// разговор, прилавок и торговля с жителем, чей номер переиспользован.
+// ------------------------------------------------------------
+void testEntityFromNumber() {
+    group("сущность по номеру: текущее поколение, а не нулевое");
+    ecs::Registry reg;
+    const ecs::Entity first = reg.create();
+    reg.destroy(first);
+    const ecs::Entity again = reg.create();
+    check(again.id == first.id && again.gen != first.gen, "номер переиспользован с новым поколением");
+    check(!reg.alive(ecs::Entity{ again.id }) && reg.fromId(again.id) == again,
+          "по голому номеру — только reg.fromId: приведение даёт мёртвый дескриптор");
+    const char* FILES[] = {
+        "app/src/main/cpp/src/npc/dialogue.cpp",          "app/src/main/cpp/src/main.cpp",
+        "app/src/main/cpp/src/player/screen_action.cpp",  "app/src/main/cpp/src/ui/ui_system.cpp",
+        "app/src/main/cpp/src/ui/ui_system_talk.cpp",     "app/src/main/cpp/src/ui/ui_system_craft.cpp",
+    };
+    std::string bad;
+    for (const char* f : FILES) {
+        const std::string src = readSource(f);
+        for (usize at = src.find("(ecs::Entity)"); at != std::string::npos;
+             at = src.find("(ecs::Entity)", at + 1)) {
+            const char next = at + 13 < src.size() ? src[at + 13] : ' ';
+            if (std::isalpha((unsigned char)next) || next == '_') { bad += f; bad += ' '; break; }
+        }
+    }
+    check(bad.empty(), bad.empty() ? "приведений голого номера к сущности не осталось"
+                                   : ("приведение номера к сущности: " + bad).c_str());
 }

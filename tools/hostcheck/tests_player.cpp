@@ -3821,6 +3821,18 @@ void testOblivionElixirIsEarned() {
     }
     check(heartFromBosses, "сердце глубин падает с каждого хозяина подземелья, всегда");
     check(!heartElsewhere, "и больше ни с кого");
+    // С пустыми руками не уходит никто: прежде ведьма, кабан и
+    // разбойник не роняли ничего (аудит связности).
+    {
+        std::string empty;
+        for (u16 mm = 1; mm < mobs::MOB_COUNT; ++mm)
+            if (items::loot().get(mm).entries.empty()) {
+                empty += empty.empty() ? "" : ", ";
+                empty += std::to_string(mm);
+            }
+        check(empty.empty(), empty.empty() ? "у каждого вида тварей есть добыча"
+                                           : ("без добычи виды: " + empty).c_str());
+    }
 
     const auto recipes = crafting::recipes().findByOutput(items::ITEM_ELIXIR_OBLIVION);
     bool alchemy = false, needsHeart = false;
@@ -5939,4 +5951,56 @@ void testFinisherWindupCancels() {
             check(!struck, "после разговора удар не бьёт");
         }
     }
+}
+
+// ------------------------------------------------------------
+// Очки навыков — от уровня (аудит связности; решение автора
+// 18 октября 2026): прежде их не начислял никто, и дерево навыков с
+// заклинаниями и мастером ремесла было недоступно.
+// ------------------------------------------------------------
+void testSkillPointsFromLevel() {
+    group("навыки: очко за уровень, и за уже набранные");
+    world::blocks();
+    items::items();
+    char m[160];
+    ecs::Registry reg;
+    player::Player pl;
+    pl.init(reg, glm::vec3(0.5f, 80.f, 0.5f));
+    auto* prog = reg.get<progression::Progression>(pl.entity());
+    auto* tree = reg.get<progression::SkillTree>(pl.entity());
+    check(prog && tree, "у игрока есть уровень и дерево навыков");
+    if (!prog || !tree) return;
+    progression::tickProgression(reg, 1.f / 60.f);
+    check(tree->unspentPoints == 0 && tree->totalPointsEarned == 0, "на первом уровне очков нет");
+
+    // Уровни, набранные до починки (как из старого сохранения), — очки
+    // приходят с первым тактом.
+    // Производные пересчитываются этим же тактом: иначе рост здоровья от
+    // уровня спрятался бы в проверку «Стойкости» ниже.
+    prog->level = 4;
+    prog->derivedDirty = true;
+    progression::tickProgression(reg, 1.f / 60.f);
+    check(!prog->derivedDirty, "производные четвёртого уровня посчитаны");
+    check(tree->totalPointsEarned == 3 * progression::SKILL_POINTS_PER_LEVEL &&
+              tree->unspentPoints == tree->totalPointsEarned,
+          "четвёртый уровень — три очка, все свободны");
+
+    // Вложил — свободных меньше, и такт их не возвращает; выученное
+    // действует сразу (проверка починок: производные не пересчитывались
+    // до следующего уровня).
+    const f32 hpBefore = prog->derived.maxHealth;
+    const bool unlocked = tree->unlock(progression::SkillNodeId::Str_Toughness);
+    const i32 after = tree->unspentPoints;
+    progression::tickProgression(reg, 1.f / 60.f);
+    check(unlocked && after < 3 && tree->unspentPoints == after, "вложенное очко не возвращается тактом");
+    std::snprintf(m, sizeof(m), "«Стойкость»: здоровье %.0f → %.0f", (double)hpBefore,
+                  (double)prog->derived.maxHealth);
+    check(prog->derived.maxHealth > hpBefore + 1.f, m);
+
+    // Новый уровень — ещё очко.
+    u32 gained = 0;
+    prog->addXP(progression::xpTotalForLevel(prog->level + 1) - prog->xp, gained);
+    progression::tickProgression(reg, 1.f / 60.f);
+    check(gained == 1 && tree->unspentPoints == after + progression::SKILL_POINTS_PER_LEVEL,
+          "новый уровень — новое очко");
 }

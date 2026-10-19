@@ -225,6 +225,11 @@ ecs::Entity offerStoryChapter(ecs::Registry& reg,
     q.tmpl.difficulty = def.difficulty;
     q.tmpl.giverFaction = factions::FactionId::Villagers;
     q.rewards      = def.rewards;
+    // Дойти, подняться, докопаться — один шаг. Без него checkCompletion
+    // глав-мест не закрывал (requiredCount 0), и цепочка стояла на
+    // первой главе (аудит связности, 18 октября 2026); логово и
+    // подземелье ставят своё ниже.
+    q.tmpl.requiredCount = 1;
 
     const i32 sc0x = (i32)std::floor((f32)around.x / (f32)world::SUPER_CHUNK_BLOCKS);
     const i32 sc0z = (i32)std::floor((f32)around.z / (f32)world::SUPER_CHUNK_BLOCKS);
