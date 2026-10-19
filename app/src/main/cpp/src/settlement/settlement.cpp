@@ -1196,6 +1196,7 @@ void restore(Settlement& s, const Deviation& d) {
     for (const auto& [key, goods] : d.owned)
         for (Resident& r : s.residents) if (r.key == key && !r.newcomer) r.own = goods;
     s.outgoing = d.outgoing;
+    s.freed = d.freed;
     s.touched = true;
 }
 
@@ -1228,6 +1229,7 @@ Deviation deviationOf(const Settlement& s) {
             d.arrived.push_back(std::move(a));
         }
     d.leaving = s.leaving;
+    d.freed = s.freed;
     return d;
 }
 
@@ -1403,6 +1405,17 @@ bool Settlements::bossSlain(SettlementId where, u64 source, u64 siteKey) {
     record(s, EventType::BossSlain, dayOf(now_), source, siteKey, 0, events);
     s.touched = true;
     LOGI("Поселение (%d, %d): весть — хозяин подземелья пал", s.sx, s.sz);
+    return true;
+}
+
+bool Settlements::markFreed(SettlementId where) {
+    auto it = built_.find(where);
+    if (it == built_.end()) return false;
+    Settlement& s = it->second;
+    if (s.freed == 0) s.freed = dayOf(now_) + 1;
+    s.threatMemo = {};   // пост стражи спросит угрозу заново
+    s.touched = true;
+    LOGI("Поселение (%d, %d): освобождено", s.sx, s.sz);
     return true;
 }
 
@@ -1741,6 +1754,7 @@ void Settlements::write(save::ByteWriter& w, const std::vector<SettlementId>& id
             w.varU64(m.arrives);
             w.writeU64(m.why);
         }
+        w.varU64(d.freed);
     }
 }
 
@@ -1828,6 +1842,7 @@ bool Settlements::readMore(save::ByteReader& r) {
         for (Migrant& w : d.leaving)
             if (!readResident(r, w.who) || !r.u64v(w.to) || !r.varU64v(w.arrives) || !r.u64v(w.why))
                 return false;
+        if (!r.varU64v(d.freed)) return false;
         pending_[id] = std::move(d);
     }
     return true;

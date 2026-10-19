@@ -1893,7 +1893,22 @@ void testOneLanguageEverywhere() {
             q.tmpl.targetLocation = { 10, 64, 20 };
             if (hasLatin(quests::questTitle(q).c_str())) ++bad;
             if (hasLatin(quests::questDescription(q).c_str())) ++bad;
+            // Ответ раздатчика на сдачу (С3).
+            if (hasLatin(config::tr(quests::storyChapter(ch).reply))) ++bad;
+            // У «нужды» — каждый исход: еда, товар, звери.
+            if (quests::storyChapter(ch).goal == quests::StoryGoal::Need)
+                for (const auto& [type, item] : { std::pair{ quests::QuestType::Collect, items::ITEM_APPLE },
+                                                  std::pair{ quests::QuestType::Collect, items::ITEM_WOOD },
+                                                  std::pair{ quests::QuestType::Kill, items::ITEM_NONE } }) {
+                    q.tmpl.type = type;
+                    q.tmpl.targetItemId = item;
+                    q.tmpl.targetMobId = mobs::MOB_WOLF;
+                    q.tmpl.requiredCount = 4;
+                    if (hasLatin(quests::questTitle(q).c_str())) ++bad;
+                    if (hasLatin(quests::questDescription(q).c_str())) ++bad;
+                }
         }
+        if (hasLatin(config::tr("What next?"))) ++bad;
         for (auto src : { quests::QuestTextSource::FirstStepVillage,
                           quests::QuestTextSource::FirstStepWood }) {
             quests::Quest q{};
@@ -1956,9 +1971,11 @@ void testOneLanguageEverywhere() {
     // случившееся или видит, чем живёт деревня.
     {
         int bad = 0, lines = 0;
-        for (u16 id = 1; id <= npc::NPC_COUNT + 1; ++id) {
-            const char* root = id < npc::NPC_COUNT ? npc::npcRegistry().get(id).dialogueRoot
-                             : id == npc::NPC_COUNT ? npc::MEMORY_DIALOGUE : npc::SITUATION_DIALOGUE;
+        for (u16 id = 1; id <= npc::NPC_COUNT + 2; ++id) {
+            const char* root = id < npc::NPC_COUNT       ? npc::npcRegistry().get(id).dialogueRoot
+                             : id == npc::NPC_COUNT     ? npc::MEMORY_DIALOGUE
+                             : id == npc::NPC_COUNT + 1 ? npc::SITUATION_DIALOGUE
+                                                        : npc::VICTORY_DIALOGUE;
             if (!root) continue;
             const auto& tm = npc::dialogues().get(root);
             for (const auto& n : tm.nodes) {
@@ -11975,7 +11992,7 @@ void testPauseShowsWorldStats() {
     ui::formatPlaytime(3u * 3600u + 12u * 60u, b, sizeof(b));
     check(std::string(b) == "3 ч 12 мин", "больше — часами и минутами");
     // Доля — от числа глав в story.toml, а не от зашитого: две главы
-    // из семи — 28 %.
+    // из восьми — 25 %.
     check(ui::pauseStoryPercent(0) == 0 &&
           ui::pauseStoryPercent(2) == 200u / quests::storyChapterCount() &&
           ui::pauseStoryPercent(quests::storyChapterCount()) == 100 &&

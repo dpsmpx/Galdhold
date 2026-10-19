@@ -1186,7 +1186,9 @@ void testSliceAroundStartVillage() {
         const ecs::Entity player = reg.create();
         reg.add(player, ecs::Transform{});
         reg.add(player, quests::QuestLog{});
-        reg.add(player, quests::StoryProgress{ 4, 0 });
+        // Пятая по счёту с нуля — подземелье: нулевая — нужда (С3).
+        reg.add(player, quests::StoryProgress{ 5, 0 });
+        check(quests::storyChapter(5).goal == quests::StoryGoal::Dungeon, "глава номер 5 — подземелье");
         const ecs::Entity e = quests::offerStoryChapter(reg, world, player,
                                                         p.at(SliceRole::StartVillage).center);
         const quests::Quest* q = e.valid() ? reg.get<quests::Quest>(e) : nullptr;

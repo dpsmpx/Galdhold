@@ -251,6 +251,11 @@
 "The old diggings are empty now. Some of us have nothing to do." = "Старые выработки опустели. Кому-то из нас теперь нечем заняться."
 
 # ---- Обстоятельства деревни (dialogues.toml, раздел situation) ----
+"Nobody fears the night any more. The children play outside until dark again." = "Ночи больше никто не боится. Дети снова играют на улице дотемна."
+"No more standing at the edge of the village all night. Now I keep watch by my own door." = "Больше не стою ночами на краю деревни. Теперь стерегу у своего порога."
+"The roads are calm, and people come to buy again. Good for trade, good for all of us." = "На дорогах спокойно, и за товаром снова приходят. Торговле хорошо — и всем нам тоже."
+"Look at the fires by the well. Every one of them is for what you have done for us." = "Посмотри на огни у колодца. Каждый из них — за твои дела для нас."
+"We sing at the well again, like in the old days. It is your doing, and everyone knows it." = "У колодца снова поют, как в старые времена. Это твоих рук дело, и все это знают."
 "Beasts prowl close to the village. Nobody goes far after dark." = "Звери бродят у самой деревни. В темноте далеко никто не ходит."
 "Blood was spilled here. The guards keep watch at the edge of the village." = "Здесь пролилась кровь. Стража стоит на краю деревни."
 "The roads are dangerous now. Caravans go missing." = "На дорогах опасно. Караваны пропадают."
@@ -419,6 +424,41 @@
 "materials" = "материалы"
 
 # ---- Сюжетная цепочка ----
+"What the village lacks" = "Чего не хватает деревне"
+"The elder has no errand for a stranger yet, only a worry: the village is short of something it cannot do without." = """\
+    Поручений для чужака у старосты пока нет — есть забота: деревне не \
+    хватает того, без чего ей не прожить."""
+"Food for the village" = "Еда для деревни"
+"The storehouse is nearly empty, and there are more mouths than meals. Bring food." = """\
+    Склад почти пуст, а ртов больше, чем еды. Принести съестного."""
+"What the storehouse lacks" = "Чего нет на складе"
+"The village is running out of something it needs every day, and the trader cannot get more. Bring it." = """\
+    У деревни кончается то, без чего не обойтись и дня, а торговцу его \
+    не достать. Принести."""
+"Beasts at the fence" = "Звери у ограды"
+"Beasts from a den nearby come to the fence at night. Thin them out, so that people dare to step outside again." = """\
+    По ночам к ограде подходят звери из логова неподалёку. Проредить \
+    их, чтобы люди снова решались выйти за порог."""
+"Thank you. Strangers seldom take on our troubles. Now listen: there is more to be done." = """\
+    Спасибо. Чужие редко берутся за наши беды. А теперь слушай: дело \
+    есть и поважнее."""
+"So the road is still open, and the neighbours still stand. That is a weight off my heart." = """\
+    Значит, дорога ещё открыта, и соседи стоят. С души камень."""
+"From up there the whole valley is in view. Now you know where the trouble hides." = """\
+    Сверху видна вся долина. Теперь ты знаешь, где прячется беда."""
+"What the ruins kept is yours now. Use it better than those who walled it up." = """\
+    Что хранили руины, теперь твоё. Распорядись им лучше тех, кто его \
+    замуровал."""
+"There are fewer beasts, and people walk the road again. But something still stirs beneath the earth." = """\
+    Зверей стало меньше, люди снова ходят по дороге. Но под землёй \
+    что-то ещё ворочается."""
+"It is over. What waited down there waits no longer. The village owes you its quiet nights." = """\
+    Всё кончено. То, что ждало внизу, больше не ждёт. Деревня обязана \
+    тебе спокойными ночами."""
+"So the dead forest is real. Then so is the castle." = """\
+    Значит, мёртвый лес и правда есть. Тогда есть и замок."""
+"Nobody from here has ever gone that far. And yet here you stand again." = """\
+    Отсюда так далеко не ходил никто. А ты снова здесь."""
 "The road to the neighbours" = "Дорога к соседям"
 "The elder asks you to follow the stone road to the next village and find out why nobody comes from there." = """\
     Старик просит дойти до соседней деревни по каменной дороге и \
@@ -449,7 +489,9 @@
     живёт на его дне, ждёт уже давно. Покончить с ним."""
 
 "Need %d." = "Нужно %d."
+"Bring: %s × %d." = "Принести: %s × %d."
 "Head for (%d, %d)." = "Идти к (%d, %d)."
+"What next?" = "Что дальше?"
 
 # ---- Первая цель ----
 "Find people" = "Найти людей"

@@ -8,9 +8,12 @@
 #include "../world/slice.h"
 #include "../mobs/spawner.h"
 #include "../ecs/components.h"
+#include "../items/item_def.h"
 #include "../progression/abilities.h"
+#include "../settlement/situation.h"
 #include "../core/log.h"
 #include "../data/toml.h"
+#include <algorithm>
 #include <cstdio>
 #include <cmath>
 #include <string>
@@ -24,8 +27,14 @@ struct Story {
     StoryChapter chapters[STORY_CHAPTERS_MAX];
     std::string  titles[STORY_CHAPTERS_MAX];
     std::string  texts[STORY_CHAPTERS_MAX];
+    std::string  replies[STORY_CHAPTERS_MAX];
+    std::string  needTitles[STORY_CHAPTERS_MAX][(u32)StoryNeed::Count];
+    std::string  needTexts[STORY_CHAPTERS_MAX][(u32)StoryNeed::Count];
     u8           count = 0;
 };
+
+/// Разделы исходов главы «нужда» в story.toml, в порядке StoryNeed.
+constexpr const char* NEED_SECTIONS[(u32)StoryNeed::Count] = { "food", "goods", "beasts" };
 
 Story& story() {
     static Story s;
@@ -49,19 +58,43 @@ bool loadStory(const platform::Assets& assets, data::Errors& err) {
         }
         const u8 i = st.count;
         StoryChapter& c = st.chapters[i];
-        st.titles[i] = t.string("title", err);
-        st.texts[i]  = t.string("text", err);
+        st.titles[i]  = t.string("title", err);
+        st.texts[i]   = t.string("text", err);
+        st.replies[i] = t.string("reply", err);
         c.title = st.titles[i].c_str();
         c.text  = st.texts[i].c_str();
+        c.reply = st.replies[i].c_str();
         if (!t.has("goal")) t.fail(err, "goal", "обязательное поле не задано");
         c.goal = (StoryGoal)t.choice(
             "goal", { "next_village", "blight", "castle", "treasure", "lair",
-                      "watchtower", "dungeon" },
+                      "watchtower", "dungeon", "need" },
             (u32)StoryGoal::NextVillage, err);
+        // «Нужда» — «принеси», пока не выдана: что выйдет на деле,
+        // решает деревня при выдаче.
         c.type = c.goal == StoryGoal::Treasure ? QuestType::Treasure
                : c.goal == StoryGoal::Lair     ? QuestType::Kill
                : c.goal == StoryGoal::Dungeon  ? QuestType::Kill
+               : c.goal == StoryGoal::Need     ? QuestType::Collect
                :                                 QuestType::Explore;
+        c.freesVillage = t.boolean("frees_village", false, err);
+        if (c.goal == StoryGoal::Need) {
+            for (const std::string& key : t.strings("need_items", err)) {
+                const u16 id = items::itemByKey(key);
+                if (id == items::ITEM_NONE) t.fail(err, "need_items", "нет такого предмета: " + key);
+                else c.needItems.push_back(id);
+            }
+            if (c.needItems.empty()) t.fail(err, "need_items", "нечего попросить принести");
+            for (u32 v = 0; v < (u32)StoryNeed::Count; ++v) {
+                data::Table nt = t.table(NEED_SECTIONS[v], err);
+                st.needTitles[i][v] = nt.string("title", err);
+                st.needTexts[i][v]  = nt.string("text", err);
+                nt.finish(err);
+            }
+            for (u32 v = 0; v < (u32)StoryNeed::Count; ++v) {
+                c.needTitle[v] = st.needTitles[i][v].c_str();
+                c.needText[v]  = st.needTexts[i][v].c_str();
+            }
+        }
         if (!t.has("difficulty")) t.fail(err, "difficulty", "обязательное поле не задано");
         c.difficulty = (QuestDifficulty)t.choice(
             "difficulty", { "trivial", "easy", "normal", "hard", "epic" },
@@ -99,6 +132,48 @@ const StoryChapter& storyChapter(u8 index) {
     }
     if (index >= st.count) index = st.count - 1;
     return st.chapters[index];
+}
+
+StoryNeed storyNeedOf(const Quest& q) {
+    if (q.tmpl.type != QuestType::Collect) return StoryNeed::Beasts;
+    return items::items().isFood(q.tmpl.targetItemId) ? StoryNeed::Food : StoryNeed::Goods;
+}
+
+const char* storyTitleOf(const Quest& q) {
+    const StoryChapter& c = storyChapter(q.storyChapter);
+    if (c.goal == StoryGoal::Need)
+        if (const char* t = c.needTitle[(u32)storyNeedOf(q)]) return t;
+    return c.title;
+}
+
+const char* storyTextOf(const Quest& q) {
+    const StoryChapter& c = storyChapter(q.storyChapter);
+    if (c.goal == StoryGoal::Need)
+        if (const char* t = c.needText[(u32)storyNeedOf(q)]) return t;
+    return c.text;
+}
+
+u32 releaseStoryOffer(ecs::Registry& reg, ecs::Entity player) {
+    auto* sp = reg.get<StoryProgress>(player);
+    if (!sp || sp->activeId == 0) return 0;
+    if (const auto* log = reg.get<QuestLog>(player))
+        for (const ecs::Entity qe : log->activeQuests)
+            if (const auto* q = reg.get<Quest>(qe); q && q->id == sp->activeId) return 0;
+    u32 dropped = 0;
+    auto& pool = reg.pool<Quest>();
+    for (usize i = 0; i < pool.size(); ++i) {
+        const ecs::Entity qe = pool.entityAt((u32)i);
+        const Quest* q = reg.get<Quest>(qe);
+        if (q && q->id == sp->activeId && q->state == QuestState::Available) {
+            dropped = qe.id;
+            break;
+        }
+    }
+    if (dropped != 0) reg.destroy(reg.fromId(dropped));
+    LOGI("Сюжет: глава %u предложена и не взята — предложение снято",
+         (unsigned)(sp->chapter + 1));
+    sp->activeId = 0;
+    return dropped;
 }
 
 bool storyFinished(ecs::Registry& reg, ecs::Entity player) {
@@ -187,6 +262,22 @@ const world::SliceSite* sliceSite(const world::SlicePlan& plan, world::SliceRole
     return dx * dx + dz * dz <= reach * reach ? &s : nullptr;
 }
 
+/// Кого бить в логове этого вида; MOB_NONE — вид без твари.
+u16 lairMob(world::LairKind kind) {
+    switch (kind) {
+        case world::LairKind::Wolves:    return mobs::MOB_WOLF;
+        case world::LairKind::Skeletons: return mobs::MOB_SKELETON;
+        case world::LairKind::Goblins:   return mobs::MOB_GOBLIN;
+        case world::LairKind::Slimes:    return mobs::MOB_SLIME;
+        default:                         return mobs::MOB_NONE;
+    }
+}
+
+/// Сколько зверей перебить, когда деревне нужна защита от логова по
+/// соседству: отогнать от околицы, а не вычистить логово — это глава
+/// «Логово».
+constexpr i32 NEED_BEASTS = 4;
+
 /// Жив ли ещё босс подземелья в ячейке. Помнит это спавнер — служба
 /// реестра; без него (проверки, ролик) босс считается живым.
 bool bossAlive(const ecs::Registry& reg, i32 sx, i32 sz) {
@@ -199,7 +290,8 @@ bool bossAlive(const ecs::Registry& reg, i32 sx, i32 sz) {
 ecs::Entity offerStoryChapter(ecs::Registry& reg,
                               world::ChunkManager& world,
                               ecs::Entity player,
-                              const glm::ivec3& around)
+                              const glm::ivec3& around,
+                              settlement::SettlementId home)
 {
     auto* sp = reg.get<StoryProgress>(player);
     if (!sp) {
@@ -358,17 +450,59 @@ ecs::Entity offerStoryChapter(ecs::Registry& reg,
                                      q.tmpl.targetLocation = l.center; }
                 }
             if (kind != world::LairKind::None) {
-                q.tmpl.targetMobId = mobs::mobIdForBiome(world::Plains, true, 0);
-                switch (kind) {
-                    case world::LairKind::Wolves:    q.tmpl.targetMobId = mobs::MOB_WOLF; break;
-                    case world::LairKind::Skeletons: q.tmpl.targetMobId = mobs::MOB_SKELETON; break;
-                    case world::LairKind::Goblins:   q.tmpl.targetMobId = mobs::MOB_GOBLIN; break;
-                    case world::LairKind::Slimes:    q.tmpl.targetMobId = mobs::MOB_SLIME; break;
-                    default: break;
-                }
+                q.tmpl.targetMobId = lairMob(kind);
+                if (q.tmpl.targetMobId == mobs::MOB_NONE)
+                    q.tmpl.targetMobId = mobs::mobIdForBiome(world::Plains, true, 0);
                 q.tmpl.requiredCount = 8;
                 targeted = true;
             }
+            break;
+        }
+        case StoryGoal::Need: {
+            // Чего не хватает деревне раздатчика сейчас (С3, решение
+            // автора 18 октября 2026). Принесённое ляжет на её склад
+            // (npc::applyChoice, сдача), и нужда уйдёт на деле.
+            const auto* all = reg.service<settlement::Settlements>();
+            const settlement::Settlement* s =
+                all && home != settlement::NO_SETTLEMENT ? all->find(home) : nullptr;
+            if (!s) break;
+            const settlement::Situation sit = settlement::situationOf(*s, &gen);
+            // Еда — любая: жители едят то, чего на складе больше. Просят
+            // посильную игроку, которой на складе меньше всего. Товар —
+            // тот самый, если игрок может его добыть или сделать.
+            u16 ask = items::ITEM_NONE;
+            if (sit.need == settlement::Need::Food) {
+                u32 least = ~0u;
+                for (const u16 id : def.needItems)
+                    if (items::items().isFood(id) && s->stockOf(id) < least) { least = s->stockOf(id); ask = id; }
+            } else if (sit.need == settlement::Need::Goods &&
+                       std::find(def.needItems.begin(), def.needItems.end(), sit.needItem) !=
+                           def.needItems.end()) {
+                ask = sit.needItem;
+            }
+            if (ask != items::ITEM_NONE) {
+                q.tmpl.type = QuestType::Collect;
+                q.tmpl.targetItemId = ask;
+                q.tmpl.requiredCount = 2 + 2 * std::max<i32>(1, sit.needLevel);
+                targeted = true;
+                break;
+            }
+            // Нужды, которую закроет игрок, нет — тогда звери из логова
+            // по соседству: та же угроза, что держит стражу у околицы
+            // (Threat::Beasts). У освобождённой деревни её уже нет.
+            if (s->freed != 0) break;
+            for (i32 dz = -1; dz <= 1 && !targeted; ++dz)
+                for (i32 dx = -1; dx <= 1 && !targeted; ++dx) {
+                    if (!dx && !dz) continue;
+                    const auto l = world::lairAt(s->sx + dx, s->sz + dz, seed, &gen);
+                    const u16 mob = l.exists ? lairMob(l.kind) : mobs::MOB_NONE;
+                    if (mob == mobs::MOB_NONE) continue;
+                    q.tmpl.type = QuestType::Kill;
+                    q.tmpl.targetMobId = mob;
+                    q.tmpl.targetLocation = l.center;
+                    q.tmpl.requiredCount = NEED_BEASTS;
+                    targeted = true;
+                }
             break;
         }
         case StoryGoal::Watchtower: {
@@ -417,8 +551,17 @@ ecs::Entity offerStoryChapter(ecs::Registry& reg,
             break;
         }
     }
-    if (!targeted) return {};
-
+    if (!targeted) {
+        // Деревне не о чем просить — глава «нужда» пропускается, и
+        // цепочка идёт дальше: ждать, пока у деревни случится беда,
+        // значило бы остановить сюжет.
+        if (def.goal == StoryGoal::Need) {
+            LOGI("Сюжет: глава %u — деревне не о чем просить, дальше", (unsigned)(ch + 1));
+            ++sp->chapter;
+            return offerStoryChapter(reg, world, player, around, home);
+        }
+        return {};
+    }
 
     const ecs::Entity e = reg.create();
     reg.add(e, q);

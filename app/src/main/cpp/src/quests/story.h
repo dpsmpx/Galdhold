@@ -6,8 +6,10 @@
 #include "../core/types.h"
 #include "../ecs/registry.h"
 #include "../world/chunk_manager.h"
+#include "../settlement/event.h"
 #include "quest_def.h"
 #include <string>
+#include <vector>
 
 namespace platform { class Assets; }
 namespace data { class Errors; }
@@ -38,18 +40,48 @@ enum class StoryGoal : u8 {
     Lair,          ///< логово: перебить тех, кто в нём водится
     Watchtower,    ///< сторожевая башня: подняться на площадку
     Dungeon,       ///< подземелье: победить его босса
+    /// Нужда деревни раздатчика (settlement::situationOf; С3, решение
+    /// автора 18 октября 2026): принести то, чего не хватает, — еду
+    /// или товар; нет такой нужды — перебить зверей из логова по
+    /// соседству. Просить не о чем — глава пропускается.
+    Need,
 };
+
+/// Чем обернулась глава «нужда»: от этого её название и рассказ.
+/// Не хранится — следует из задания (StoryChapter::variantOf).
+enum class StoryNeed : u8 { Food = 0, Goods, Beasts, Count };
 
 /// Глава: текст, цель и награда. Не зависит от мира — цель в мире
 /// ищется при выдаче.
 struct StoryChapter {
     const char*     title = "";
     const char*     text  = "";
+    /// Что отвечает раздатчик, когда главу сдают (С3): он узнаёт, чем
+    /// кончилось, и говорит об этом — а потом даёт следующую.
+    const char*     reply = "";
     QuestType       type  = QuestType::Explore;
     StoryGoal       goal  = StoryGoal::NextVillage;
     QuestDifficulty difficulty = QuestDifficulty::Easy;
     QuestRewards    rewards{};
+    /// Сдана — деревня раздатчика освобождена (С3): угроза снята,
+    /// огни у колодца, жители говорят о победе
+    /// (settlement::Settlements::markFreed).
+    bool            freesVillage = false;
+    /// Только у главы «нужда»: что раздатчик вправе попросить
+    /// принести — то, что игрок может добыть или сделать сам. Нужда в
+    /// другом — глава идёт к зверям.
+    std::vector<u16> needItems;
+    /// Только у главы «нужда»: название и рассказ на каждый исход.
+    const char*     needTitle[(u32)StoryNeed::Count] = {};
+    const char*     needText [(u32)StoryNeed::Count] = {};
 };
+
+/// Исход главы «нужда» по её заданию: «принеси» еду или товар,
+/// «перебей» — звери.
+StoryNeed storyNeedOf(const Quest& q);
+/// Название и рассказ главы этого задания — у «нужды» по исходу.
+const char* storyTitleOf(const Quest& q);
+const char* storyTextOf(const Quest& q);
 
 /// Главы из content/story.toml (DECISIONS Р8), в порядке файла.
 /// Файл заменяет всё прежнее.
@@ -73,11 +105,29 @@ const StoryChapter& storyChapter(u8 index);
 /// оттуда: цепочка проводит по срезу по порядку, а не по ближайшему
 /// случайному месту. Ищутся вокруг — если игрок ушёл от среза далеко.
 ///
+/// Глава «нужда» спрашивает поселение раздатчика `home` (его склад и
+/// угрозу — служба settlement::Settlements реестра). Нет поселения или
+/// службы, или просить не о чем — глава засчитывается пропущенной, и
+/// выдаётся следующая.
+///
 /// @return сущность задания или недействительная, если выдавать нечего
 ecs::Entity offerStoryChapter(ecs::Registry& reg,
                               world::ChunkManager& world,
                               ecs::Entity player,
-                              const glm::ivec3& around);
+                              const glm::ivec3& around,
+                              settlement::SettlementId home = settlement::NO_SETTLEMENT);
+
+/// Предложенная и не взятая глава не держит цепочку. StoryProgress::
+/// activeId ставится при предложении, а предложенное не сохраняется и
+/// уходит вместе с раздатчиком из памяти: после загрузки или ухода
+/// цепочка стояла бы навсегда. Глава в журнале игрока — на руках, и
+/// ничего не меняется. Иначе activeId снимается, а предложение, если
+/// оно ещё лежит, уничтожается.
+///
+/// @return номер уничтоженной сущности предложения (0 — её не было):
+///         тот, кто её предлагал (npc::NpcAI::offeredQuest), должен
+///         её забыть
+u32 releaseStoryOffer(ecs::Registry& reg, ecs::Entity player);
 
 /// Отметить главу сданной и подвинуть цепочку.
 /// @return true, если это была именно сюжетная глава

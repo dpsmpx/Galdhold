@@ -149,12 +149,16 @@ Situation situationOf(const Settlement& s, const world::TerrainGenerator* terrai
     out.plenty = out.need == Need::None && foodWanted > 0 && food * 2 >= foodWanted * 3;
 
     // ---- Угроза: насилие, дороги, звери — по силе ----
+    // Освобождённой деревне (С3, Settlement::freed) не грозит то, что
+    // было известно до дня освобождения, и не грозят звери логова по
+    // соседству: стража уходит с околицы. Новое — снова угроза.
     u64 killed = 0, lost = 0, left = 0, arrived = 0, starved = 0;
     for (const Event& e : s.journal) {
         if (e.day < since) continue;
+        const bool answered = s.freed != 0 && e.day < s.freed;
         switch (e.type) {
-            case EventType::ResidentKilled: ++killed;  break;
-            case EventType::CaravanLost:    ++lost;    break;
+            case EventType::ResidentKilled: if (!answered) ++killed; break;
+            case EventType::CaravanLost:    if (!answered) ++lost;   break;
             case EventType::Left:           ++left;    break;
             case EventType::Arrived:        ++arrived; break;
             case EventType::Starved:        ++starved; break;
@@ -162,7 +166,7 @@ Situation situationOf(const Settlement& s, const world::TerrainGenerator* terrai
         }
     }
     u8 beasts = 0;
-    if (terrain) {
+    if (terrain && s.freed == 0) {
         for (i32 dz = -1; dz <= 1 && !beasts; ++dz)
             for (i32 dx = -1; dx <= 1 && !beasts; ++dx)
                 if ((dx || dz) && world::lairAt(s.sx + dx, s.sz + dz, s.worldSeed, terrain).exists)

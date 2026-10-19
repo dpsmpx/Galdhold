@@ -284,12 +284,62 @@ u32 situationNode(const settlement::Situation& s, bool trader) {
     return 0;
 }
 
-Greeting greetingOf(u32 memoryLine, bool deeds, u32 situationLine) {
+u32 victoryNode(NpcRole role, u64 residentKey) {
+    switch (role) {
+        case NpcRole::Guard:      return 2;
+        case NpcRole::Trader:     return 3;
+        case NpcRole::QuestGiver: return 4;
+        default:                  return (residentKey & 1u) ? 5u : 1u;
+    }
+}
+
+Greeting greetingOf(u32 memoryLine, bool deeds, u32 situationLine, bool freed) {
     if (memoryLine != 0) return Greeting::Memory;
+    if (freed) return Greeting::Victory;
     if (deeds) return Greeting::Deeds;
     if (situationLine != 0) return Greeting::Situation;
     return Greeting::Plain;
 }
+
+namespace {
+
+/// Очередная глава сюжета от раздатчика `npcEntity`. Предложенная и не
+/// взятая прежде (у него же или у другого — тот мог уйти из памяти)
+/// цепочку не держит: её предложение снимается, и кто её предлагал —
+/// забывает (quests::releaseStoryOffer). Глава «нужда» спрашивает
+/// деревню раздатчика.
+ecs::Entity offerNextChapter(ecs::Registry& reg, world::ChunkManager& world,
+                             u32 playerEntity, u32 npcEntity, const glm::ivec3& npcPos) {
+    const ecs::Entity player = reg.fromId(playerEntity);
+    if (const u32 dropped = quests::releaseStoryOffer(reg, player)) {
+        auto& ais = reg.pool<NpcAI>();
+        for (usize i = 0; i < ais.size(); ++i)
+            if (auto* other = reg.get<NpcAI>(ais.entityAt((u32)i)); other && other->offeredQuest == dropped)
+                other->offeredQuest = 0;
+    }
+    const auto* tag = reg.get<NpcTag>(npcEntity);
+    return quests::offerStoryChapter(reg, world, player, npcPos,
+                                     tag ? tag->home : settlement::NO_SETTLEMENT);
+}
+
+/// Узел предложения: описание задания `offered` и «взять» или «не
+/// сейчас». Предлагать нечего — вариантов нет.
+void fillOfferNode(ecs::Registry& reg, DialogueNode& node, u32 offered) {
+    node.choices.clear();
+    auto* q = reg.get<quests::Quest>(offered);
+    if (!q || q->state != quests::QuestState::Available) return;
+    DialogueChoice accept{};
+    accept.text = config::tr("Accept quest.");
+    accept.action = DialogueAction::AcceptQuest;
+    node.choices.push_back(accept);
+    DialogueChoice decline{};
+    decline.text = config::tr("Not now.");
+    decline.action = DialogueAction::EndDialogue;
+    node.choices.push_back(decline);
+    node.text = quests::questDescription(*q);
+}
+
+} // namespace
 
 // ============================================================
 // startDialogue
@@ -379,13 +429,18 @@ bool startDialogue(ecs::Registry& reg,
         const world::VillageSite v = world::villageAtPoint(world, at);
         const bool deeds = v.exists && world::villageDeeds(world, v) > 0;
 
-        u32 memoryLine = 0, situationLine = 0;
+        u32 memoryLine = 0, situationLine = 0, victoryLine = 0;
         if (auto* tag = reg.get<NpcTag>(npcEntity); tag && hasHome(*tag) && tag->persistKey)
             if (const auto* all = reg.service<settlement::Settlements>()) {
                 memoryLine = memoryNode(settlement::recall(*all, tag->home, tag->persistKey));
-                if (const settlement::Settlement* s = all->find(tag->home); s && memoryLine == 0 && !deeds)
-                    situationLine = situationNode(settlement::situationOf(*s, &world.generator()),
-                                                  tag->id == NPC_TRADER);
+                if (const settlement::Settlement* s = all->find(tag->home)) {
+                    // Освобождённая деревня говорит о победе (С3).
+                    if (s->freed != 0)
+                        victoryLine = victoryNode(npcRegistry().get(tag->id).role, tag->persistKey);
+                    if (memoryLine == 0 && !deeds && victoryLine == 0)
+                        situationLine = situationNode(settlement::situationOf(*s, &world.generator()),
+                                                      tag->id == NPC_TRADER);
+                }
             }
 
         auto say = [&](const char* section, u32 line) {
@@ -411,9 +466,10 @@ bool startDialogue(ecs::Registry& reg,
         }
         if (const u32 keepsake = keepsakeNode(reg, playerEntity, sliceStart)) {
             say(KEEPSAKE_DIALOGUE, keepsake);
-        } else switch (greetingOf(memoryLine, deeds, situationLine)) {
+        } else switch (greetingOf(memoryLine, deeds, situationLine, victoryLine != 0)) {
             case Greeting::Memory:    say(MEMORY_DIALOGUE, memoryLine); break;
             case Greeting::Situation: say(SITUATION_DIALOGUE, situationLine); break;
+            case Greeting::Victory:   say(VICTORY_DIALOGUE, victoryLine); break;
             case Greeting::Deeds:
                 if (auto* root = active->findNode(tmpl.rootNodeId))
                     root->text = "Good to see you again. The village "
@@ -482,9 +538,7 @@ bool startDialogue(ecs::Registry& reg,
             ecs::Entity qe{};
             if (auto* tag = reg.get<NpcTag>(npcEntity)) {
                 if (npcRegistry().get(tag->id).role == NpcRole::QuestGiver)
-                    qe = quests::offerStoryChapter(reg, world,
-                                                   reg.fromId(playerEntity),
-                                                   npcPos);
+                    qe = offerNextChapter(reg, world, playerEntity, npcEntity, npcPos);
             }
             if (!qe.valid()) qe = quests::generateQuest(reg, world, opts);
             if (qe.valid()) {
@@ -495,29 +549,7 @@ bool startDialogue(ecs::Registry& reg,
         }
 
         // Обновляем узел 2 — опции про квест
-        auto* node = active->findNode(2);
-        if (node) {
-            node->choices.clear();
-
-            if (auto* q = reg.get<quests::Quest>(ai->offeredQuest)) {
-                if (q->state == quests::QuestState::Available) {
-                    DialogueChoice accept{};
-                    accept.text = config::tr("Accept quest.");
-                    accept.action = DialogueAction::AcceptQuest;
-                    accept.nextNodeId = 0;
-                    node->choices.push_back(accept);
-
-                    DialogueChoice decline{};
-                    decline.text = config::tr("Not now.");
-                    decline.action = DialogueAction::EndDialogue;
-                    decline.nextNodeId = 0;
-                    node->choices.push_back(decline);
-
-                    // Обновим текст узла описанием квеста
-                    node->text = quests::questDescription(*q);
-                }
-            }
-        }
+        if (auto* node = active->findNode(2)) fillOfferNode(reg, *node, ai->offeredQuest);
     }
 
     // CompleteQuest — всегда добавляем опцию «сдать квест», если есть готовые
@@ -612,6 +644,7 @@ bool applyChoice(ecs::Registry& reg,
         // же и после загрузки, и после того, как житель ушёл из памяти
         // и вернулся.
         const u64 speaker = reg.stableId(reg.fromId(dlg.npcEntity));
+        const char* storyReply = nullptr;
         for (auto qe : log->activeQuests) {
             auto* q = reg.get<quests::Quest>(qe);
             if (!q) continue;
@@ -646,10 +679,20 @@ bool applyChoice(ecs::Registry& reg,
             // Сюжет двигается ТОЛЬКО сдачей: дойти до места мало,
             // надо вернуться и рассказать. Иначе следующая глава
             // выдавалась бы игроку прямо посреди леса.
-            if (q->isStory())
-                quests::completeStoryChapter(reg,
-                                             reg.fromId(dlg.playerEntity),
-                                             q->id);
+            bool freed = false;
+            if (q->isStory()) {
+                const quests::StoryChapter& ch = quests::storyChapter(q->storyChapter);
+                if (quests::completeStoryChapter(reg, reg.fromId(dlg.playerEntity), q->id))
+                    storyReply = ch.reply;
+                // Глава освобождает деревню раздатчика (С3, решение
+                // автора 18 октября 2026): угроза снята — стража уходит
+                // с околицы, у колодца горят все огни, жители говорят о
+                // победе.
+                if (ch.freesVillage)
+                    if (settlement::Settlement* home = npcHome(reg, dlg.npcEntity))
+                        if (auto* all = reg.service<settlement::Settlements>())
+                            freed = all->markFreed(home->id);
+            }
 
             // ---- След в мире ----
             //
@@ -667,6 +710,8 @@ bool applyChoice(ecs::Registry& reg,
                                      (i32)gtf->position.z };
                 const world::VillageSite v = world::villageAtPoint(world, at);
                 if (v.exists) world::lightVillageDeed(world, v);
+                for (u32 i = 0; freed && v.exists && i < world::VILLAGE_DEED_SPOTS; ++i)
+                    if (!world::lightVillageDeed(world, v)) break;
             }
 
             // Обновляем состояние и историю
@@ -679,6 +724,54 @@ bool applyChoice(ecs::Registry& reg,
             // Удалить сущность квеста
             reg.destroy(qe);
             break;
+        }
+
+        // Раздатчик отвечает на сданную главу и даёт следующую (С3,
+        // решение автора 18 октября 2026): вернулся к нему — он говорит,
+        // чем кончилось, и что дальше.
+        if (storyReply) {
+            auto* ai = reg.get<NpcAI>(dlg.npcEntity);
+            if (ai && ai->offeredQuest != 0) {
+                // Поручение, предложенное, пока глава была на руках,
+                // уступает место следующей главе.
+                const auto* off = reg.get<quests::Quest>(ai->offeredQuest);
+                if (!off || (off->state == quests::QuestState::Available && !off->isStory())) {
+                    if (off) reg.destroy(reg.fromId(ai->offeredQuest));
+                    ai->offeredQuest = 0;
+                }
+            }
+            if (ai && ai->offeredQuest == 0) {
+                glm::ivec3 npcPos{ 0 };
+                if (auto* tf = reg.get<ecs::Transform>(dlg.npcEntity))
+                    npcPos = { (i32)tf->position.x, (i32)tf->position.y, (i32)tf->position.z };
+                const ecs::Entity next = offerNextChapter(reg, world, dlg.playerEntity, dlg.npcEntity, npcPos);
+                if (auto* nq = reg.get<quests::Quest>(next)) {
+                    nq->giverId = speaker;
+                    ai->offeredQuest = next.id;
+                }
+            }
+            DialogueNode reply{};
+            reply.id = STORY_REPLY_NODE;
+            reply.text = config::tr(storyReply);
+            DialogueNode* offerNode = dlg.findNode(2);
+            if (ai && ai->offeredQuest != 0 && offerNode) {
+                fillOfferNode(reg, *offerNode, ai->offeredQuest);
+                if (!offerNode->choices.empty()) {
+                    DialogueChoice next{};
+                    next.text = config::tr("What next?");
+                    next.nextNodeId = 2;
+                    reply.choices.push_back(next);
+                }
+            }
+            DialogueChoice bye{};
+            bye.text = config::tr("Farewell.");
+            bye.action = DialogueAction::EndDialogue;
+            reply.choices.push_back(bye);
+            std::erase_if(dlg.nodes, [](const DialogueNode& n) { return n.id == STORY_REPLY_NODE; });
+            dlg.nodes.push_back(std::move(reply));
+            dlg.currentNodeId = STORY_REPLY_NODE;
+            dlg.highlightedChoice = -1;
+            return true;
         }
 
         dlg.active = false;

@@ -57,7 +57,7 @@ const char* collectTargetName(const Quest& q) {
 std::string questTitle(const Quest& q) {
     switch (q.textSource) {
         case QuestTextSource::Story:
-            return config::tr(storyChapter(q.storyChapter).title);
+            return config::tr(storyTitleOf(q));
         case QuestTextSource::FirstStepVillage:
         case QuestTextSource::FirstStepWood:
             return config::tr(firstStepTitle(q.textSource));
@@ -87,10 +87,12 @@ std::string questDescription(const Quest& q) {
             // требуется на деле: сколько бить или куда идти. Текст
             // главы — это история, а не задание, и без этой строки
             // игрок читает красивое и не понимает, что ему делать.
-            std::string s = config::tr(storyChapter(q.storyChapter).text);
+            std::string s = config::tr(storyTextOf(q));
             s += ' ';
             if (q.tmpl.type == QuestType::Kill)
                 s += config::trf("Need %d.", q.tmpl.requiredCount);
+            else if (q.tmpl.type == QuestType::Collect)
+                s += config::trf("Bring: %s × %d.", collectTargetName(q), q.tmpl.requiredCount);
             else
                 s += config::trf("Head for (%d, %d).",
                                  q.tmpl.targetLocation.x,

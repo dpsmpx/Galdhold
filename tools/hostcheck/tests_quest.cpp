@@ -571,8 +571,11 @@ void testStoryChainRunsInOrder() {
     auto* sp = reg.get<quests::StoryProgress>(player);
     check(sp != nullptr, "продвижение по цепочке записано на игрока");
     if (!sp) return;
-    check(sp->chapter == 0, "пройденных глав пока нет");
-    check(sp->activeId != 0, "но одна уже на руках");
+    // Первая глава — нужда деревни раздатчика (С3); раздатчика с
+    // деревней здесь нет, просить не о чем — она пропущена.
+    check(sp->chapter == 1 && quests::storyChapter(0).goal == quests::StoryGoal::Need,
+          "глава «нужда» без деревни пропущена — пройдено ровно ею");
+    check(sp->activeId != 0, "а следующая уже на руках");
 
     const ecs::Entity again = quests::offerStoryChapter(reg, world, player, home);
     check(!again.valid(),
@@ -582,7 +585,7 @@ void testStoryChainRunsInOrder() {
     check(qq != nullptr, "задание первой главы существует");
     if (!qq) return;
     check(qq->isStory(), "и оно помечено сюжетным");
-    check(qq->storyChapter == 0, "это первая глава");
+    check(qq->storyChapter == 1, "это глава за нуждой — дорога к соседям");
     check(!quests::questTitle(*qq).empty(), "у главы есть название");
     check(!quests::questDescription(*qq).empty(), "и текст");
     check(qq->rewards.xp > 0, "и награда");
@@ -606,18 +609,18 @@ void testStoryChainRunsInOrder() {
     // рассказать. Иначе следующая глава выдавалась бы посреди леса.
     check(!quests::completeStoryChapter(reg, player, 999999u),
           "чужой квест цепочку не двигает");
-    check(sp->chapter == 0, "и глава не сменилась");
+    check(sp->chapter == 1, "и глава не сменилась");
 
     check(quests::completeStoryChapter(reg, player, qq->id),
           "сдача главы принята");
-    check(sp->chapter == 1, "цепочка сдвинулась");
+    check(sp->chapter == 2, "цепочка сдвинулась");
     check(sp->activeId == 0, "и рук снова свободны");
 
     // ---- 3. Дальше идут следующие главы, а не та же ----
-    int handed = 1;
+    int handed = 2;   // пропущенная нужда и дорога
     const u8 chapters = quests::storyChapterCount();
-    u8 seen[quests::STORY_CHAPTERS_MAX] = { 1 };
-    for (u8 i = 1; i < chapters; ++i) {
+    u8 seen[quests::STORY_CHAPTERS_MAX] = { 1, 1 };
+    for (u8 i = 2; i < chapters; ++i) {
         const ecs::Entity qe = quests::offerStoryChapter(reg, world, player, home);
         if (!qe.valid()) break;   // нужного места рядом нет — честно
         auto* q = reg.get<quests::Quest>(qe);
@@ -2041,7 +2044,9 @@ void testStoryChainRealPath() {
         // Две первые главы: к соседям и на башню (за неё — рывок).
         for (int ch = 0; ok && ch < 2; ++ch) {
             atChapter = ch;
-            if (auto* ai = reg.get<npc::NpcAI>(giver)) { ai->offeredQuest = 0; ai->offerCooldown = 0.f; }
+            // Следующую главу раздатчик предлагает сразу при сдаче (С3):
+            // её и берут — разговор с ним её и показывает.
+            if (auto* ai = reg.get<npc::NpcAI>(giver)) ai->offerCooldown = 0.f;
             ok = choose(npc::DialogueAction::AcceptQuest);
             stage = "не взята у раздатчика";
             sp = reg.get<quests::StoryProgress>(p);

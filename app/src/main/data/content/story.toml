@@ -5,10 +5,16 @@
 # есть, а не заменить собой игру. Текст пишется по-английски, он же
 # ключ словаря перевода.
 #
-# Первые пять глав проводят по срезу у начала пути (world/slice.h): от
-# стартовой деревни по дороге к соседям, на сторожевую башню, к кладу
-# под руиной, в логово и вниз, к боссу подземелья. Две последние уводят
-# дальше — в Чёрный лес и к замку в нём.
+# Первая глава — о нужде деревни, где её берут (С3, решение автора
+# 18 октября 2026). Следующие пять проводят по срезу у начала пути
+# (world/slice.h): от стартовой деревни по дороге к соседям, на
+# сторожевую башню, к кладу под руиной, в логово и вниз, к боссу
+# подземелья. Две последние уводят дальше — в Чёрный лес и к замку в нём.
+#
+# Каждая глава сдаётся тому, кто её дал: вернуться к нему, он отвечает
+# (reply) и тут же предлагает следующую. Глава, что освобождает деревню
+# (frees_village), снимает с неё угрозу: стража уходит с околицы, у
+# колодца загораются все огни, жители говорят о победе.
 #
 # Цель главы ищется В МИРЕ кодом (quests::offerStoryChapter): место
 # среза, если оно есть и недалеко, иначе ближайшее вокруг игрока. Не
@@ -16,6 +22,11 @@
 # хуже, чем не дать задания. Какая цель — поле goal, и от него же вид
 # задания:
 #   next_village   деревня по ту сторону дороги (дойти)
+#   need           чего не хватает деревне раздатчика сейчас
+#                  (settlement::situationOf): принести еду или товар из
+#                  need_items; нет такой нужды — перебить зверей из
+#                  логова по соседству; просить не о чем — глава
+#                  пропускается
 #   watchtower     сторожевая башня среза (подняться на площадку)
 #   treasure       тайник под руинами (докопаться)
 #   lair           логово: перебить тех, кто в нём водится
@@ -23,8 +34,9 @@
 #   blight         ближайший Чёрный лес (дойти)
 #   castle         ближайший замок (дойти)
 #
-# Поля (обязательны все, кроме ability):
+# Поля (обязательны все, кроме ability и frees_village):
 #   title, text    название и суть главы
+#   reply          что говорит раздатчик, когда главу сдают
 #   goal           см. выше
 #   difficulty     trivial | easy | normal | hard | epic
 #   xp, gold       награда
@@ -32,14 +44,58 @@
 #   ability        способность в награду: guard | parry | finisher | dash
 #                  (progression::Ability). Рывок — за сторожевую башню:
 #                  решение автора 8 октября 2026, «Первые пять минут»
+#   frees_village  сдана — деревня раздатчика освобождена (true | false,
+#                  по умолчанию false)
+#
+# У главы need ещё:
+#   need_items     что раздатчик вправе попросить принести: только то,
+#                  что игрок может добыть или сделать сам (проверка —
+#                  testStoryNeedChapter); хлеба игроку взять негде
+#   [chapter.food], [chapter.goods], [chapter.beasts]
+#                  title и text на каждый исход: еда, товар, звери
 #
 # Награда растёт с номером: последняя глава должна стоить больше
 # первой, иначе цепочка не читается как путь.
 
 [[chapter]]
+title = "What the village lacks"
+text = """The elder has no errand for a stranger yet, only a worry: \
+          the village is short of something it cannot do without."""
+reply = """Thank you. Strangers seldom take on our troubles. Now \
+           listen: there is more to be done."""
+goal = "need"
+difficulty = "easy"
+xp = 200
+gold = 50
+reputation = 10
+need_items = [
+    "apple", "meat_raw", "meat_cooked",
+    "wood", "stone", "plank", "stick", "iron_ore", "iron_ingot",
+    "leather", "cloth", "twine", "bandage", "potion_health_small",
+    "flower_white",
+]
+
+[chapter.food]
+title = "Food for the village"
+text = """The storehouse is nearly empty, and there are more mouths \
+          than meals. Bring food."""
+
+[chapter.goods]
+title = "What the storehouse lacks"
+text = """The village is running out of something it needs every \
+          day, and the trader cannot get more. Bring it."""
+
+[chapter.beasts]
+title = "Beasts at the fence"
+text = """Beasts from a den nearby come to the fence at night. Thin \
+          them out, so that people dare to step outside again."""
+
+[[chapter]]
 title = "The road to the neighbours"
 text = """The elder asks you to follow the stone road to the next \
           village and find out why nobody comes from there."""
+reply = """So the road is still open, and the neighbours still \
+           stand. That is a weight off my heart."""
 goal = "next_village"
 difficulty = "easy"
 xp = 300
@@ -51,6 +107,8 @@ title = "The old watchtower"
 text = """An old watchtower stands by the road. Climb to its top: \
           from there the whole valley is in view, and so is \
           everything that hides in it."""
+reply = """From up there the whole valley is in view. Now you know \
+           where the trouble hides."""
 goal = "watchtower"
 difficulty = "easy"
 xp = 500
@@ -62,6 +120,8 @@ ability = "dash"
 title = "What the ruins hid"
 text = """The old ruins remember more than people do. Walled up \
           beneath them is the thing worth coming for."""
+reply = """What the ruins kept is yours now. Use it better than \
+           those who walled it up."""
 goal = "treasure"
 difficulty = "normal"
 xp = 900
@@ -72,6 +132,8 @@ reputation = 16
 title = "The lair"
 text = """Beasts have made a lair between the villages, and people \
           no longer dare to leave the road. Deal with them."""
+reply = """There are fewer beasts, and people walk the road again. \
+           But something still stirs beneath the earth."""
 goal = "lair"
 difficulty = "normal"
 xp = 1500
@@ -83,16 +145,20 @@ title = "The hall beneath"
 text = """Past the neighbours, stairs lead down into an old hall. \
           Whatever dwells at its bottom has been waiting a long \
           time. Put an end to it."""
+reply = """It is over. What waited down there waits no longer. \
+           The village owes you its quiet nights."""
 goal = "dungeon"
 difficulty = "hard"
 xp = 2400
 gold = 260
 reputation = 22
+frees_village = true
 
 [[chapter]]
 title = "A shadow in the west"
 text = """They say a forest begins past the road where the birds do \
           not sing. Go and see it for yourself."""
+reply = """So the dead forest is real. Then so is the castle."""
 goal = "blight"
 difficulty = "hard"
 xp = 3600
@@ -103,6 +169,8 @@ reputation = 24
 title = "The castle among dead wood"
 text = """Deep in the Black Forest stands a castle. Nobody remembers \
           who built it, but its gates are there, and they are open."""
+reply = """Nobody from here has ever gone that far. And yet here \
+           you stand again."""
 goal = "castle"
 difficulty = "epic"
 xp = 6000

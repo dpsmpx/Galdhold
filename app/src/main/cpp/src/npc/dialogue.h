@@ -190,14 +190,32 @@ inline constexpr const char* KEEPSAKE_DIALOGUE = "keepsakes";
 /// 0 — узнавать нечего. Узнанная вещь сильнее любого приветствия.
 u32 keepsakeNode(ecs::Registry& reg, u32 player, bool homeIsSliceStart);
 
+/// Реплики освобождённой деревни — раздел content/dialogues.toml (С3,
+/// решение автора 18 октября 2026): после главы, что её освобождает
+/// (quests::StoryChapter::freesVillage), жители говорят о победе.
+inline constexpr const char* VICTORY_DIALOGUE = "victory";
+constexpr u32 VICTORY_NODES = 5;
+enum class NpcRole : u8;
+/// Узел реплики о победе: 2 — стража (ушла с околицы), 3 — торговец,
+/// 4 — раздатчик заданий; прочие — 1 или 5 по ключу жителя: у соседей
+/// разные слова, у одного — всегда те же.
+u32 victoryNode(NpcRole role, u64 residentKey);
+
+/// Ответ раздатчика на сданную главу сюжета (С3): узел, который
+/// разговор добавляет к своим, — его слова о главе
+/// (quests::StoryChapter::reply) и следующая глава, если она есть.
+constexpr u32 STORY_REPLY_NODE = 900;
+
 /// Чем житель здоровается. Случившееся с соседом весит больше
 /// сделанного игроком, а сделанное игроком — больше того, чем деревня
 /// живёт: иначе зверь у околицы (он у многих деревень всегда) заглушил
-/// бы «деревня помнит, что ты сделал».
-enum class Greeting : u8 { Plain = 0, Memory, Deeds, Situation };
+/// бы «деревня помнит, что ты сделал». Победа над тем, что грозило
+/// деревне, — сильнее прочих дел игрока, но не горя соседа.
+enum class Greeting : u8 { Plain = 0, Memory, Deeds, Situation, Victory };
 /// `memoryLine` — memoryNode, `deeds` — игрок оставил деревне след
-/// (world::villageDeeds), `situationLine` — situationNode.
-Greeting greetingOf(u32 memoryLine, bool deeds, u32 situationLine);
+/// (world::villageDeeds), `situationLine` — situationNode, `freed` —
+/// деревня освобождена (settlement::Settlement::freed).
+Greeting greetingOf(u32 memoryLine, bool deeds, u32 situationLine, bool freed = false);
 
 inline const DialogueRegistry& dialogues() {
     return DialogueRegistry::instance();
