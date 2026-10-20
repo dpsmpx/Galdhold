@@ -35,14 +35,20 @@ PROJ="${CLAUDE_PROJECT_DIR:-$(cd "$(dirname "$0")/../.." && pwd)}"
     # refspec явно: клон с одной веткой (--single-branch, --depth) другие ветки не видит
     git -C "$PROJ" fetch -q origin '+refs/heads/*:refs/remotes/origin/*' 2>/dev/null || true
     echo "session-start: ветки с работой, не влитой в $MAIN (свежие первыми):"
+    # Восемь самых свежих СРЕДИ невлитых: срез до отбора терял старую ветку
+    # с невлитым коммитом за восемью свежими влитыми (находка пилота VoxelRPG).
     found=0
     while read -r ref; do
         n="$(git -C "$PROJ" rev-list --count "origin/$MAIN..$ref" 2>/dev/null || echo 0)"
         [ "$n" -gt 0 ] || continue
-        found=1
-        echo "  ${ref#origin/}: коммитов $n, последний — $(git -C "$PROJ" log -1 --format='%cr: %s' "$ref")"
+        note=""
+        git -C "$PROJ" merge-base "origin/$MAIN" "$ref" >/dev/null 2>&1 ||
+            note=" (история не связана с $MAIN)"
+        echo "  ${ref#origin/}: коммитов $n$note, последний — $(git -C "$PROJ" log -1 --format='%cr: %s' "$ref")"
+        found=$((found + 1))
+        [ "$found" -lt 8 ] || break
     done < <(git -C "$PROJ" for-each-ref --sort=-committerdate --format='%(refname:short)' \
-                 refs/remotes/origin | grep -v -e '^origin$' -e '^origin/HEAD$' -e "^origin/$MAIN\$" | head -8)
-    [ "$found" -eq 1 ] || echo "  нет"
+                 refs/remotes/origin | grep -v -e '^origin$' -e '^origin/HEAD$' -e "^origin/$MAIN\$")
+    [ "$found" -gt 0 ] || echo "  нет"
     echo "  Перед работой сверить с ними задачу: git log origin/$MAIN..origin/<ветка>."
 } || true

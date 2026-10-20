@@ -6,8 +6,10 @@ from .errors import UsageError
 from .globs import MaskSet
 
 # Копию tools/dpv/ сверяет dpv.integrity по манифесту, а её код проверяет прогон
-# самого DP-Verify: в проверках проекта она — не его файлы (§8.4).
+# самого DP-Verify: в проверках проекта она — не его файлы (§8.4). Секреты и
+# запреты repo.layout смотрят и её (V-22): манифест правится вместе с копией.
 ALWAYS_EXCLUDED = MaskSet(["build/**", "tools/dpv/**"])
+COPY = MaskSet(["tools/dpv/**"])
 BINARY_PROBE = 8192
 
 
@@ -33,25 +35,38 @@ class Repo:
         self.root = root
         self.logs = logs
         self._exclude = exclude
+        self._listing = None
         self._files = None
+        self._copy = None
         self._bytes = {}
+
+    def _listed(self):
+        """Всё, что попадёт в коммит: отслеживаемые и новые неигнорируемые файлы."""
+        if self._listing is None:
+            out = git(self.root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").stdout
+            self._listing = [raw.decode("utf-8", "surrogateescape") for raw in out.split(b"\0") if raw]
+        return self._listing
+
+    def _sorted_files(self, paths):
+        """Существующие файлы по байтам пути (N-04)."""
+        found = {p for p in paths if os.path.isfile(self.abspath(p))}
+        return sorted(found, key=lambda p: p.encode("utf-8", "surrogateescape"))
 
     def files(self):
         """Файлы, которые попадут в коммит: отслеживаемые и новые неигнорируемые,
         без build/, копии tools/dpv/ и [project].exclude; порядок — по байтам пути (N-04)."""
         if self._files is None:
-            out = git(self.root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").stdout
-            paths = set()
-            for raw in out.split(b"\0"):
-                if not raw:
-                    continue
-                path = raw.decode("utf-8", "surrogateescape")
-                if ALWAYS_EXCLUDED.match(path) or (self._exclude and self._exclude.match(path)):
-                    continue
-                if os.path.isfile(self.abspath(path)):
-                    paths.add(path)
-            self._files = sorted(paths, key=lambda p: p.encode("utf-8", "surrogateescape"))
+            self._files = self._sorted_files(
+                p for p in self._listed()
+                if not ALWAYS_EXCLUDED.match(p) and not (self._exclude and self._exclude.match(p)))
         return self._files
+
+    def copy_files(self):
+        """Файлы копии tools/dpv/, которые попадут в коммит, — их смотрят security.secrets и
+        запреты repo.layout (V-22); [project].exclude их не скрывает."""
+        if self._copy is None:
+            self._copy = self._sorted_files(p for p in self._listed() if COPY.match(p))
+        return self._copy
 
     def all_paths(self):
         """Все файлы без учёта [project].exclude — для сверки масок профиля."""

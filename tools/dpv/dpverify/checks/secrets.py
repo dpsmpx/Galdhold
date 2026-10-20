@@ -36,7 +36,7 @@ def masked(value):
 class Secrets(Check):
     ID = "security.secrets"
     MANDATORY = True
-    SCANNED = "файлы, которые попадут в коммит (двоичные — только по имени)"
+    SCANNED = "файлы, которые попадут в коммит, и копия tools/dpv/ (V-22); двоичные — только по имени"
     SUMMARY = "токены, ключи и файлы ключей; значение не печатается и не пишется (F-24)"
     ORIGIN = "три check_secrets.py — DPpass, VoxelRPG, DPlang; длины — по самому строгому"
     _FIX = "убрать из коммита и в .gitignore; настоящий — сменить; базовая линия секреты не принимает (F-20)"
@@ -61,7 +61,7 @@ class Secrets(Check):
         repo, findings = ctx.repo, []
         extra = [(f"extra:{e['id']}", e["reason"], e["regex"]) for e in self.settings["extra"]]
         own = os.path.relpath(ctx.profile.path, repo.root).replace(os.sep, "/")
-        files = repo.files()
+        files = repo.files() + repo.copy_files()  # и копия tools/dpv/ (V-22)
         for path in files:
             if KEY_FILE.search(path):
                 findings.append(Finding("key-file", f"файлу ключа или хранилища в репозитории не место",
