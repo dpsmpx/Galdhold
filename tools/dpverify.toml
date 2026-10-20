@@ -2,7 +2,7 @@
 # Каркас — dpv init --adopt; настройки — по пилоту DP Verify (его ТЗ, §12.3,
 # приложение Б). Кода Python и bash здесь нет: предметные шаги — команды.
 schema = 1
-dpv = ">=1.0.0-rc2, <2"
+dpv = ">=1.0, <2"
 
 [project]
 name = "Galdhold"
@@ -159,10 +159,3 @@ rule = "missing-path-ref"
 path = "{ROADMAP/AAA-ROADMAP.md,docs/direction/DECISIONS.md}"
 match = '^ROADMAP/AAA-tier\.md$'
 reason = "прежнее имя ROADMAP/AAA-ROADMAP.md: документ заменил его (исходник — в истории Git, cef2a38); раздел 7 решений называет оба имени"
-
-[[waiver]]
-check = "docs.links"
-rule = "missing-path-ref"
-path = "tools/hostcheck/check_readme.py"
-match = '^tools/hostcheck/run\\\.sh$'
-reason = "не ссылка, а регулярное выражение образца README (строка числа проверок): точка экранирована"

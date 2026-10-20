@@ -56,7 +56,7 @@ FORBID = {"glob": ("str", None), "magic": ("list", []), "preset": ("enum:raster"
 class Layout(Check):
     ID = "repo.layout"
     MANDATORY = True
-    SCANNED = "файлы репозитория"
+    SCANNED = "файлы репозитория; запреты forbid — и копия tools/dpv/ (V-22)"
     SUMMARY = "лишнее в корне, отсутствие обязательного, запрещённые пути и содержимое, большие файлы"
     ORIGIN = "check_root DPlang, VoxelRPG:tools/hostcheck/check_raster.py"
     RULES = {
@@ -115,7 +115,13 @@ class Layout(Check):
             if len(raw) > limit and not large.match(path):
                 findings.append(Finding("file-too-large", f"{len(raw) // 1024} КиБ больше {s['max_file_kb']} КиБ",
                                         path=path, hint="вынести из репозитория или large_allow с причиной"))
-        return Outcome(len(files), findings, f"файлов {len(files)}")
+        copy = repo.copy_files()
+        for path in copy:  # копия tools/dpv/ — только запреты (V-22)
+            hit = self.forbidden(path, repo.read_bytes(path), rules)
+            if hit:
+                findings.append(Finding(hit[0], f"{hit[1]} — {hit[2]}", path=path, evidence=hit[1],
+                                        hint="копию правит только поставка: tools/vendor.py из DP-Verify (I-07)"))
+        return Outcome(len(files) + len(copy), findings, f"файлов {len(files) + len(copy)}")
 
     def _rules(self, modules):
         out = []

@@ -142,9 +142,9 @@ Windows — по-прежнему `check_raster.py`.
 **Свой код автора из другого репозитория.** В сборку не входит, в
 APK не попадает, уведомлений не требует:
 
-- `tools/dpv/` — DP Verify 1.0.0-rc2, свой код автора,
-  `dpsmpx/DP-Verify@5ad8f2bf42fec6b7592854a4a2313f1f939165e4`, SHA-256
-  манифеста `8ee285b284835f9a4c653f9f05666c6ed92af72dbcf6650b0f357240dc8f546e`.
+- `tools/dpv/` — DP Verify 1.0.0, свой код автора,
+  `dpsmpx/DP-Verify@6ba5260e0575b3ac18cd0d84f315b52aae046e5d`, SHA-256
+  манифеста `e2c82ef2f3890b4be6e3bf2a1f92b9e6a3e29f2322f3aab1ebac15b893190b0b`.
   Это вход проверок (`DECISIONS.md`, Р21). Копия сверяется с
   `tools/dpv/MANIFEST.sha256` проверкой `dpv.integrity`; новая версия —
   новой поставкой и новой строкой здесь.
