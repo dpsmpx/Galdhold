@@ -10,6 +10,8 @@
 #include "../factions/faction.h"
 #include "quest_def.h"
 
+namespace map { struct KnownMap; }
+
 namespace quests {
 
 /// Опции генерации. Передаются от NPC-квестодателя.
@@ -40,6 +42,10 @@ struct QuestGenOptions {
 
     /// seed для детерминированной генерации
     u64                 seed          = 0;
+
+    /// Что знает тот, кому задание: разведка зовёт к месту, которого он
+    /// не знает (3.3.4, шаг 6.2). nullptr — не знает ничего.
+    const map::KnownMap* known        = nullptr;
 };
 
 /// Сгенерировать квест. Создаёт ECS-сущность с компонентом Quest

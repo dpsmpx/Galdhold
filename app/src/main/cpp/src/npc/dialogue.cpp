@@ -552,6 +552,8 @@ bool startDialogue(ecs::Registry& reg,
             // устойчивого номера жителя, а не от номера сущности,
             // который у того же жителя в каждом появлении свой.
             opts.seed         = opts.giverId * 0xABCDEFULL + playerLevel;
+            // Разведка — к месту, которого игрок не знает (3.3.4, 6.2).
+            opts.known        = reg.get<map::KnownMap>(playerEntity);
 
             // Репутация
             if (auto* rep = reg.get<Reputation>(playerEntity)) {

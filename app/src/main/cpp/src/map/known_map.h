@@ -176,9 +176,12 @@ bool landmarkNear(const Place& p, u64 seed, const world::TerrainGenerator& terra
 /// О чём житель в from расскажет: ближайшее место не дальше TALE_RADIUS,
 /// которого участник не знает (km; nullptr — не знает ничего) и которое
 /// не видно отсюда само (дальше DISCOVER_RADIUS). Тайников среди мест
-/// нет вовсе (placesIn). false — рассказать нечего.
+/// нет вовсе (placesIn). false — рассказать нечего. Куда звать на
+/// разведку (3.3.4, шаг 6.2) — то же с другими границами: дальше
+/// minR и не дальше maxR, блоков.
 bool nearestUntold(const KnownMap* km, u64 seed, const world::TerrainGenerator& terrain,
-                   const glm::ivec3& from, Place& out);
+                   const glm::ivec3& from, Place& out,
+                   i32 minR = DISCOVER_RADIUS, i32 maxR = TALE_RADIUS);
 
 void write(save::ByteWriter& w, const KnownMap& m);
 bool read(save::ByteReader& r, KnownMap& m);

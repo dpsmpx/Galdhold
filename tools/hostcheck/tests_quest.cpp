@@ -5,6 +5,9 @@
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.
 // ============================================================
 #include "tests_common.h"
+#include "map/known_map.h"
+#include "map/place_words.h"
+#include <algorithm>
 
 
 // ------------------------------------------------------------
@@ -937,6 +940,95 @@ void testSecretTreasureAndItsQuest() {
                   "подсказка не пустая");
         }
     }
+
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+// «Разведка» — к настоящему месту (3.3.4, шаг 6.2; решение автора
+// 21 октября 2026). Прежде она звала в случайную точку кольца, которую
+// без координат было не найти, а координат задание больше не называет.
+// Теперь цель — место из map::placesIn, которого участник не знает, на
+// расстоянии по сложности; знает всё вокруг — разведки нет вовсе.
+// ------------------------------------------------------------
+void testExploreLeadsToARealPlace() {
+    group("разведка: к настоящему месту, которого игрок не знает");
+    world::blocks();
+    items::items();
+    constexpr u64 SEED = 0x5C0E7ull;
+    jobs::gJobs.start(2);
+    world::ChunkManager world(SEED, 2);
+    const auto& gen = world.generator();
+    const glm::ivec3 giver{ 0, gen.surfaceHeight(0, 0), 0 };
+
+    auto generate = [&](u64 s, const map::KnownMap* known, ecs::Registry& reg) {
+        quests::QuestGenOptions opts{};
+        opts.giverPos     = giver;
+        opts.playerLevel  = 1 + (u32)(s % 12);
+        opts.allowKill    = false;
+        opts.allowCollect = false;
+        opts.allowExplore = true;
+        opts.seed         = s * 7919ull;
+        opts.known        = known;
+        return reg.get<quests::Quest>(quests::generateQuest(reg, world, opts));
+    };
+
+    u32 explores = 0, real = 0, ranged = 0, worded = 0, other = 0;
+    map::Place firstPlace{};
+    u64 firstSeed = 0;
+    for (u64 s = 1; s <= 60; ++s) {
+        ecs::Registry reg;
+        const quests::Quest* q = generate(s, nullptr, reg);
+        if (!q) continue;
+        if (q->tmpl.type != quests::QuestType::Explore) {
+            if (q->tmpl.type != quests::QuestType::Collect) ++other;
+            continue;
+        }
+        ++explores;
+        map::Place p{};
+        if (map::questPlace(*q, SEED, gen, p) && p.at == q->tmpl.targetLocation) {
+            ++real;
+            if (firstSeed == 0) { firstSeed = s; firstPlace = p; }
+        }
+        const f32 dx = (f32)(q->tmpl.targetLocation.x - giver.x);
+        const f32 dz = (f32)(q->tmpl.targetLocation.z - giver.z);
+        const f32 d = std::sqrt(dx * dx + dz * dz);
+        if (d > (f32)map::DISCOVER_RADIUS && d <= 900.f) ++ranged;
+        const std::string way = map::questWay(*q, nullptr, glm::vec3(giver), SEED, gen);
+        if (!way.empty() && std::none_of(way.begin(), way.end(),
+                                         [](char ch) { return ch >= '0' && ch <= '9'; }))
+            ++worded;
+    }
+    char mm[200];
+    std::snprintf(mm, sizeof(mm), "разведок %u из 60 — каждая к месту, что стоит в мире (%u)",
+                  explores, real);
+    check(explores > 0 && real == explores, mm);
+    check(ranged == explores, "место — не у самого раздатчика и не за краем самой дальней разведки");
+    check(worded == explores, "и названо словами, без единой цифры");
+    check(other == 0, "без места разведка становится «принеси», а не чем-то ещё");
+
+    // Знает это место — зовёт к другому.
+    if (firstSeed != 0) {
+        map::KnownMap km;
+        km.learn(firstPlace, map::KNOWN_SEEN);
+        ecs::Registry reg;
+        const quests::Quest* q = generate(firstSeed, &km, reg);
+        check(q && (q->tmpl.type != quests::QuestType::Explore ||
+                    q->tmpl.targetLocation != firstPlace.at),
+              "известное место в разведку не зовёт");
+    }
+    // Знает всё вокруг — разведки нет.
+    map::KnownMap all;
+    for (i32 sz = -7; sz <= 7; ++sz)
+        for (i32 sx = -7; sx <= 7; ++sx)
+            for (const map::Place& p : map::placesIn(sx, sz, SEED, gen)) all.learn(p, map::KNOWN_SEEN);
+    u32 stillExplore = 0;
+    for (u64 s = 1; s <= 30; ++s) {
+        ecs::Registry reg;
+        const quests::Quest* q = generate(s, &all, reg);
+        if (q && q->tmpl.type == quests::QuestType::Explore) ++stillExplore;
+    }
+    check(stillExplore == 0, "всё вокруг знакомо — разведки житель не даёт");
 
     jobs::gJobs.stop();
 }

@@ -221,6 +221,7 @@ void testItemVoxelModels();
 void testSeeThroughBlockItems();
 void testModelsAreVoxelsEverywhere();
 void testSecretTreasureAndItsQuest();
+void testExploreLeadsToARealPlace();
 void testStoryChainRunsInOrder();
 void testQuestTemplatesHaveOneShape();
 void testTreeDungeonIsClimbable();
@@ -650,6 +651,7 @@ int main(int argc, char** argv) {
     RUN(testSeeThroughBlockItems);
     RUN(testModelsAreVoxelsEverywhere);
     RUN(testSecretTreasureAndItsQuest);
+    RUN(testExploreLeadsToARealPlace);
     RUN(testStoryChainRunsInOrder);
     RUN(testQuestTemplatesHaveOneShape);
     RUN(testTreeDungeonIsClimbable);
