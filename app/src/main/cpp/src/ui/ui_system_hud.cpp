@@ -3,6 +3,8 @@
  * @brief Интерфейс, UiSystem: HUD: полосы, прицел, подбор, сенсорные кнопки, хотбар, метки.
  */
 #include "ui_system_internal.h"
+#include "../map/known_map.h"
+#include "../map/place_words.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -1155,26 +1157,63 @@ void UiSystem::drawQuestTracker(player::Player& player) {
         return;
     }
 
-    // Две строки — название и счёт — самой крупной ступенью до
-    // подписи, что встаёт в блок: блок в 40 dp высотой носил две
-    // строки по 5 dp, а читать его приходится на ходу. Длинное
-    // название ужимается, а не вылезает из блока, и в крайнем случае
-    // сокращается.
-    const f32 lineGap = layout_.dp(theme::SPACE_XS_DP);
+    // Одна строка цели (3.3.4, шаг 6; решение автора 21 октября 2026):
+    // название, счёт, у задания с местом — сторона света от игрока,
+    // на ходу. Самой крупной ступенью до подписи, что встаёт в блок:
+    // читать её приходится на ходу. Не встаёт в ширину без того, чтобы
+    // мельчать, — переносится: название, под ним счёт и сторона, каждая
+    // своей ступенью; пиксельный шрифт мельчает вдвое, и строка на
+    // букву длиннее блока иначе читалась бы с трудом.
+    const std::string rest = questTrackerLine(player, *q);
+    const std::string line = rest.empty() ? title : title + " — " + rest;
     const f32 textW = hit.x + hit.w - pad - tx;
+    const UiColor main = hudTint(pressed ? theme::Ink
+                                         : (q->isComplete() ? theme::Success : theme::TextPrimary));
+    const f32 ts = ui_.fitScale(line, textW, theme::TEXT_LABEL, hit.h - pad * 2.f);
+    if (rest.empty() || ui_.glyphPx(ts) >= ui_.glyphPx(theme::TEXT_LABEL)) {
+        ui_.text(fitText(line, textW, ts), tx, hit.y + (hit.h - ui_.textHeight(ts)) * 0.5f, ts, main);
+        return;
+    }
+    const f32 lineGap = layout_.dp(theme::SPACE_XS_DP);
     const f32 lineMaxH = (hit.h - lineGap - pad) * 0.5f;
-    const f32 ts = ui_.fitScale(title, textW, theme::TEXT_LABEL, lineMaxH);
-    const f32 lineH = ui_.textHeight(ts);
-    const f32 ty = hit.y + (hit.h - lineH * 2.f - lineGap) * 0.5f;
-    ui_.text(fitText(title, textW, ts), tx, ty, ts,
-             hudTint(pressed ? theme::Ink
-                             : (q->isComplete() ? theme::Success : theme::TextPrimary)));
-
-    char prog[48];
-    std::snprintf(prog, sizeof(prog), "%d / %d",
-                  (int)q->progress, (int)q->tmpl.requiredCount);
-    ui_.text(prog, tx, ty + lineH + lineGap, ts,
+    const f32 t1 = ui_.fitScale(title, textW, theme::TEXT_LABEL, lineMaxH);
+    const f32 t2 = ui_.fitScale(rest, textW, theme::TEXT_LABEL, lineMaxH);
+    const f32 h1 = ui_.textHeight(t1), h2 = ui_.textHeight(t2);
+    const f32 ty = hit.y + (hit.h - h1 - h2 - lineGap) * 0.5f;
+    ui_.text(fitText(title, textW, t1), tx, ty, t1, main);
+    ui_.text(fitText(rest, textW, t2), tx, ty + h1 + lineGap, t2,
              hudTint(pressed ? theme::Ink : theme::TextSecondary));
+}
+
+std::string UiSystem::questTrackerLine(player::Player& player, const quests::Quest& q) const {
+    std::string line;
+    // Счёт — где есть что считать: у «дойди» и «откопай» он 0 / 1 и
+    // ничего не говорит, у «отстой» — секунды, их видно в журнале.
+    const bool counts = q.tmpl.type == quests::QuestType::Kill ||
+                        q.tmpl.type == quests::QuestType::Collect;
+    if (counts) {
+        char prog[32];
+        std::snprintf(prog, sizeof(prog), "%d/%d", (int)q.progress, (int)q.tmpl.requiredCount);
+        line += prog;
+    }
+    if (!world_ || q.isComplete() || !map::questHasPlace(q)) return line;
+    // Сторона — та же, что в журнале: пока места не видел — к середине
+    // его области, в области — «где-то здесь» (map/place_words.h).
+    auto* reg = player.registryHandle();
+    const map::KnownMap* km = reg ? reg->get<map::KnownMap>(player.entity()) : nullptr;
+    const glm::vec3 feet = player.controller.state().position;
+    map::Place p{};
+    const char* where = "";
+    if (map::questPlace(q, world_->seed(), world_->generator(), p)) {
+        where = map::placeHeading(p, km, feet);
+        if (!*where) where = "around here";
+    } else {
+        const glm::ivec3 t = q.tmpl.targetLocation;
+        where = map::compassDir((f32)t.x + 0.5f - feet.x, (f32)t.z + 0.5f - feet.z);
+    }
+    if (!line.empty()) line += ", ";
+    line += cfg::tr(where);
+    return line;
 }
 
 } // namespace ui

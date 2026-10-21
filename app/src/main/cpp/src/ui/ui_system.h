@@ -1860,6 +1860,9 @@ private:
     void drawQuestLogScreen(player::Player& player);
     /// Текущая цель на HUD: что делать прямо сейчас.
     void drawQuestTracker(player::Player& player);
+    /// Строка цели на HUD после названия: счёт и сторона к месту
+    /// (3.3.4, шаг 6); нечего сказать — пусто.
+    std::string questTrackerLine(player::Player& player, const quests::Quest& q) const;
     /// Отметки по краю экрана: откуда игрока бьют.
     void drawHurtMarks(player::Player& player);
     /// Указатель на оставленное там, где игрок пал.

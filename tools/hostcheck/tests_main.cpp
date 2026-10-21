@@ -87,6 +87,7 @@ void testButtonLayoutEditor();
 void testButtonLayoutShowsButtons();
 void testInterfaceLayoutHudItems();
 void testMinimapAndMap();
+void testQuestTrackerGoalLine();
 void testPauseShowsWorldStats();
 void testFlyingThingsAreModels();
 void testTradeTellsTruePrice();
@@ -497,6 +498,7 @@ int main(int argc, char** argv) {
     RUN(testButtonLayoutShowsButtons);
     RUN(testInterfaceLayoutHudItems);
     RUN(testMinimapAndMap);
+    RUN(testQuestTrackerGoalLine);
     RUN(testPauseShowsWorldStats);
     RUN(testFlyingThingsAreModels);
     RUN(testTradeTellsTruePrice);

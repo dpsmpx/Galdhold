@@ -12719,3 +12719,85 @@ void testBlockOutline() {
     check(physics::pickable(world::TORCH) && !physics::pickable(world::WATER) &&
           !physics::pickable(world::AIR), "факел выбирается прицелом, вода и воздух — нет");
 }
+
+// ------------------------------------------------------------
+// Строка цели на HUD (3.3.4, шаг 6.3; решение автора 21 октября 2026):
+// название, счёт там, где есть что считать, и у задания с местом —
+// сторона света от игрока, на ходу. Пока места не видел — к середине
+// его области (map::placeHeading), как в журнале.
+// ------------------------------------------------------------
+void testQuestTrackerGoalLine() {
+    group("HUD: строка цели — название, счёт и сторона");
+    UiRig rig(2400, 1080, 420);
+    rig.sys.enterGame();
+    const ecs::Entity pe = rig.pl.entity();
+    if (!rig.reg.get<quests::QuestLog>(pe)) rig.reg.add(pe, quests::QuestLog{});
+    const u64 seed = rig.wd.seed();
+    const glm::vec3 feet = rig.pl.controller.state().position;
+
+    map::Place target{};
+    bool found = false;
+    for (i32 sz = -4; sz <= 4 && !found; ++sz)
+        for (i32 sx = -4; sx <= 4 && !found; ++sx)
+            for (const map::Place& p : map::placesIn(sx, sz, seed, rig.wd.generator())) {
+                const f32 dx = (f32)p.at.x - feet.x, dz = (f32)p.at.z - feet.z;
+                if (dx * dx + dz * dz < 250.f * 250.f) continue;
+                target = p;
+                found = true;
+                break;
+            }
+    check(found, "место для разведки нашлось");
+
+    auto drawn = [&]() {
+        std::vector<std::string> seen;
+        rig.sys.setTextSink(&seen);
+        rig.frame();
+        rig.sys.setTextSink(nullptr);
+        std::string all;
+        for (const auto& t : seen) all += t + "\n";
+        return all;
+    };
+    auto add = [&](quests::Quest q) {
+        q.state = quests::QuestState::Active;
+        const ecs::Entity e = rig.reg.create();
+        rig.reg.add(e, q);
+        rig.reg.get<quests::QuestLog>(pe)->addActive(e);
+        return e;
+    };
+
+    // «Принеси» — счёт, без стороны: несут раздатчику.
+    quests::Quest coll{};
+    coll.tmpl.type = quests::QuestType::Collect;
+    coll.tmpl.difficulty = quests::QuestDifficulty::Easy;
+    coll.tmpl.targetBlockId = world::WOOD;
+    coll.tmpl.requiredCount = 8;
+    coll.tmpl.targetLocation = { 300, 64, 300 };
+    coll.progress = 5;
+    const ecs::Entity ce = add(coll);
+    std::string hud = drawn();
+    bool anyDir = false;
+    for (const char* d : { "to the north", "to the north-east", "to the east", "to the south-east",
+                           "to the south", "to the south-west", "to the west", "to the north-west" })
+        anyDir |= hud.find(config::tr(d)) != std::string::npos;
+    check(hud.find(quests::questTitle(coll)) != std::string::npos && hud.find("5/8") != std::string::npos,
+          "«принеси» — название и счёт");
+    check(!anyDir, "и без стороны: у «принеси» места нет");
+    rig.reg.get<quests::QuestLog>(pe)->activeQuests.clear();
+    rig.reg.destroy(ce);
+
+    // Разведка к месту — название и сторона к середине области.
+    if (found) {
+        quests::Quest ex{};
+        ex.tmpl.type = quests::QuestType::Explore;
+        ex.tmpl.difficulty = quests::QuestDifficulty::Normal;
+        ex.tmpl.requiredCount = 1;
+        ex.tmpl.targetLocation = target.at;
+        add(ex);
+        hud = drawn();
+        const glm::vec2 c = map::areaCenter(target);
+        const char* dir = config::tr(map::compassDir(c.x - feet.x, c.y - feet.z));
+        check(hud.find(quests::questTitle(ex)) != std::string::npos && hud.find(dir) != std::string::npos,
+              "разведка — название и сторона к середине области места");
+        check(hud.find("0/1") == std::string::npos, "счёта 0/1 у разведки нет");
+    }
+}
