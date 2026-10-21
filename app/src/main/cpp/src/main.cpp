@@ -2563,6 +2563,7 @@ struct Engine final : platform::App {
             effectiveGraphics().particles).precipDensity);
         precip.update(*world, eye, weather.precip(), weather.snowMix(),
                       weather.wind(), dt);
+        world::chimneySmoke(*world, eye, dt);
         world::particles().update(*world, eye, dt);
         audio::events().setRain(weather.precip() * (1.f - weather.snowMix()));
 
@@ -3724,6 +3725,9 @@ struct Engine final : platform::App {
             precip.update(*world, eye, weather.precip(), weather.snowMix(),
                           weather.wind(), dt);
 
+            // Дым из труб деревень вокруг (3.3.4, шаг 7.4) — в тот же
+            // пул, до его хода.
+            world::chimneySmoke(*world, eye, dt);
             // Осколки живут в том же кадре и вокруг тех же глаз.
             world::particles().update(*world, eye, dt);
 

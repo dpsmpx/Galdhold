@@ -65,6 +65,9 @@ struct BuildingPlan {
     i32 floorY = 0;
     /// Комнаты по порядку: нижняя — первой. У дома в одну комнату — одна.
     std::vector<PlanRoom> rooms;
+    /// Где над постройкой идёт дым: воздух над верхом трубы (3.3.4, шаг
+    /// 7.4; villageChimneys).
+    std::vector<glm::ivec3> smoke;
 
     void level(i32 x0, i32 z0, i32 x1, i32 z1, i32 y, u16 under = 0) {
         ops.push_back({ PlanOp::Kind::Level, { x0, y, z0 }, { x1, y, z1 }, under });
@@ -177,6 +180,13 @@ struct YardKit {
     bool      sign = false;   ///< вывеска у дорожки от двери: лавка, таверна
 };
 YardKit yardOf(Household role, VillageStyle style, u32 rng);
+
+/// Над какими трубами деревни ячейки (sx, sz) идёт дым (3.3.4, шаг 7.4;
+/// решение автора 21 октября 2026): воздух над верхом трубы каждого
+/// дома — тем же планом, что дом строит (villageHouse). Деревни нет —
+/// пусто. Память на поток и мир: план дома считается один раз.
+const std::vector<glm::ivec3>& villageChimneys(i32 sx, i32 sz, u64 worldSeed,
+                                               const TerrainGenerator& terrain);
 
 /// Пол дома на участке: земля после рек в его середине. Одна на план
 /// дома и раскладку деревни, которая по нему выбирает место.

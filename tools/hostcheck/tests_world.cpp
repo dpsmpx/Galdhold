@@ -5139,6 +5139,31 @@ void testRegionRoads() {
         check(bridges >= 1 && decked == bridges, m);
     }
 
+    // Дым над деревней (3.3.4, шаг 7.4): трубы — те, что построены
+    // (villageChimneys — план того же дома), под точкой дыма — верх
+    // трубы, над ней — воздух.
+    {
+        constexpr u64 SEED = 0x71A6E;
+        world::TerrainGenerator gen(SEED);
+        Voxels v{ gen, SEED, {}, {} };
+        u32 villages = 0, chimneys = 0, real = 0;
+        for (i32 sz = -3; sz <= 3 && villages < 4; ++sz)
+            for (i32 sx = -3; sx <= 3 && villages < 4; ++sx) {
+                if (!world::villageAt(sx, sz, SEED, &gen).exists) continue;
+                ++villages;
+                for (const glm::ivec3& c : world::villageChimneys(sx, sz, SEED, gen)) {
+                    ++chimneys;
+                    if (v.solid(c.x, c.y - 1, c.z) && v.solid(c.x, c.y - 2, c.z) &&
+                        v.at(c.x, c.y, c.z) == world::AIR)
+                        ++real;
+                }
+            }
+        std::snprintf(m, sizeof(m), "деревень %u, труб %u, над настоящей трубой %u", villages, chimneys, real);
+        check(villages >= 2 && chimneys >= villages && real == chimneys, m);
+        check(&world::villageChimneys(0, 0, SEED, gen) == &world::villageChimneys(0, 0, SEED, gen),
+              "трубы деревни считаются один раз (память на поток)");
+    }
+
     // Приметы логова (3.3.4, шаг 7.2; решение автора 21 октября 2026):
     // в середине — разрытая земля, вытоптанная трава и кости, и ничего не
     // растёт. На костяном поле костей больше.
