@@ -136,8 +136,10 @@ int main(int argc, char** argv) {
         // Указатель у дороги (3.3.4, шаг 7.1) — у выхода дороги из
         // ближайшей деревни, у которой она есть.
         const bool sign = !std::strcmp(at, "sign");
-        if (!village && !tree && !dungeon && !sign) {
-            std::printf("isocheck: --at — village, tree, dungeon или sign, а не «%s»\n", at);
+        // Логово с приметами у середины (3.3.4, шаг 7.2).
+        const bool lair = !std::strcmp(at, "lair");
+        if (!village && !tree && !dungeon && !sign && !lair) {
+            std::printf("isocheck: --at — village, tree, dungeon, sign или lair, а не «%s»\n", at);
             return 1;
         }
         const world::TerrainGenerator gen(seed);
@@ -151,6 +153,11 @@ int main(int argc, char** argv) {
                         const world::VillageSite v = world::villageAt(a, b, seed, &gen);
                         found = v.exists;
                         c = v.center;
+                    } else if (lair) {
+                        const world::LairSite l = world::lairAt(a, b, seed, &gen);
+                        found = l.exists;
+                        c = l.center;
+                        if (found) std::printf("isocheck: логово ячейки (%d, %d), вид %u\n", a, b, (unsigned)l.kind);
                     } else if (sign) {
                         std::vector<world::RoadLink> roads;
                         world::roadsFrom(a, b, seed, &gen, roads);

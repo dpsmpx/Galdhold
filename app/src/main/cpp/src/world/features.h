@@ -127,6 +127,9 @@ void applyStructures(Chunk& chunk, const FeatureContext& ctx);
 /// Кладутся после структур и до растений: мостовая деревни должна
 /// остаться сверху, а лес — не прорасти сквозь дорогу.
 void applyRoads(Chunk& chunk, const FeatureContext& ctx);
+/// Приметы логова в чанке: разрытая земля, вытоптанная трава, кости
+/// (lairsTouching, LAIR_SIGN_RADIUS).
+void applyLairSigns(Chunk& chunk, const FeatureContext& ctx);
 
 /// Запрос структур мира.
 ///
@@ -437,9 +440,10 @@ WatchtowerSite watchtowerAt(i32 superX, i32 superZ, u64 worldSeed,
 /// водится гуще обычного.
 ///
 /// Логово кладётся на ту же сетку супер-чанков, что и структуры, и
-/// считается из того же хэша. Блоков оно не ставит: это правило
-/// спавна, а не постройка, и генератор чанка про него не знает
-/// ничего.
+/// считается из того же хэша. Это правило спавна, а не постройка:
+/// стен у него нет. С 21 октября 2026 у середины — приметы (кости,
+/// разрытая земля, вытоптанная трава; applyLairSigns, ниже), чтобы
+/// логово было видно глазами, а не только по тварям.
 enum class LairKind : u8 {
     None = 0,
     Wolves,     ///< волчье логово
@@ -565,6 +569,30 @@ CastleSite castleAt(i32 superX, i32 superZ, u64 worldSeed,
 /// но центр смещён, и точка у края ячейки попадает в логово соседа.
 LairSite lairCovering(i32 wx, i32 wz, u64 worldSeed,
                       const TerrainGenerator* terrain);
+
+// ---- Приметы логова (ROADMAP 3.3.4, шаг 7.2) ----
+//
+// Решение автора 21 октября 2026: издали видно, что там звери, —
+// кругом обглоданные кости, разрытая земля и вытоптанная трава.
+// Прежде логово блоков не ставило вовсе: это было правило спавна, и
+// узнать его можно было только по тварям. Приметы — в середине, на
+// LAIR_SIGN_RADIUS блоков, а не на весь круг спавна (40–71): тот
+// задевает соседние поля и опушки. Растения в середине не растут
+// (вытоптано). Всё по ключу колонки и целыми (Р2).
+
+/// Середина логова с приметами, блоков.
+constexpr i32 LAIR_SIGN_RADIUS = 12;
+
+/// Колонка — в середине логова l.
+inline bool inLairCore(const LairSite& l, i32 wx, i32 wz) {
+    const i32 dx = wx - l.center.x, dz = wz - l.center.z;
+    return dx * dx + dz * dz <= LAIR_SIGN_RADIUS * LAIR_SIGN_RADIUS;
+}
+
+/// Логова, чья середина задевает квадрат [x0, x0 + size) × [z0, z0 +
+/// size); сколько — и сами в out, не больше max.
+u32 lairsTouching(i32 x0, i32 z0, i32 size, u64 worldSeed, const TerrainGenerator* terrain,
+                  LairSite* out, u32 max);
 
 /// Стоит ли на этой колонке постройка — любая.
 ///

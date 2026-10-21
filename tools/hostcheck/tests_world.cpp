@@ -5091,6 +5091,59 @@ void testRegionRoads() {
         check(signs >= 8 && pointing == signs && found == signs && beside == signs &&
                   standing * 10 >= signs * 7, m);
     }
+
+    // Приметы логова (3.3.4, шаг 7.2; решение автора 21 октября 2026):
+    // в середине — разрытая земля, вытоптанная трава и кости, и ничего не
+    // растёт. На костяном поле костей больше.
+    {
+        constexpr u64 SEED = 0x71A6E;
+        world::TerrainGenerator gen(SEED);
+        Voxels v{ gen, SEED, {}, {} };
+        u32 lairs = 0, marked = 0, plantsInCore = 0;
+        u32 bonesOf[2] = { 0, 0 }, coreOf[2] = { 0, 0 };   // [0] — прочие, [1] — костяное поле
+        std::vector<world::LairSite> seen;
+        for (i32 sz = -6; sz <= 6 && lairs < 8; ++sz)
+            for (i32 sx = -6; sx <= 6 && lairs < 8; ++sx) {
+                const world::LairSite l = world::lairAt(sx, sz, SEED, &gen);
+                if (!l.exists) continue;
+                ++lairs;
+                seen.push_back(l);
+                const u32 k = l.kind == world::LairKind::Skeletons ? 1u : 0u;
+                u32 dug = 0, trampled = 0, bones = 0;
+                const i32 R = world::LAIR_SIGN_RADIUS;
+                for (i32 x = l.center.x - R; x <= l.center.x + R; ++x)
+                    for (i32 z = l.center.z - R; z <= l.center.z + R; ++z) {
+                        if (!world::inLairCore(l, x, z)) continue;
+                        const i32 g0 = gen.surfaceHeight(x, z);
+                        for (i32 y = g0 + 6; y >= g0 - 8; --y) {
+                            const u16 b = v.at(x, y, z);
+                            if (b == world::AIR || b == world::PROP_BONES) {
+                                if (b == world::PROP_BONES) ++bones;
+                                continue;
+                            }
+                            dug += b == world::DIRT ? 1u : 0u;
+                            trampled += b == world::DRY_GRASS ? 1u : 0u;
+                            ++coreOf[k];
+                            break;
+                        }
+                    }
+                bonesOf[k] += bones;
+                if (dug > 0 && trampled > 0 && bones > 0) ++marked;
+            }
+        for (const auto& [cc, ch] : v.chunks)
+            for (const world::FloraInstance& f : ch->flora) {
+                const i32 x = cc.first * world::CHUNK_SIZE + f.lx, z = cc.second * world::CHUNK_SIZE + f.lz;
+                for (const world::LairSite& l : seen)
+                    if (world::inLairCore(l, x, z)) ++plantsInCore;
+            }
+        std::snprintf(m, sizeof(m), "логов %u: с приметами (разрыто, вытоптано, кости) %u; растений в "
+                      "серединах %u; костей на сотню колонок — прочие %u, костяное поле %u",
+                      lairs, marked, plantsInCore, coreOf[0] ? bonesOf[0] * 100 / coreOf[0] : 0,
+                      coreOf[1] ? bonesOf[1] * 100 / coreOf[1] : 0);
+        check(lairs >= 3 && marked == lairs && plantsInCore == 0, m);
+        if (coreOf[0] > 0 && coreOf[1] > 0)
+            check(bonesOf[1] * coreOf[0] > bonesOf[0] * coreOf[1], "на костяном поле костей больше");
+    }
 }
 
 // ------------------------------------------------------------

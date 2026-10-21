@@ -14,6 +14,7 @@
 #   ./tools/isocheck/run.sh --at village --size 120   # ближайшая деревня
 #   ./tools/isocheck/run.sh --at tree --size 80       # дерево-подземелье
 #   ./tools/isocheck/run.sh --at sign --size 24       # указатель у дороги
+#   ./tools/isocheck/run.sh --at lair --size 40       # приметы логова
 # ============================================================
 set -eu
 

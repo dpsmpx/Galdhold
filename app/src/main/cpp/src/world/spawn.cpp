@@ -114,8 +114,8 @@ SpawnReject spawnPointCheck(const TerrainGenerator& terrain, u64 worldSeed,
             if (ddx * ddx + ddz * ddz <= r * r) return SpawnReject::Sinkhole;
         }
 
-    // Логово блоков не ставит, но появиться в волчьей стае — это
-    // появиться и сразу умереть.
+    // Стен у логова нет, но появиться в волчьей стае — это появиться
+    // и сразу умереть.
     if (lairCovering(wx, wz, worldSeed, &terrain).exists) return SpawnReject::Lair;
 
     return SpawnReject::Ok;

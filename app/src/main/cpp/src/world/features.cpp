@@ -467,7 +467,7 @@ Layout layoutFor(i32 sx, i32 sz, u64 worldSeed) {
     // Ячейки среза решает не жребий, а раскладка по рельефу: что в
     // ячейке стоит и где. Место, которого срез не нашёл на суше,
     // остаётся пустым — жребию его не отдают. Логово постройкой не
-    // считается (блоков не ставит), его отдаёт lairAt.
+    // считается (стен нет, только приметы у середины), его отдаёт lairAt.
     if (inSliceArea(sx, sz)) {
         const SlicePlan& plan = slicePlan(worldSeed);
         const SliceRole role = plan.roleOf(sx, sz);
@@ -3435,9 +3435,9 @@ LairSite lairAt(i32 superX, i32 superZ, u64 worldSeed,
     if (structs::layoutFor(superX, superZ, worldSeed).kind != structs::None)
         return lair;
 
-    // И не в начале пути. Логово блоков не ставит, поэтому перебор
-    // точки появления видит вокруг чистое поле — а в поле стая
-    // волков, и первое, что узнаёт игрок о мире, это экран смерти.
+    // И не в начале пути. Стен у логова нет, поэтому перебор точки
+    // появления видит вокруг чистое поле — а в поле стая волков, и
+    // первое, что узнаёт игрок о мире, это экран смерти.
     if (structs::isHomeCell(superX, superZ)) return lair;
 
     // Свой хэш, не структурный: иначе «пусто» и «логово» решались бы
@@ -3496,6 +3496,56 @@ LairSite lairCovering(i32 wx, i32 wz, u64 worldSeed,
             if (ddx * ddx + ddz * ddz <= l.radius * l.radius) return l;
         }
     return LairSite{};
+}
+
+u32 lairsTouching(i32 x0, i32 z0, i32 size, u64 worldSeed, const TerrainGenerator* terrain,
+                  LairSite* out, u32 max)
+{
+    const i32 S = structs::SUPER_BLOCKS;
+    // Середина логова — не ближе 64 к краю своей ячейки (lairAt), но у
+    // среза — где угодно: ячейки берутся с запасом в радиус примет.
+    auto cellOf = [](i32 v) { return v >= 0 ? v / S : -((-v - 1) / S) - 1; };
+    const i32 sx0 = cellOf(x0 - LAIR_SIGN_RADIUS), sx1 = cellOf(x0 + size + LAIR_SIGN_RADIUS);
+    const i32 sz0 = cellOf(z0 - LAIR_SIGN_RADIUS), sz1 = cellOf(z0 + size + LAIR_SIGN_RADIUS);
+    u32 n = 0;
+    for (i32 sz = sz0; sz <= sz1; ++sz)
+        for (i32 sx = sx0; sx <= sx1; ++sx) {
+            const LairSite l = lairAt(sx, sz, worldSeed, terrain);
+            if (!l.exists || n >= max) continue;
+            const i32 cx = std::clamp(l.center.x, x0, x0 + size - 1);
+            const i32 cz = std::clamp(l.center.z, z0, z0 + size - 1);
+            if (inLairCore(l, cx, cz)) out[n++] = l;
+        }
+    return n;
+}
+
+void applyLairSigns(Chunk& chunk, const FeatureContext& ctx) {
+    if (!ctx.terrain) return;
+    const i32 bx = chunk.coord.x * CHUNK_SIZE, bz = chunk.coord.z * CHUNK_SIZE;
+    LairSite lairs[4];
+    const u32 n = lairsTouching(bx, bz, CHUNK_SIZE, ctx.seed, ctx.terrain, lairs, 4);
+    for (u32 i = 0; i < n; ++i) {
+        const LairSite& l = lairs[i];
+        // Костяное поле — костями и усеяно; прочие — объедками у лёжки.
+        const u32 bonesPerMille = l.kind == LairKind::Skeletons ? 110u : 45u;
+        const u64 salt = ctx.seed ^ 0x1A125167ull;
+        for (i32 lx = 0; lx < CHUNK_SIZE; ++lx)
+            for (i32 lz = 0; lz < CHUNK_SIZE; ++lz) {
+                const i32 wx = bx + lx, wz = bz + lz;
+                if (!inLairCore(l, wx, wz)) continue;
+                bool wet = false;
+                const i32 g = ctx.groundAt(lx, lz, wx, wz, &wet);
+                if (wet || g < 2 || g >= CHUNK_SIZE_Y) continue;
+                const u16 top = chunk.at(lx, g - 1, lz);
+                // Только по земле: дорога, постройка, камень — как были.
+                if (top != GRASS && top != DRY_GRASS && top != DIRT && top != SNOW) continue;
+                // Разрыто — пятнами по два блока, а не сыпью.
+                const bool dug = hashXZ(wx >> 1, wz >> 1, salt) % 100u < 32u;
+                put(chunk, lx, g - 1, lz, dug ? DIRT : DRY_GRASS);
+                if (hashXZ(wx, wz, salt ^ 0xB0E5ull) % 1000u < bonesPerMille)
+                    put(chunk, lx, g, lz, PROP_BONES, false);
+            }
+    }
 }
 
 bool structureCovers(i32 wx, i32 wz, u64 worldSeed,
@@ -4077,6 +4127,8 @@ void generateChunkVoxels(Chunk& chunk, const TerrainGenerator& terrain,
     // Дороги ПОСЛЕ построек: они идут от деревни к деревне, и
     // деревенская мостовая должна остаться сверху, а не под ними.
     applyRoads(chunk, fctx);
+    // Приметы логова — тоже до растений: в его середине они не растут.
+    applyLairSigns(chunk, fctx);
     clk.lap(dbg::GenRoadsMs);
     // Бочаги — до растений, тайников и провалов: те выгрызают землю,
     // и вода, налитая после них, повисла бы над ямой.
