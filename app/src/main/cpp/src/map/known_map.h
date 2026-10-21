@@ -4,7 +4,10 @@
  *
  * Миникарта показывает только то, что игрок знает (решение автора
  * 19 октября 2026): землю там, где он прошёл, и места, к которым он
- * подходил или о которых узнал из задания. Секретов на ней нет: клад
+ * подходил или о которых узнал — из задания или со слов жителя. Место,
+ * о котором только узнал, — областью, а не меткой (решение автора
+ * 21 октября 2026): кругом около AREA_RADIUS, середина которого сдвинута
+ * от места (areaCenter). Секретов на ней нет: клад
  * под руиной не отмечается никогда — отмечается сама руина, у
  * подземелья — вход на поверхности, а не зал под землёй; существ,
  * жителей и предметов карта не знает вовсе.
@@ -22,6 +25,7 @@
 #include <vector>
 
 namespace ecs { class Registry; }
+namespace quests { struct Quest; }
 namespace world { class ChunkManager; class TerrainGenerator; }
 namespace save { class ByteWriter; class ByteReader; }
 
@@ -38,6 +42,15 @@ constexpr i32 REVEAL_RADIUS = 48;
 constexpr i32 DISCOVER_RADIUS = 48;
 /// Цель задания и место — одно, если между ними не больше, блоков.
 constexpr i32 QUEST_MATCH_RADIUS = 32;
+/// Область места, о котором только узнал: радиус круга, блоков (ответ
+/// автора: «около 64»).
+constexpr i32 AREA_RADIUS = 64;
+/// Середина области — не дальше и не ближе этих долей радиуса от самого
+/// места: место всегда внутри круга, но не в его середине.
+constexpr f32 AREA_SHIFT_MIN = 0.2f;
+constexpr f32 AREA_SHIFT_MAX = 0.6f;
+/// О каких местах жители рассказывают: не дальше этого от себя, блоков.
+constexpr i32 TALE_RADIUS = 640;
 
 /// Что за место. Номер пишется в сохранение: новые — в конец.
 enum class PlaceKind : u8 {
@@ -63,6 +76,17 @@ struct Place {
     glm::ivec3 at{ 0 };        ///< где метка: на поверхности
 };
 
+/// Название места — английский текст, он же ключ перевода (cfg::tr).
+const char* placeName(const Place& p);
+
+/// Сторона света от точки к точке (dx, dz — к месту): «to the north» и
+/// т. д. — ключ перевода; север — к −Z, восток — к +X (slice.h).
+const char* compassDir(f32 dx, f32 dz);
+
+/// Середина области места, о котором только узнал (x, z): сдвиг от места
+/// по его ключу (вид и точка) — одна и та же у всех и в каждом запуске.
+glm::vec2 areaCenter(const Place& p);
+
 /// Места в ячейке сетки построек (sx, sz) — то, что видно глазами.
 /// Считается из зерна; одна ячейка спрашивается многократно, поэтому
 /// ответ запоминается (на поток и мир).
@@ -70,12 +94,18 @@ const std::vector<Place>& placesIn(i32 sx, i32 sz, u64 seed,
                                    const world::TerrainGenerator& terrain);
 
 /// Как участник узнал о месте — биты.
-constexpr u8 KNOWN_SEEN = 1;   ///< подходил сам
-constexpr u8 KNOWN_TOLD = 2;   ///< узнал из задания
+constexpr u8 KNOWN_SEEN  = 1;   ///< подходил сам
+constexpr u8 KNOWN_TOLD  = 2;   ///< узнал из задания
+constexpr u8 KNOWN_HEARD = 4;   ///< рассказал житель (KnownPlace::toldBy)
+constexpr u8 KNOWN_ALL   = KNOWN_SEEN | KNOWN_TOLD | KNOWN_HEARD;
 
 struct KnownPlace {
     Place place;
     u8    how = 0;
+    /// Кто рассказал (KNOWN_HEARD): вид жителя, npc::NpcDef; 0 — никто.
+    u16   toldBy = 0;
+    /// Сам не видел — на карте областью, а не меткой.
+    bool areaOnly() const { return (how & KNOWN_SEEN) == 0; }
 };
 
 /// Что участник знает о мире (компонент ECS).
@@ -102,8 +132,9 @@ struct KnownMap {
     void setCell(i32 cx, i32 cz, u16 color);
     /// Это место участник знает (вид и точка метки совпали).
     const KnownPlace* find(const Place& p) const;
-    /// Узнать о месте; true — узнал что-то новое.
-    bool learn(const Place& p, u8 how);
+    /// Узнать о месте; true — узнал что-то новое. toldBy — кто рассказал
+    /// (с KNOWN_HEARD): помнится первый рассказавший.
+    bool learn(const Place& p, u8 how, u16 toldBy = 0);
 };
 
 /// Ячейка карты, в которой лежит блок.
@@ -121,6 +152,15 @@ bool explore(ecs::Registry& reg, ecs::Entity participant,
 
 /// Место — цель одного из заданий участника (подсветка «задание»).
 bool isQuestTarget(ecs::Registry& reg, ecs::Entity participant, const Place& p);
+/// То же — само задание (подпись «из задания …»); nullptr — не цель.
+const quests::Quest* questFor(ecs::Registry& reg, ecs::Entity participant, const Place& p);
+
+/// О чём житель в from расскажет: ближайшее место не дальше TALE_RADIUS,
+/// которого участник не знает (km; nullptr — не знает ничего) и которое
+/// не видно отсюда само (дальше DISCOVER_RADIUS). Тайников среди мест
+/// нет вовсе (placesIn). false — рассказать нечего.
+bool nearestUntold(const KnownMap* km, u64 seed, const world::TerrainGenerator& terrain,
+                   const glm::ivec3& from, Place& out);
 
 void write(save::ByteWriter& w, const KnownMap& m);
 bool read(save::ByteReader& r, KnownMap& m);

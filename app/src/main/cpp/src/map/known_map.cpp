@@ -6,6 +6,7 @@
 #include "../ecs/registry.h"
 #include "../quests/quest.h"
 #include "../save/save_format.h"
+#include "../sim/keyed_random.h"
 #include "../world/block.h"
 #include "../world/chunk_manager.h"
 #include "../world/features.h"
@@ -29,6 +30,50 @@ PlaceCategory categoryOf(PlaceKind k) {
         case PlaceKind::Count:       break;
     }
     return PlaceCategory::Landmark;
+}
+
+const char* placeName(const Place& p) {
+    switch (p.kind) {
+        case PlaceKind::Village:     return "Village";
+        case PlaceKind::Dungeon:     return "Dungeon";
+        case PlaceKind::TreeDungeon: return "Tree dungeon";
+        case PlaceKind::Castle:      return "Castle";
+        case PlaceKind::Watchtower:  return "Watchtower";
+        case PlaceKind::Lair:
+            switch ((world::LairKind)p.detail) {
+                case world::LairKind::Wolves:    return "Wolf den";
+                case world::LairKind::Skeletons: return "Bone field";
+                case world::LairKind::Goblins:   return "Goblin camp";
+                case world::LairKind::Slimes:    return "Slime bog";
+                case world::LairKind::None:      break;
+            }
+            return "Lair";
+        case PlaceKind::Ruin:
+        case PlaceKind::Count:       break;
+    }
+    return "Ruin";
+}
+
+const char* compassDir(f32 dx, f32 dz) {
+    // По часовой от севера (−Z); восьмая часть круга — π/4.
+    static const char* const DIRS[8] = {
+        "to the north", "to the north-east", "to the east", "to the south-east",
+        "to the south", "to the south-west", "to the west", "to the north-west",
+    };
+    const f32 ang = std::atan2(dx, -dz);
+    const i32 k = ((i32)std::lround(ang / 0.785398163f) % 8 + 8) % 8;
+    return DIRS[k];
+}
+
+glm::vec2 areaCenter(const Place& p) {
+    // Ключ — вид и точка места: у всех участников и в каждом запуске одна
+    // и та же середина: случайность по ключу, без общего генератора.
+    const u64 h = sim::mix64(((u64)(u32)p.at.x << 32 | (u64)(u32)p.at.z) ^
+                             ((u64)p.kind * 0x9E3779B97F4A7C15ull));
+    const f32 a = (f32)(h & 0xFFFFu) / 65536.f * 6.2831853f;
+    const f32 t = (f32)((h >> 16) & 0xFFFFu) / 65535.f;
+    const f32 d = (f32)AREA_RADIUS * (AREA_SHIFT_MIN + (AREA_SHIFT_MAX - AREA_SHIFT_MIN) * t);
+    return { (f32)p.at.x + 0.5f + std::cos(a) * d, (f32)p.at.z + 0.5f + std::sin(a) * d };
 }
 
 namespace {
@@ -143,14 +188,16 @@ const KnownPlace* KnownMap::find(const Place& p) const {
     return nullptr;
 }
 
-bool KnownMap::learn(const Place& p, u8 how) {
+bool KnownMap::learn(const Place& p, u8 how, u16 toldBy) {
+    const u16 by = (how & KNOWN_HEARD) ? toldBy : (u16)0;
     for (KnownPlace& k : places) {
         if (k.place.kind != p.kind || k.place.at.x != p.at.x || k.place.at.z != p.at.z) continue;
         if ((k.how | how) == k.how) return false;
         k.how |= how;
+        if (k.toldBy == 0) k.toldBy = by;
         return true;
     }
-    places.push_back({ p, how });
+    places.push_back({ p, how, by });
     return true;
 }
 
@@ -239,18 +286,43 @@ bool explore(ecs::Registry& reg, ecs::Entity pe, const world::ChunkManager& worl
     return learned;
 }
 
-bool isQuestTarget(ecs::Registry& reg, ecs::Entity pe, const Place& p) {
+const quests::Quest* questFor(ecs::Registry& reg, ecs::Entity pe, const Place& p) {
     const auto* log = reg.get<quests::QuestLog>(pe);
-    if (!log) return false;
+    if (!log) return nullptr;
     for (ecs::Entity qe : log->activeQuests) {
         const auto* q = reg.get<quests::Quest>(qe);
         if (!q || !placeGoal(*q)) continue;
         const glm::ivec3 t = q->tmpl.targetLocation;
         if (flatDist2(p.at, (f32)t.x + 0.5f, (f32)t.z + 0.5f) <=
             (f32)(QUEST_MATCH_RADIUS * QUEST_MATCH_RADIUS))
-            return true;
+            return q;
     }
-    return false;
+    return nullptr;
+}
+
+bool isQuestTarget(ecs::Registry& reg, ecs::Entity pe, const Place& p) {
+    return questFor(reg, pe, p) != nullptr;
+}
+
+bool nearestUntold(const KnownMap* km, u64 seed, const world::TerrainGenerator& terrain,
+                   const glm::ivec3& from, Place& out) {
+    const f32 x = (f32)from.x + 0.5f, z = (f32)from.z + 0.5f;
+    const f32 reach2 = (f32)TALE_RADIUS * (f32)TALE_RADIUS;
+    const f32 seen2  = (f32)DISCOVER_RADIUS * (f32)DISCOVER_RADIUS;
+    f32 best = reach2;
+    bool found = false;
+    forCells(from.x, from.z, TALE_RADIUS, [&](i32 sx, i32 sz) {
+        for (const Place& p : placesIn(sx, sz, seed, terrain)) {
+            const f32 d2 = flatDist2(p.at, x, z);
+            // Своё поселение и всё, что видно отсюда, — не рассказ.
+            if (d2 <= seen2 || d2 > best) continue;
+            if (km && km->find(p)) continue;
+            best = d2;
+            out = p;
+            found = true;
+        }
+    });
+    return found;
 }
 
 // ============================================================
@@ -270,6 +342,7 @@ void write(save::ByteWriter& w, const KnownMap& m) {
         w.writeI32(k.place.at.y);
         w.writeI32(k.place.at.z);
         w.writeU8(k.how);
+        w.writeU16(k.toldBy);
     }
     std::vector<u64> keys;
     keys.reserve(m.tiles.size());
@@ -298,13 +371,14 @@ bool read(save::ByteReader& r, KnownMap& m) {
     m.places.reserve(n);
     for (u32 i = 0; i < n; ++i) {
         u8 kind = 0, detail = 0, how = 0;
+        u16 toldBy = 0;
         glm::ivec3 at{ 0 };
         if (!r.u8v(kind) || !r.u8v(detail) || !r.i32v(at.x) || !r.i32v(at.y) ||
-            !r.i32v(at.z) || !r.u8v(how))
+            !r.i32v(at.z) || !r.u8v(how) || !r.u16v(toldBy))
             return false;
-        if (kind >= (u8)PlaceKind::Count || how == 0 || (how & ~(KNOWN_SEEN | KNOWN_TOLD)))
+        if (kind >= (u8)PlaceKind::Count || how == 0 || (how & ~KNOWN_ALL))
             return false;
-        m.places.push_back({ Place{ (PlaceKind)kind, detail, at }, how });
+        m.places.push_back({ Place{ (PlaceKind)kind, detail, at }, how, toldBy });
     }
     u32 tiles = 0;
     if (!r.varU32v(tiles) || tiles > (1u << 20)) return false;

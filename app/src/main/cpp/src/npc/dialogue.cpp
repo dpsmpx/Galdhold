@@ -12,6 +12,7 @@
 #include "../quests/story.h"
 #include "../world/village_deeds.h"
 #include "../world/slice.h"
+#include "../map/known_map.h"
 #include "../settlement/memory.h"
 #include "../settlement/settlement.h"
 #include "../settlement/situation.h"
@@ -55,7 +56,7 @@ DialogueNode readNode(data::Table& t, data::Errors& err) {
             "action",
             { "none", "accept_quest", "complete_quest", "open_trade", "open_craft",
               "heal", "end", "reputation_check", "gift_weapon", "teach_parry",
-              "learn_resonance" },
+              "learn_resonance", "ask_around" },
             (u32)DialogueAction::None, err);
         ch.nextNodeId = (u32)c.integer("next", 0, err);
         c.finish(err);
@@ -481,6 +482,24 @@ bool startDialogue(ecs::Registry& reg,
     }
 
     translateNodes(active->nodes);
+
+    // ---- «Что тут поблизости?» (3.3.9, шаг 11) ----
+    //
+    // Житель деревни рассказывает о месте поблизости — у всякого, кто в
+    // ней живёт; урок стража и кузнеца — не разговор о дороге.
+    if (!teaching)
+        if (const auto* tag = reg.get<NpcTag>(npcEntity); tag && hasHome(*tag))
+            if (auto* root = active->findNode(tmpl.rootNodeId)) {
+                DialogueChoice ask{};
+                ask.text   = config::tr("What is there around here?");
+                ask.action = DialogueAction::AskAround;
+                auto end = std::find_if(root->choices.begin(), root->choices.end(),
+                                        [](const DialogueChoice& c) {
+                                            return c.action == DialogueAction::EndDialogue;
+                                        });
+                root->choices.insert(end, ask);
+            }
+
     active->currentNodeId = startNode != 0 && active->findNode(startNode) ? startNode
                                                                           : tmpl.rootNodeId;
     active->highlightedChoice = -1;
@@ -605,6 +624,49 @@ bool applyChoice(ecs::Registry& reg,
     case DialogueAction::EndDialogue:
         dlg.active = false;
         return false;
+
+    case DialogueAction::AskAround: {
+        // Ближайшее, о чём участник не знает, — на его карту областью,
+        // со слов жителя (решение автора 21 октября 2026). Сторона — от
+        // жителя к месту, даль — словами: точку житель не называет.
+        glm::ivec3 at{ 0 };
+        if (const auto* tf = reg.get<ecs::Transform>(dlg.npcEntity))
+            at = { (i32)tf->position.x, (i32)tf->position.y, (i32)tf->position.z };
+        if (!reg.get<map::KnownMap>(dlg.playerEntity)) reg.add(dlg.playerEntity, map::KnownMap{});
+        map::KnownMap* km = reg.get<map::KnownMap>(dlg.playerEntity);
+        const auto* tag = reg.get<NpcTag>(dlg.npcEntity);
+        DialogueNode tale{};
+        tale.id = TALE_NODE;
+        map::Place p{};
+        if (km && map::nearestUntold(km, world.seed(), world.generator(), at, p)) {
+            km->learn(p, map::KNOWN_HEARD, tag ? tag->id : (u16)0);
+            const f32 dx = (f32)(p.at.x - at.x), dz = (f32)(p.at.z - at.z);
+            const f32 dist = std::sqrt(dx * dx + dz * dz);
+            const char* far = dist < TALE_NEAR ? "close by"
+                            : dist < TALE_FAR  ? "a fair walk away"
+                            :                    "far away";
+            char buf[256];
+            std::snprintf(buf, sizeof(buf), config::tr("Around here? %s — %s, %s."),
+                          config::tr(map::placeName(p)), config::tr(map::compassDir(dx, dz)),
+                          config::tr(far));
+            tale.text = buf;
+            DialogueChoice more{};
+            more.text   = config::tr("Anything else nearby?");
+            more.action = DialogueAction::AskAround;
+            tale.choices.push_back(more);
+        } else {
+            tale.text = config::tr("I know of nothing nearby that you have not seen yourself.");
+        }
+        DialogueChoice bye{};
+        bye.text   = config::tr("Farewell.");
+        bye.action = DialogueAction::EndDialogue;
+        tale.choices.push_back(bye);
+        std::erase_if(dlg.nodes, [](const DialogueNode& n) { return n.id == TALE_NODE; });
+        dlg.nodes.push_back(std::move(tale));
+        dlg.currentNodeId = TALE_NODE;
+        dlg.highlightedChoice = -1;
+        return true;
+    }
 
     case DialogueAction::AcceptQuest: {
         auto* ai = reg.get<NpcAI>(dlg.npcEntity);

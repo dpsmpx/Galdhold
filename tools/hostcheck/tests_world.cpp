@@ -9014,6 +9014,49 @@ void testKnownMap() {
         check(map::mapColor(world::AIR, 0) != 0, "цвет ячейки не бывает нулём — ноль значит «не видел»");
     }
 
+    // ---- 2б. Узнанное, но не виденное, — областью (шаг 10) ----
+    //
+    // Середина круга сдвинута от места по его ключу: место — внутри, но
+    // не в середине, иначе середина выдала бы точку. Подошёл — метка.
+    {
+        const map::Place p{ map::PlaceKind::Watchtower, 0, { 300, 70, -140 } };
+        const glm::vec2 c = map::areaCenter(p);
+        const f32 R = (f32)map::AREA_RADIUS;
+        const f32 d = glm::length(c - glm::vec2(300.5f, -139.5f));
+        char m[160];
+        std::snprintf(m, sizeof(m), "середина области — в %.1f блоках от места (круг — %.0f)",
+                      (double)d, (double)R);
+        check(d >= map::AREA_SHIFT_MIN * R - 0.01f && d <= map::AREA_SHIFT_MAX * R + 0.01f, m);
+        check(c == map::areaCenter(p), "и та же при каждом вызове");
+        // Сдвиг — во все стороны, а не в одну: по восьми румбам.
+        u32 octants = 0;
+        for (i32 i = 0; i < 64; ++i) {
+            const map::Place q{ map::PlaceKind::Ruin, 0, { i * 97 - 3000, 64, i * 53 + 700 } };
+            const glm::vec2 dq = map::areaCenter(q) - glm::vec2((f32)q.at.x + 0.5f, (f32)q.at.z + 0.5f);
+            const i32 k = ((i32)std::lround(std::atan2(dq.y, dq.x) / 0.785398163f) % 8 + 8) % 8;
+            octants |= 1u << k;
+        }
+        u32 sides = 0;
+        for (u32 b = 0; b < 8; ++b) sides += (octants >> b) & 1u;
+        check(sides >= 6, "сдвиг середины — в разные стороны");
+
+        map::KnownMap km;
+        km.learn(p, map::KNOWN_HEARD, npc::NPC_VILLAGER);
+        const map::KnownPlace* k = km.find(p);
+        check(k && k->areaOnly() && k->toldBy == npc::NPC_VILLAGER,
+              "рассказанное жителем — областью, и помнится, кто рассказал");
+        km.learn(p, map::KNOWN_TOLD);
+        km.learn(p, map::KNOWN_HEARD, npc::NPC_GUARD);
+        k = km.find(p);
+        check(k && k->areaOnly() && k->toldBy == npc::NPC_VILLAGER,
+              "из задания — тоже область; помнится первый рассказавший");
+        km.learn(p, map::KNOWN_SEEN);
+        check(km.find(p) && !km.find(p)->areaOnly(), "подошёл сам — уже метка");
+        check(km.learn(map::Place{ map::PlaceKind::Ruin, 0, { 1, 2, 3 } }, map::KNOWN_TOLD, npc::NPC_VILLAGER) &&
+                  km.find(map::Place{ map::PlaceKind::Ruin, 0, { 1, 2, 3 } })->toldBy == 0,
+              "кто рассказал — только у рассказанного, у задания — никто");
+    }
+
     // ---- 3. У колодца: земля вокруг и сама деревня ----
     world::VillageSite site{};
     for (i32 sz = -3; sz <= 3 && !site.exists; ++sz)
@@ -9097,6 +9140,68 @@ void testKnownMap() {
         }
     }
 
+    // ---- 4в. Житель рассказывает о месте поблизости (шаг 11) ----
+    //
+    // «Что тут поблизости?» — у всякого жителя деревни. Ответ — ближайшее
+    // место, которого участник не знает и не видит отсюда; оно — на карте
+    // областью, со слов жителя. Ещё раз — следующее: рассказанное не
+    // повторяется. Тайников среди мест нет вовсе (placesIn).
+    {
+        ecs::Registry r4;
+        const ecs::Entity pl = r4.create();
+        r4.add(pl, ecs::Transform{ feet });
+        r4.add(pl, npc::ActiveDialogue{});
+        r4.add(pl, factions::Reputation{});
+        const ecs::Entity guy = r4.create();
+        r4.add(guy, ecs::Transform{ feet });
+        npc::NpcTag tag;
+        tag.id = npc::NPC_VILLAGER;
+        tag.home = 1;
+        r4.add(guy, tag);
+        const bool started = npc::startDialogue(r4, wd, (u32)pl, (u32)guy,
+                                                npc::npcRegistry().get(npc::NPC_VILLAGER).dialogueRoot);
+        auto* dlg = r4.get<npc::ActiveDialogue>(pl);
+        npc::DialogueChoice ask{};
+        bool hasAsk = false;
+        if (started && dlg)
+            if (const auto* root = dlg->findNode(dlg->currentNodeId))
+                for (const npc::DialogueChoice& c : root->choices)
+                    if (c.action == npc::DialogueAction::AskAround) { ask = c; hasAsk = true; }
+        check(hasAsk, "у жителя деревни — «Что тут поблизости?»");
+        const glm::ivec3 here{ (i32)feet.x, (i32)feet.y, (i32)feet.z };
+        map::Place expect{};
+        const bool any = map::nearestUntold(nullptr, SEED, gen, here, expect);
+        check(any, "поблизости есть о чём рассказать");
+        if (hasAsk && any && dlg) {
+            npc::applyChoice(r4, wd, *dlg, ask);
+            const map::KnownMap* km = r4.get<map::KnownMap>(pl);
+            const map::KnownPlace* k = km ? km->find(expect) : nullptr;
+            check(dlg->currentNodeId == npc::TALE_NODE && k && k->how == map::KNOWN_HEARD &&
+                      k->toldBy == npc::NPC_VILLAGER && k->areaOnly(),
+                  "житель назвал ближайшее неизвестное место — на карте областью, со слов жителя");
+            const npc::DialogueNode* tale = dlg->findNode(npc::TALE_NODE);
+            check(tale && tale->text.find(config::tr(map::placeName(expect))) != std::string::npos,
+                  "в рассказе — что за место");
+            const f32 dx = (f32)(expect.at.x - here.x), dz = (f32)(expect.at.z - here.z);
+            check(dx * dx + dz * dz > (f32)(map::DISCOVER_RADIUS * map::DISCOVER_RADIUS) &&
+                      dx * dx + dz * dz <= (f32)(map::TALE_RADIUS * map::TALE_RADIUS),
+                  "рассказ — не о том, что видно отсюда, и не о дальнем крае мира");
+            map::Place next{};
+            const bool more = map::nearestUntold(km, SEED, gen, here, next);
+            npc::DialogueChoice again{};
+            bool hasAgain = false;
+            if (tale)
+                for (const npc::DialogueChoice& c : tale->choices)
+                    if (c.action == npc::DialogueAction::AskAround) { again = c; hasAgain = true; }
+            check(hasAgain, "после рассказа — «А ещё что-нибудь?»");
+            if (hasAgain) npc::applyChoice(r4, wd, *dlg, again);
+            km = r4.get<map::KnownMap>(pl);
+            check(!more || (km && km->find(next) && !(next.kind == expect.kind && next.at == expect.at) &&
+                            km->places.size() == 2),
+                  "ещё раз — следующее место; рассказанное не повторяется");
+        }
+    }
+
     // ---- 5. Под землёй карта не открывается ----
     {
         ecs::Registry r2;
@@ -9114,6 +9219,9 @@ void testKnownMap() {
 
     // ---- 6. Сохранение ----
     {
+        // Рассказанное жителем — с тем, кто рассказал.
+        reg.get<map::KnownMap>(pe)->learn(map::Place{ map::PlaceKind::Castle, 0, { -900, 70, 400 } },
+                                          map::KNOWN_HEARD, npc::NPC_GUARD);
         const map::KnownMap& src = *reg.get<map::KnownMap>(pe);
         save::ByteWriter w;
         map::write(w, src);
@@ -9124,12 +9232,13 @@ void testKnownMap() {
         for (usize i = 0; same && i < src.places.size(); ++i)
             same = back.places[i].place.kind == src.places[i].place.kind &&
                    back.places[i].place.at == src.places[i].place.at &&
-                   back.places[i].how == src.places[i].how;
+                   back.places[i].how == src.places[i].how &&
+                   back.places[i].toldBy == src.places[i].toldBy;
         for (const auto& [key, t] : src.tiles) {
             const auto it = back.tiles.find(key);
             same = same && it != back.tiles.end() && it->second == t;
         }
-        check(same, "карта переживает сохранение: места, способ узнать и каждая ячейка");
+        check(same, "карта переживает сохранение: места, способ узнать, кто рассказал и каждая ячейка");
         // Рамка исследованного (предел карты крупно) — та же после
         // чтения, хоть и не пишется; и в ней — каждая открытая ячейка.
         bool framed = src.bounds.any && back.bounds.any &&

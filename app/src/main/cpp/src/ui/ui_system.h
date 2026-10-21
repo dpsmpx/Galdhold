@@ -1506,7 +1506,9 @@ public:
     // ---- Карта (ROADMAP 3.3.9) — для проверок ----
     /// Метки миникарты и карты крупно последнего кадра: место и где на
     /// экране.
-    struct MapMarkView { map::Place place; bool quest = false; f32 x = 0.f, y = 0.f; };
+    /// area — место, о котором только узнал: область, а не метка (3.3.9,
+    /// шаг 10); x, y — середина области или точка у края.
+    struct MapMarkView { map::Place place; bool quest = false; f32 x = 0.f, y = 0.f; bool area = false; };
     std::vector<MapMarkView> mapMarks(bool big) const;
     /// Выбранная метка: есть ли, показано ли описание, какое место.
     bool mapPickOn() const       { return mapPick_.on; }
@@ -1754,6 +1756,12 @@ private:
     /// иначе прямоугольник ±rangeX × ±rangeZ (только без поворота).
     void drawMapTerrain(const map::KnownMap& km, const MapView& v,
                         f32 rangeX, f32 rangeZ, bool circle, f32 alpha);
+    /// Область места, о котором только узнал (3.3.9, шаг 10): круг
+    /// радиуса `r` точек — залитый (`fill`) и с контуром; с `clipR` > 0
+    /// контур — только внутри круга (clipC, clipR): так на миникарте, у
+    /// которой обрезки нет.
+    void drawMapArea(f32 x, f32 y, f32 r, UiColor c, bool fill,
+                     glm::vec2 clipC = glm::vec2(0.f), f32 clipR = 0.f);
     /// Метка «✕» с тёмной обводкой; `s` — полуразмах.
     void drawMapMark(f32 x, f32 y, f32 s, UiColor c);
     /// Миникарта на HUD — в своём месте раскладки (HudLayout::minimap).
@@ -1932,6 +1940,11 @@ private:
         bool       quest = false;
         glm::vec2  at{ 0.f };
         f32        r = 0.f;
+        /// Область места, о котором только узнал (at — её середина, r —
+        /// радиус на экране); касание внутри круга — её, если рядом нет
+        /// метки.
+        bool       area = false;
+        u16        toldBy = 0;   ///< кто рассказал (KnownPlace::toldBy)
     };
     std::vector<MapMarkHit> minimapMarks_;
     std::vector<MapMarkHit> bigMapMarks_;

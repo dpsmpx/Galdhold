@@ -12045,6 +12045,10 @@ void testMinimapAndMap() {
     km.learn(village, map::KNOWN_SEEN);
     km.learn(ruin, map::KNOWN_SEEN);
     km.learn(dungeon, map::KNOWN_TOLD);
+    // Рассказанное жителем, рядом с игроком: областью (3.3.9, шаг 10);
+    // игрок — внутри её круга.
+    const map::Place tower{ map::PlaceKind::Watchtower, 0, { 10, 70, 12 } };
+    km.learn(tower, map::KNOWN_HEARD, npc::NPC_VILLAGER);
     for (i32 cz = -12; cz <= 12; ++cz)
         for (i32 cx = -12; cx <= 12; ++cx) km.setCell(cx, cz, map::mapColor(world::GRASS, 64));
     rig.reg.add(pe, std::move(km));
@@ -12069,8 +12073,8 @@ void testMinimapAndMap() {
                 if (m.place.kind == p.kind && m.place.at == p.at) return true;
             return false;
         };
-        check(marks.size() == 3 && has(village) && has(ruin) && has(dungeon),
-              "на миникарте — три известных места");
+        check(marks.size() == 3 && has(village) && has(ruin) && has(dungeon) && !has(tower),
+              "на миникарте — три известных места; область рассказанного — контуром, касание её не ловит");
         const ui::Rect mm = sys.layout().minimap();
         bool inside = true, questOnRim = false;
         for (const auto& m : marks) {
@@ -12123,7 +12127,21 @@ void testMinimapAndMap() {
     // ---- Карта крупно ----
     {
         rig.frame();
-        check(sys.mapMarks(true).size() == 3, "на карте крупно — те же места");
+        check(sys.mapMarks(true).size() == 4, "на карте крупно — те же места и область рассказанного");
+        {
+            bool towerArea = false, dungeonArea = false, villageMark = false;
+            for (const auto& m : sys.mapMarks(true)) {
+                if (m.place.kind == map::PlaceKind::Watchtower) towerArea = m.area;
+                if (m.place.kind == map::PlaceKind::Dungeon) dungeonArea = m.area;
+                if (m.place.kind == map::PlaceKind::Village) villageMark = !m.area;
+            }
+            check(towerArea && dungeonArea && villageMark,
+                  "рассказанное и известное из задания — областью, виденное — меткой");
+            // Середина области на экране — не точка места.
+            const glm::vec2 c = map::areaCenter(tower);
+            check(glm::length(c - glm::vec2(10.5f, 12.5f)) >= map::AREA_SHIFT_MIN * (f32)map::AREA_RADIUS - 0.01f,
+                  "середина области — не само место");
+        }
 
         // Рамка исследованного — ячейки −12…12: блоки −48…52.
         const ui::Rect a = sys.mapScreenArea();

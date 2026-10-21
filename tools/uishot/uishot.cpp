@@ -851,6 +851,8 @@ int main(int argc, char** argv) {
         km.learn({ map::PlaceKind::Ruin, 0, { 18, 64, 22 } }, map::KNOWN_SEEN);
         km.learn({ map::PlaceKind::Lair, 1, { -28, 64, 26 } }, map::KNOWN_SEEN);
         km.learn({ map::PlaceKind::Dungeon, 0, { 150, 60, -90 } }, map::KNOWN_TOLD);
+        // Рассказанное жителем — областью (3.3.9, шаг 10).
+        km.learn({ map::PlaceKind::Watchtower, 0, { -70, 70, 60 } }, map::KNOWN_HEARD, npc::NPC_VILLAGER);
         reg.add(pl.entity(), std::move(km));
         if (!reg.get<quests::QuestLog>(pl.entity())) reg.add(pl.entity(), quests::QuestLog{});
         const ecs::Entity qe = reg.create();

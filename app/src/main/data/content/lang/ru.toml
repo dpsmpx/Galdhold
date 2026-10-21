@@ -978,3 +978,18 @@
 "to the north-west" = "к северо-западу"
 "Map" = "Карта"
 "Free cursor" = "Свободный курсор"
+# Область места, о котором только узнал, и рассказы жителей (3.3.9,
+# шаги 10–11; решение автора 21 октября 2026).
+"%s (somewhere here)" = "%s (где-то здесь)"
+"From the task \"%s\"" = "Из задания «%s»"
+"Told by: %s" = "Со слов: %s"
+"You are in this area" = "Вы в этой области"
+"About %d m %s" = "Около %d м %s"
+"Come closer to find the exact place" = "Подойдите ближе — место откроется"
+"What is there around here?" = "Что тут поблизости?"
+"Around here? %s — %s, %s." = "Тут поблизости? %s — %s, %s."
+"close by" = "совсем рядом"
+"a fair walk away" = "неблизко"
+"far away" = "далеко"
+"Anything else nearby?" = "А ещё что-нибудь?"
+"I know of nothing nearby that you have not seen yourself." = "Поблизости нет ничего, чего бы вы сами не видели."
