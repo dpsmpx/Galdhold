@@ -554,7 +554,10 @@ void UiSystem::drawInteractPrompt() {
     const bool altar   = nearbyAltar;
     const bool talk    = !station && !altar && !lookTalk.empty();
     const bool gather  = !station && !altar && !talk && !lookGather.empty();
-    if (!station && !altar && !talk && !gather) return;
+    if (!station && !altar && !talk && !gather) {
+        if (!lookSign.empty()) drawSignCaption();
+        return;
+    }
 
     const char* verb = talk ? T(StrKey::Hud_Talk) : gather ? T(StrKey::Hud_Gather) : T(StrKey::Hud_Use);
     const char* what = station ? crafting::stationName(nearbyStation)
@@ -1183,6 +1186,22 @@ void UiSystem::drawQuestTracker(player::Player& player) {
     ui_.text(fitText(title, textW, t1), tx, ty, t1, main);
     ui_.text(fitText(rest, textW, t2), tx, ty + h1 + lineGap, t2,
              hudTint(pressed ? theme::Ink : theme::TextSecondary));
+}
+
+void UiSystem::drawSignCaption() {
+    // Тем же местом, что подсказка, но без нажатия: указатель читают,
+    // с ним ничего не делают, и касание идёт в игру (3.3.4, шаг 7.1).
+    const Rect r = layout_.interactPrompt();
+    ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
+                withAlpha(theme::Panel, theme::ALPHA_HUD));
+    const char* head = cfg::tr("Signpost");
+    const f32 lw = ui_.textWidth(head, theme::TEXT_LABEL);
+    ui_.text(head, r.x + (r.w - lw) * 0.5f, r.y + layout_.dp(theme::SPACE_S_DP),
+             theme::TEXT_LABEL, theme::TextSecondary);
+    const f32 ns = ui_.fitScale(lookSign, r.w - layout_.dp(theme::SPACE_S_DP) * 2.f, theme::TEXT_BODY);
+    const f32 nw = ui_.textWidth(lookSign, ns);
+    ui_.text(lookSign, r.x + (r.w - nw) * 0.5f,
+             r.y + r.h - layout_.dp(theme::SPACE_S_DP) - ui_.textHeight(ns), ns, theme::TextPrimary);
 }
 
 std::string UiSystem::questTrackerLine(player::Player& player, const quests::Quest& q) const {

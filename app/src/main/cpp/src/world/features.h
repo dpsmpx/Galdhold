@@ -351,6 +351,32 @@ void roadsFrom(i32 sx, i32 sz, u64 worldSeed, const TerrainGenerator* terrain,
 void roadsNear(i32 wx, i32 wz, i32 margin, u64 worldSeed, const TerrainGenerator* terrain,
                std::vector<RoadLink>& out);
 
+// ---- Указатели у дорог (ROADMAP 3.3.4, шаг 7.1) ----
+//
+// Решение автора 21 октября 2026: у выхода каждой дороги из деревни —
+// столб с доской (как вывеска лавки), доска смотрит вдоль дороги на
+// деревню на другом конце. Дороги прямые от колодца до колодца, и
+// развилки — у деревень: указатель у выхода — он же на развилке.
+// Надписей в мире нет; куда он — подпись под прицелом.
+
+/// Указатель — за столько блоков от колодца по дороге: за кольцом домов
+/// (villageGroundFits — до 36).
+constexpr i32 ROAD_SIGN_FROM_WELL = 42;
+
+struct RoadSign {
+    glm::ivec2 post{ 0 };     ///< колонка столба
+    glm::ivec2 step{ 0 };     ///< от столба к доске: вдоль дороги, к цели
+    glm::ivec3 toWell{ 0 };   ///< колодец деревни, куда показывает
+    glm::ivec2 toCell{ 0 };   ///< её ячейка сетки
+};
+
+/// Указатели обоих концов дороги — сколько, и сами в `out`; у короткой
+/// дороги (концы ближе 2 × ROAD_SIGN_FROM_WELL) их нет.
+u32 roadSigns(const RoadLink& r, RoadSign out[2]);
+
+/// Указатель, чей столб или доска — в колонке (x, z); false — нет.
+bool roadSignAt(i32 x, i32 z, u64 worldSeed, const TerrainGenerator* terrain, RoadSign& out);
+
 // ---- Годится ли место: одно правило на постройку и на её выбор ----
 //
 // Сетка построек ставит их по хэшу, а срез у начала пути (slice.h) —

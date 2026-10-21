@@ -884,6 +884,9 @@ public:
     /// (ягоды, цветок, волокно); пусто — нечего. Подсказка «Сорвать»
     /// (ROADMAP 3.4.14).
     std::string lookGather;
+    /// Указатель у дороги под прицелом — куда он и далеко ли («К деревне
+    /// — неблизко»); пусто — не он. Подпись без нажатия (3.3.4, шаг 7.1).
+    std::string lookSign;
 
     /// ---- Полоса цели ----
     ///
@@ -1860,6 +1863,8 @@ private:
     void drawQuestLogScreen(player::Player& player);
     /// Текущая цель на HUD: что делать прямо сейчас.
     void drawQuestTracker(player::Player& player);
+    /// Подпись указателя под прицелом (lookSign) — без нажатия.
+    void drawSignCaption();
     /// Строка цели на HUD после названия: счёт и сторона к месту
     /// (3.3.4, шаг 6); нечего сказать — пусто.
     std::string questTrackerLine(player::Player& player, const quests::Quest& q) const;

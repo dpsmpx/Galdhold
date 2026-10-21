@@ -77,6 +77,7 @@
 
 #include "books/book.h"
 #include "map/known_map.h"
+#include "map/place_words.h"
 #include "player/player.h"
 #include "player/player_command.h"
 #include "player/screen_action.h"
@@ -3804,6 +3805,23 @@ struct Engine final : platform::App {
                     if (tag && nai && nai->state != npc::NpcAI::Dead &&
                         npc::npcRegistry().get(tag->id).name)
                         ui->lookTalk = npc::npcRegistry().name(tag->id);
+                }
+                // Указатель у дороги под прицелом — куда он и далеко ли
+                // (3.3.4, шаг 7.1): читают его издали, а не вплотную.
+                ui->lookSign.clear();
+                constexpr f32 SIGN_READ_REACH = 8.f;
+                const u16 aimed = look.block.blockType;
+                if ((aimed == world::WOOD || aimed == world::PLANK) &&
+                    player::Player::interactWith(look, SIGN_READ_REACH) == With::Block) {
+                    world::RoadSign sign;
+                    if (world::roadSignAt(look.block.block.x, look.block.block.z, world->seed(),
+                                          &world->generator(), sign)) {
+                        const glm::vec3 feet = player->controller.state().position;
+                        const f32 dx = (f32)sign.toWell.x + 0.5f - feet.x;
+                        const f32 dz = (f32)sign.toWell.z + 0.5f - feet.z;
+                        ui->lookSign = cfg::trf("%s — %s", cfg::tr("To the village"),
+                                                cfg::tr(map::distanceWord(std::sqrt(dx * dx + dz * dz))));
+                    }
                 }
             }
         }

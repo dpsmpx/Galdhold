@@ -880,13 +880,18 @@ void stampHitchingRail(Chunk& c, const FeatureContext& ctx, i32 wx, i32 wz, bool
     }
 }
 
-/// Вывеска: столб и доска на кронштейне в сторону (ax, az) — видно с
-/// улицы, что в доме лавка или таверна.
-void stampSignPost(Chunk& c, const FeatureContext& ctx, i32 wx, i32 wz, i32 ax, i32 az) {
-    const i32 base = ctx.terrain->surfaceHeight(wx, wz);
+/// Столб и доска на кронштейне в сторону (ax, az); base — первый воздух
+/// над землёй у столба. Вывеска лавки и указатель у дороги — одно.
+void stampSignPostAt(Chunk& c, i32 wx, i32 base, i32 wz, i32 ax, i32 az) {
     for (i32 y = 0; y < 3; ++y) putWorld(c, wx, base + y, wz, WOOD, true);
     putWorld(c, wx + ax, base + 2, wz + az, PLANK, true);
     putWorld(c, wx + ax, base + 1, wz + az, PLANK, true);
+}
+
+/// Вывеска: столб и доска на кронштейне в сторону (ax, az) — видно с
+/// улицы, что в доме лавка или таверна.
+void stampSignPost(Chunk& c, const FeatureContext& ctx, i32 wx, i32 wz, i32 ax, i32 az) {
+    stampSignPostAt(c, wx, ctx.terrain->surfaceHeight(wx, wz), wz, ax, az);
 }
 
 /// Фонарный столб.
@@ -3685,7 +3690,67 @@ void stampRoad(Chunk& c, const FeatureContext& ctx,
     }
 }
 
+/// Указатель — в своём чанке: столб или доска, что сюда попадают.
+/// Высота — земля у столба после рек (groundAt отвечает о чужой колонке
+/// так же, как ответит генерация соседа): доска в соседнем чанке висит
+/// на той же высоте, что столб здесь. В воде указатель не ставится.
+void stampRoadSign(Chunk& c, const FeatureContext& ctx, const RoadSign& s) {
+    const i32 x0 = c.coord.x * CHUNK_SIZE, z0 = c.coord.z * CHUNK_SIZE;
+    auto mine = [&](glm::ivec2 p) {
+        return p.x >= x0 && p.x < x0 + CHUNK_SIZE && p.y >= z0 && p.y < z0 + CHUNK_SIZE;
+    };
+    if (!mine(s.post) && !mine(s.post + s.step)) return;
+    bool wet = false;
+    const i32 base = ctx.groundAt(s.post.x - x0, s.post.y - z0, s.post.x, s.post.y, &wet);
+    if (wet || base < 1) return;
+    stampSignPostAt(c, s.post.x, base, s.post.y, s.step.x, s.step.y);
+}
+
 } // namespace
+
+u32 roadSigns(const RoadLink& r, RoadSign out[2]) {
+    const i32 dx = r.to.x - r.from.x, dz = r.to.z - r.from.z;
+    const i32 steps = std::max(std::abs(dx), std::abs(dz));
+    // Короткая дорога: указатели двух концов встали бы друг у друга.
+    if (steps < ROAD_SIGN_FROM_WELL * 2 + 8) return 0;
+    const bool alongX = std::abs(dx) >= std::abs(dz);
+    // Сбоку, а не на дороге: за её край и ещё на блок.
+    constexpr i32 SIDE = ROAD_HALF + 2;
+    u32 n = 0;
+    for (const bool atTo : { false, true }) {
+        const glm::ivec3 here = atTo ? r.to : r.from;
+        const glm::ivec3 there = atTo ? r.from : r.to;
+        const i32 ddx = there.x - here.x, ddz = there.z - here.z;
+        // Та же прямая, что у укладки (stampRoad), — целыми, как она:
+        // один мир на всех платформах (Р2).
+        const i32 x = here.x + ddx * ROAD_SIGN_FROM_WELL / steps;
+        const i32 z = here.z + ddz * ROAD_SIGN_FROM_WELL / steps;
+        // Справа по ходу от деревни: у двух дорог из одной деревни
+        // столбы не сходятся. Север — к −Z, восток — к +X.
+        RoadSign s;
+        s.post = alongX ? glm::ivec2(x, z + (ddx > 0 ? SIDE : -SIDE))
+                        : glm::ivec2(x + (ddz > 0 ? -SIDE : SIDE), z);
+        s.step = alongX ? glm::ivec2(ddx > 0 ? 1 : -1, 0) : glm::ivec2(0, ddz > 0 ? 1 : -1);
+        s.toWell = there;
+        s.toCell = atTo ? r.a : r.b;
+        out[n++] = s;
+    }
+    return n;
+}
+
+bool roadSignAt(i32 x, i32 z, u64 worldSeed, const TerrainGenerator* terrain, RoadSign& out) {
+    static thread_local std::vector<RoadLink> roads;
+    roads.clear();
+    roadsNear(x, z, ROAD_HALF + 4, worldSeed, terrain, roads);
+    const glm::ivec2 at{ x, z };
+    for (const RoadLink& r : roads) {
+        RoadSign s[2];
+        const u32 n = roadSigns(r, s);
+        for (u32 i = 0; i < n; ++i)
+            if (s[i].post == at || s[i].post + s[i].step == at) { out = s[i]; return true; }
+    }
+    return false;
+}
 
 void applyRoads(Chunk& chunk, const FeatureContext& ctx) {
     const i32 bx0 = chunk.coord.x * CHUNK_SIZE - 2;
@@ -3701,6 +3766,12 @@ void applyRoads(Chunk& chunk, const FeatureContext& ctx) {
     roadsNear(chunk.coord.x * CHUNK_SIZE + CHUNK_SIZE / 2, chunk.coord.z * CHUNK_SIZE + CHUNK_SIZE / 2,
               CHUNK_SIZE, ctx.seed, ctx.terrain, roads);
     for (const RoadLink& r : roads) stampRoad(chunk, ctx, r.from, r.to, bx0, bx1, bz0, bz1);
+    // Указатели у выходов дорог из деревень (3.3.4, шаг 7.1).
+    for (const RoadLink& r : roads) {
+        RoadSign signs[2];
+        const u32 n = roadSigns(r, signs);
+        for (u32 i = 0; i < n; ++i) stampRoadSign(chunk, ctx, signs[i]);
+    }
 }
 
 /// Замок в своём чанке: 32x32 колонки, ни одной лишней.

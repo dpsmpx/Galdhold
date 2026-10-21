@@ -5043,6 +5043,54 @@ void testRegionRoads() {
                       "мощено (с бродами) девять десятых и больше — %d", roads, villageClear, pavedAll);
         check(roads >= 6 && villageClear == roads && pavedAll == roads, m);
     }
+
+    // Указатели у выходов дорог из деревень (3.3.4, шаг 7.1; решение
+    // автора 21 октября 2026): столб с доской сбоку от дороги, доска —
+    // вдоль дороги к деревне на другом конце; в воде указателя нет.
+    // Подпись под прицелом находит его по колонке — и столба, и доски.
+    {
+        constexpr u64 SEED = 0x71A6E;
+        world::TerrainGenerator gen(SEED);
+        Voxels v{ gen, SEED, {}, {} };
+        u32 signs = 0, standing = 0, pointing = 0, found = 0, beside = 0;
+        for (i32 rz = -1; rz <= 1 && signs < 16; ++rz)
+            for (i32 rx = -1; rx <= 1 && signs < 16; ++rx)
+                for (const world::RoadLink& r : world::regionRoads(rx, rz, SEED, &gen)) {
+                    world::RoadSign s[2];
+                    const u32 n = world::roadSigns(r, s);
+                    for (u32 i = 0; i < n && signs < 16; ++i) {
+                        ++signs;
+                        const glm::ivec2 p = s[i].post, b = p + s[i].step;
+                        const i32 g = gen.surfaceHeight(p.x, p.y);
+                        for (i32 y = g - 8; y <= g + 8; ++y)
+                            if (v.at(p.x, y, p.y) == world::WOOD && v.at(p.x, y + 1, p.y) == world::WOOD &&
+                                v.at(p.x, y + 2, p.y) == world::WOOD && v.at(b.x, y + 1, b.y) == world::PLANK &&
+                                v.at(b.x, y + 2, b.y) == world::PLANK && !v.solid(p.x, y + 3, p.y)) {
+                                ++standing;
+                                break;
+                            }
+                        const glm::ivec2 to{ s[i].toWell.x - p.x, s[i].toWell.z - p.y };
+                        if (s[i].step.x * to.x + s[i].step.y * to.y > 0) ++pointing;
+                        world::RoadSign a{}, c{};
+                        if (world::roadSignAt(p.x, p.y, SEED, &gen, a) && world::roadSignAt(b.x, b.y, SEED, &gen, c) &&
+                            a.post == p && c.post == p && a.toWell == s[i].toWell)
+                            ++found;
+                        // Не на дороге: до её оси по поперечной — больше
+                        // полуширины.
+                        const glm::ivec3 here = s[i].toWell == r.to ? r.from : r.to;
+                        const i32 ddx = s[i].toWell.x - here.x, ddz = s[i].toWell.z - here.z;
+                        const bool alongX = std::abs(ddx) >= std::abs(ddz);
+                        const i32 steps = std::max(std::abs(ddx), std::abs(ddz));
+                        const i32 k = alongX ? std::abs(p.x - here.x) : std::abs(p.y - here.z);
+                        const i32 axis = alongX ? here.z + ddz * k / steps : here.x + ddx * k / steps;
+                        if (std::abs((alongX ? p.y : p.x) - axis) > 1) ++beside;
+                    }
+                }
+        std::snprintf(m, sizeof(m), "указателей %u: стоят %u, доска к своей деревне %u, находятся по "
+                      "колонке %u, сбоку от дороги %u", signs, standing, pointing, found, beside);
+        check(signs >= 8 && pointing == signs && found == signs && beside == signs &&
+                  standing * 10 >= signs * 7, m);
+    }
 }
 
 // ------------------------------------------------------------
