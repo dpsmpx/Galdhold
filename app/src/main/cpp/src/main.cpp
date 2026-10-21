@@ -3811,14 +3811,16 @@ struct Engine final : platform::App {
                         ui->lookTalk = npc::npcRegistry().name(tag->id);
                 }
                 // Указатель у дороги под прицелом — куда он и далеко ли
-                // (3.3.4, шаг 7.1): читают его издали, а не вплотную.
+                // (3.3.4, шаг 7.1): читают его издали, а не вплотную. Луч
+                // свой: блок под прицелом (look) — в досягаемости руки,
+                // TARGET_REACH, а указатель читается и с 8 блоков.
                 ui->lookSign.clear();
                 constexpr f32 SIGN_READ_REACH = 8.f;
-                const u16 aimed = look.block.blockType;
-                if ((aimed == world::WOOD || aimed == world::PLANK) &&
-                    player::Player::interactWith(look, SIGN_READ_REACH) == With::Block) {
+                const physics::RayHit far = with == With::None || with == With::Block
+                    ? player->targetBlock(*world, SIGN_READ_REACH) : physics::RayHit{};
+                if (far.hit && (far.blockType == world::WOOD || far.blockType == world::PLANK)) {
                     world::RoadSign sign;
-                    if (world::roadSignAt(look.block.block.x, look.block.block.z, world->seed(),
+                    if (world::roadSignAt(far.block.x, far.block.z, world->seed(),
                                           &world->generator(), sign)) {
                         const glm::vec3 feet = player->controller.state().position;
                         const f32 dx = (f32)sign.toWell.x + 0.5f - feet.x;

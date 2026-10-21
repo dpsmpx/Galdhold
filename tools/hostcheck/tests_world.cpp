@@ -5064,7 +5064,7 @@ void testRegionRoads() {
         constexpr u64 SEED = 0x71A6E;
         world::TerrainGenerator gen(SEED);
         Voxels v{ gen, SEED, {}, {} };
-        u32 signs = 0, standing = 0, pointing = 0, found = 0, beside = 0;
+        u32 signs = 0, standing = 0, wet = 0, pointing = 0, found = 0, beside = 0;
         for (i32 rz = -1; rz <= 1 && signs < 16; ++rz)
             for (i32 rx = -1; rx <= 1 && signs < 16; ++rx)
                 for (const world::RoadLink& r : world::regionRoads(rx, rz, SEED, &gen)) {
@@ -5074,6 +5074,10 @@ void testRegionRoads() {
                         ++signs;
                         const glm::ivec2 p = s[i].post, b = p + s[i].step;
                         const i32 g = gen.surfaceHeight(p.x, p.y);
+                        // В воде и у самой воды указатель не ставится
+                        // (FeatureContext::groundAt: русло, берег, коса).
+                        const auto hc = gen.hydrology().column(p.x, p.y, gen.column(p.x, p.y).surface);
+                        if (hc.waterTop >= 0 || hc.bank || hc.bar) ++wet;
                         for (i32 y = g - 8; y <= g + 8; ++y)
                             if (v.at(p.x, y, p.y) == world::WOOD && v.at(p.x, y + 1, p.y) == world::WOOD &&
                                 v.at(p.x, y + 2, p.y) == world::WOOD && v.at(b.x, y + 1, b.y) == world::PLANK &&
@@ -5098,10 +5102,11 @@ void testRegionRoads() {
                         if (std::abs((alongX ? p.y : p.x) - axis) > 1) ++beside;
                     }
                 }
-        std::snprintf(m, sizeof(m), "указателей %u: стоят %u, доска к своей деревне %u, находятся по "
-                      "колонке %u, сбоку от дороги %u", signs, standing, pointing, found, beside);
+        std::snprintf(m, sizeof(m), "указателей %u: стоят %u, у воды %u, доска к своей деревне %u, "
+                      "находятся по колонке %u, сбоку от дороги %u", signs, standing, wet, pointing, found,
+                      beside);
         check(signs >= 8 && pointing == signs && found == signs && beside == signs &&
-                  standing * 10 >= signs * 7, m);
+                  standing + wet == signs && standing * 2 >= signs, m);
     }
 
     // Мосты (3.3.4, шаг 7.3; решение автора 21 октября 2026): дорога не
@@ -5185,10 +5190,14 @@ void testRegionRoads() {
         u32 lairs = 0, marked = 0, plantsInCore = 0;
         u32 bonesOf[2] = { 0, 0 }, coreOf[2] = { 0, 0 };   // [0] — прочие, [1] — костяное поле
         std::vector<world::LairSite> seen;
-        for (i32 sz = -6; sz <= 6 && lairs < 8; ++sz)
-            for (i32 sx = -6; sx <= 6 && lairs < 8; ++sx) {
+        // Логов — восемь и хотя бы одно костяное поле среди них: сравнение
+        // костей не должно молча пропускаться.
+        auto enough = [&] { return lairs >= 8 && coreOf[0] > 0 && coreOf[1] > 0; };
+        for (i32 sz = -12; sz <= 12 && !enough(); ++sz)
+            for (i32 sx = -12; sx <= 12 && !enough(); ++sx) {
                 const world::LairSite l = world::lairAt(sx, sz, SEED, &gen);
                 if (!l.exists) continue;
+                if (lairs >= 8 && (l.kind == world::LairKind::Skeletons) == (coreOf[1] > 0)) continue;
                 ++lairs;
                 seen.push_back(l);
                 const u32 k = l.kind == world::LairKind::Skeletons ? 1u : 0u;
@@ -5224,8 +5233,8 @@ void testRegionRoads() {
                       lairs, marked, plantsInCore, coreOf[0] ? bonesOf[0] * 100 / coreOf[0] : 0,
                       coreOf[1] ? bonesOf[1] * 100 / coreOf[1] : 0);
         check(lairs >= 3 && marked == lairs && plantsInCore == 0, m);
-        if (coreOf[0] > 0 && coreOf[1] > 0)
-            check(bonesOf[1] * coreOf[0] > bonesOf[0] * coreOf[1], "на костяном поле костей больше");
+        check(coreOf[0] > 0 && coreOf[1] > 0 && bonesOf[1] * coreOf[0] > bonesOf[0] * coreOf[1],
+              "на костяном поле костей больше");
     }
 }
 

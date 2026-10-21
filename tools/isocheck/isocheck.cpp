@@ -49,7 +49,6 @@
 #include <memory>
 #include <thread>
 #include <vector>
-#include <vector>
 #include <vulkan/vulkan.h>
 #include <string>
 

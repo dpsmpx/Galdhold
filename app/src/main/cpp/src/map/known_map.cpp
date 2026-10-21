@@ -350,7 +350,8 @@ bool landmarkNear(const Place& p, u64 seed, const world::TerrainGenerator& terra
 }
 
 bool nearestUntold(const KnownMap* km, u64 seed, const world::TerrainGenerator& terrain,
-                   const glm::ivec3& from, Place& out, i32 minR, i32 maxR) {
+                   const glm::ivec3& from, Place& out, i32 minR, i32 maxR,
+                   u32 kinds, const Place* except) {
     const f32 x = (f32)from.x + 0.5f, z = (f32)from.z + 0.5f;
     const f32 reach2 = (f32)maxR * (f32)maxR;
     const f32 seen2  = (f32)minR * (f32)minR;
@@ -361,6 +362,7 @@ bool nearestUntold(const KnownMap* km, u64 seed, const world::TerrainGenerator& 
             const f32 d2 = flatDist2(p.at, x, z);
             // Своё поселение и всё, что видно отсюда, — не рассказ.
             if (d2 <= seen2 || d2 > best) continue;
+            if ((kinds & placeBit(p.kind)) == 0 || (except && samePlace(p, *except))) continue;
             if (km && km->find(p)) continue;
             best = d2;
             out = p;

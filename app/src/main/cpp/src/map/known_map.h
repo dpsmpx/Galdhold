@@ -173,15 +173,22 @@ bool questPlace(const quests::Quest& q, u64 seed, const world::TerrainGenerator&
 /// LANDMARK_RADIUS. false — рядом ничего нет.
 bool landmarkNear(const Place& p, u64 seed, const world::TerrainGenerator& terrain, Place& out);
 
+/// Бит вида места в маске видов (nearestUntold).
+constexpr u32 placeBit(PlaceKind k) { return 1u << (u32)k; }
+constexpr u32 ALL_PLACE_KINDS = (1u << (u32)PlaceKind::Count) - 1u;
+
 /// О чём житель в from расскажет: ближайшее место не дальше TALE_RADIUS,
 /// которого участник не знает (km; nullptr — не знает ничего) и которое
 /// не видно отсюда само (дальше DISCOVER_RADIUS). Тайников среди мест
 /// нет вовсе (placesIn). false — рассказать нечего. Куда звать на
 /// разведку (3.3.4, шаг 6.2) — то же с другими границами: дальше
-/// minR и не дальше maxR, блоков.
+/// minR и не дальше maxR, блоков. `kinds` — какие виды мест годятся
+/// (маска placeBit); `except` — место, которое не в счёт (своя деревня
+/// жителя).
 bool nearestUntold(const KnownMap* km, u64 seed, const world::TerrainGenerator& terrain,
                    const glm::ivec3& from, Place& out,
-                   i32 minR = DISCOVER_RADIUS, i32 maxR = TALE_RADIUS);
+                   i32 minR = DISCOVER_RADIUS, i32 maxR = TALE_RADIUS,
+                   u32 kinds = ALL_PLACE_KINDS, const Place* except = nullptr);
 
 void write(save::ByteWriter& w, const KnownMap& m);
 bool read(save::ByteReader& r, KnownMap& m);

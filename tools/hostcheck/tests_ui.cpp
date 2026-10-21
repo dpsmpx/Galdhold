@@ -9,6 +9,7 @@
 #include "controls/bindings.h"
 #include "ui/logo_icon.h"
 #include "map/known_map.h"
+#include "map/place_words.h"
 
 // ------------------------------------------------------------
 // Переключатели настроек
@@ -12285,7 +12286,18 @@ void testMinimapAndMap() {
                                 "You have been here", "Known from a task", "You are here",
                                 "%d m %s", "to the north", "to the north-east", "to the east",
                                 "to the south-east", "to the south", "to the south-west",
-                                "to the west", "to the north-west", "Map", "Free cursor" }) {
+                                "to the west", "to the north-west", "Map", "Free cursor",
+                                // Область, рассказы жителей, место словами,
+                                // указатель (3.3.9, шаги 10–12; 3.3.4, шаги 6–7).
+                                "%s (somewhere here)", "From the task \"%s\"", "Told by: %s",
+                                "Heard from the locals", "You are in this area", "About %d m %s",
+                                "Come closer to find the exact place", "What is there around here?",
+                                "Around here? %s — %s, %s.", "Anything else nearby?",
+                                "I know of nothing nearby that you have not seen yourself.",
+                                "close by", "a fair walk away", "far away", "around here",
+                                "%s: you are here.", "%s: somewhere around here.", "Sign: %s",
+                                "The goal is right here.", "Goal: %s, %s.", "Signpost",
+                                "To the village" }) {
             if (std::string(config::tr(en)) == en) {
                 ru = false;
                 char m[160];
@@ -12293,6 +12305,15 @@ void testMinimapAndMap() {
                 check(false, m);
             }
         }
+        // Ориентир и примета каждого вида места — из places.toml.
+        for (u8 k = 0; k < (u8)map::PlaceKind::Count; ++k)
+            for (const char* en : { map::placeNear((map::PlaceKind)k), map::placeSign((map::PlaceKind)k) })
+                if (*en && std::string(config::tr(en)) == en) {
+                    ru = false;
+                    char m[200];
+                    std::snprintf(m, sizeof(m), "нет перевода: «%.150s»", en);
+                    check(false, m);
+                }
         check(ru, "у названий мест, описаний и сторон света есть перевод");
         for (u8 st = 0; st < (u8)world::VillageStyle::Count; ++st) {
             const char* en = world::villageStyleName((world::VillageStyle)st);
@@ -12800,9 +12821,56 @@ void testQuestTrackerGoalLine() {
         add(ex);
         hud = drawn();
         const glm::vec2 c = map::areaCenter(target);
-        const char* dir = config::tr(map::compassDir(c.x - feet.x, c.y - feet.z));
-        check(hud.find(quests::questTitle(ex)) != std::string::npos && hud.find(dir) != std::string::npos,
-              "разведка — название и сторона к середине области места");
+        const std::string dir = config::tr(map::compassDir(c.x - feet.x, c.y - feet.z));
+        // Одной строкой: сторона — целиком в конце, название — с начала
+        // (не встаёт — ужимается, полное — в журнале).
+        const std::string title = quests::questTitle(ex);
+        bool line = false;
+        for (usize at = 0; at < hud.size();) {
+            const usize end = std::min(hud.find('\n', at), hud.size());
+            const std::string row = hud.substr(at, end - at);
+            line |= row.size() > dir.size() && row.compare(row.size() - dir.size(), dir.size(), dir) == 0 &&
+                    row.compare(0, std::min<usize>(4, title.size()), title, 0, std::min<usize>(4, title.size())) == 0;
+            at = end + 1;
+        }
+        check(line, "разведка — название и сторона к середине области места, одной строкой");
         check(hud.find("0/1") == std::string::npos, "счёта 0/1 у разведки нет");
+    }
+
+    // Одна строка и на тесном экране (решение автора 21 октября 2026:
+    // две строки отклонены): ужимается название, сторона остаётся целой.
+    if (found) {
+        UiRig small(640, 360, 240);
+        small.sys.enterGame();
+        const ecs::Entity spe = small.pl.entity();
+        if (!small.reg.get<quests::QuestLog>(spe)) small.reg.add(spe, quests::QuestLog{});
+        quests::Quest q{};
+        q.tmpl.type = quests::QuestType::Explore;
+        q.tmpl.difficulty = quests::QuestDifficulty::Normal;
+        q.tmpl.requiredCount = 1;
+        q.tmpl.targetLocation = target.at;
+        q.state = quests::QuestState::Active;
+        const ecs::Entity e = small.reg.create();
+        small.reg.add(e, q);
+        small.reg.get<quests::QuestLog>(spe)->addActive(e);
+        std::vector<ui::UiContext::TextRun> runs;
+        small.sys.setTextRunSink(&runs);
+        small.frame();
+        small.sys.setTextRunSink(nullptr);
+        const glm::vec3 f = small.pl.controller.state().position;
+        const glm::vec2 c = map::areaCenter(target);
+        const std::string dir = config::tr(map::compassDir(c.x - f.x, c.y - f.z));
+        const ui::Rect tr = small.sys.questTrackerRect();
+        u32 inTracker = 0;
+        bool whole = false;
+        for (const auto& r : runs) {
+            if (!tr.contains(r.x + r.w * 0.5f, r.y + r.h * 0.5f)) continue;
+            ++inTracker;
+            whole |= r.s.size() >= dir.size() && r.s.compare(r.s.size() - dir.size(), dir.size(), dir) == 0 &&
+                     r.x + r.w <= tr.x + tr.w + 0.5f;
+        }
+        char m[160];
+        std::snprintf(m, sizeof(m), "на тесном экране — одна строка, сторона целиком (строк %u)", inTracker);
+        check(inTracker == 1 && whole, m);
     }
 }

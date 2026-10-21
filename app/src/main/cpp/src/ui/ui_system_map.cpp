@@ -75,6 +75,23 @@ std::string markLabel(const map::Place& p, bool area) {
     return buf;
 }
 
+/// Откуда известно о месте, которого участник не видел: из задания (по
+/// названию), со слов жителя (по имени; имени нет — от местных) или
+/// из задания без названия.
+std::string knownFrom(u8 how, u16 toldBy, const std::string& questTitle) {
+    char buf[160];
+    if (!questTitle.empty()) {
+        std::snprintf(buf, sizeof(buf), cfg::tr("From the task \"%s\""), questTitle.c_str());
+        return buf;
+    }
+    if (how & map::KNOWN_HEARD) {
+        if (toldBy == 0) return cfg::tr("Heard from the locals");
+        std::snprintf(buf, sizeof(buf), cfg::tr("Told by: %s"), npc::npcRegistry().name(toldBy));
+        return buf;
+    }
+    return cfg::tr("Known from a task");
+}
+
 /// Строки описания: что за место, чем оно для игрока, откуда о нём
 /// известно и где оно. Только то, что видно глазами или сказано в
 /// задании и жителем: о кладе под руиной — ни слова. У области
@@ -95,17 +112,7 @@ std::vector<std::string> placeLines(const map::Place& p, u8 how, u16 toldBy, boo
         case map::PlaceCategory::Count:    out.push_back(cfg::tr("Landmark: easy to spot from afar")); break;
     }
     char buf[160];
-    if (!area) {
-        out.push_back(cfg::tr("You have been here"));
-    } else if (!questTitle.empty()) {
-        std::snprintf(buf, sizeof(buf), cfg::tr("From the task \"%s\""), questTitle.c_str());
-        out.push_back(buf);
-    } else if ((how & map::KNOWN_HEARD) && toldBy != 0) {
-        std::snprintf(buf, sizeof(buf), cfg::tr("Told by: %s"), npc::npcRegistry().name(toldBy));
-        out.push_back(buf);
-    } else {
-        out.push_back(cfg::tr("Known from a task"));
-    }
+    out.push_back(area ? knownFrom(how, toldBy, questTitle) : std::string(cfg::tr("You have been here")));
     glm::vec2 to{ (f32)p.at.x + 0.5f, (f32)p.at.z + 0.5f };
     if (area) to = map::areaCenter(p);
     const f32 dx = to.x - feet.x, dz = to.y - feet.z;
@@ -194,15 +201,29 @@ void UiSystem::drawMapInfo(player::Player& player, const std::vector<MapMarkHit>
         return r;
     };
 
+    // Название задания, из которого известно о месте; нет — пусто.
+    auto questTitleOf = [&](const map::Place& p) {
+        if (auto* reg = player.registryHandle())
+            if (const quests::Quest* q = map::questFor(*reg, player.entity(), p))
+                return quests::questTitle(*q);
+        return std::string();
+    };
+
     // ---- Подпись ----
+    // У области — что там и откуда известно, второй строкой (решение
+    // автора 21 октября 2026).
     const MapMarkHit* labelOf = (pick && !mapPick_.details) ? pick : hover;
     if (labelOf && !(pick && mapPick_.details && labelOf == pick)) {
         const std::string t = markLabel(labelOf->place, labelOf->area);
-        const f32 ts = theme::TEXT_LABEL;
-        const f32 w = ui_.textWidth(t, ts) + pad * 2.f, h = ui_.textHeight(ts) + pad * 2.f;
+        const std::string from = labelOf->area
+            ? knownFrom(labelOf->how, labelOf->toldBy, questTitleOf(labelOf->place)) : std::string();
+        const f32 ts = theme::TEXT_LABEL, step = ui_.lineStep(ts);
+        const f32 w = std::max(ui_.textWidth(t, ts), ui_.textWidth(from, ts)) + pad * 2.f;
+        const f32 h = ui_.textHeight(ts) + (from.empty() ? 0.f : step) + pad * 2.f;
         const Rect r = clampToScreen({ labelOf->at.x - w * 0.5f, labelOf->at.y - labelOf->r - h - pad, w, h });
         ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), withAlpha(theme::Ink, 235));
         ui_.text(t, r.x + pad, r.y + pad, ts, theme::TextPrimary);
+        if (!from.empty()) ui_.text(from, r.x + pad, r.y + pad + step, ts, theme::TextSecondary);
     }
 
     // ---- Описание ----
@@ -211,10 +232,7 @@ void UiSystem::drawMapInfo(player::Player& player, const std::vector<MapMarkHit>
     // Заголовок — название: что это область, говорит последняя строка, а
     // «(где-то здесь)» мельчило бы заголовок по ширине панели.
     const std::string title = placeTitle(pick->place);
-    std::string questTitle;
-    if (auto* reg = player.registryHandle())
-        if (const quests::Quest* q = map::questFor(*reg, player.entity(), pick->place))
-            questTitle = quests::questTitle(*q);
+    const std::string questTitle = questTitleOf(pick->place);
     const f32 ts = theme::TEXT_BODY, ls = theme::TEXT_LABEL;
     // Длинная строка переносится по словам, а не мельчает: панель не
     // шире maxW.
@@ -404,8 +422,10 @@ void UiSystem::drawMinimap(player::Player& player) {
                 // Круг области шире миникарты: на ней — только контур, что
                 // попал в круг; касание его не ловит (стоишь внутри — и
                 // каждое касание миникарты брало бы его), выбирают его на
-                // карте крупно. Не видно контура — у цели задания знак у
-                // обода, в её сторону.
+                // карте крупно. Не видно контура, потому что область
+                // далеко, — у цели задания знак у обода, в её сторону;
+                // стоишь глубоко в ней — знака нет: цель здесь, а не за
+                // краем.
                 const glm::vec2 at = v.toScreen(c.x, c.y);
                 const f32 ar = (f32)map::AREA_RADIUS * v.scale;
                 const f32 dPx = dist * v.scale, inPx = rad - rim;
@@ -413,7 +433,7 @@ void UiSystem::drawMinimap(player::Player& player) {
                 // миникарты: виден, если ближняя — внутри.
                 if (std::fabs(dPx - ar) < inPx)
                     drawMapArea(at.x, at.y, ar, hudTint(mapMarkColor(cat)), false, { cx, cy }, inPx);
-                else if (quest) {
+                else if (quest && dPx > ar) {
                     d *= inner / std::max(dist, 0.001f);
                     const glm::vec2 rimAt = v.toScreen(v.origin.x + d.x, v.origin.y + d.y);
                     drawMapArea(rimAt.x, rimAt.y, ms, hudTint(mapMarkColor(cat)), true);

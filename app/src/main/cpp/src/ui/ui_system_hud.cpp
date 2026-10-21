@@ -1161,32 +1161,38 @@ void UiSystem::drawQuestTracker(player::Player& player) {
         return;
     }
 
-    // Одна строка цели (3.3.4, шаг 6; решение автора 21 октября 2026):
-    // название, счёт, у задания с местом — сторона света от игрока,
-    // на ходу. Самой крупной ступенью до подписи, что встаёт в блок:
-    // читать её приходится на ходу. Не встаёт в ширину без того, чтобы
-    // мельчать, — переносится: название, под ним счёт и сторона, каждая
-    // своей ступенью; пиксельный шрифт мельчает вдвое, и строка на
-    // букву длиннее блока иначе читалась бы с трудом.
+    // Одна строка цели (3.3.4, шаг 6; решение автора 21 октября 2026,
+    // две строки — отклонены): название, счёт, у задания с местом —
+    // сторона света от игрока, на ходу. Самой крупной ступенью до
+    // подписи, что встаёт в блок: читать её приходится на ходу. Мельче —
+    // до служебного текста, но не мельче трёх пятых подписи: пиксельный
+    // шрифт мельчает ступенями, и на низкой плотности ступень вниз —
+    // вдвое, строка читалась бы с трудом. Не встаёт и так — ужимается
+    // название: счёт и сторона нужнее на ходу, а полное название — в
+    // журнале, куда ведёт касание.
     const std::string rest = questTrackerLine(player, *q);
     const std::string line = rest.empty() ? title : title + " — " + rest;
     const f32 textW = hit.x + hit.w - pad - tx;
+    const f32 maxH = hit.h - pad * 2.f;
     const UiColor main = hudTint(pressed ? theme::Ink
                                          : (q->isComplete() ? theme::Success : theme::TextPrimary));
-    const f32 ts = ui_.fitScale(line, textW, theme::TEXT_LABEL, hit.h - pad * 2.f);
-    if (rest.empty() || ui_.glyphPx(ts) >= ui_.glyphPx(theme::TEXT_LABEL)) {
-        ui_.text(fitText(line, textW, ts), tx, hit.y + (hit.h - ui_.textHeight(ts)) * 0.5f, ts, main);
-        return;
+    const f32 labelPx = ui_.glyphPx(theme::TEXT_LABEL);
+    const f32 floorPx = std::max(ui_.glyphPx(theme::TEXT_CAPTION), std::ceil(labelPx * 0.6f));
+    const f32 ts = ui_.fitScale(line, textW, theme::TEXT_LABEL, maxH);
+    std::string shown = fitText(line, textW, ts);
+    f32 s = ts;
+    if (!rest.empty() && ui_.glyphPx(ts) < floorPx) {
+        // Ступень, что даёт floorPx: доля подписи (ширина строки линейна
+        // по пикселю шрифта).
+        const f32 fs = ui_.fitScale(rest, textW, theme::TEXT_LABEL * floorPx / labelPx, maxH);
+        const std::string tail = " — " + rest;
+        const f32 tailW = ui_.textWidth(tail, fs);
+        if (ui_.glyphPx(fs) >= floorPx && tailW < textW * 0.75f) {
+            shown = fitText(title, textW - tailW, fs) + tail;
+            s = fs;
+        }
     }
-    const f32 lineGap = layout_.dp(theme::SPACE_XS_DP);
-    const f32 lineMaxH = (hit.h - lineGap - pad) * 0.5f;
-    const f32 t1 = ui_.fitScale(title, textW, theme::TEXT_LABEL, lineMaxH);
-    const f32 t2 = ui_.fitScale(rest, textW, theme::TEXT_LABEL, lineMaxH);
-    const f32 h1 = ui_.textHeight(t1), h2 = ui_.textHeight(t2);
-    const f32 ty = hit.y + (hit.h - h1 - h2 - lineGap) * 0.5f;
-    ui_.text(fitText(title, textW, t1), tx, ty, t1, main);
-    ui_.text(fitText(rest, textW, t2), tx, ty + h1 + lineGap, t2,
-             hudTint(pressed ? theme::Ink : theme::TextSecondary));
+    ui_.text(shown, tx, hit.y + (hit.h - ui_.textHeight(s)) * 0.5f, s, main);
 }
 
 void UiSystem::drawSignCaption() {

@@ -638,8 +638,11 @@ bool applyChoice(ecs::Registry& reg,
 
     case DialogueAction::AskAround: {
         // Ближайшее, о чём участник не знает, — на его карту областью,
-        // со слов жителя (решение автора 21 октября 2026). Сторона — от
-        // жителя к месту, даль — словами: точку житель не называет.
+        // со слов жителя (решение автора 21 октября 2026). Сторона и
+        // даль — от жителя к середине области, как в журнале и на
+        // карте, даль — словами: точку житель не называет. О своей
+        // деревне житель не рассказывает, как бы далеко от колодца ни
+        // стоял.
         glm::ivec3 at{ 0 };
         if (const auto* tf = reg.get<ecs::Transform>(dlg.npcEntity))
             at = { (i32)tf->position.x, (i32)tf->position.y, (i32)tf->position.z };
@@ -648,10 +651,19 @@ bool applyChoice(ecs::Registry& reg,
         const auto* tag = reg.get<NpcTag>(dlg.npcEntity);
         DialogueNode tale{};
         tale.id = TALE_NODE;
-        map::Place p{};
-        if (km && map::nearestUntold(km, world.seed(), world.generator(), at, p)) {
+        map::Place p{}, home{};
+        bool hasHomeVillage = false;
+        if (tag && hasHome(*tag))
+            for (const map::Place& h : map::placesIn(settlement::settlementX(tag->home),
+                                                     settlement::settlementZ(tag->home),
+                                                     world.seed(), world.generator()))
+                if (h.kind == map::PlaceKind::Village) { home = h; hasHomeVillage = true; }
+        if (km && map::nearestUntold(km, world.seed(), world.generator(), at, p, map::DISCOVER_RADIUS,
+                                     map::TALE_RADIUS, map::ALL_PLACE_KINDS,
+                                     hasHomeVillage ? &home : nullptr)) {
             km->learn(p, map::KNOWN_HEARD, tag ? tag->id : (u16)0);
-            const f32 dx = (f32)(p.at.x - at.x), dz = (f32)(p.at.z - at.z);
+            const glm::vec2 mid = map::areaCenter(p);
+            const f32 dx = mid.x - (f32)at.x, dz = mid.y - (f32)at.z;
             const f32 dist = std::sqrt(dx * dx + dz * dz);
             char buf[256];
             std::snprintf(buf, sizeof(buf), config::tr("Around here? %s — %s, %s."),

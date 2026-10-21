@@ -69,8 +69,21 @@ void chimneySmoke(ChunkManager& world, const glm::vec3& eye, f32 dt) {
     if (clock > 3600.f) clock -= 3600.f;   // фазы вне зависимости от долгой игры
     constexpr i32 S = SUPER_CHUNK_BLOCKS;
     auto cellOf = [](f32 v) { return (i32)std::floor(v / (f32)S); };
+    // Трубы деревни — только когда её чанки построены. План домов
+    // спрашивает землю после рек: у построенной деревни гидрология уже
+    // посчитана, и трубы — доли миллисекунды один раз на деревню
+    // (замер 21 октября 2026: 0,5–0,8 мс), а у не построенной считать
+    // пришлось бы реки на главном потоке — сотни миллисекунд (Р15).
+    constexpr i32 VILLAGE_REACH = 64;
+    auto built = [&](i32 x, i32 z) { return world.getVoxel(x, 1, z) != UNKNOWN; };
     for (i32 sz = cellOf(eye.z - RADIUS); sz <= cellOf(eye.z + RADIUS); ++sz)
-        for (i32 sx = cellOf(eye.x - RADIUS); sx <= cellOf(eye.x + RADIUS); ++sx)
+        for (i32 sx = cellOf(eye.x - RADIUS); sx <= cellOf(eye.x + RADIUS); ++sx) {
+            const VillageSite v = villageAt(sx, sz, world.seed(), &world.generator());
+            if (!v.exists) continue;
+            const glm::ivec3 w = v.center;
+            if (!built(w.x, w.z) || !built(w.x - VILLAGE_REACH, w.z) || !built(w.x + VILLAGE_REACH, w.z) ||
+                !built(w.x, w.z - VILLAGE_REACH) || !built(w.x, w.z + VILLAGE_REACH))
+                continue;
             for (const glm::ivec3& c : villageChimneys(sx, sz, world.seed(), world.generator())) {
                 const f32 dx = (f32)c.x + 0.5f - eye.x, dz = (f32)c.z + 0.5f - eye.z;
                 if (dx * dx + dz * dz > RADIUS * RADIUS) continue;
@@ -93,6 +106,7 @@ void chimneySmoke(ChunkManager& world, const glm::vec3& eye, f32 dt) {
                 b.cullRadius = RADIUS + 16.f;
                 particles().emit(b);
             }
+        }
 }
 
 FireField& fires() {
