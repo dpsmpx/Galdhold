@@ -5111,6 +5111,34 @@ void testStoryChapterFromVillage() {
         u16 goods = items::ITEM_NONE;
         for (const u16 id : need.needItems)
             if (!items::items().isFood(id) && live->reserveOf(id) > 0) { goods = id; break; }
+        // Нет такого товара в нормах этой деревни — норму задаём сами:
+        // один житель (не староста — он раздаёт главы) берёт ремесло, у
+        // которого в запасе товар из need_items, что склад держит. Иначе
+        // исход «товар» оставался бы не проверен молча.
+        settlement::Resident* swapped = nullptr;
+        settlement::Profession oldJob = settlement::Profession::Elder;
+        if (goods == items::ITEM_NONE) {
+            for (u32 j = 0; j < (u32)settlement::Profession::Count && goods == items::ITEM_NONE; ++j)
+                for (const settlement::Stock& st :
+                     settlement::professions().get((settlement::Profession)j).reserve) {
+                    const bool asked = std::find(need.needItems.begin(), need.needItems.end(),
+                                                 st.itemId) != need.needItems.end();
+                    bool kept = false;
+                    for (const settlement::Stock& c : live->capacity) kept |= c.itemId == st.itemId;
+                    if (items::items().isFood(st.itemId) || !asked || !kept) continue;
+                    for (settlement::Resident& r : live->residents)
+                        if (r.alive && r.job != settlement::Profession::Elder) {
+                            swapped = &r;
+                            oldJob = r.job;
+                            r.job = (settlement::Profession)j;
+                            break;
+                        }
+                    if (swapped) goods = st.itemId;
+                    break;
+                }
+            stockUp();
+        }
+        check(goods != items::ITEM_NONE, "товар из need_items — в нормах деревни (задан, если его не было)");
         if (goods != items::ITEM_NONE) {
             live->take(goods, live->stockOf(goods));
             fresh(0);
@@ -5122,9 +5150,8 @@ void testStoryChapterFromVillage() {
                   m);
             quests::releaseStoryOffer(reg, p);
             stockUp();
-        } else {
-            check(true, "товара из need_items в нормах этой деревни нет — исход «товар» не проверен");
         }
+        if (swapped) { swapped->job = oldJob; stockUp(); }
     }
 
     // ---- Предложенная и не взятая глава цепочку не держит ----

@@ -373,8 +373,12 @@ void UiSystem::drawMinimap(player::Player& player) {
 
     // Касание и щелчок — только на чистом HUD: под меню миникарту не
     // трогают, а в «Раскладке интерфейса» её тащат.
+    // Зона — квадрат вокруг круга, а сама карта — круг: касание в углу
+    // квадрата, мимо круга, карту не открывает.
     if (screen == Screen::Hud) {
-        ui_.pushInteractiveRect(r, [this]() {
+        ui_.pushInteractiveRect(r, [this, cx, cy, rad]() {
+            const f32 dx = ui_.pointerX() - cx, dy = ui_.pointerY() - cy;
+            if (dx * dx + dy * dy > rad * rad) return;
             mapTap(false, ui_.pointerX(), ui_.pointerY(), pressSource_ == PressSource::Mouse);
         });
     }

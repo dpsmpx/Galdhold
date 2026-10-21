@@ -12329,15 +12329,32 @@ void testButtonLayoutEditor() {
     check(sys.screen == ui::Screen::ButtonLayout, "одно нажатие пункта — и редактор открыт");
 
     // ---- HUD как в игре, но нажимается только панель ----
+    //
+    // И элементы HUD, которые раскладывают здесь же (миникарта,
+    // служебная строка, 3.3.9): их выбирают касанием и тащат, а панель
+    // стоит мимо них. Ровно они и ничего больше — касания экранных
+    // кнопок по-прежнему идут вводу.
     frame();
     const ui::ButtonLayoutUi L = sys.buttonLayoutUi();
     const std::vector<ui::Rect> hits = sys.interactiveRects();
+    auto same = [](const ui::Rect& a, const ui::Rect& b) {
+        return std::fabs(a.x - b.x) < 0.5f && std::fabs(a.y - b.y) < 0.5f &&
+               std::fabs(a.w - b.w) < 0.5f && std::fabs(a.h - b.h) < 0.5f;
+    };
     bool onlyPanel = !hits.empty();
-    for (const ui::Rect& r : hits)
+    u32 hudItemsHit = 0;
+    for (const ui::Rect& r : hits) {
+        bool hudItem = false;
+        for (u32 k = 0; k < ui::HudLayout::ITEMS; ++k)
+            hudItem |= same(r, sys.layout().item(k));
+        if (hudItem) { ++hudItemsHit; continue; }
         onlyPanel &= r.x >= L.panel.x - 0.5f && r.y >= L.panel.y - 0.5f &&
                      r.x + r.w <= L.panel.x + L.panel.w + 0.5f &&
                      r.y + r.h <= L.panel.y + L.panel.h + 0.5f;
+    }
     check(onlyPanel, "нажимается только панель: касания кнопок идут вводу");
+    check(hudItemsHit == ui::HudLayout::ITEMS,
+          "и элементы HUD из раскладки — каждый своей зоной");
     check(!sys.layout().hudCompact(), "HUD не сжат — такой же, как в игре");
 
     // ---- Выбрали, увеличили, сбросили ----

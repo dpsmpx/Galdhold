@@ -3033,6 +3033,21 @@ TreasureSite treasureAt(i32 superX, i32 superZ, u64 worldSeed,
     return site;
 }
 
+RuinSite ruinAt(i32 superX, i32 superZ, u64 worldSeed,
+                const TerrainGenerator* terrain)
+{
+    RuinSite site;
+    if (!terrain) return site;
+    const structs::Layout L = structs::layoutFor(superX, superZ, worldSeed);
+    if (L.kind != structs::Ruin) return site;
+    // Та же середина, что у stampRuin и treasureAt.
+    const i32 cx = (L.minBlock.x + L.maxBlock.x) / 2;
+    const i32 cz = (L.minBlock.z + L.maxBlock.z) / 2;
+    site.exists = true;
+    site.center = { cx, terrain->surfaceHeight(cx, cz), cz };
+    return site;
+}
+
 TreasureSite nearestTreasure(const glm::ivec3& from, u64 worldSeed,
                              const TerrainGenerator* terrain,
                              i32 maxBlocks)

@@ -52,10 +52,15 @@ f32 flatDist2(const glm::ivec3& a, f32 x, f32 z) {
     return dx * dx + dz * dz;
 }
 
-/// Цель задания — место в мире: дойти, отстоять, откопать под руиной.
+/// Цель задания — место в мире: дойти, отстоять, откопать под руиной;
+/// и «перебить» там, где у задания есть место, — главы сюжета (логово,
+/// подземелье, звери у деревни, quests/story.cpp). У обычного
+/// «перебить» места нет: targetLocation остаётся нулём, а у настоящего
+/// места высота поверхности больше нуля.
 bool placeGoal(const quests::Quest& q) {
     if (q.state != quests::QuestState::Active) return false;
     const auto t = q.tmpl.type;
+    if (t == quests::QuestType::Kill) return q.tmpl.targetLocation != glm::ivec3(0);
     return t == quests::QuestType::Explore || t == quests::QuestType::Defend ||
            t == quests::QuestType::Treasure;
 }
@@ -95,10 +100,11 @@ const std::vector<Place>& placesIn(i32 sx, i32 sz, u64 seed,
         out.push_back({ PlaceKind::Lair, (u8)l.kind, surface(l.center.x, l.center.z) });
     if (const auto c = world::castleAt(sx, sz, seed, &terrain); c.exists)
         out.push_back({ PlaceKind::Castle, 0, c.center });
-    // Руина — над тайником. Метка — на поверхности: сама камера —
-    // секрет, о ней знает только тот, кто помнит развалины.
-    if (const auto r = world::treasureAt(sx, sz, seed, &terrain); r.exists)
-        out.push_back({ PlaceKind::Ruin, 0, surface(r.center.x, r.center.z) });
+    // Руина — каждая, с кладом под ней или без: метка по развалинам, а
+    // не по кладу, иначе по метке видно, у какой руины камера есть.
+    // Камера — секрет, о ней знает только тот, кто помнит развалины.
+    if (const auto r = world::ruinAt(sx, sz, seed, &terrain); r.exists)
+        out.push_back({ PlaceKind::Ruin, 0, r.center });
     return cache.cells.emplace(key, std::move(out)).first->second;
 }
 

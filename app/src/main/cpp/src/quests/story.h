@@ -71,6 +71,12 @@ struct StoryChapter {
     /// принести — то, что игрок может добыть или сделать сам. Нужда в
     /// другом — глава идёт к зверям.
     std::vector<u16> needItems;
+    /// Только у главы «нужда» (story.toml, Р8): сколько принести —
+    /// needBase + needPerLevel × сила нужды (не меньше 1); сколько
+    /// зверей логова перебить, когда просить нечего.
+    i32             needBase = 0;
+    i32             needPerLevel = 0;
+    i32             needBeasts = 0;
     /// Только у главы «нужда»: название и рассказ на каждый исход.
     const char*     needTitle[(u32)StoryNeed::Count] = {};
     const char*     needText [(u32)StoryNeed::Count] = {};

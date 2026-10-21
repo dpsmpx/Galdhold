@@ -50,7 +50,13 @@
 # У главы need ещё:
 #   need_items     что раздатчик вправе попросить принести: только то,
 #                  что игрок может добыть или сделать сам (проверка —
-#                  testStoryNeedChapter); хлеба игроку взять негде
+#                  testStoryChapterFromVillage); хлеба игроку взять негде
+#   need_count_base, need_count_per_level
+#                  сколько принести: base + per_level × сила нужды
+#                  деревни (не меньше 1)
+#   need_beasts    сколько зверей логова по соседству перебить, когда
+#                  просить нечего: отогнать от околицы, а не вычистить
+#                  логово — это глава lair
 #   [chapter.food], [chapter.goods], [chapter.beasts]
 #                  title и text на каждый исход: еда, товар, звери
 #
@@ -74,6 +80,9 @@ need_items = [
     "leather", "cloth", "twine", "bandage", "potion_health_small",
     "flower_white",
 ]
+need_count_base = 2
+need_count_per_level = 2
+need_beasts = 4
 
 [chapter.food]
 title = "Food for the village"

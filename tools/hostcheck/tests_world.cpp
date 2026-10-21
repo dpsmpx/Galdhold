@@ -8934,9 +8934,12 @@ void testKnownMap() {
                     if (p.at.y < gen.surfaceHeight(p.at.x, p.at.z) - 12) surfaceOnly = false;
                     if (p.kind == map::PlaceKind::Ruin) {
                         ++ruins;
+                        // Метка — у развалин на поверхности; клад, если
+                        // он есть, — под ней, а не сама метка.
+                        const auto r = world::ruinAt(sx, sz, SEED, &gen);
                         const auto t = world::treasureAt(sx, sz, SEED, &gen);
-                        if (!t.exists || t.center.x != p.at.x || t.center.z != p.at.z ||
-                            p.at.y <= t.center.y)
+                        if (!r.exists || r.center.x != p.at.x || r.center.z != p.at.z ||
+                            (t.exists && p.at.y <= t.center.y))
                             ruinsOverTreasure = false;
                     }
                     if (p.kind == map::PlaceKind::Dungeon) {
@@ -8958,12 +8961,38 @@ void testKnownMap() {
                       places, ruins, dungeons);
         check(places > 0, m);
         check(surfaceOnly, "каждая метка — на поверхности: под землёй карта ничего не знает");
-        check(ruinsOverTreasure, "руина отмечена над тайником, на поверхности, а не сама камера");
+        check(ruinsOverTreasure, "руина отмечена по развалинам, на поверхности, а не камера клада");
         check(doorNotHall, "у подземелья отмечен вход наверху, а не зал");
         check(sealedHidden, "запечатанное подземелье на карту не попадает");
         // Ответ из памяти — тот же.
         check(&map::placesIn(0, 0, SEED, gen) == &map::placesIn(0, 0, SEED, gen),
               "места клетки считаются один раз");
+    }
+
+    // ---- 1б. Метка не выдаёт клад ----
+    //
+    // Клад встаёт не под каждую руину (treasureGroundFits): над низкой
+    // землёй его нет. Отмечалась бы только руина с кладом — и по
+    // метке было бы видно, где копать. Руина без клада обязана быть
+    // на карте так же.
+    {
+        bool found = false, marked = false;
+        i32 at = 0;
+        for (i32 r = 0; r <= 64 && !found; ++r)
+            for (i32 sz = -r; sz <= r && !found; ++sz)
+                for (i32 sx = -r; sx <= r && !found; ++sx) {
+                    if (std::max(std::abs(sx), std::abs(sz)) != r) continue;
+                    if (!world::ruinAt(sx, sz, SEED, &gen).exists) continue;
+                    if (world::treasureAt(sx, sz, SEED, &gen).exists) continue;
+                    found = true;
+                    at = std::max(std::abs(sx), std::abs(sz));
+                    for (const map::Place& p : map::placesIn(sx, sz, SEED, gen))
+                        marked |= p.kind == map::PlaceKind::Ruin;
+                }
+        char m[160];
+        std::snprintf(m, sizeof(m), "руина без клада нашлась (в %d ячейках от начала)", at);
+        check(found, m);
+        check(marked, "и отмечена на карте, как руина с кладом: метка не выдаёт клад");
     }
 
     // ---- 2. Знание о месте ----
@@ -9041,6 +9070,30 @@ void testKnownMap() {
             check(kt && kt->how == map::KNOWN_TOLD, "задание открыло место, а «видел» не поставило");
             check(map::isQuestTarget(reg, pe, target) && !map::isQuestTarget(reg, pe, village),
                   "место задания подсвечено как цель, деревня — нет");
+
+            // «Перебить» с местом — главы сюжета: логово, подземелье,
+            // звери у деревни. Их текст места не называет, и без карты
+            // искать его негде. У обычного «перебить» места нет — и на
+            // карту оно ничего не кладёт.
+            ecs::Registry r3;
+            const ecs::Entity p3 = r3.create();
+            r3.add(p3, quests::QuestLog{});
+            const ecs::Entity ke = r3.create();
+            quests::Quest kill;
+            kill.tmpl.type = quests::QuestType::Kill;
+            kill.tmpl.requiredCount = 4;
+            kill.state = quests::QuestState::Active;
+            r3.add(ke, kill);
+            r3.get<quests::QuestLog>(p3)->addActive(ke);
+            map::explore(r3, p3, wd, feet);
+            const auto* k3 = r3.get<map::KnownMap>(p3);
+            check(k3 && !k3->find(target) && !map::isQuestTarget(r3, p3, target),
+                  "«перебить» без места на карту ничего не кладёт");
+            r3.get<quests::Quest>(ke)->tmpl.targetLocation = target.at;
+            map::explore(r3, p3, wd, feet);
+            const auto* kk = r3.get<map::KnownMap>(p3)->find(target);
+            check(kk && kk->how == map::KNOWN_TOLD && map::isQuestTarget(r3, p3, target),
+                  "«перебить» с местом (глава сюжета) — место открыто и подсвечено как цель");
         }
     }
 
@@ -9049,6 +9102,9 @@ void testKnownMap() {
         ecs::Registry r2;
         const ecs::Entity p2 = r2.create();
         const glm::vec3 deep{ feet.x, 4.f, feet.z };
+        // Точка у коренной породы под колодцем — под землёй всегда; не
+        // так — проверка ниже не говорила бы ничего, и молча.
+        check(wd.underground(deep), "точка в глубине под колодцем — под землёй");
         if (wd.underground(deep)) {
             map::explore(r2, p2, wd, deep);
             const auto* k2 = r2.get<map::KnownMap>(p2);

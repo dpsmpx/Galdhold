@@ -84,6 +84,14 @@ bool loadStory(const platform::Assets& assets, data::Errors& err) {
                 else c.needItems.push_back(id);
             }
             if (c.needItems.empty()) t.fail(err, "need_items", "нечего попросить принести");
+            c.needBase     = (i32)t.integer("need_count_base", err);
+            c.needPerLevel = (i32)t.integer("need_count_per_level", err);
+            c.needBeasts   = (i32)t.integer("need_beasts", err);
+            if (c.needBase < 0) t.fail(err, "need_count_base", "не меньше нуля");
+            if (c.needPerLevel < 0) t.fail(err, "need_count_per_level", "не меньше нуля");
+            if (c.needBase + c.needPerLevel < 1)
+                t.fail(err, "need_count_per_level", "принести нужно хотя бы одно");
+            if (c.needBeasts < 1) t.fail(err, "need_beasts", "хотя бы одного зверя");
             for (u32 v = 0; v < (u32)StoryNeed::Count; ++v) {
                 data::Table nt = t.table(NEED_SECTIONS[v], err);
                 st.needTitles[i][v] = nt.string("title", err);
@@ -262,22 +270,6 @@ const world::SliceSite* sliceSite(const world::SlicePlan& plan, world::SliceRole
     return dx * dx + dz * dz <= reach * reach ? &s : nullptr;
 }
 
-/// Кого бить в логове этого вида; MOB_NONE — вид без твари.
-u16 lairMob(world::LairKind kind) {
-    switch (kind) {
-        case world::LairKind::Wolves:    return mobs::MOB_WOLF;
-        case world::LairKind::Skeletons: return mobs::MOB_SKELETON;
-        case world::LairKind::Goblins:   return mobs::MOB_GOBLIN;
-        case world::LairKind::Slimes:    return mobs::MOB_SLIME;
-        default:                         return mobs::MOB_NONE;
-    }
-}
-
-/// Сколько зверей перебить, когда деревне нужна защита от логова по
-/// соседству: отогнать от околицы, а не вычистить логово — это глава
-/// «Логово».
-constexpr i32 NEED_BEASTS = 4;
-
 /// Жив ли ещё босс подземелья в ячейке. Помнит это спавнер — служба
 /// реестра; без него (проверки, ролик) босс считается живым.
 bool bossAlive(const ecs::Registry& reg, i32 sx, i32 sz) {
@@ -450,7 +442,7 @@ ecs::Entity offerStoryChapter(ecs::Registry& reg,
                                      q.tmpl.targetLocation = l.center; }
                 }
             if (kind != world::LairKind::None) {
-                q.tmpl.targetMobId = lairMob(kind);
+                q.tmpl.targetMobId = mobs::Spawner::lairMobId(kind);
                 if (q.tmpl.targetMobId == mobs::MOB_NONE)
                     q.tmpl.targetMobId = mobs::mobIdForBiome(world::Plains, true, 0);
                 q.tmpl.requiredCount = 8;
@@ -483,7 +475,7 @@ ecs::Entity offerStoryChapter(ecs::Registry& reg,
             if (ask != items::ITEM_NONE) {
                 q.tmpl.type = QuestType::Collect;
                 q.tmpl.targetItemId = ask;
-                q.tmpl.requiredCount = 2 + 2 * std::max<i32>(1, sit.needLevel);
+                q.tmpl.requiredCount = def.needBase + def.needPerLevel * std::max<i32>(1, sit.needLevel);
                 targeted = true;
                 break;
             }
@@ -495,12 +487,12 @@ ecs::Entity offerStoryChapter(ecs::Registry& reg,
                 for (i32 dx = -1; dx <= 1 && !targeted; ++dx) {
                     if (!dx && !dz) continue;
                     const auto l = world::lairAt(s->sx + dx, s->sz + dz, seed, &gen);
-                    const u16 mob = l.exists ? lairMob(l.kind) : mobs::MOB_NONE;
+                    const u16 mob = l.exists ? mobs::Spawner::lairMobId(l.kind) : mobs::MOB_NONE;
                     if (mob == mobs::MOB_NONE) continue;
                     q.tmpl.type = QuestType::Kill;
                     q.tmpl.targetMobId = mob;
                     q.tmpl.targetLocation = l.center;
-                    q.tmpl.requiredCount = NEED_BEASTS;
+                    q.tmpl.requiredCount = def.needBeasts;
                     targeted = true;
                 }
             break;

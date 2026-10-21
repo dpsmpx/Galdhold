@@ -1287,8 +1287,11 @@ void testMusicPlaceFromWorld() {
             return glm::vec3(c) + glm::vec3((f32)dx + 0.5f, 0.f, (f32)dz + 0.5f);
         };
         auto cell = [](f32 v) { return (i32)std::floor(v / (f32)world::SUPER_CHUNK_BLOCKS); };
-        // Внутри у самого края — со всех четырёх сторон: край может уйти
-        // в соседнюю ячейку сетки, и там место тоже видно.
+        // Внутри у самого края — со всех четырёх сторон. Сейчас края в
+        // соседнюю ячейку сетки не уходят (середина дерева — 32…95 блоков
+        // от начала ячейки, замка — 32…225): соседей insideHallBuilding
+        // смотрит на случай, если раскладка сдвинет постройку к краю, и
+        // `across` это лишь показывает.
         auto rim = [&](const glm::ivec3& c, i32 r) {
             for (const glm::ivec2 d : { glm::ivec2(r, 0), glm::ivec2(-r, 0), glm::ivec2(0, r), glm::ivec2(0, -r) }) {
                 const glm::vec3 p = at(c, d.x, d.y);
@@ -1311,9 +1314,9 @@ void testMusicPlaceFromWorld() {
                     outside = outside && !wd.insideHallBuilding(at(c.center, world::CASTLE_HALF + 1, 0));
                 }
             }
-        char m[200];
+        char m[256];
         std::snprintf(m, sizeof(m), "внутри дерева-подземелья (%u) и замка (%u) — «зал», у края изнутри — "
-                      "тоже (в соседней ячейке %u раз), за краем — нет", trees, castles, across);
+                      "тоже (точек края в соседней ячейке: %u), за краем — нет", trees, castles, across);
         check(tree && castle && edges && outside, m);
     }
     check(src.find("musicCtx.inCombat = cachedAttacking_ > 0;") != std::string::npos,

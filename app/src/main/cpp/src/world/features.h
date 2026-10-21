@@ -468,6 +468,19 @@ struct TreasureSite {
 TreasureSite treasureAt(i32 superX, i32 superZ, u64 worldSeed,
                         const TerrainGenerator* terrain);
 
+/// Руина в супер-чанке (sx, sz): середина развалин на поверхности.
+///
+/// Есть всегда, когда ячейка — руина (её ставит stampRuin), с кладом
+/// под ней или без: клад встаёт не под каждую (treasureGroundFits).
+/// Карта (map::KnownMap) отмечает место по ней, а не по кладу — иначе
+/// по метке было бы видно, у какой руины камера есть.
+struct RuinSite {
+    bool       exists = false;
+    glm::ivec3 center{0};   ///< середина развалин, на поверхности
+};
+RuinSite ruinAt(i32 superX, i32 superZ, u64 worldSeed,
+                const TerrainGenerator* terrain);
+
 /// Ближайший тайник к точке, не дальше maxBlocks. Спрашивают квесты:
 /// подсказка ведёт к настоящему кладу, а не к случайной точке.
 TreasureSite nearestTreasure(const glm::ivec3& from, u64 worldSeed,
