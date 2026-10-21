@@ -13,6 +13,7 @@
 #include "../world/village_deeds.h"
 #include "../world/slice.h"
 #include "../map/known_map.h"
+#include "../map/place_words.h"
 #include "../settlement/memory.h"
 #include "../settlement/settlement.h"
 #include "../settlement/situation.h"
@@ -323,9 +324,11 @@ ecs::Entity offerNextChapter(ecs::Registry& reg, world::ChunkManager& world,
                                      tag ? tag->home : settlement::NO_SETTLEMENT);
 }
 
-/// Узел предложения: описание задания `offered` и «взять» или «не
+/// Узел предложения: описание задания `offered`, где его место —
+/// словами для того, кто слушает (map::questWay), и «взять» или «не
 /// сейчас». Предлагать нечего — вариантов нет.
-void fillOfferNode(ecs::Registry& reg, DialogueNode& node, u32 offered) {
+void fillOfferNode(ecs::Registry& reg, world::ChunkManager& world, u32 playerEntity,
+                   DialogueNode& node, u32 offered) {
     node.choices.clear();
     auto* q = reg.get<quests::Quest>(offered);
     if (!q || q->state != quests::QuestState::Available) return;
@@ -338,6 +341,11 @@ void fillOfferNode(ecs::Registry& reg, DialogueNode& node, u32 offered) {
     decline.action = DialogueAction::EndDialogue;
     node.choices.push_back(decline);
     node.text = quests::questDescription(*q);
+    glm::vec3 from{ 0.f };
+    if (const auto* tf = reg.get<ecs::Transform>(playerEntity)) from = tf->position;
+    const std::string way = map::questWay(*q, reg.get<map::KnownMap>(playerEntity), from,
+                                          world.seed(), world.generator());
+    if (!way.empty()) node.text += "\n" + way;
 }
 
 } // namespace
@@ -568,7 +576,8 @@ bool startDialogue(ecs::Registry& reg,
         }
 
         // Обновляем узел 2 — опции про квест
-        if (auto* node = active->findNode(2)) fillOfferNode(reg, *node, ai->offeredQuest);
+        if (auto* node = active->findNode(2))
+            fillOfferNode(reg, world, playerEntity, *node, ai->offeredQuest);
     }
 
     // CompleteQuest — всегда добавляем опцию «сдать квест», если есть готовые
@@ -642,14 +651,16 @@ bool applyChoice(ecs::Registry& reg,
             km->learn(p, map::KNOWN_HEARD, tag ? tag->id : (u16)0);
             const f32 dx = (f32)(p.at.x - at.x), dz = (f32)(p.at.z - at.z);
             const f32 dist = std::sqrt(dx * dx + dz * dz);
-            const char* far = dist < TALE_NEAR ? "close by"
-                            : dist < TALE_FAR  ? "a fair walk away"
-                            :                    "far away";
             char buf[256];
             std::snprintf(buf, sizeof(buf), config::tr("Around here? %s — %s, %s."),
                           config::tr(map::placeName(p)), config::tr(map::compassDir(dx, dz)),
-                          config::tr(far));
+                          config::tr(map::distanceWord(dist)));
             tale.text = buf;
+            // Как узнать на месте — та же примета, что в задании.
+            if (*map::placeSign(p.kind)) {
+                tale.text += '\n';
+                tale.text += config::trf("Sign: %s", config::tr(map::placeSign(p.kind)));
+            }
             DialogueChoice more{};
             more.text   = config::tr("Anything else nearby?");
             more.action = DialogueAction::AskAround;
@@ -817,7 +828,7 @@ bool applyChoice(ecs::Registry& reg,
             reply.text = config::tr(storyReply);
             DialogueNode* offerNode = dlg.findNode(2);
             if (ai && ai->offeredQuest != 0 && offerNode) {
-                fillOfferNode(reg, *offerNode, ai->offeredQuest);
+                fillOfferNode(reg, world, dlg.playerEntity, *offerNode, ai->offeredQuest);
                 if (!offerNode->choices.empty()) {
                     DialogueChoice next{};
                     next.text = config::tr("What next?");

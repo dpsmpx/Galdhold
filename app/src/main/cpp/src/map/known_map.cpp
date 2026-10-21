@@ -102,15 +102,24 @@ f32 flatDist2(const glm::ivec3& a, f32 x, f32 z) {
 /// подземелье, звери у деревни, quests/story.cpp). У обычного
 /// «перебить» места нет: targetLocation остаётся нулём, а у настоящего
 /// места высота поверхности больше нуля.
+/// То же у взятого задания: подсветка и «узнал из задания» — только у
+/// своих, а не у предложенных.
 bool placeGoal(const quests::Quest& q) {
-    if (q.state != quests::QuestState::Active) return false;
+    return q.state == quests::QuestState::Active && questHasPlace(q);
+}
+
+bool samePlace(const Place& a, const Place& b) {
+    return a.kind == b.kind && a.at.x == b.at.x && a.at.z == b.at.z;
+}
+
+} // namespace
+
+bool questHasPlace(const quests::Quest& q) {
     const auto t = q.tmpl.type;
     if (t == quests::QuestType::Kill) return q.tmpl.targetLocation != glm::ivec3(0);
     return t == quests::QuestType::Explore || t == quests::QuestType::Defend ||
            t == quests::QuestType::Treasure;
 }
-
-} // namespace
 
 const std::vector<Place>& placesIn(i32 sx, i32 sz, u64 seed,
                                    const world::TerrainGenerator& terrain) {
@@ -302,6 +311,42 @@ const quests::Quest* questFor(ecs::Registry& reg, ecs::Entity pe, const Place& p
 
 bool isQuestTarget(ecs::Registry& reg, ecs::Entity pe, const Place& p) {
     return questFor(reg, pe, p) != nullptr;
+}
+
+bool questPlace(const quests::Quest& q, u64 seed, const world::TerrainGenerator& terrain,
+                Place& out) {
+    if (!questHasPlace(q)) return false;
+    const glm::ivec3 t = q.tmpl.targetLocation;
+    const f32 x = (f32)t.x + 0.5f, z = (f32)t.z + 0.5f;
+    f32 best = (f32)(QUEST_MATCH_RADIUS * QUEST_MATCH_RADIUS);
+    bool found = false;
+    forCells(t.x, t.z, QUEST_MATCH_RADIUS, [&](i32 sx, i32 sz) {
+        for (const Place& p : placesIn(sx, sz, seed, terrain)) {
+            const f32 d2 = flatDist2(p.at, x, z);
+            if (d2 > best || (found && d2 == best)) continue;
+            best = d2;
+            out = p;
+            found = true;
+        }
+    });
+    return found;
+}
+
+bool landmarkNear(const Place& p, u64 seed, const world::TerrainGenerator& terrain, Place& out) {
+    const f32 x = (f32)p.at.x + 0.5f, z = (f32)p.at.z + 0.5f;
+    f32 best = (f32)(LANDMARK_RADIUS * LANDMARK_RADIUS);
+    bool found = false;
+    forCells(p.at.x, p.at.z, LANDMARK_RADIUS, [&](i32 sx, i32 sz) {
+        for (const Place& o : placesIn(sx, sz, seed, terrain)) {
+            if (samePlace(o, p)) continue;
+            const f32 d2 = flatDist2(o.at, x, z);
+            if (d2 > best || (found && d2 == best)) continue;
+            best = d2;
+            out = o;
+            found = true;
+        }
+    });
+    return found;
 }
 
 bool nearestUntold(const KnownMap* km, u64 seed, const world::TerrainGenerator& terrain,

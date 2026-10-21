@@ -370,11 +370,11 @@
 # «дойти» цель — место, а не имя, и место называется
 # координатами отдельной строкой.
 "Scout nearby" = "Разведка"
-"Explore the area near the village." = "Осмотреть окрестности деревни."
-"Scout the ruins" = "Старые развалины"
-"Locate the old ruins." = "Найти древние руины."
+"Go and see it with your own eyes, it is not far." = "Сходить и посмотреть своими глазами — это недалеко."
+"Have a look" = "Взглянуть"
+"Someone saw it from afar; find it and look at it up close." = "Кто-то видел это издалека — найти и осмотреть вблизи."
 "Chart the way" = "Проложить путь"
-"Reach the coordinates shown on your map." = "Дойти до места, указанного на карте."
+"Find the way there; it will stay on your map." = "Найти туда дорогу — она останется на карте."
 "Expedition" = "Дальний поход"
 "Travel far from safety to explore." = "Уйти далеко от обжитых мест."
 "Beyond the veil" = "За грань"
@@ -419,8 +419,7 @@
 "A delivery that will be remembered." = "Доставка, которую запомнят."
 
 # ---- Задания: добавки к описанию ----
-"Target: (%d, %d, %d)." = "Цель: (%d, %d, %d)."
-"Ruins at (%d, %d), buried %d blocks down." = "Руины в (%d, %d), закопано на %d блоков вглубь."
+"Buried %d blocks under the ruin." = "Закопано на %d блоков под руиной."
 "materials" = "материалы"
 
 # ---- Сюжетная цепочка ----
@@ -490,7 +489,6 @@
 
 "Need %d." = "Нужно %d."
 "Bring: %s, %d." = "Принести: %s, %d шт."
-"Head for (%d, %d)." = "Идти к (%d, %d)."
 "What next?" = "Что дальше?"
 
 # ---- Первая цель ----
@@ -993,3 +991,24 @@
 "far away" = "далеко"
 "Anything else nearby?" = "А ещё что-нибудь?"
 "I know of nothing nearby that you have not seen yourself." = "Поблизости нет ничего, чего бы вы сами не видели."
+# Где место — словами, без координат (3.3.4, шаг 6; решение автора
+# 21 октября 2026): map/place_words.h, content/places.toml.
+"%s: you are here." = "%s: вы здесь."
+"%s: somewhere around here." = "%s: где-то здесь, в округе."
+"Sign: %s" = "Примета: %s"
+"The goal is right here." = "Цель — прямо здесь."
+"Goal: %s, %s." = "Цель: %s, %s."
+"near a village" = "у деревни"
+"near a dungeon entrance" = "у входа в подземелье"
+"near a giant hollow tree" = "у огромного полого дерева"
+"near a beasts' lair" = "у звериного логова"
+"near a castle" = "у замка"
+"near a watchtower" = "у сторожевой башни"
+"near old ruins" = "у старых развалин"
+"A well in the middle with houses around it; smoke rises over the roofs." = "Колодец посередине, вокруг дома; над крышами вьётся дым."
+"A low brick gatehouse with torches on its corner posts; steps lead down inside." = "Низкая кирпичная сторожка с факелами на угловых столбах; внутри ступени уходят вниз."
+"A huge hollow tree above the forest, with a door at its foot." = "Огромное полое дерево выше леса, у его подножия — дверь."
+"Gnawed bones, dug-up earth and trampled grass all around." = "Кругом обглоданные кости, разрытая земля и вытоптанная трава."
+"High stone walls with towers, deep in a dark forest." = "Высокие каменные стены с башнями в глубине тёмного леса."
+"A tall square stone tower with a lantern on top, seen from afar and at night." = "Высокая квадратная каменная башня с фонарём наверху — видна издалека и ночью."
+"Broken stone walls of an old house, with fallen stones all around." = "Обрушенные каменные стены старого дома, вокруг — упавшие камни."

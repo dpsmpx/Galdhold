@@ -1853,11 +1853,12 @@ void testOneLanguageEverywhere() {
         check(ct.find(mob) == std::string::npos, "и только его");
     }
 
-    // ---- 3a. «Дойти» и «докопаться» называют место ----
+    // ---- 3a. Место — не координатами ----
     //
-    // Координаты дописываются к описанию отдельной фразой. Без них
-    // задание звучит как «уйди далеко» и не выполняется: цель есть,
-    // а где она — не сказано.
+    // Решение автора 21 октября 2026: координаты выдавали точку,
+    // которую карта прячет за областью, и разведка в случайную точку
+    // держалась только на них. Описание говорит, что сделать; где —
+    // словами, у места (map::questWay, testKnownMap, раздел 4б).
     {
         for (auto ty : { quests::QuestType::Explore,
                          quests::QuestType::Treasure }) {
@@ -1866,12 +1867,22 @@ void testOneLanguageEverywhere() {
             q.tmpl.difficulty = quests::QuestDifficulty::Normal;
             q.tmpl.targetLocation = { 1234, 64, -567 };
             const std::string de = quests::questDescription(q);
-            check(de.find("1234") != std::string::npos,
+            check(de.find("1234") == std::string::npos && de.find("567") == std::string::npos,
                   ty == quests::QuestType::Explore
-                      ? "«дойти» называет, куда идти"
-                      : "«докопаться» называет, где копать");
-            check(de.find("-567") != std::string::npos,
-                  "и вторую координату тоже");
+                      ? "«дойти» — без координат"
+                      : "«докопаться» — без координат");
+        }
+        for (u8 ch = 0; ch < quests::storyChapterCount(); ++ch) {
+            quests::Quest q{};
+            q.textSource = quests::QuestTextSource::Story;
+            q.storyChapter = ch;
+            q.tmpl.type = quests::storyChapter(ch).type;
+            q.tmpl.targetLocation = { 1234, 64, -567 };
+            q.tmpl.requiredCount = 4;
+            q.tmpl.targetMobId = mobs::MOB_WOLF;
+            q.tmpl.targetItemId = items::ITEM_APPLE;
+            if (quests::questDescription(q).find("1234") != std::string::npos)
+                check(false, "глава сюжета называет координаты");
         }
         // Глубина у тайника названа: стоять на месте и не копать —
         // ровно то, чем это кончалось без неё.

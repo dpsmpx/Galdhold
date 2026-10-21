@@ -8,6 +8,8 @@
 #include "world/earthworks.h"
 #include "world/dungeon.h"
 #include "map/known_map.h"
+#include "map/place_words.h"
+#include <algorithm>
 #include <deque>
 #include <functional>
 #include <map>
@@ -9137,6 +9139,78 @@ void testKnownMap() {
             const auto* kk = r3.get<map::KnownMap>(p3)->find(target);
             check(kk && kk->how == map::KNOWN_TOLD && map::isQuestTarget(r3, p3, target),
                   "«перебить» с местом (глава сюжета) — место открыто и подсвечено как цель");
+        }
+    }
+
+    // ---- 4б. Где место задания — словами, без координат (3.3.4, 6.1) ----
+    //
+    // Решение автора 21 октября 2026: задание говорит, как житель, —
+    // название, сторона, даль, ориентир рядом и примета. Цифр нет ни
+    // одной: координаты выдавали точку, которую карта прячет. Пока
+    // места не видел, сторона и даль — до середины его области, а в
+    // области сторона не называется: иначе строка работала бы компасом.
+    {
+        map::Place target{};
+        bool found = false;
+        for (i32 sz = -6; sz <= 6 && !found; ++sz)
+            for (i32 sx = -6; sx <= 6 && !found; ++sx)
+                for (const map::Place& p : map::placesIn(sx, sz, SEED, gen)) {
+                    const f32 dx = (f32)p.at.x - feet.x, dz = (f32)p.at.z - feet.z;
+                    if (dx * dx + dz * dz < 300.f * 300.f) continue;
+                    target = p;
+                    found = true;
+                    break;
+                }
+        check(found, "место вдали нашлось");
+        if (found) {
+            quests::Quest q;
+            q.tmpl.type = quests::QuestType::Explore;
+            q.tmpl.targetLocation = target.at + glm::ivec3(3, 0, -2);
+            map::Place got{};
+            check(map::questPlace(q, SEED, gen, got) && got.kind == target.kind && got.at == target.at,
+                  "место задания — то, что стоит у его цели, и предложенное, и взятое");
+            quests::Quest none = q;
+            none.tmpl.type = quests::QuestType::Collect;
+            check(!map::questPlace(none, SEED, gen, got) &&
+                      map::questWay(none, nullptr, feet, SEED, gen).empty(),
+                  "у «принеси» места нет — и слов о нём тоже");
+
+            map::KnownMap km;
+            km.learn(target, map::KNOWN_TOLD);
+            const std::string way = map::questWay(q, &km, feet, SEED, gen);
+            const glm::vec2 c = map::areaCenter(target);
+            const f32 cdx = c.x - feet.x, cdz = c.y - feet.z;
+            check(way.find(config::tr(map::placeName(target))) != std::string::npos &&
+                      way.find(config::tr(map::compassDir(cdx, cdz))) != std::string::npos &&
+                      way.find(config::tr(map::distanceWord(std::sqrt(cdx * cdx + cdz * cdz)))) !=
+                          std::string::npos,
+                  "слова — название, сторона и даль до середины области");
+            check(*map::placeSign(target.kind) &&
+                      way.find(config::tr(map::placeSign(target.kind))) != std::string::npos,
+                  "и примета, по которой место узнать (content/places.toml)");
+            map::Place mark{};
+            check(!map::landmarkNear(target, SEED, gen, mark) ||
+                      way.find(config::tr(map::placeNear(mark.kind))) != std::string::npos,
+                  "ориентир рядом назван, если он есть");
+            check(std::none_of(way.begin(), way.end(), [](char ch) { return ch >= '0' && ch <= '9'; }),
+                  "ни одной цифры: координат нет");
+            for (u8 k = 0; k < (u8)map::PlaceKind::Count; ++k)
+                check(*map::placeNear((map::PlaceKind)k) && *map::placeSign((map::PlaceKind)k),
+                      "у каждого вида места — «рядом с …» и примета");
+
+            // Не видел: направление — к середине области; в области — нет.
+            check(map::headingPoint(target, &km) == c, "не видел — идти к середине области");
+            const glm::vec3 inArea{ c.x + 5.f, feet.y, c.y - 5.f };
+            check(!*map::placeHeading(target, &km, inArea), "в области сторона не называется");
+            // Увидел — к самому месту; у него — «вы здесь».
+            km.learn(target, map::KNOWN_SEEN);
+            const glm::vec2 at{ (f32)target.at.x + 0.5f, (f32)target.at.z + 0.5f };
+            check(map::headingPoint(target, &km) == at, "увидел — к самому месту");
+            const glm::vec3 east{ at.x + 100.f, feet.y, at.y };
+            check(std::string(map::placeHeading(target, &km, east)) == map::compassDir(-100.f, 0.f),
+                  "стоя восточнее, — «к западу»");
+            check(!*map::placeHeading(target, &km, glm::vec3(at.x + 2.f, feet.y, at.y)),
+                  "у самого места сторона не называется");
         }
     }
 

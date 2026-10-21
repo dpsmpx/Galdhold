@@ -1,0 +1,43 @@
+# Места мира словами (ROADMAP 3.3.4, шаг 6; решение автора 21 октября
+# 2026): задание называет место не координатами, а стороной света,
+# далью, ориентиром рядом и приметой, по которой место узнать на месте
+# (map/place_words.h).
+#
+# Раздел — вид места (map::PlaceKind); у логова один раздел на все
+# виды: какой зверь — говорит название. Тексты — английские, они же
+# ключи перевода (content/lang/ru.toml).
+#
+# Поля (все обязательные):
+#   near   как сказать «рядом с этим местом», когда оно ориентир для
+#          другого: «near the watchtower»
+#   sign   примета: что видно, когда подходишь. Только то, что стоит в
+#          мире на самом деле (world/features.cpp), — о кладе под
+#          руиной ни слова.
+
+[village]
+near = "near a village"
+sign = "A well in the middle with houses around it; smoke rises over the roofs."
+
+[dungeon]
+near = "near a dungeon entrance"
+sign = "A low brick gatehouse with torches on its corner posts; steps lead down inside."
+
+[tree_dungeon]
+near = "near a giant hollow tree"
+sign = "A huge hollow tree above the forest, with a door at its foot."
+
+[lair]
+near = "near a beasts' lair"
+sign = "Gnawed bones, dug-up earth and trampled grass all around."
+
+[castle]
+near = "near a castle"
+sign = "High stone walls with towers, deep in a dark forest."
+
+[watchtower]
+near = "near a watchtower"
+sign = "A tall square stone tower with a lantern on top, seen from afar and at night."
+
+[ruin]
+near = "near old ruins"
+sign = "Broken stone walls of an old house, with fallen stones all around."

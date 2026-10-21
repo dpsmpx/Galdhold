@@ -51,6 +51,9 @@ constexpr f32 AREA_SHIFT_MIN = 0.2f;
 constexpr f32 AREA_SHIFT_MAX = 0.6f;
 /// О каких местах жители рассказывают: не дальше этого от себя, блоков.
 constexpr i32 TALE_RADIUS = 640;
+/// Ориентир для места — другое место не дальше этого от него, блоков
+/// («у сторожевой башни», place_words.h).
+constexpr i32 LANDMARK_RADIUS = 128;
 
 /// Что за место. Номер пишется в сохранение: новые — в конец.
 enum class PlaceKind : u8 {
@@ -154,6 +157,21 @@ bool explore(ecs::Registry& reg, ecs::Entity participant,
 bool isQuestTarget(ecs::Registry& reg, ecs::Entity participant, const Place& p);
 /// То же — само задание (подпись «из задания …»); nullptr — не цель.
 const quests::Quest* questFor(ecs::Registry& reg, ecs::Entity participant, const Place& p);
+
+/// У задания есть место, куда идти: дойти, отстоять, откопать под
+/// руиной; «перебить» — только с местом (главы сюжета). У «принеси» и
+/// «отнеси» места нет: несут раздатчику.
+bool questHasPlace(const quests::Quest& q);
+
+/// Место — цель задания: ближайшее из placesIn к его цели не дальше
+/// QUEST_MATCH_RADIUS, взято задание или только предложено. false — у
+/// задания нет места или там ничего не стоит.
+bool questPlace(const quests::Quest& q, u64 seed, const world::TerrainGenerator& terrain,
+                Place& out);
+
+/// Ориентир для места p: ближайшее другое место не дальше
+/// LANDMARK_RADIUS. false — рядом ничего нет.
+bool landmarkNear(const Place& p, u64 seed, const world::TerrainGenerator& terrain, Place& out);
 
 /// О чём житель в from расскажет: ближайшее место не дальше TALE_RADIUS,
 /// которого участник не знает (km; nullptr — не знает ничего) и которое

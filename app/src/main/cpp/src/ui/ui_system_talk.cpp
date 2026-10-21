@@ -3,6 +3,8 @@
  * @brief Интерфейс, UiSystem: разговор, журнал заданий, репутация.
  */
 #include "ui_system_internal.h"
+#include "../map/known_map.h"
+#include "../map/place_words.h"
 #include <algorithm>
 #include <cstdio>
 #include <string>
@@ -291,7 +293,15 @@ void UiSystem::drawQuestDetails(player::Player& player) {
                              theme::TEXT_BODY, theme::TextPrimary);
         y += layout_.dp(theme::SPACE_M_DP);
     }
-    const std::string desc = quests::questDescription(*q);
+    // Где — словами от того места, где игрок стоит сейчас (сторона и
+    // даль меняются на ходу), без координат (map::questWay).
+    std::string desc = quests::questDescription(*q);
+    if (world_) {
+        const std::string way = map::questWay(*q, reg->get<map::KnownMap>(player.entity()),
+                                              player.controller.state().position,
+                                              world_->seed(), world_->generator());
+        if (!way.empty()) desc += (desc.empty() ? "" : "\n") + way;
+    }
     if (!desc.empty()) {
         y += ui_.textWrapped(desc, d.x + pad, y, tw,
                              theme::TEXT_LABEL, theme::TextSecondary);

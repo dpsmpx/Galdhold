@@ -677,6 +677,7 @@ void testSettingIsWhole() {
         "app/src/main/data/content/gathering.toml",  "app/src/main/data/content/hazards.toml",
         "app/src/main/data/content/items.toml",      "app/src/main/data/content/loot.toml",
         "app/src/main/data/content/mobs.toml",       "app/src/main/data/content/npcs.toml",
+        "app/src/main/data/content/places.toml",
         "app/src/main/data/content/professions.toml", "app/src/main/data/content/props.toml",
         "app/src/main/data/content/recipes.toml",    "app/src/main/data/content/stocks.toml",
         "app/src/main/data/content/story.toml",      "app/src/main/data/content/weapons.toml",

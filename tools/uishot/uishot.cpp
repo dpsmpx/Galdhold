@@ -239,6 +239,7 @@ struct Opts {
     /// Выбранная ячейка сумки (номер слота, -1 — как задано выше):
     /// карточка предмета у неё.
     i32  select = -1;
+    i32  quest = -1;    ///< --quest N: выбранное задание в журнале
     /// Удар по блоку: набитая доля, 0 — не бьют. Показывает полосу
     /// под прицелом.
     f32  mining = 0.f;
@@ -508,6 +509,7 @@ int main(int argc, char** argv) {
         else if (k == "--worn")   o.worn = true;
         else if (k == "--armor")  o.armor = true;
         else if (k == "--select") o.select = std::atoi(next());
+        else if (k == "--quest")  o.quest = std::atoi(next());
         else if (k == "--mining") o.mining = (f32)std::atof(next());
         else if (k == "--pickups") o.pickups = true;
         else if (k == "--shelf")  o.shelf = true;
@@ -825,6 +827,7 @@ int main(int argc, char** argv) {
         }
     }
     if (o.select >= 0) sys.selectedInvSlot = o.select;
+    if (o.quest >= 0) sys.selectedQuest = o.quest;
     if (o.station > 0) sys.nearbyStation = (crafting::StationType)o.station;
     if (!o.talk.empty()) sys.lookTalk = o.talk;
     if (o.shelf) {
@@ -850,15 +853,22 @@ int main(int argc, char** argv) {
         km.learn({ map::PlaceKind::Village, 0, { -20, 64, -14 } }, map::KNOWN_SEEN);
         km.learn({ map::PlaceKind::Ruin, 0, { 18, 64, 22 } }, map::KNOWN_SEEN);
         km.learn({ map::PlaceKind::Lair, 1, { -28, 64, 26 } }, map::KNOWN_SEEN);
-        km.learn({ map::PlaceKind::Dungeon, 0, { 150, 60, -90 } }, map::KNOWN_TOLD);
         // Рассказанное жителем — областью (3.3.9, шаг 10).
         km.learn({ map::PlaceKind::Watchtower, 0, { -70, 70, 60 } }, map::KNOWN_HEARD, npc::NPC_VILLAGER);
+        // Цель задания — настоящее место мира (3.3.4, шаг 6): ближайшее
+        // неувиденное; узнал о нём из задания — областью, журнал называет
+        // его словами (map::questWay).
+        map::Place goal{ map::PlaceKind::Dungeon, 0, { 150, 60, -90 } };
+        const glm::vec3 feet = pl.controller.state().position;
+        map::nearestUntold(&km, WORLD_SEED, wd.generator(),
+                           { (i32)feet.x, (i32)feet.y, (i32)feet.z }, goal);
+        km.learn(goal, map::KNOWN_TOLD);
         reg.add(pl.entity(), std::move(km));
         if (!reg.get<quests::QuestLog>(pl.entity())) reg.add(pl.entity(), quests::QuestLog{});
         const ecs::Entity qe = reg.create();
         quests::Quest q;
         q.tmpl.type = quests::QuestType::Explore;
-        q.tmpl.targetLocation = { 150, 60, -90 };
+        q.tmpl.targetLocation = goal.at;
         q.state = quests::QuestState::Active;
         reg.add(qe, q);
         reg.get<quests::QuestLog>(pl.entity())->addActive(qe);
