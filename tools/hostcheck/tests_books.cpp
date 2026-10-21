@@ -410,13 +410,31 @@ void testGuideBook() {
     {
         RussianForTest ru;
         const books::Book b = books::compose(books::BOOK_GUIDE);
-        // Латиница — только в разметке значков: всё, что читает игрок,
-        // переведено.
-        auto latin = [](const std::string& s) {
+        // Латиница — только в разметке значков и в подписях клавиш и
+        // кнопок геймпада, какими их пишет экран «Клавиши и кнопки»
+        // («M», «Tab», «R3»): всё прочее, что читает игрок, переведено.
+        std::vector<std::string> keyNames;
+        for (u16 k = 1; k < (u16)platform::KeyCode::Count; ++k)
+            keyNames.push_back(ui::keyLabel((platform::KeyCode)k));
+        for (u8 k = (u8)platform::Key::PadA; k <= (u8)platform::Key::PadThumbR; ++k)
+            keyNames.emplace_back(ui::padLabel((platform::Key)k));
+        auto isAscii = [](char ch) {
+            return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9');
+        };
+        auto latin = [&](const std::string& s) {
             for (const books::Run& r : books::parseRuns(s)) {
                 if (r.icon) continue;
-                for (char ch : r.text)
-                    if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')) return true;
+                const std::string& t = r.text;
+                for (usize i = 0; i < t.size();) {
+                    if (!isAscii(t[i])) { ++i; continue; }
+                    usize j = i;
+                    bool letter = false;
+                    while (j < t.size() && isAscii(t[j])) letter |= !(t[j] >= '0' && t[j] <= '9'), ++j;
+                    const std::string word = t.substr(i, j - i);
+                    if (letter && std::find(keyNames.begin(), keyNames.end(), word) == keyNames.end())
+                        return true;
+                    i = j;
+                }
             }
             return false;
         };

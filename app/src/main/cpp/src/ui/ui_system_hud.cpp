@@ -99,13 +99,15 @@ void UiSystem::drawHud(player::Player& player,
 
     // Строка задания — только на чистом HUD: под меню её место
     // отдано самому меню, а цель задания там и так открыта в журнале.
+    // В редакторе раскладки её тоже нет: её не раскладывают, а касание
+    // под панелью редактора открывало бы журнал.
     //
     // На низком экране строка стоит наверху, в полосе цели и плашки
     // подгрузки (HudLayout::questOnTop), и уступает её обеим: в драке
     // нужна полоса цели, при подгрузке — плашка.
     const bool bandBusy = layout_.questOnTop() &&
                           (loading() || ((target.dead || target.fill > 0.f) && target.alpha > 0.f));
-    if (!layout_.hudCompact() && !bandBusy) drawQuestTracker(player);
+    if (!layout_.hudCompact() && !bandBusy && screen != Screen::ButtonLayout) drawQuestTracker(player);
     // Подсказка «Использовать: наковальня» — тоже только на чистом HUD.
     // Под открытым ремеслом она звала открыть то, что уже открыто, и
     // просвечивала сквозь полупрозрачные строки недоступных рецептов.
@@ -554,10 +556,9 @@ void UiSystem::drawInteractPrompt() {
     const bool altar   = nearbyAltar;
     const bool talk    = !station && !altar && !lookTalk.empty();
     const bool gather  = !station && !altar && !talk && !lookGather.empty();
-    if (!station && !altar && !talk && !gather) {
-        if (!lookSign.empty()) drawSignCaption();
-        return;
-    }
+    // Указатель у дороги — подпись без нажатия (3.3.4, шаг 7.1).
+    if (!station && !altar && !talk && !gather && !lookSign.empty()) { drawSignCaption(); return; }
+    if (!station && !altar && !talk && !gather) return;
 
     const char* verb = talk ? T(StrKey::Hud_Talk) : gather ? T(StrKey::Hud_Gather) : T(StrKey::Hud_Use);
     const char* what = station ? crafting::stationName(nearbyStation)

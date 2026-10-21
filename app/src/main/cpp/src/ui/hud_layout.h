@@ -325,11 +325,13 @@ public:
     ///
     /// Служебная строка — у столбца навигации, под рядом значков
     /// состояний; в ширину — не дальше плашки подгрузки (на тесном
-    /// экране середина верха ей не отдаётся). Миникарта — под строкой у
-    /// того же края. Если там круглые кнопки (тесный экран — они
-    /// поднимаются к верху), миникарта встаёт на место строки, меньше
-    /// — сколько есть до кнопок, но не меньше MINIMAP_MIN_DP, а строка
-    /// — левее неё.
+    /// экране середина верха ей не отдаётся). Не уже DEBUG_MIN_W_DP:
+    /// столько рядом с плашкой нет (крупный интерфейс, вырез) — строка
+    /// под серединой верха: плашкой подгрузки, полосой цели и строкой
+    /// задания, когда та наверху. Миникарта — под строкой у того же
+    /// края. Если там круглые кнопки (тесный экран — они поднимаются к
+    /// верху), миникарта встаёт на место строки, меньше — сколько есть
+    /// до кнопок, но не меньше MINIMAP_MIN_DP, а строка — левее неё.
     struct ItemHomes { Rect debug, minimap; };
     ItemHomes itemHomes() const {
         const f32 gap = dp(theme::SPACE_S_DP);
@@ -340,9 +342,17 @@ public:
         const f32 dh = dp(DEBUG_LINE_H_DP) * (f32)DEBUG_LINES;
         // Правый край плашки подгрузки, как у правши: она по середине.
         const f32 lpRight = left() + (right() - left() + dp(LOADING_W_DP)) * 0.5f + gap;
+        const Rect lp = loadingPanel(), tb = targetBar();
+        f32 midBottom = std::max(lp.y + lp.h, tb.y + tb.h);
+        if (questOnTop()) {
+            const Rect qt = questTracker();
+            midBottom = std::max(midBottom, qt.y + qt.h);
+        }
+        midBottom = std::max(top, midBottom + gap);
         auto debugTo = [&](f32 rightEdge) {
-            const f32 w = std::clamp(rightEdge - lpRight, dp(DEBUG_MIN_W_DP), dp(DEBUG_W_DP));
-            return Rect{ rightEdge - w, top, w, dh };
+            const f32 room = rightEdge - lpRight;
+            const f32 w = std::clamp(room, dp(DEBUG_MIN_W_DP), dp(DEBUG_W_DP));
+            return Rect{ rightEdge - w, room < dp(DEBUG_MIN_W_DP) ? midBottom : top, w, dh };
         };
         // Самый высокий верх круглой кнопки в полосе [x0, x1] ниже y0.
         auto padTop = [&](f32 x0, f32 x1, f32 y0) {
@@ -358,7 +368,7 @@ public:
         const f32 d0 = dp(MINIMAP_DP);
         ItemHomes h;
         h.debug = debugTo(edge);
-        const f32 under = top + dh + gap;
+        const f32 under = h.debug.y + dh + gap;
         if (padTop(edge - d0, edge, under) >= under + d0) {
             h.minimap = { edge - d0, under, d0, d0 };
             return h;

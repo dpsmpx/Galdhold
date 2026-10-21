@@ -892,10 +892,14 @@ void UiSystem::drawLoadingOverlay() {
 void UiSystem::drawDebugLine(u32 line, const char* text, f32 scale, UiColor c) {
     const Rect r = layout_.debugLine(line);
     // Размер — из «Раскладки интерфейса»; у правого края строка прижата
-    // вправо, к кнопкам меню и сумки (ROADMAP 3.3.9).
-    const f32 s = scale * layout_.itemPlace(HudLayout::ITEM_DEBUG).size;
-    const f32 x = layout_.debugAlignRight() ? r.x + r.w - ui_.textWidth(text, s) : r.x;
-    ui_.text(text, x, r.y + (r.h - ui_.textHeight(s)) * 0.5f, s, c);
+    // вправо, к кнопкам меню и сумки (ROADMAP 3.3.9). Шире места —
+    // мельче: строка координат длинная, а место на тесном экране узкое.
+    // Не влезает и самой мелкой ступенью — обрезается: место строки
+    // игрок может растянуть в «Раскладке интерфейса».
+    const f32 s = ui_.fitScale(text, r.w, scale * layout_.itemPlace(HudLayout::ITEM_DEBUG).size);
+    const std::string t = fitText(text, r.w, s);
+    const f32 x = layout_.debugAlignRight() ? r.x + r.w - ui_.textWidth(t, s) : r.x;
+    ui_.text(t, x, r.y + (r.h - ui_.textHeight(s)) * 0.5f, s, c);
 }
 
 // Недоступное — не только цветом ×0.45, но и штриховкой (дизайн-
@@ -929,13 +933,35 @@ bool UiSystem::drawButton(const Rect& r, const char* label, ButtonTone tone,
     if (!enabled) hatchDisabled(r, theme::CHAMFER_CELL_DP);
     ui_.cutRectOutline(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP), layout_.dp(theme::STROKE_DP), edge);
     if (label && label[0]) {
-        const f32 ls = ui_.fitScale(label, r.w - layout_.dp(theme::SPACE_S_DP) * 2.f,
-                                    theme::TEXT_BODY);
+        const UiColor tc = !enabled ? theme::TextDisabled
+                                    : (pressed || primary ? theme::Ink : theme::TextPrimary);
+        const f32 room = r.w - layout_.dp(theme::SPACE_S_DP) * 2.f;
+        const f32 ls = ui_.fitScale(label, room, theme::TEXT_BODY);
         const f32 tw = ui_.textWidth(label, ls);
-        ui_.text(label, r.x + (r.w - tw) * 0.5f,
-                 r.y + (r.h - ui_.textHeight(ls)) * 0.5f, ls,
-                 !enabled ? theme::TextDisabled
-                          : (pressed || primary ? theme::Ink : theme::TextPrimary));
+        // Не влезает и самой мелкой ступенью шрифта — в две строки, по
+        // пробелу ближе к середине: кнопка в высоту — цель касания, две
+        // строки в неё встают («Отменить правки» на 640x360).
+        const std::string s(label);
+        usize cut = std::string::npos;
+        if (tw > room + 0.5f)
+            for (usize i = 0; i < s.size(); ++i)
+                if (s[i] == ' ' && (cut == std::string::npos ||
+                                    std::abs((f32)i - (f32)s.size() * 0.5f) <
+                                        std::abs((f32)cut - (f32)s.size() * 0.5f)))
+                    cut = i;
+        if (cut != std::string::npos) {
+            const std::string a = s.substr(0, cut), b = s.substr(cut + 1);
+            const f32 s2 = std::min(ui_.fitScale(a, room, theme::TEXT_BODY),
+                                    ui_.fitScale(b, room, theme::TEXT_BODY));
+            const f32 th = ui_.textHeight(s2), lineGap = layout_.dp(theme::SPACE_XS_DP);
+            if (th * 2.f + lineGap <= r.h) {
+                const f32 y0 = r.y + (r.h - th * 2.f - lineGap) * 0.5f;
+                ui_.text(a, r.x + (r.w - ui_.textWidth(a, s2)) * 0.5f, y0, s2, tc);
+                ui_.text(b, r.x + (r.w - ui_.textWidth(b, s2)) * 0.5f, y0 + th + lineGap, s2, tc);
+                return pressed;
+            }
+        }
+        ui_.text(label, r.x + (r.w - tw) * 0.5f, r.y + (r.h - ui_.textHeight(ls)) * 0.5f, ls, tc);
     }
     return pressed;
 }

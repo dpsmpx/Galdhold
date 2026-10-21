@@ -3761,6 +3761,25 @@ void stampBridges(Chunk& c, const FeatureContext& ctx, const glm::ivec3& a, cons
         const glm::ivec2 p = at(i);
         return ctx.groundAt(p.x - cx0, p.y - cz0, p.x, p.y) - 1;
     };
+    // Настил и перила — только в воздух и в воду. Берег вровень с
+    // настилом остаётся землёй (и мостовой другой дороги, что идёт
+    // здесь поперёк). Русло, которое уже засыпала постройка (деревня
+    // кладёт под участок землю, building_plan), моста не получает:
+    // настил над её землёй встал бы поперёк улицы. Своя колонка — по
+    // земле до построек (ctx.bare); чужую кладёт её чанк, и ответ у
+    // него тот же.
+    auto place = [&](i32 wx, i32 wy, i32 wz, u16 block) {
+        const i32 lx = wx - cx0, lz = wz - cz0;
+        if ((u32)lx >= (u32)CHUNK_SIZE || (u32)lz >= (u32)CHUNK_SIZE) return;
+        if (ctx.bare && ctx.ground) {
+            const usize k = (usize)lx * CHUNK_SIZE + lz;
+            const i32 g = ctx.ground[k];
+            if (ctx.bare[k * 2 + 1] == WATER && (u32)g < (u32)CHUNK_SIZE_Y && c.at(lx, g, lz) != WATER)
+                return;
+        }
+        const u16 cur = getWorld(c, wx, wy, wz);
+        if (cur == AIR || cur == WATER) putWorld(c, wx, wy, wz, block, true);
+    };
     for (i32 i = lo; i <= hi; ) {
         if (water[(usize)(i - lo)] < 0) { ++i; continue; }
         i32 j = i;
@@ -3777,10 +3796,10 @@ void stampBridges(Chunk& c, const FeatureContext& ctx, const glm::ivec3& a, cons
             const i32 deck = std::max(ga + (gb - ga) * (k - first + 1) / span, top + 1);
             const glm::ivec2 p = at(k);
             for (i32 w = -ROAD_HALF; w <= ROAD_HALF; ++w)
-                putWorld(c, alongX ? p.x : p.x + w, deck, alongX ? p.y + w : p.y, PLANK, true);
+                place(alongX ? p.x : p.x + w, deck, alongX ? p.y + w : p.y, PLANK);
             if ((k - first) % 3 == 0)
                 for (const i32 w : { -ROAD_HALF - 1, ROAD_HALF + 1 })
-                    putWorld(c, alongX ? p.x : p.x + w, deck + 1, alongX ? p.y + w : p.y, WOOD, true);
+                    place(alongX ? p.x : p.x + w, deck + 1, alongX ? p.y + w : p.y, WOOD);
         }
     }
 }

@@ -11947,18 +11947,21 @@ void testInterfaceLayoutHudItems() {
         rig.frame();
         check(sys.screen == ui::Screen::ButtonLayout, "редактор открыт");
 
-        // Тащим миникарту: палец (мышь) вниз в её середине, ведём, отпускаем.
+        // Тащим миникарту: палец (мышь) вниз в её середине, ведём к
+        // середине экрана, отпускаем. У левши миникарта у левого края, и
+        // влево её дальше края не увести.
         const f32 cx = home.x + home.w * 0.5f, cy = home.y + home.h * 0.5f;
+        const f32 dx = mirror ? 300.f : -300.f;
         sys.routeTouch(1, cx, cy, 0);
         rig.frame();
-        sys.routeTouch(1, cx - 300.f, cy + 120.f, 2);
+        sys.routeTouch(1, cx + dx, cy + 120.f, 2);
         rig.frame();
-        sys.routeTouch(1, cx - 300.f, cy + 120.f, 1);
+        sys.routeTouch(1, cx + dx, cy + 120.f, 1);
         rig.frame();
         const ui::Rect moved = sys.layoutHudItem(config::Hud_Minimap);
         std::snprintf(msg, sizeof(msg), "%s: миникарта уехала за пальцем (%.0f, %.0f)",
                       tag, (double)(moved.x - home.x), (double)(moved.y - home.y));
-        check(std::fabs(moved.x - (home.x - 300.f)) < 1.f && std::fabs(moved.y - (home.y + 120.f)) < 1.f,
+        check(std::fabs(moved.x - (home.x + dx)) < 1.f && std::fabs(moved.y - (home.y + 120.f)) < 1.f,
               msg);
         check(sys.layoutSelHud == (i32)config::Hud_Minimap && sys.layoutSelSlot < 0,
               "отпущенная — выбранная");
@@ -11989,10 +11992,10 @@ void testInterfaceLayoutHudItems() {
         rig.tap([&] { return sys.buttonLayoutUi().apply; });
         check(saved == 1 && sys.screen == ui::Screen::Hud, "«Применить» сохраняет и ведёт в игру");
         const auto& st = config::settingsConst();
-        const f32 sign = mirror ? -1.f : 1.f;
+        // К середине у обоих — для правши это влево: сдвиг меньше нуля.
         std::snprintf(msg, sizeof(msg), "%s: сдвиг — в точках и как у правши (%.1f)",
                       tag, (double)st.hudItemX[config::Hud_Minimap]);
-        check(sign * st.hudItemX[config::Hud_Minimap] < 0.f && st.hudItemY[config::Hud_Minimap] > 0.f &&
+        check(st.hudItemX[config::Hud_Minimap] < 0.f && st.hudItemY[config::Hud_Minimap] > 0.f &&
                   std::fabs(st.hudItemSize[config::Hud_Minimap] - 1.1f) < 1e-4f, msg);
         const ui::Rect inGame = sys.layoutHudItem(config::Hud_Minimap);
         check(std::fabs(inGame.y - moved.y) < 1.f && inGame.w > moved.w,
@@ -12060,8 +12063,10 @@ void testMinimapAndMap() {
     // игрок — внутри её круга.
     const map::Place tower{ map::PlaceKind::Watchtower, 0, { 10, 70, 12 } };
     km.learn(tower, map::KNOWN_HEARD, npc::NPC_VILLAGER);
-    for (i32 cz = -12; cz <= 12; ++cz)
-        for (i32 cx = -12; cx <= 12; ++cx) km.setCell(cx, cz, map::mapColor(world::GRASS, 64));
+    // Рамка исследованного шире ближней карты и на широком экране (на
+    // 2400x1080 карта крупно — 2,9 к 1): её можно вести.
+    for (i32 cz = -20; cz <= 20; ++cz)
+        for (i32 cx = -20; cx <= 20; ++cx) km.setCell(cx, cz, map::mapColor(world::GRASS, 64));
     rig.reg.add(pe, std::move(km));
     rig.reg.add(pe, quests::QuestLog{});
     {
@@ -12154,10 +12159,10 @@ void testMinimapAndMap() {
                   "середина области — не само место");
         }
 
-        // Рамка исследованного — ячейки −12…12: блоки −48…52.
+        // Рамка исследованного — ячейки −20…20: блоки −80…84.
         const ui::Rect a = sys.mapScreenArea();
         const f32 aspect = a.w / a.h;
-        const f32 lo = -48.f, hi = 52.f;
+        const f32 lo = -80.f, hi = 84.f;
         auto viewInside = [&] {
             const glm::vec2 o = sys.mapOrigin();
             const f32 hz = sys.mapRange(), hx = hz * aspect;

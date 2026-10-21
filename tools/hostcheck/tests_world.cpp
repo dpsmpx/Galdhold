@@ -1031,10 +1031,21 @@ void testSliceAroundStartVillage() {
                 if (dist2({ x, 0, z }, a) < 16 || dist2({ x, 0, z }, b) < 16) continue;
                 ++points;
                 const i32 s = gen.surfaceHeight(x, z);
+                // Доска над водой — настил моста (3.3.4, шаг 7.3): это
+                // дорога, а не постройка поперёк неё.
+                auto deck = [&](i32 y) {
+                    if (v.at(x, y, z) != world::PLANK) return false;
+                    for (i32 yy = y - 1; yy >= y - 12; --yy)
+                        if (v.at(x, yy, z) == world::WATER) return true;
+                    return false;
+                };
                 bool here = false;
                 for (i32 y = s - 8; y <= s + 12 && !here; ++y) {
                     switch (v.at(x, y, z)) {
-                        case world::WOOD: case world::LEAVES: case world::PLANK:
+                        case world::PLANK:
+                            here = !deck(y);
+                            break;
+                        case world::WOOD: case world::LEAVES:
                         case world::THATCH: case world::GLASS: case world::LANTERN:
                         case world::BRICK: case world::TORCH: case world::TRUNK:
                         case world::WORKBENCH: case world::ANVIL: case world::ALCHEMY_TABLE:
@@ -1048,14 +1059,14 @@ void testSliceAroundStartVillage() {
                 built += here ? 1 : 0;
                 i32 g = s + 12;
                 while (g > 0 && !v.solid(x, g, z) && v.at(x, g, z) != world::WATER) --g;
-                paved += v.at(x, g, z) == world::STONE ? 1 : 0;
+                paved += v.at(x, g, z) == world::STONE || deck(g) ? 1 : 0;
                 wet   += v.at(x, g, z) == world::WATER ? 1 : 0;
             }
             if (built == 0) ++clear;
             if (points > 0 && paved + wet == points) ++pavedAll;
         }
         std::snprintf(m, sizeof(m), "дорога от колодца до колодца: ничего поперёк в %d из %d, "
-                      "мощена (кроме бродов) в %d", clear, ROADS, pavedAll);
+                      "мощена (кроме бродов, с мостами) в %d", clear, ROADS, pavedAll);
         check(clear == ROADS && pavedAll == ROADS, m);
     }
 
