@@ -5033,7 +5033,8 @@ void testRegionRoads() {
                         if (here && (da < 60 * 60 || db < 60 * 60)) ++inVillage;
                         i32 g = s + 12;
                         while (g > 0 && !v.solid(x, g, z) && v.at(x, g, z) != world::WATER) --g;
-                        paved += v.at(x, g, z) == world::STONE ? 1 : 0;
+                        // Настил моста (3.3.4, шаг 7.3) — тоже дорога.
+                        paved += v.at(x, g, z) == world::STONE || v.at(x, g, z) == world::PLANK ? 1 : 0;
                         wet   += v.at(x, g, z) == world::WATER ? 1 : 0;
                     }
                     if (inVillage == 0) ++villageClear;
@@ -5090,6 +5091,52 @@ void testRegionRoads() {
                       "колонке %u, сбоку от дороги %u", signs, standing, pointing, found, beside);
         check(signs >= 8 && pointing == signs && found == signs && beside == signs &&
                   standing * 10 >= signs * 7, m);
+    }
+
+    // Мосты (3.3.4, шаг 7.3; решение автора 21 октября 2026): дорога не
+    // обрывается у воды — над каждым шагом через русло не длиннее
+    // ROAD_BRIDGE_MAX, у которого суша по обе стороны, лежит настил выше
+    // воды.
+    {
+        constexpr u64 SEED = 0x71A6E;
+        world::TerrainGenerator gen(SEED);
+        Voxels v{ gen, SEED, {}, {} };
+        auto waterTop = [&](i32 x, i32 z) {
+            const auto col = gen.column(x, z);
+            return col.lavaTop > 0 ? -1 : gen.hydrology().column(x, z, col.surface).waterTop;
+        };
+        u32 bridges = 0, decked = 0, steps = 0;
+        for (i32 rz = -2; rz <= 2 && bridges < 6; ++rz)
+            for (i32 rx = -2; rx <= 2 && bridges < 6; ++rx)
+                for (const world::RoadLink& r : world::regionRoads(rx, rz, SEED, &gen)) {
+                    const i32 dx = r.to.x - r.from.x, dz = r.to.z - r.from.z;
+                    const i32 n = std::max(std::abs(dx), std::abs(dz));
+                    if (n <= 0) continue;
+                    auto at = [&](i32 i) { return glm::ivec2(r.from.x + dx * i / n, r.from.z + dz * i / n); };
+                    for (i32 i = 1; i < n && bridges < 6; ) {
+                        if (waterTop(at(i).x, at(i).y) < 0) { ++i; continue; }
+                        i32 j = i;
+                        while (j < n && waterTop(at(j).x, at(j).y) >= 0) ++j;
+                        const i32 first = i, last = j - 1;
+                        i = j;
+                        if (last >= n - 1 || last - first + 1 > world::ROAD_BRIDGE_MAX) continue;
+                        ++bridges;
+                        bool all = true;
+                        for (i32 k = first; k <= last; ++k) {
+                            const glm::ivec2 p = at(k);
+                            const i32 w = waterTop(p.x, p.y);
+                            bool deck = false;
+                            for (i32 y = w + 1; y <= w + 14 && !deck; ++y)
+                                deck = v.at(p.x, y, p.y) == world::PLANK;
+                            ++steps;
+                            all = all && deck;
+                        }
+                        if (all) ++decked;
+                    }
+                }
+        std::snprintf(m, sizeof(m), "мостов %u (шагов над водой %u): настил выше воды на всех — %u",
+                      bridges, steps, decked);
+        check(bridges >= 1 && decked == bridges, m);
     }
 
     // Приметы логова (3.3.4, шаг 7.2; решение автора 21 октября 2026):

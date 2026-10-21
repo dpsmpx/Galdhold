@@ -354,6 +354,11 @@ void roadsFrom(i32 sx, i32 sz, u64 worldSeed, const TerrainGenerator* terrain,
 void roadsNear(i32 wx, i32 wz, i32 margin, u64 worldSeed, const TerrainGenerator* terrain,
                std::vector<RoadLink>& out);
 
+/// Мост (3.3.4, шаг 7.3) длиннее этого не строится, блоков: дорога
+/// через озеро или морской залив остаётся бродом, а не мостом на сотню
+/// блоков.
+constexpr i32 ROAD_BRIDGE_MAX = 24;
+
 // ---- Указатели у дорог (ROADMAP 3.3.4, шаг 7.1) ----
 //
 // Решение автора 21 октября 2026: у выхода каждой дороги из деревни —

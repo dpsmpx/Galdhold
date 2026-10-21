@@ -3712,9 +3712,78 @@ void roadsNear(i32 wx, i32 wz, i32 margin, u64 worldSeed, const TerrainGenerator
 //
 // Дорога кладётся на поверхность тем же putOnGround, что и деревенские
 // дорожки: он сам находит землю и сам отказывается класть камень на
-// камень или в воду. Поэтому дорога честно обрывается у реки и на
-// скалах — мост через ущелье здесь не строится.
+// камень или в воду. Через воду — мост (3.3.4, шаг 7.3; решение автора
+// 21 октября 2026): прежде дорога обрывалась у реки (аудит связности,
+// §3.3). Через ущелье моста нет: дорога идёт по склону.
 namespace {
+
+/// Верхний блок воды в колонке; -1 — воды нет. Чужая колонка — тем же
+/// запросом к гидрологии, что сделает генерация её чанка: настил моста
+/// на границе чанков сходится.
+i32 waterTopAt(const FeatureContext& ctx, i32 lx, i32 lz, i32 wx, i32 wz) {
+    const TerrainGenerator::Column col = ctx.columnAt(lx, lz, wx, wz);
+    if (col.lavaTop > 0) return -1;
+    return ctx.terrain->hydrology().column(wx, wz, col.surface).waterTop;
+}
+
+/// Мосты дороги a → b в своём чанке: каждый отрезок над водой не длиннее
+/// ROAD_BRIDGE_MAX, у которого по обе стороны суша, — настил из досок от
+/// берега к берегу, высота — от одного берега к другому по прямой, но
+/// не ниже блока над водой; по краям через два шага — столбики перил.
+/// Шаги — те же, что у укладки (stampRoad), целыми (Р2).
+void stampBridges(Chunk& c, const FeatureContext& ctx, const glm::ivec3& a, const glm::ivec3& b,
+                  i32 bx0, i32 bx1, i32 bz0, i32 bz1) {
+    const i32 dx = b.x - a.x, dz = b.z - a.z;
+    const i32 steps = std::max(std::abs(dx), std::abs(dz));
+    if (steps <= 0) return;
+    const bool alongX = std::abs(dx) >= std::abs(dz);
+    const i32 cx0 = c.coord.x * CHUNK_SIZE, cz0 = c.coord.z * CHUNK_SIZE;
+    auto at = [&](i32 i) { return glm::ivec2(a.x + dx * i / steps, a.z + dz * i / steps); };
+    // Шаги дороги в пределах чанка — и запас на мост, что начинается за
+    // его краем.
+    i32 lo = steps + 1, hi = -1;
+    for (i32 i = 0; i <= steps; ++i) {
+        const glm::ivec2 p = at(i);
+        if (p.x < bx0 || p.x > bx1 || p.y < bz0 || p.y > bz1) continue;
+        lo = std::min(lo, i);
+        hi = std::max(hi, i);
+    }
+    if (hi < 0) return;
+    lo = std::max(0, lo - ROAD_BRIDGE_MAX - 1);
+    hi = std::min(steps, hi + ROAD_BRIDGE_MAX + 1);
+    static thread_local std::vector<i32> water;
+    water.assign((usize)(hi - lo + 1), -1);
+    for (i32 i = lo; i <= hi; ++i) {
+        const glm::ivec2 p = at(i);
+        water[(usize)(i - lo)] = waterTopAt(ctx, p.x - cx0, p.y - cz0, p.x, p.y);
+    }
+    auto groundTop = [&](i32 i) {
+        const glm::ivec2 p = at(i);
+        return ctx.groundAt(p.x - cx0, p.y - cz0, p.x, p.y) - 1;
+    };
+    for (i32 i = lo; i <= hi; ) {
+        if (water[(usize)(i - lo)] < 0) { ++i; continue; }
+        i32 j = i;
+        i32 top = -1;
+        while (j <= hi && water[(usize)(j - lo)] >= 0) top = std::max(top, water[(usize)(j++ - lo)]);
+        const i32 first = i, last = j - 1;
+        i = j;
+        // Берег с обеих сторон — в просмотренном, и мост не длиннее
+        // предела; иначе брод, как было.
+        if (first <= lo || last >= hi || last - first + 1 > ROAD_BRIDGE_MAX) continue;
+        const i32 ga = groundTop(first - 1), gb = groundTop(last + 1);
+        const i32 span = last - first + 2;
+        for (i32 k = first; k <= last; ++k) {
+            const i32 deck = std::max(ga + (gb - ga) * (k - first + 1) / span, top + 1);
+            const glm::ivec2 p = at(k);
+            for (i32 w = -ROAD_HALF; w <= ROAD_HALF; ++w)
+                putWorld(c, alongX ? p.x : p.x + w, deck, alongX ? p.y + w : p.y, PLANK, true);
+            if ((k - first) % 3 == 0)
+                for (const i32 w : { -ROAD_HALF - 1, ROAD_HALF + 1 })
+                    putWorld(c, alongX ? p.x : p.x + w, deck + 1, alongX ? p.y + w : p.y, WOOD, true);
+        }
+    }
+}
 
 void stampRoad(Chunk& c, const FeatureContext& ctx,
                const glm::ivec3& a, const glm::ivec3& b,
@@ -3815,7 +3884,10 @@ void applyRoads(Chunk& chunk, const FeatureContext& ctx) {
     roads.clear();
     roadsNear(chunk.coord.x * CHUNK_SIZE + CHUNK_SIZE / 2, chunk.coord.z * CHUNK_SIZE + CHUNK_SIZE / 2,
               CHUNK_SIZE, ctx.seed, ctx.terrain, roads);
-    for (const RoadLink& r : roads) stampRoad(chunk, ctx, r.from, r.to, bx0, bx1, bz0, bz1);
+    for (const RoadLink& r : roads) {
+        stampRoad(chunk, ctx, r.from, r.to, bx0, bx1, bz0, bz1);
+        stampBridges(chunk, ctx, r.from, r.to, bx0, bx1, bz0, bz1);
+    }
     // Указатели у выходов дорог из деревень (3.3.4, шаг 7.1).
     for (const RoadLink& r : roads) {
         RoadSign signs[2];
