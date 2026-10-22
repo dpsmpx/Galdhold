@@ -1076,11 +1076,19 @@ void testSettlementTime() {
             const u16 ORE = items::itemByKey("iron_ore");
             const u16 INGOT = items::itemByKey("iron_ingot");
 
-            // Кузнец без руды не куёт.
+            // Кузнец без руды не куёт. Руда — и на складе, и в его личном
+            // запасе (3.2.9): своё ремесло берёт раньше склада (3.2.8).
             settlement::Settlement a = s;
             killAll(a, Profession::Miner);
             setStock(a, ORE, 0);
             setStock(a, INGOT, 0);
+            settlement::Resident* smith = nullptr;
+            for (settlement::Resident& rr : a.residents)
+                if (rr.job == Profession::Smith && rr.alive) smith = &rr;
+            u32 smithOre = 0;
+            if (smith)
+                for (const settlement::Stock& st : smith->own) if (st.itemId == ORE) smithOre = st.count;
+            if (smith) settlement::takeStock(smith->own, ORE, smithOre);
             settlement::Report r = settlement::advance(a, DAY + 1.0);
             check(a.stockOf(INGOT) == 0 && (!r.flow(INGOT) || r.flow(INGOT)->produced == 0),
                   "кузнец без руды слитков не куёт");
@@ -1091,10 +1099,23 @@ void testSettlementTime() {
             check(a.stockOf(INGOT) == 1 && a.stockOf(ORE) == 0,
                   "с рудой — куёт: две руды ушли, слиток пришёл");
 
+            // Своя руда — в дело раньше складской: склад пуст, в запасе
+            // кузнеца две — куёт из своей.
+            if (smith) {
+                setStock(a, ORE, 0);
+                settlement::addStock(smith->own, ORE, 2);
+                const u32 ingots = a.stockOf(INGOT);
+                settlement::advance(a, 3.0 * DAY + 1.0);
+                u32 left = 0;
+                for (const settlement::Stock& st : smith->own) if (st.itemId == ORE) left = st.count;
+                check(left == 0 && a.stockOf(INGOT) == ingots + 1,
+                      "своя руда кузнеца — в дело раньше склада: две ушли из запаса, слиток пришёл");
+            }
+
             // Склад по слиткам полон — не куёт, руда цела.
             setStock(a, ORE, 10);
             setStock(a, INGOT, a.capacityOf(INGOT));
-            r = settlement::advance(a, 3.0 * DAY + 1.0);
+            r = settlement::advance(a, 4.0 * DAY + 1.0);
             check(a.stockOf(ORE) == 10, "склад слитков полон — руду не тратит");
 
             // Рудник пуст — рудокопы стоят; почти пуст — берут остаток,
@@ -5553,12 +5574,42 @@ void testErrandsToVillagers() {
     check(handed && !stillActive && ownOf(toKey, item) == ownBefore + need &&
           inv->countOf(item) == bagBefore && goldAfter > goldBefore, m);
 
-    // ---- «Доставь»: получатель умер — провал ----
+    // ---- Доставленное мастеру идёт в дело: ремесло берёт своё раньше склада ----
+    if (fromCraft) {
+        settlement::Settlement copy = *live;
+        settlement::Resident* cr = copy.resident(toKey);
+        const settlement::ProfessionDef& d = settlement::professions().get(cr->job);
+        u32 ownIn = 0;
+        for (const settlement::Stock& in : d.inputs) {
+            settlement::takeStock(copy.stock, in.itemId, copy.stockOf(in.itemId));
+            if (in.itemId == item) ownIn = ownOf(toKey, item);
+        }
+        auto ownCopy = [&](u16 id) {
+            u32 n = 0;
+            for (const settlement::Stock& st : cr->own) if (st.itemId == id) n += st.count;
+            return n;
+        };
+        const bool onlyThis = d.inputs.size() == 1;
+        const f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+        settlement::advance(copy, std::floor(copy.simulatedTo / DAY) * DAY + DAY + 1.0);
+        std::snprintf(m, sizeof(m), "ремесло получателя без склада — из своего: %s было %u, стало %u",
+                      items::itemKey(item), ownIn, ownCopy(item));
+        check(!onlyThis || ownCopy(item) + (u32)need <= ownIn, m);
+    }
+
+    // ---- Одно «доставь» на деревню в сутки; получатель умер — провал ----
     {
         dq = offer(true, 23);
         q = reg.get<quests::Quest>(dq);
+        if (q) choose(giver, npc::DialogueAction::AcceptQuest);
+        const bool sameDay = q && q->tmpl.type == quests::QuestType::Deliver &&
+                             q->state == quests::QuestState::Available;
+        const f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+        store.setTime(store.time() + DAY);
+        if (q) choose(giver, npc::DialogueAction::AcceptQuest);
         const bool took = q && q->tmpl.type == quests::QuestType::Deliver &&
-                          choose(giver, npc::DialogueAction::AcceptQuest);
+                          q->state == quests::QuestState::Active;
+        check(sameDay && took, "одно «доставь» на деревню в сутки: второе в тот же день не берётся, назавтра — да");
         settlement::Resident* r = took ? live->resident(q->partnerKey) : nullptr;
         if (r) r->alive = false;
         const sim::ParticipantView me{ p, well, {} };

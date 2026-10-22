@@ -281,6 +281,26 @@ settlement::Settlement* npcHome(ecs::Registry& reg, u32 npcEntity) {
     return tag && hasHome(*tag) && all ? all->find(tag->home) : nullptr;
 }
 
+/// Сутки поселений, которые закроет полночь (settlement::dayOf + 1).
+u64 settlementDay(ecs::Registry& reg) {
+    const auto* all = reg.service<settlement::Settlements>();
+    return all ? settlement::dayOf(all->time()) + 1 : 0;
+}
+
+/// Можно ли взять «доставь» у этой деревни: одно за раз — вещь со склада
+/// уже в сумке, второе взятие тянуло бы склад без дела; и одно на
+/// деревню в сутки — иначе дело без труда, взятое раз в пять секунд,
+/// кормило бы наградой из казны (Settlement::errandDay).
+bool canTakeDelivery(ecs::Registry& reg, u32 playerEntity, const settlement::Settlement& home) {
+    if (home.errandDay == settlementDay(reg)) return false;
+    if (const auto* log = reg.get<quests::QuestLog>(playerEntity))
+        for (auto qe : log->activeQuests)
+            if (const auto* q = reg.get<quests::Quest>(qe);
+                q && q->tmpl.type == quests::QuestType::Deliver && q->isActive())
+                return false;
+    return true;
+}
+
 void fillOfferNode(ecs::Registry& reg, world::ChunkManager& world, u32 playerEntity,
                    DialogueNode& node, u32 offered) {
     node.choices.clear();
@@ -510,18 +530,12 @@ bool startDialogue(ecs::Registry& reg,
             opts.known        = reg.get<map::KnownMap>(playerEntity);
             // Дело к жителю своей деревни — «доставь» и «защити»
             // (решение автора 22 октября 2026). «Доставь» — одно за
-            // раз: вещь со склада уже в сумке, и второе взятие тянуло
-            // бы склад без дела.
+            // раз и одно на деревню в сутки (canTakeDelivery).
             if (settlement::Settlement* home = npcHome(reg, npcEntity)) {
                 opts.village      = home;
                 opts.giverKey     = npcTag->persistKey;
                 opts.allowDefend  = true;
-                opts.allowDeliver = true;
-                if (const auto* log = reg.get<quests::QuestLog>(playerEntity))
-                    for (auto qe : log->activeQuests)
-                        if (const auto* q = reg.get<quests::Quest>(qe);
-                            q && q->tmpl.type == quests::QuestType::Deliver && q->isActive())
-                            opts.allowDeliver = false;
+                opts.allowDeliver = canTakeDelivery(reg, playerEntity, *home);
             }
 
             // Репутация
@@ -670,9 +684,13 @@ bool applyChoice(ecs::Registry& reg,
             settlement::Settlement* home = npcHome(reg, dlg.npcEntity);
             auto* inv = reg.get<items::Inventory>(dlg.playerEntity);
             const u16 item = q->tmpl.targetItemId;
-            const u32 got = home && inv && q->tmpl.requiredCount > 0
+            // Предложено раньше — правило то же, что при выдаче: одно за
+            // раз и одно на деревню в сутки.
+            const bool may = home && inv && canTakeDelivery(reg, dlg.playerEntity, *home);
+            const u32 got = may && q->tmpl.requiredCount > 0
                           ? home->take(item, (u32)q->tmpl.requiredCount) : 0u;
             if (got == 0) { dlg.active = false; return false; }
+            home->errandDay = settlementDay(reg);
             home->touched = true;
             q->tmpl.requiredCount = (i32)got;
             const items::AddResult res = inv->addItem(item, (u16)got);
