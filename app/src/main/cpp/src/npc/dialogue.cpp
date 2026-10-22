@@ -56,7 +56,7 @@ DialogueNode readNode(data::Table& t, data::Errors& err) {
         ch.action = (DialogueAction)c.choice(
             "action",
             { "none", "accept_quest", "complete_quest", "open_trade", "open_craft",
-              "heal", "end", "reputation_check", "gift_weapon", "teach_parry",
+              "heal", "end", "gift_weapon", "teach_parry",
               "learn_resonance", "ask_around" },
             (u32)DialogueAction::None, err);
         ch.nextNodeId = (u32)c.integer("next", 0, err);
@@ -172,59 +172,6 @@ void translateNodes(std::vector<DialogueNode>& nodes) {
 }
 
 } // namespace
-
-// ============================================================
-// Условия вариантов
-// ============================================================
-bool choiceIsAvailable(ecs::Registry& reg,
-                       u32 playerEntity,
-                       const DialogueChoice& choice,
-                       u32 offeredQuestEntity)
-{
-    if (choice.requireFaction != FactionId::None) {
-        auto* rep = reg.get<Reputation>(playerEntity);
-        if (!rep) return false;
-        ReputationTier t = rep->tier(choice.requireFaction);
-        if ((i8)t < (i8)choice.requireMinTier) return false;
-    }
-
-    if (choice.requireQuestId != 0) {
-        auto* log = reg.get<quests::QuestLog>(playerEntity);
-        if (!log) return false;
-        // Проверяем наличие квеста в активных с этим id
-        for (auto qe : log->activeQuests) {
-            auto* q = reg.get<quests::Quest>(qe);
-            if (q && q->id == choice.requireQuestId) return true;
-        }
-        return false;
-    }
-
-    // AcceptQuest — доступно только если у NPC есть предложенный квест
-    if (choice.action == DialogueAction::AcceptQuest) {
-        if (offeredQuestEntity == 0) return false;
-        auto* q = reg.get<quests::Quest>(offeredQuestEntity);
-        if (!q) return false;
-        if (q->state != quests::QuestState::Available) return false;
-    }
-
-    // CompleteQuest — доступно только если есть активный Completed квест
-    if (choice.action == DialogueAction::CompleteQuest) {
-        auto* log = reg.get<quests::QuestLog>(playerEntity);
-        if (!log) return false;
-        bool anyReady = false;
-        for (auto qe : log->activeQuests) {
-            auto* q = reg.get<quests::Quest>(qe);
-            if (q && q->giverId == 0) continue;
-            if (q && q->state == quests::QuestState::Completed) {
-                anyReady = true;
-                break;
-            }
-        }
-        if (!anyReady) return false;
-    }
-
-    return true;
-}
 
 u32 memoryNode(const settlement::Memory& m) {
     using settlement::Bond;

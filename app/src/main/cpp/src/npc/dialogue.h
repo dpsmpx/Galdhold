@@ -29,7 +29,6 @@ enum class DialogueAction : u8 {
     OpenCraft,       // открыть крафт (Phase 12)
     Heal,            // вылечить игрока за золото
     EndDialogue,
-    ReputationCheck, // переход к другой ветке по репутации
     GiftWeapon,      // страж отдаёт первое оружие — с ним защита
     TeachParry,      // страж учит парировать
     LearnResonance,  // кузнец объяснил Резонанс (3.4.1, фазы 2–4)
@@ -41,10 +40,8 @@ struct DialogueChoice {
     std::string    text;
     DialogueAction action = DialogueAction::None;
     u32            nextNodeId = 0;   // 0 = конец
-    // Условия: если не выполнены, вариант скрыт
-    factions::FactionId requireFaction = factions::FactionId::None;
-    factions::ReputationTier requireMinTier = factions::ReputationTier::Hated;
-    u32            requireQuestId = 0;
+    // Условий у варианта нет: узел собирают из того, что сейчас можно
+    // (задание, сдача, урок), — недоступного варианта в нём не бывает.
 };
 
 /// Узел диалога — текст от NPC + варианты ответа.
@@ -255,11 +252,5 @@ bool applyChoice(ecs::Registry& reg,
 
 /// Закрыть диалог.
 void endDialogue(ecs::Registry& reg, u32 playerEntity);
-
-/// Проверка условий для choice.
-bool choiceIsAvailable(ecs::Registry& reg,
-                       u32 playerEntity,
-                       const DialogueChoice& choice,
-                       u32 offeredQuestEntity);
 
 } // namespace npc

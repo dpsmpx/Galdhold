@@ -185,17 +185,6 @@ Situation situationOf(const Settlement& s, const world::TerrainGenerator* terrai
     return out;
 }
 
-const char* livelihoodName(Livelihood v) {
-    switch (v) {
-        case Livelihood::Farming:  return "farming";
-        case Livelihood::Forestry: return "forestry";
-        case Livelihood::Mining:   return "mining";
-        case Livelihood::Hunting:  return "hunting";
-        case Livelihood::Crafts:   return "crafts";
-        default:                   return "?";
-    }
-}
-
 const char* needName(Need v) {
     switch (v) {
         case Need::None:  return "none";
@@ -212,15 +201,6 @@ const char* threatName(Threat v) {
         case Threat::Beasts:   return "beasts";
         case Threat::Violence: return "violence";
         case Threat::Roads:    return "roads";
-        default:               return "?";
-    }
-}
-
-const char* trendName(Trend v) {
-    switch (v) {
-        case Trend::Steady:    return "steady";
-        case Trend::Growing:   return "growing";
-        case Trend::Declining: return "declining";
         default:               return "?";
     }
 }

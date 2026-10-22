@@ -13,8 +13,6 @@ const char* factionName(FactionId id) {
         case FactionId::Villagers: return config::tr("Villagers");
         case FactionId::Traders:   return config::tr("Traders");
         case FactionId::Mages:     return config::tr("Mages");
-        case FactionId::Bandits:   return config::tr("Bandits");
-        case FactionId::Wildlings: return config::tr("Wildlings");
         default:                   return "?";
     }
 }

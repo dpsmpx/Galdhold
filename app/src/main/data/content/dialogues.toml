@@ -14,8 +14,9 @@
 #   text*      что говорит игрок; %u в тексте заменит код (цена
 #              лечения — npc::HEAL_COST)
 #   action     что делает выбор: none | accept_quest | complete_quest |
-#              open_trade | open_craft | heal | end | reputation_check |
-#              gift_weapon | teach_parry (по умолчанию none)
+#              open_trade | open_craft | heal | end | gift_weapon |
+#              teach_parry | learn_resonance | ask_around (по умолчанию
+#              none)
 #   next       к какому узлу перейти; нет — разговор на этом узле
 #              заканчивается
 

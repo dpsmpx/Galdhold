@@ -361,7 +361,6 @@ void UiSystem::drawReputationScreen(player::Player& player) {
     using factions::FactionId;
     FactionId facs[] = {
         FactionId::Villagers, FactionId::Traders, FactionId::Mages,
-        FactionId::Bandits,   FactionId::Wildlings,
     };
 
     // Ряды фракций — в области меню, а не от постоянных 80 и 150

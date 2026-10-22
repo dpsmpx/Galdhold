@@ -215,7 +215,6 @@ ItemDef readItem(data::Table& t, std::string& name, data::Errors& err) {
 
     d.bound             = t.boolean("bound", false, err);
     d.forgetsAttributes = t.boolean("forgets_attributes", false, err);
-    d.requiredCraftLevel = (u16)t.integer("craft_level", 0, err);
 
     if (d.maxStack < 1) t.fail(err, "stack", "в ячейке хотя бы одна штука");
     if (d.maxDurability > 0 && d.maxStack != 1)
