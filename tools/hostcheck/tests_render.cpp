@@ -4285,8 +4285,9 @@ void testModelsAreVoxelsEverywhere() {
     // Блок, что в мире рисуется гранями, в сумке — тот же блок: куб
     // одного цвета (ROADMAP 3.5.8; что цвет — ровно цвет блока, сверяет
     // проверка миниатюр). Всё остальное — и блоки, что стоят в мире
-    // моделью (факел, станки), — из мелких вокселей с оттенками и не
-    // коробка вовсе.
+    // моделью (факел, станки, мелкие вещи убранства — у них свой
+    // предмет с моделью самой вещи, DECISIONS.md, 22 октября 2026), — из
+    // мелких вокселей с оттенками и не коробка вовсе.
     {
         std::string boxes, plain;
         for (u16 id : ids) {
@@ -4309,7 +4310,8 @@ void testModelsAreVoxelsEverywhere() {
             const bool solidBox = n == (usize)ext.x * ext.y * ext.z;
             const items::ItemDef& d = items::items().get(id);
             const bool cube = d.category == items::ItemCategory::Block &&
-                              items::placedModelItem(d.payload.blockId) == items::ITEM_NONE;
+                              items::placedModelItem(d.payload.blockId) == items::ITEM_NONE &&
+                              !world::isPropBlock(d.payload.blockId);
             const char* name = d.name;
             if (solidBox != cube) { boxes += " "; boxes += name; }
             if (cube && (std::min({ ext.x, ext.y, ext.z }) < 8 || colors.size() != 1)) {
