@@ -139,7 +139,7 @@ std::string questDescription(const Quest& q) {
             std::string s = config::trf(def.descPattern, partnerName(q).c_str(),
                                         config::tr(workPlaceWords(q)), count);
             s += ' ';
-            s += config::tr("Come by day, while they are at work.");
+            s += config::tr("Come by day: with you there, they will go out to work.");
             return s;
         }
         case QuestType::Deliver:

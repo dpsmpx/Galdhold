@@ -400,12 +400,12 @@
 # ---- Задания: «защитить» — работника своей деревни ----
 "Hold the line" = "Держать строй"
 "Guard duty" = "Караул"
-"Under the eaves of the wild" = "На краю дикого"
+"At the edge of the wilds" = "У кромки глуши"
 "Last stand" = "Последний рубеж"
 "Long watch" = "Долгий дозор"
 "The worker is the %s, %s. When beasts come at them, hold out for %d seconds." = """\
     Работник — %s, %s. Когда на него выйдут твари, продержись %d секунд."""
-"Come by day, while they are at work." = "Приходи днём, пока он работает."
+"Come by day: with you there, they will go out to work." = "Приходи днём — при тебе он выйдет на место."
 "at the field" = "на поле"
 "in the woods" = "в лесу"
 "at the mine" = "на руднике"

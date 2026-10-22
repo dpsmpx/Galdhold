@@ -5601,9 +5601,25 @@ void testErrandsToVillagers() {
         return;
     }
     const settlement::Resident* guarded = live->resident(q->partnerKey);
-    const ecs::Entity worker = villager(guarded->npcType, q->partnerKey, siteAt);
+    const ecs::Entity worker = villager(guarded->npcType, q->partnerKey, siteAt + glm::vec3(12.f, 0.f, 0.f));
     auto* wai = reg.get<npc::NpcAI>(worker);
-    wai->state = npc::NpcAI::Work;
+    const sim::ParticipantView near{ p, siteAt + glm::vec3(5.f, 0.f, 0.f), {} };
+    // Защитник пришёл ночью — работник дома; днём — выходит на место,
+    // даже если сегодня уже работал.
+    {
+        const f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+        store.setTime(DAY * 10.0 + DAY * 0.9);
+        quests::tickErrands(reg, wd, near, sim::one(near), 0.1f);
+        const bool nightStays = wai->state != npc::NpcAI::Work;
+        store.setTime(DAY * 10.0 + DAY * 0.5);
+        quests::tickErrands(reg, wd, near, sim::one(near), 0.1f);
+        const glm::vec3 to = wai->workSpot - siteAt;
+        check(nightStays && wai->state == npc::NpcAI::Work && wai->workPhase == npc::NpcAI::ToSite &&
+              std::sqrt(to.x * to.x + to.z * to.z) < 2.f && q->defendStage == quests::DEFEND_WAITING,
+              "ночью работник не выходит; днём защитник у места — работник идёт туда, стаи ещё нет");
+    }
+    // Дошёл: на месте и за делом.
+    reg.get<ecs::Transform>(worker)->position = siteAt;
     wai->workPhase = npc::NpcAI::AtWork;
     wai->workSpot = siteAt;
     wai->workTimer = 5.f;
@@ -5620,13 +5636,12 @@ void testErrandsToVillagers() {
     const sim::ParticipantView far{ p, siteAt + glm::vec3(60.f, 0.f, 0.f), {} };
     quests::tickErrands(reg, wd, far, sim::one(far), 0.1f);
     check(q->defendStage == quests::DEFEND_WAITING && packAround() == 0, "участник далеко — стая не выходит");
-    const sim::ParticipantView near{ p, siteAt + glm::vec3(5.f, 0.f, 0.f), {} };
     quests::tickErrands(reg, wd, near, sim::one(near), 0.1f);
     const u32 pack = packAround();
-    std::snprintf(m, sizeof(m), "участник у места — стая из %u (по сложности — %u), работник держится места",
-                  pack, quests::defendPackSize(q->tmpl.difficulty));
+    std::snprintf(m, sizeof(m), "участник у места — стая из %u (по сложности мира — %u), работник держится места",
+                  pack, quests::defendPackSize());
     check(q->defendStage == quests::DEFEND_UNDER_ATTACK && pack >= 1 &&
-          pack <= quests::defendPackSize(q->tmpl.difficulty) && wai->holdAtWork, m);
+          pack <= quests::defendPackSize() && wai->holdAtWork, m);
 
     // Работник с места не уходит, пока бой (npc::NpcAI::holdAtWork); тот
     // же без защиты в то же время уходит домой.
@@ -5668,8 +5683,41 @@ void testErrandsToVillagers() {
               back->defendTimer == 12.5f, "сохранение: деревня, житель, ремесло и ход боя — те же");
     }
 
+    // Стаю перебили (или её нет после загрузки: твари не сохраняются) —
+    // выходит следующая волна, время идёт дальше.
+    {
+        auto& mp = reg.pool<mobs::MobTag>();
+        for (usize i = 0; i < mp.size(); ++i)
+            if (auto* hp = reg.get<ecs::Health>(mp.entityAt((u32)i))) hp->current = 0.f;
+        const f32 before = q->defendTimer;
+        quests::tickErrands(reg, wd, near, sim::one(near), 0.1f);
+        u32 alive = 0;
+        for (usize i = 0; i < mp.size(); ++i) {
+            const auto* hp = reg.get<ecs::Health>(mp.entityAt((u32)i));
+            const auto* tf = reg.get<ecs::Transform>(mp.entityAt((u32)i));
+            if (hp && tf && hp->current > 0.f && mp.at((u32)i).id == q->tmpl.targetMobId &&
+                glm::length(tf->position - siteAt) < 24.f) ++alive;
+        }
+        check(alive >= 1 && q->defendStage == quests::DEFEND_UNDER_ATTACK && q->defendTimer < before,
+              "стаю перебили — выходит следующая волна, время идёт");
+    }
+
+    // Защитник ушёл — бой не досчитывается сам: начнётся заново.
+    {
+        const f32 keep = q->defendTimer;
+        const sim::ParticipantView gone{ p, siteAt + glm::vec3(80.f, 0.f, 0.f), {} };
+        quests::tickErrands(reg, wd, gone, sim::one(gone), 0.1f);
+        check(q->state == quests::QuestState::Active && q->defendStage == quests::DEFEND_WAITING &&
+              q->progress == 0 && !wai->holdAtWork,
+              "ушёл от места посреди боя — задание не выполнено, бой начнётся заново");
+        quests::tickErrands(reg, wd, near, sim::one(near), 0.1f);
+        check(q->defendStage == quests::DEFEND_UNDER_ATTACK && wai->holdAtWork,
+              "вернулся — стая выходит снова");
+        (void)keep;
+    }
+
     // Время вышло — выполнено, работник отпущен.
-    for (int i = 0; i < 200 && q->state == quests::QuestState::Active; ++i)
+    for (int i = 0; i < 4000 && q->state == quests::QuestState::Active; ++i)
         quests::tickErrands(reg, wd, near, sim::one(near), 0.1f);
     check(q->state == quests::QuestState::Completed && q->progress == q->tmpl.requiredCount &&
           !wai->holdAtWork, "продержался — «защити» выполнено, работник отпущен");

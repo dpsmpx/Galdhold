@@ -127,7 +127,7 @@ QuestTemplateRegistry::QuestTemplateRegistry() {
         "Guard duty",     "The worker is the %s, %s. When beasts come at them, hold out for %d seconds.",
         30, 45, 200, 30, 10);
     set(QuestType::Defend, QuestDifficulty::Normal,
-        "Under the eaves of the wild", "The worker is the %s, %s. When beasts come at them, hold out for %d seconds.",
+        "At the edge of the wilds", "The worker is the %s, %s. When beasts come at them, hold out for %d seconds.",
         45, 60, 500, 80, 20);
     set(QuestType::Defend, QuestDifficulty::Hard,
         "Last stand",     "The worker is the %s, %s. When beasts come at them, hold out for %d seconds.",
