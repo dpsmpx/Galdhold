@@ -190,11 +190,9 @@ void TerrainSource::prefetch(const glm::vec3& focus, i32 viewDistance,
     hydroCheckedCx_ = pcx;
     hydroCheckedCz_ = pcz;
 
-    // Запас в полкилометра сверх того, что нужно видимым чанкам: на
-    // телефоне плитка — доли секунды, игрок за это время проходит
-    // несколько блоков.
-    constexpr i32 PREFETCH_MARGIN = 512;
-    const i32 reach = viewDistance * CHUNK_SIZE + hydro::MAX_REACH + PREFETCH_MARGIN;
+    // Запас в полкилометра сверх того, что нужно видимым чанкам
+    // (hydro::PREFETCH_MARGIN).
+    const i32 reach = viewDistance * CHUNK_SIZE + hydro::MAX_REACH + hydro::PREFETCH_MARGIN;
     const i32 tx0 = hydro::tileOfBlock(px - reach), tx1 = hydro::tileOfBlock(px + reach);
     const i32 tz0 = hydro::tileOfBlock(pz - reach), tz1 = hydro::tileOfBlock(pz + reach);
 
