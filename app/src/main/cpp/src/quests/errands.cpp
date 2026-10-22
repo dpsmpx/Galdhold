@@ -51,13 +51,8 @@ void releaseWorker(ecs::Registry& reg, ecs::Entity worker) {
 } // namespace
 
 u32 defendPackSize(QuestDifficulty d) {
-    switch (d) {
-        case QuestDifficulty::Trivial: return 2;
-        case QuestDifficulty::Easy:    return 3;
-        case QuestDifficulty::Normal:  return 4;
-        case QuestDifficulty::Hard:    return 5;
-        default:                       return 6;
-    }
+    // Пустяк — пара, дальше на одну больше, но не больше стаи вида.
+    return std::min<u32>(2u + (u32)d, mobs::GROUP_MAX);
 }
 
 bool tickErrands(ecs::Registry& reg, world::ChunkManager& world,

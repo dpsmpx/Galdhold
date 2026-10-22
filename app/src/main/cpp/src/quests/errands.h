@@ -24,7 +24,8 @@ namespace world { class ChunkManager; }
 
 namespace quests {
 
-/// Сколько тварей выходит на работника — по сложности задания.
+/// Сколько тварей выходит на работника — по сложности задания: от двух,
+/// не больше стаи (mobs::GROUP_MAX).
 u32 defendPackSize(QuestDifficulty d);
 
 /// Дела к жителям у участника `who` за такт. `all` — все участники:
