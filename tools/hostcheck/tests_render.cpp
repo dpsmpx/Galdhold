@@ -4317,7 +4317,11 @@ void testModelsAreVoxelsEverywhere() {
             if (cube && (std::min({ ext.x, ext.y, ext.z }) < 8 || colors.size() != 1)) {
                 plain += " "; plain += name;
             }
-            if (!cube && (n < 12 || colors.size() < 4)) { plain += " "; plain += name; }
+            // У вещи убранства в сумке — модель, что стоит в мире, а там
+            // оттенков нарочно мало: ровная ткань и дерево сливают грани.
+            const usize shades = d.category == items::ItemCategory::Block &&
+                                 world::isPropBlock(d.payload.blockId) ? 2 : 4;
+            if (!cube && (n < 12 || colors.size() < shades)) { plain += " "; plain += name; }
         }
         std::snprintf(m, sizeof(m), "коробка — только блок, и блок — коробка; не так у:%s",
                       boxes.empty() ? " никого" : boxes.c_str());
