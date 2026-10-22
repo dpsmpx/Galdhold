@@ -76,12 +76,29 @@ bool deserializeSprung(ByteReader& r, mobs::Spawner* spawner) {
 
 void serializeGarrisons(ByteWriter& w, const mobs::Spawner* spawner, const ecs::Registry& reg) {
     writeKeys(w, spawner ? spawner->clearedGarrisons(reg) : std::vector<u64>{});
+    // Павшие по местам: место и маска его сидений.
+    const std::vector<std::pair<u64, u64>> slain =
+        spawner ? spawner->slainGarrisonSeats(reg) : std::vector<std::pair<u64, u64>>{};
+    w.varU32((u32)slain.size());
+    for (const auto& [place, mask] : slain) {
+        w.writeU64(place);
+        w.writeU64(mask);
+    }
 }
 
-bool deserializeGarrisons(ByteReader& r, mobs::Spawner* spawner, const ecs::Registry& reg) {
+bool deserializeGarrisons(ByteReader& r, mobs::Spawner* spawner, ecs::Registry& reg) {
     std::vector<u64> keys;
     if (!readKeys(r, keys)) return false;
-    if (spawner) spawner->setClearedGarrisons(std::move(keys), reg);
+    u32 count = 0;
+    if (!r.varU32v(count) || count > MAX_KEYS) return false;
+    std::vector<std::pair<u64, u64>> slain;
+    slain.reserve(count);
+    for (u32 i = 0; i < count; ++i) {
+        u64 place = 0, mask = 0;
+        if (!r.u64v(place) || !r.u64v(mask)) return false;
+        slain.emplace_back(place, mask);
+    }
+    if (spawner) spawner->setGarrisons(std::move(keys), std::move(slain), reg);
     return true;
 }
 

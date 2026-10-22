@@ -281,17 +281,27 @@ void testDungeonGarrison() {
     if (!jobs::gJobs.running()) jobs::gJobs.start(2);
     constexpr u64 SEED = 0x4011Cull;
     world::ChunkManager mgr(SEED, 3);
+    // Подземелье с караульной: у неё два сиденья (скелет и разбойник), и
+    // на ней видно, что после частичного боя встают только недобитые.
     world::DungeonSite site;
+    auto hasGuard = [](const world::DungeonLayout& l) {
+        for (u32 i = 0; i < l.roomCount; ++i)
+            if (l.rooms[i].use == world::DungeonRoomUse::Guard) return true;
+        return false;
+    };
     for (i32 r = 0; r < 12 && !site.exists; ++r)
         for (i32 a = -r; a <= r && !site.exists; ++a)
             for (i32 b = -r; b <= r && !site.exists; ++b)
-                if (std::max(std::abs(a), std::abs(b)) == r) site = world::dungeonAt(a, b, SEED, mgr.generator());
-    check(site.exists, "подземелье нашлось");
+                if (std::max(std::abs(a), std::abs(b)) == r) {
+                    const world::DungeonSite d = world::dungeonAt(a, b, SEED, mgr.generator());
+                    if (d.exists && hasGuard(world::dungeonLayout(d.center.x, d.center.z, d.seed))) site = d;
+                }
+    check(site.exists, "подземелье с караульной нашлось");
     if (!site.exists) { jobs::gJobs.stop(); return; }
     const world::DungeonLayout L = world::dungeonLayout(site.center.x, site.center.z, site.seed);
     const world::DungeonRoom* room = nullptr;
     for (u32 i = 0; i < L.roomCount && !room; ++i)
-        if (L.rooms[i].use != world::DungeonRoomUse::Cache) room = &L.rooms[i];
+        if (L.rooms[i].use == world::DungeonRoomUse::Guard) room = &L.rooms[i];
     check(room != nullptr, "в нём есть комната с гарнизоном");
     if (!room) { jobs::gJobs.stop(); return; }
     const glm::vec3 mid{ (f32)room->c.x + 0.5f, (f32)L.floorY, (f32)room->c.y + 0.5f };
@@ -306,16 +316,17 @@ void testDungeonGarrison() {
 
     // Твари в комнате: в её прямоугольнике и по высоте её пустоты —
     // обычный спавн ставит на поверхность, не сюда.
+    auto inRoomOne = [&](ecs::Registry& reg, ecs::Entity e) {
+        const auto* tf = reg.get<ecs::Transform>(e);
+        if (!tf) return false;
+        const glm::vec3 q = tf->position;
+        return std::fabs(q.x - mid.x) <= (f32)room->hx + 1.f && std::fabs(q.z - mid.z) <= (f32)room->hz + 1.f &&
+               q.y >= (f32)L.floorY - 0.5f && q.y <= (f32)(L.floorY + room->height);
+    };
     auto inRoom = [&](ecs::Registry& reg) {
         u32 n = 0;
         auto& pool = reg.pool<mobs::MobTag>();
-        for (usize i = 0; i < pool.size(); ++i) {
-            const auto* tf = reg.get<ecs::Transform>(pool.entityAt((u32)i));
-            if (!tf) continue;
-            const glm::vec3 q = tf->position;
-            n += std::fabs(q.x - mid.x) <= (f32)room->hx + 1.f && std::fabs(q.z - mid.z) <= (f32)room->hz + 1.f &&
-                 q.y >= (f32)L.floorY - 0.5f && q.y <= (f32)(L.floorY + room->height);
-        }
+        for (usize i = 0; i < pool.size(); ++i) n += inRoomOne(reg, pool.entityAt((u32)i));
         return n;
     };
     ecs::Registry reg;
@@ -372,6 +383,77 @@ void testDungeonGarrison() {
         run(mid, 3.f);
         std::snprintf(m, sizeof(m), "в сохранении жив, к загрузке пал: в комнате %u, было %u", inRoom(reg), placed);
         check(read1 && inRoom(reg) == placed, m);
+    }
+
+    // Частичный бой: убил одного из двоих и ушёл — на возвращении встаёт
+    // только недобитый, а не полный гарнизон (решение автора 22 октября
+    // 2026). И так же после сохранения и загрузки.
+    // Убить одного живого из комнаты — не тварь обычного спавна снаружи.
+    auto killOne = [&](ecs::Registry& r) {
+        auto& pool = r.pool<mobs::MobTag>();
+        for (usize i = 0; i < pool.size(); ++i) {
+            const ecs::Entity e = pool.entityAt((u32)i);
+            if (!inRoomOne(r, e)) continue;
+            const auto* a = r.get<ecs::AIAgent>(e);
+            if (a && a->state == ecs::AIAgent::Dead) continue;
+            if (auto* aa = r.get<ecs::AIAgent>(e)) aa->state = ecs::AIAgent::Dead;
+            if (auto* hp = r.get<ecs::Health>(e)) hp->current = 0.f;
+            return e;
+        }
+        return ecs::Entity{};
+    };
+    {
+        ecs::Registry rp;
+        mobs::Spawner spp;
+        auto runP = [&](const glm::vec3& at, f32 seconds) {
+            for (f32 t = 0.f; t < seconds; t += 0.5f)
+                spp.update(mgr, nextTick(rp), sim::one({ ecs::Entity{}, at }), day, SEED, 0.5f);
+        };
+        runP(mid, 3.f);
+        const u32 full = inRoom(rp);
+        const ecs::Entity slainOne = killOne(rp);
+        runP(mid, 2.5f);
+        if (rp.alive(slainOne)) rp.destroy(slainOne);   // тело убрано, как после смерти
+        runP(mid + glm::vec3(300.f, 0.f, 0.f), 4.f);
+        const u32 away = inRoom(rp);
+        runP(mid, 3.f);
+        const u32 back = inRoom(rp);
+        std::snprintf(m, sizeof(m), "частичный бой: было %u, убит один, ушёл — %u, вернулся — %u",
+                      full, away, back);
+        check(full == 2 && slainOne.valid() && away == 0 && back == full - 1, m);
+
+        // Сохранение после частичного боя — в новый мир и реестр.
+        save::ByteWriter wp;
+        save::serializeGarrisons(wp, &spp, rp);
+        ecs::Registry rq;
+        mobs::Spawner spq;
+        save::ByteReader rdq(wp.data());
+        const bool readQ = save::deserializeGarrisons(rdq, &spq, rq);
+        for (f32 t = 0.f; t < 3.f; t += 0.5f)
+            spq.update(mgr, nextTick(rq), sim::one({ ecs::Entity{}, mid }), day, SEED, 0.5f);
+        std::snprintf(m, sizeof(m), "частичный бой через сохранение: после загрузки в комнате %u из %u",
+                      inRoom(rq), full);
+        check(readQ && inRoom(rq) == full - 1, m);
+
+        // Сохранение знает комнату вычищенной, а в нынешнем реестре её
+        // гарнизон жив (загрузка того же мира реестр не чистит): живые
+        // уходят из мира, а не стоят никем не учтёнными до деспавна по
+        // тумблеру «Шире живой мир» (Р23; проверяющий PR #198).
+        ecs::Registry rc;
+        mobs::Spawner spc;
+        for (f32 t = 0.f; t < 3.f; t += 0.5f)
+            spc.update(mgr, nextTick(rc), sim::one({ ecs::Entity{}, mid }), day, SEED, 0.5f);
+        while (killOne(rc).valid()) {}
+        save::ByteWriter wc;
+        save::serializeGarrisons(wc, &spc, rc);
+        save::ByteReader rdc(wc.data());
+        const u32 livingBefore = inRoom(rp);
+        const bool readC = save::deserializeGarrisons(rdc, &spp, rp);
+        const u32 livingAfter = inRoom(rp);
+        runP(mid, 3.f);
+        std::snprintf(m, sizeof(m), "вычищено в сохранении, а в реестре живы: было %u, после загрузки %u, "
+                      "рядом через 3 с — %u", livingBefore, livingAfter, inRoom(rp));
+        check(readC && livingBefore > 0 && livingAfter == 0 && inRoom(rp) == 0, m);
     }
 
     // Вычистил комнату до последнего и сразу сохранился — тела ещё лежат,
