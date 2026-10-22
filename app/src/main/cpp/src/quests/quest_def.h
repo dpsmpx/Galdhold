@@ -7,6 +7,7 @@
 #include "../world/block_types.h"
 #include "../mobs/mob_def.h"
 #include "../factions/faction.h"
+#include "../settlement/event.h"
 #include <string>
 
 namespace quests {
@@ -123,8 +124,18 @@ struct Quest {
     u64            giverId       = 0;
     u64            ownerId       = 0;
 
-    /// Для Defend
-    u32            defendTarget  = 0;
+    /// «Доставь» и «защити» — дело к жителю своей деревни (решение
+    /// автора 22 октября 2026): поселение раздатчика, житель — ключом
+    /// особи (settlement::Resident::key) и его ремесло (Profession):
+    /// получатель вещи или работник, которого прикрывают. Ремесло —
+    /// здесь, а не из поселения: текст задания собирается без него.
+    settlement::SettlementId villageId = settlement::NO_SETTLEMENT;
+    u64            partnerKey    = 0;
+    u8             partnerJob    = 0;
+    /// «Защити»: DEFEND_WAITING — ждёт игрока у места работы,
+    /// DEFEND_UNDER_ATTACK — стая вышла, держаться ещё defendTimer
+    /// секунд.
+    u8             defendStage   = 0;
     f32            defendTimer   = 0.f;
 
     /// Награда (уже скалькулирована при генерации)
@@ -159,6 +170,14 @@ struct Quest {
         return p;
     }
 };
+
+constexpr u8 DEFEND_WAITING      = 0;
+constexpr u8 DEFEND_UNDER_ATTACK = 1;
+/// «Защити»: стая выходит, когда участник ближе этого к месту работы и
+/// работник на месте.
+constexpr i32 DEFEND_RADIUS  = 16;
+/// «Доставь»: дом получателя — точка цели, не место карты.
+constexpr i32 DELIVER_RADIUS = 4;
 
 /// Реестр шаблонов-заготовок для процедурной генерации.
 struct QuestTemplateDef {

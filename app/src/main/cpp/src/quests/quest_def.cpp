@@ -115,38 +115,47 @@ QuestTemplateRegistry::QuestTemplateRegistry() {
         1, 1, 2100, 300, 55);
 
     // ---------------- Defend ----------------
+    //
+    // Работник своей деревни на его месте (решение автора 22 октября
+    // 2026): кто и где — первые две подстановки, сколько держаться —
+    // третья. Число — секунды, когда стая уже вышла, а не срок от
+    // взятия: до места ещё дойти, и днём, пока он работает.
     set(QuestType::Defend, QuestDifficulty::Trivial,
-        "Hold the line",  "Protect the villager for %d seconds.",
+        "Hold the line",  "The worker is the %s, %s. When beasts come at them, hold out for %d seconds.",
         20, 30, 100, 15, 5);
     set(QuestType::Defend, QuestDifficulty::Easy,
-        "Guard duty",     "Defend for %d seconds.",
+        "Guard duty",     "The worker is the %s, %s. When beasts come at them, hold out for %d seconds.",
         30, 45, 200, 30, 10);
     set(QuestType::Defend, QuestDifficulty::Normal,
-        "Siege defence",  "Survive an assault of %d seconds.",
+        "Under the eaves of the wild", "The worker is the %s, %s. When beasts come at them, hold out for %d seconds.",
         45, 60, 500, 80, 20);
     set(QuestType::Defend, QuestDifficulty::Hard,
-        "Last stand",     "Hold out for %d seconds against all odds.",
+        "Last stand",     "The worker is the %s, %s. When beasts come at them, hold out for %d seconds.",
         60, 90, 1200, 180, 40);
     set(QuestType::Defend, QuestDifficulty::Epic,
-        "Legendary guard","Protect for %d seconds. No mercy.",
+        "Long watch",     "The worker is the %s, %s. When beasts come at them, hold out for %d seconds.",
         90, 150, 2600, 400, 70);
 
     // ---------------- Deliver ----------------
+    //
+    // Вещь со склада — жителю своей деревни, без дороги (решение автора
+    // 22 октября 2026): что, сколько и кому — подстановки. Дорога
+    // короткая при любой сложности, и награда ниже, чем у «принеси».
     set(QuestType::Deliver, QuestDifficulty::Trivial,
-        "Delivery",       "Deliver the package to the recipient.",
-        1, 1, 60, 12, 4);
+        "An errand",      "%s, %d, from the village store. It is for the %s.",
+        1, 1, 40, 8, 3);
     set(QuestType::Deliver, QuestDifficulty::Easy,
-        "Special delivery","Transport the goods safely.",
-        1, 1, 150, 25, 8);
+        "An errand",      "%s, %d, from the village store. It is for the %s.",
+        1, 1, 80, 14, 5);
     set(QuestType::Deliver, QuestDifficulty::Normal,
-        "Courier run",    "Deliver through dangerous territory.",
-        1, 1, 400, 65, 18);
+        "Village errand", "%s, %d, from the village store. It is for the %s.",
+        1, 1, 160, 24, 8);
     set(QuestType::Deliver, QuestDifficulty::Hard,
-        "Urgent dispatch","Hurry: the recipient is far away.",
-        1, 1, 900, 130, 32);
+        "Village errand", "%s, %d, from the village store. It is for the %s.",
+        1, 1, 300, 40, 12);
     set(QuestType::Deliver, QuestDifficulty::Epic,
-        "Legendary courier","A delivery that will be remembered.",
-        1, 1, 2100, 300, 58);
+        "Village errand", "%s, %d, from the village store. It is for the %s.",
+        1, 1, 500, 60, 16);
 
     LOGI("QuestTemplateRegistry: %u шаблонов",
          (unsigned)((u8)QuestType::Count * (u8)QuestDifficulty::Count));

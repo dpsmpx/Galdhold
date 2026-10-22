@@ -397,29 +397,26 @@
 "A hoard nobody has reached in living memory." = """\
     Клад, до которого на людской памяти не дошёл никто."""
 
-# ---- Задания: «защитить» ----
+# ---- Задания: «защитить» — работника своей деревни ----
 "Hold the line" = "Держать строй"
-"Protect the villager for %d seconds." = "Защищать жителя %d секунд."
 "Guard duty" = "Караул"
-"Defend for %d seconds." = "Продержаться %d секунд."
-"Siege defence" = "Осада"
-"Survive an assault of %d seconds." = "Пережить приступ длиной %d секунд."
+"Under the eaves of the wild" = "На краю дикого"
 "Last stand" = "Последний рубеж"
-"Hold out for %d seconds against all odds." = "Выстоять %d секунд вопреки всему."
-"Legendary guard" = "Легендарный караул"
-"Protect for %d seconds. No mercy." = "Защищать %d секунд. Без пощады."
+"Long watch" = "Долгий дозор"
+"The worker is the %s, %s. When beasts come at them, hold out for %d seconds." = """\
+    Работник — %s, %s. Когда на него выйдут твари, продержись %d секунд."""
+"Come by day, while they are at work." = "Приходи днём, пока он работает."
+"at the field" = "на поле"
+"in the woods" = "в лесу"
+"at the mine" = "на руднике"
+"in the hunting grounds" = "в угодьях"
+"Beasts! Hold out: %d s." = "Твари! Держись: %d с."
 
-# ---- Задания: «отнести» ----
-"Delivery" = "Доставка"
-"Deliver the package to the recipient." = "Отнести свёрток получателю."
-"Special delivery" = "Особая доставка"
-"Transport the goods safely." = "Довезти товар в целости."
-"Courier run" = "Путь курьера"
-"Deliver through dangerous territory." = "Доставить через опасные земли."
-"Urgent dispatch" = "Срочная депеша"
-"Hurry: the recipient is far away." = "Спеши: получатель далеко."
-"Legendary courier" = "Легендарный курьер"
-"A delivery that will be remembered." = "Доставка, которую запомнят."
+# ---- Задания: «отнести» — жителю своей деревни ----
+"An errand" = "Поручение"
+"Village errand" = "Деревенское поручение"
+"%s, %d, from the village store. It is for the %s." = """\
+    %s, %d, со склада деревни. Ждёт: %s."""
 
 # ---- Задания: добавки к описанию ----
 "Buried %d blocks under the ruin." = "Закопано на %d блоков под руиной."

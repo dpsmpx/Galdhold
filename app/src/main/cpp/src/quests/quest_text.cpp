@@ -7,6 +7,7 @@
 #include "../config/localization.h"
 #include "../items/item_def.h"
 #include "../mobs/mob_def.h"
+#include "../settlement/profession.h"
 #include <string>
 
 namespace quests {
@@ -39,6 +40,25 @@ const char* firstStepTitle(QuestTextSource s) {
 const char* firstStepDesc(QuestTextSource s) {
     return s == QuestTextSource::FirstStepVillage ? FIRST_VILLAGE_DESC
                                                   : FIRST_WOOD_DESC;
+}
+
+/// Ремесло жителя, к которому дело, — строчными: «для кузнеца», а не
+/// «для Кузнеца».
+std::string partnerName(const Quest& q) {
+    const u8 job = q.partnerJob < (u8)settlement::Profession::Count ? q.partnerJob : 0;
+    return config::lowercase(config::tr(settlement::professions().get((settlement::Profession)job).name));
+}
+
+/// Где работник работает — словами с предлогом.
+const char* workPlaceWords(const Quest& q) {
+    const u8 job = q.partnerJob < (u8)settlement::Profession::Count ? q.partnerJob : 0;
+    switch (settlement::professions().get((settlement::Profession)job).site) {
+        case settlement::SiteKind::Field:  return "at the field";
+        case settlement::SiteKind::Forest: return "in the woods";
+        case settlement::SiteKind::Mine:   return "at the mine";
+        case settlement::SiteKind::Hunt:   return "in the hunting grounds";
+        default:                           return "at the field";
+    }
 }
 
 } // namespace
@@ -115,8 +135,16 @@ std::string questDescription(const Quest& q) {
                                count);
         case QuestType::Collect:
             return config::trf(def.descPattern, collectTargetName(q), count);
-        case QuestType::Defend:
-            return config::trf(def.descPattern, count);
+        case QuestType::Defend: {
+            std::string s = config::trf(def.descPattern, partnerName(q).c_str(),
+                                        config::tr(workPlaceWords(q)), count);
+            s += ' ';
+            s += config::tr("Come by day, while they are at work.");
+            return s;
+        }
+        case QuestType::Deliver:
+            return config::trf(def.descPattern, items::items().name(q.tmpl.targetItemId), count,
+                               partnerName(q).c_str());
 
         case QuestType::Treasure: {
             // Глубину называем отдельно: без неё игрок стоит на
