@@ -17,6 +17,7 @@
 #include "../world/flora.h"
 #include "../items/gathering.h"
 #include "../world/terrain.h"
+#include "../map/known_map.h"
 #include "../core/log.h"
 #include <algorithm>
 #include <cmath>
@@ -320,6 +321,51 @@ glm::ivec3 pickExploreLocation(world::ChunkManager& world,
     return glm::ivec3{ tx, ty, tz };
 }
 
+namespace {
+
+/// Разведка к месту закрыта, когда подошёл к нему на столько, блоков:
+/// внутрь башни или руины заходить не нужно — место увидел. Деревню
+/// видел, когда вошёл в неё, а не дошёл до колодца.
+constexpr i32 EXPLORE_PLACE_RADIUS   = 16;
+constexpr i32 EXPLORE_VILLAGE_RADIUS = 32;
+
+/// Куда зовут на разведку — виды из решения автора: башня, руина,
+/// логово, вход подземелья, соседняя деревня. Замка и дерева-подземелья
+/// нет: «сходи и посмотри» не зовёт к стенам замка новичка.
+constexpr u32 EXPLORE_KINDS =
+    map::placeBit(map::PlaceKind::Watchtower) | map::placeBit(map::PlaceKind::Ruin) |
+    map::placeBit(map::PlaceKind::Lair) | map::placeBit(map::PlaceKind::Dungeon) |
+    map::placeBit(map::PlaceKind::Village);
+
+/// Разведка — к настоящему месту (решение автора 21 октября 2026):
+/// ближайшему из EXPLORE_KINDS (map::placesIn), которого участник не
+/// знает, — на расстоянии по сложности, блоков. Случайная точка в кольце
+/// держалась только на координатах, а их задание больше не называет.
+/// false — подходящего места нет, и разведки житель не даёт.
+bool pickExplorePlace(world::ChunkManager& world, const glm::ivec3& giverPos,
+                      QuestDifficulty diff, const map::KnownMap* known, glm::ivec3& out,
+                      i32& radius)
+{
+    i32 minR = map::DISCOVER_RADIUS, maxR = 200;
+    switch (diff) {
+        case QuestDifficulty::Trivial: minR = map::DISCOVER_RADIUS; maxR = 200; break;
+        case QuestDifficulty::Easy:    minR = map::DISCOVER_RADIUS; maxR = 300; break;
+        case QuestDifficulty::Normal:  minR = 150; maxR = 450; break;
+        case QuestDifficulty::Hard:    minR = 300; maxR = 640; break;
+        case QuestDifficulty::Epic:    minR = 450; maxR = 900; break;
+        default: break;
+    }
+    map::Place p{};
+    if (!map::nearestUntold(known, world.seed(), world.generator(), giverPos, p, minR, maxR,
+                            EXPLORE_KINDS))
+        return false;
+    out = p.at;
+    radius = p.kind == map::PlaceKind::Village ? EXPLORE_VILLAGE_RADIUS : EXPLORE_PLACE_RADIUS;
+    return true;
+}
+
+} // namespace
+
 void finalizeQuest(Quest& q,
                    const QuestGenOptions& options,
                    world::ChunkManager& world)
@@ -402,9 +448,13 @@ ecs::Entity generateQuest(ecs::Registry& reg,
             break;
         }
         case QuestType::Explore: {
-            q.tmpl.targetLocation = pickExploreLocation(
-                world, options.giverPos, q.tmpl.difficulty, rng.next());
-            q.tmpl.targetRadius = 6;
+            // Места по сложности нет — житель зовёт не на разведку, а
+            // за делом поближе: врать про место, которого нет, нельзя.
+            if (!pickExplorePlace(world, options.giverPos, q.tmpl.difficulty, options.known,
+                                  q.tmpl.targetLocation, q.tmpl.targetRadius)) {
+                q.tmpl.type = QuestType::Collect;
+                q.tmpl.targetBlockId = pickBlockId(world, options.giverPos, rng.next());
+            }
             break;
         }
         case QuestType::Treasure: {
@@ -419,11 +469,12 @@ ecs::Entity generateQuest(ecs::Registry& reg,
                 // Радиус меньше, чем у разведки: до камеры надо
                 // именно ДОКОПАТЬСЯ, а не пройти мимо поверху.
                 q.tmpl.targetRadius = 3;
-            } else {
+            } else if (pickExplorePlace(world, options.giverPos, q.tmpl.difficulty,
+                                        options.known, q.tmpl.targetLocation, q.tmpl.targetRadius)) {
                 q.tmpl.type = QuestType::Explore;
-                q.tmpl.targetLocation = pickExploreLocation(
-                    world, options.giverPos, q.tmpl.difficulty, rng.next());
-                q.tmpl.targetRadius = 6;
+            } else {
+                q.tmpl.type = QuestType::Collect;
+                q.tmpl.targetBlockId = pickBlockId(world, options.giverPos, rng.next());
             }
             break;
         }

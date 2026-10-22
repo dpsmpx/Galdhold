@@ -4970,3 +4970,420 @@ void testQuestGoodsReachTheVillage() {
     }
     reg.setService<settlement::Settlements>(nullptr);
 }
+
+// ------------------------------------------------------------
+// С3: цепочка среза с последствием (решение автора 18 октября 2026).
+// Первая глава — по нужде деревни раздатчика: принести еду или товар,
+// иначе — зверей из логова по соседству; просить не о чем — дальше.
+// Каждую главу сдают раздатчику: он отвечает и тут же даёт следующую.
+// Глава подземелья освобождает деревню: угрозы нет, стража у своего
+// порога, у колодца все огни, жители говорят о победе — и это
+// переживает сохранение.
+// ------------------------------------------------------------
+void testStoryChapterFromVillage() {
+    group("С3: глава по нужде деревни, ответ старосты, освобождённая деревня");
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+    mobs::mobRegistry();
+    char m[240];
+
+    // ---- Что староста вправе попросить — игрок может добыть сам ----
+    const quests::StoryChapter& need = quests::storyChapter(0);
+    {
+        std::string missing;
+        for (const u16 id : need.needItems) {
+            bool can = !crafting::recipes().findByOutput(id).empty();
+            for (u16 b = 0; b < world::BLOCK_COUNT && !can; ++b) {
+                can = items::items().blockToItem(b) == id;
+                std::vector<items::ItemStack> out;
+                for (u64 key = 0; key < 64 && !can; ++key) {
+                    out.clear();
+                    items::harvestDrops(b, 0, out, key);
+                    for (const items::ItemStack& s : out) can = can || s.itemId == id;
+                }
+            }
+            for (u16 mob = 1; mob < mobs::MOB_COUNT && !can; ++mob)
+                for (const items::LootEntry& e : items::LootRegistry::instance().get(mob).entries)
+                    can = can || e.itemId == id;
+            // Собирательство: ягоды кустов, цветы, сорванное и срезанное.
+            const items::GatheringDef& g = items::gathering();
+            for (const u16 b : g.berry) can = can || b == id;
+            for (const u16 f : g.flower) can = can || f == id;
+            for (const auto* tables : { &g.pick, &g.cut })
+                for (const items::LootTable& t : *tables)
+                    for (const items::LootEntry& e : t.entries) can = can || e.itemId == id;
+            if (!can) missing += std::string(" ") + items::itemKey(id);
+        }
+        std::snprintf(m, sizeof(m), "всё из need_items игрок добывает или делает сам%s%s",
+                      missing.empty() ? "" : "; нет:", missing.c_str());
+        check(!need.needItems.empty() && missing.empty(), m);
+    }
+
+    // ---- Мир: стартовая деревня среза, логово — в соседней ячейке ----
+    u64 SEED = 0;
+    glm::ivec2 cell{ 0 };
+    for (u64 k = 0; k < 60 && SEED == 0; ++k) {
+        const u64 s = 0x5C3ull + k * 104729ull;
+        const world::SlicePlan& p = world::slicePlan(s);
+        const world::SliceSite& v = p.at(world::SliceRole::StartVillage);
+        const world::SliceSite& l = p.at(world::SliceRole::Lair);
+        if (v.exists && l.exists && p.at(world::SliceRole::Watchtower).exists &&
+            std::max(std::abs(l.cell.x - v.cell.x), std::abs(l.cell.y - v.cell.y)) == 1) {
+            SEED = s;
+            cell = v.cell;
+        }
+    }
+    check(SEED != 0, "мир со стартовой деревней и логовом по соседству нашёлся");
+    if (SEED == 0) return;
+    jobs::gJobs.start(2);
+    world::ChunkManager wd(SEED, 2);
+    const world::TerrainGenerator& gen = wd.generator();
+    settlement::Settlements store;
+    settlement::Settlement* live = store.at(gen, cell.x, cell.y, SEED);
+    check(live != nullptr, "деревня построена");
+    if (!live || !loadAroundWell(wd, live->site)) { jobs::gJobs.stop(); return; }
+
+    ecs::Registry reg;
+    reg.setService(&store);
+    player::Player pl;
+    pl.init(reg, glm::vec3((f32)live->site.center.x, (f32)live->site.center.y + 1.f,
+                           (f32)live->site.center.z));
+    const ecs::Entity p = pl.entity();
+    const glm::ivec3 around = live->site.center;
+    auto fresh = [&](u8 chapter) {
+        if (auto* sp = reg.get<quests::StoryProgress>(p)) *sp = quests::StoryProgress{ chapter, 0 };
+        else reg.add(p, quests::StoryProgress{ chapter, 0 });
+        return reg.get<quests::StoryProgress>(p);
+    };
+    auto offer = [&]() -> quests::Quest* {
+        const ecs::Entity e = quests::offerStoryChapter(reg, wd, p, around, live->id);
+        return e.valid() ? reg.get<quests::Quest>(e) : nullptr;
+    };
+    // Склад — полон по нормам: нужды нет.
+    auto stockUp = [&]() {
+        for (const settlement::Stock& c : live->capacity) {
+            const u32 want = std::max(live->reserveOf(c.itemId), 4u) * 2;
+            if (live->stockOf(c.itemId) < want) live->put(c.itemId, want - live->stockOf(c.itemId));
+        }
+    };
+
+    // ---- Нужды нет — звери логова по соседству ----
+    stockUp();
+    {
+        const settlement::Situation sit = settlement::situationOf(*live, &gen);
+        quests::StoryProgress* sp = fresh(0);
+        const quests::Quest* q = offer();
+        std::snprintf(m, sizeof(m), "нужды нет (%s), угроза — %s: глава %d, вид %d, тварь %u ×%d",
+                      settlement::needName(sit.need), settlement::threatName(sit.threat),
+                      q ? q->storyChapter : -1, q ? (int)q->tmpl.type : -1, q ? q->tmpl.targetMobId : 0,
+                      q ? q->tmpl.requiredCount : 0);
+        check(sit.need == settlement::Need::None && sit.threat == settlement::Threat::Beasts && q &&
+                  q->storyChapter == 0 && q->tmpl.type == quests::QuestType::Kill &&
+                  q->tmpl.targetMobId != mobs::MOB_NONE && q->tmpl.requiredCount == 4 &&
+                  std::strcmp(quests::storyTitleOf(*q), need.needTitle[(u32)quests::StoryNeed::Beasts]) == 0,
+              m);
+        (void)sp;
+        quests::releaseStoryOffer(reg, p);
+    }
+    // ---- Не хватает еды — принести съестного, что игрок добудет ----
+    {
+        for (const settlement::Stock& c : live->capacity)
+            if (items::items().isFood(c.itemId)) live->take(c.itemId, live->stockOf(c.itemId));
+        const settlement::Situation sit = settlement::situationOf(*live, &gen);
+        fresh(0);
+        const quests::Quest* q = offer();
+        std::snprintf(m, sizeof(m), "еды нет (%s, сила %u): глава %d — принести %s ×%d",
+                      settlement::needName(sit.need), sit.needLevel, q ? q->storyChapter : -1,
+                      q ? items::itemKey(q->tmpl.targetItemId) : "-", q ? q->tmpl.requiredCount : 0);
+        check(sit.need == settlement::Need::Food && q && q->storyChapter == 0 &&
+                  q->tmpl.type == quests::QuestType::Collect && items::items().isFood(q->tmpl.targetItemId) &&
+                  std::find(need.needItems.begin(), need.needItems.end(), q->tmpl.targetItemId) !=
+                      need.needItems.end() &&
+                  q->tmpl.requiredCount == 2 + 2 * std::max<i32>(1, sit.needLevel) &&
+                  std::strcmp(quests::storyTitleOf(*q), need.needTitle[(u32)quests::StoryNeed::Food]) == 0,
+              m);
+        quests::releaseStoryOffer(reg, p);
+        stockUp();
+    }
+    // ---- Не хватает товара — его и принести ----
+    {
+        u16 goods = items::ITEM_NONE;
+        for (const u16 id : need.needItems)
+            if (!items::items().isFood(id) && live->reserveOf(id) > 0) { goods = id; break; }
+        // Нет такого товара в нормах этой деревни — норму задаём сами:
+        // один житель (не староста — он раздаёт главы) берёт ремесло, у
+        // которого в запасе товар из need_items, что склад держит. Иначе
+        // исход «товар» оставался бы не проверен молча.
+        settlement::Resident* swapped = nullptr;
+        settlement::Profession oldJob = settlement::Profession::Elder;
+        if (goods == items::ITEM_NONE) {
+            for (u32 j = 0; j < (u32)settlement::Profession::Count && goods == items::ITEM_NONE; ++j)
+                for (const settlement::Stock& st :
+                     settlement::professions().get((settlement::Profession)j).reserve) {
+                    const bool asked = std::find(need.needItems.begin(), need.needItems.end(),
+                                                 st.itemId) != need.needItems.end();
+                    bool kept = false;
+                    for (const settlement::Stock& c : live->capacity) kept |= c.itemId == st.itemId;
+                    if (items::items().isFood(st.itemId) || !asked || !kept) continue;
+                    for (settlement::Resident& r : live->residents)
+                        if (r.alive && r.job != settlement::Profession::Elder) {
+                            swapped = &r;
+                            oldJob = r.job;
+                            r.job = (settlement::Profession)j;
+                            break;
+                        }
+                    if (swapped) goods = st.itemId;
+                    break;
+                }
+            stockUp();
+        }
+        check(goods != items::ITEM_NONE, "товар из need_items — в нормах деревни (задан, если его не было)");
+        if (goods != items::ITEM_NONE) {
+            live->take(goods, live->stockOf(goods));
+            fresh(0);
+            const quests::Quest* q = offer();
+            std::snprintf(m, sizeof(m), "нет «%s» на складе: глава просит %s ×%d", items::itemKey(goods),
+                          q ? items::itemKey(q->tmpl.targetItemId) : "-", q ? q->tmpl.requiredCount : 0);
+            check(q && q->tmpl.type == quests::QuestType::Collect && q->tmpl.targetItemId == goods &&
+                      std::strcmp(quests::storyTitleOf(*q), need.needTitle[(u32)quests::StoryNeed::Goods]) == 0,
+                  m);
+            quests::releaseStoryOffer(reg, p);
+            stockUp();
+        }
+        if (swapped) { swapped->job = oldJob; stockUp(); }
+    }
+
+    // ---- Предложенная и не взятая глава цепочку не держит ----
+    {
+        quests::StoryProgress* sp = fresh(0);
+        const quests::Quest* q = offer();
+        const u32 id = sp->activeId;
+        const u32 dropped = quests::releaseStoryOffer(reg, p);
+        bool gone = true;
+        auto& pool = reg.pool<quests::Quest>();
+        for (usize i = 0; i < pool.size(); ++i)
+            if (const auto* qq = reg.get<quests::Quest>(pool.entityAt((u32)i)); qq && qq->id == id) gone = false;
+        check(q && id != 0 && dropped != 0 && sp->activeId == 0 && gone,
+              "предложенное и не взятое снято: цепочка свободна, предложения больше нет");
+        const quests::Quest* again = offer();
+        check(again && again->storyChapter == 0, "и та же глава предлагается снова");
+        if (again) {
+            const u32 held = sp->activeId;
+            for (usize i = 0; i < pool.size(); ++i)
+                if (auto* qq = reg.get<quests::Quest>(pool.entityAt((u32)i)); qq && qq->id == held) {
+                    qq->state = quests::QuestState::Active;
+                    reg.get<quests::QuestLog>(p)->addActive(pool.entityAt((u32)i));
+                }
+            check(quests::releaseStoryOffer(reg, p) == 0 && sp->activeId == held,
+                  "взятая — на руках: её не снимают");
+            reg.get<quests::QuestLog>(p)->clear();
+        }
+    }
+
+    // ---- Сдал старосте — он отвечает и даёт следующую ----
+    const ecs::Entity giver = reg.create();
+    reg.add(giver, ecs::Transform{ glm::vec3((f32)around.x + 1.5f, (f32)around.y + 1.f, (f32)around.z + 0.5f) });
+    {
+        npc::NpcTag tag;
+        tag.id = npc::NPC_QUEST_GIVER;
+        tag.home = live->id;
+        reg.add(giver, tag);
+        reg.add(giver, npc::NpcAI{});
+    }
+    // Вариант ответа на нынешнем узле разговора — копией: узлы
+    // разговора меняются, пока его выбирают.
+    auto choiceOn = [](npc::ActiveDialogue& d, auto want, npc::DialogueChoice& out) {
+        const npc::DialogueNode* n = d.findNode(d.currentNodeId);
+        if (!n) return false;
+        for (const npc::DialogueChoice& c : n->choices)
+            if (want(c)) { out = c; return true; }
+        return false;
+    };
+    auto handIn = [&](u8 chapter) -> npc::ActiveDialogue* {
+        quests::StoryProgress* sp = fresh(chapter);
+        quests::Quest q{};
+        q.id = quests::nextQuestId();
+        q.textSource = quests::QuestTextSource::Story;
+        q.storyChapter = chapter;
+        q.state = quests::QuestState::Completed;
+        q.tmpl.type = quests::QuestType::Explore;
+        q.tmpl.requiredCount = 1;
+        q.giverId = reg.stableId(giver);
+        const ecs::Entity qe = reg.create();
+        reg.add(qe, q);
+        reg.get<quests::QuestLog>(p)->addActive(qe);
+        sp->activeId = q.id;
+        if (auto* ai = reg.get<npc::NpcAI>(giver)) ai->offeredQuest = 0;
+        const char* root = npc::npcRegistry().get(npc::NPC_QUEST_GIVER).dialogueRoot;
+        if (!npc::startDialogue(reg, wd, (u32)p, (u32)giver, root)) return nullptr;
+        auto* d = reg.get<npc::ActiveDialogue>(p);
+        npc::DialogueChoice pick{};
+        if (!d || !choiceOn(*d, [](const npc::DialogueChoice& c) {
+                return c.action == npc::DialogueAction::CompleteQuest; }, pick))
+            return nullptr;
+        npc::applyChoice(reg, wd, *d, pick);
+        return d;
+    };
+    {
+        npc::ActiveDialogue* d = handIn(1);   // дорога к соседям
+        const npc::DialogueNode* n = d ? d->findNode(d->currentNodeId) : nullptr;
+        const bool replied = d && d->active && n && n->id == npc::STORY_REPLY_NODE &&
+                             n->text == config::tr(quests::storyChapter(1).reply);
+        check(replied, "сдал главу — староста отвечает её словами, разговор не кончается");
+        npc::DialogueChoice go{};
+        const bool asks = d && choiceOn(*d, [](const npc::DialogueChoice& c) { return c.nextNodeId == 2; }, go);
+        check(asks, "и спрашивает, что дальше");
+        if (asks) {
+            npc::applyChoice(reg, wd, *d, go);
+            npc::DialogueChoice take{};
+            const bool offered = choiceOn(*d, [](const npc::DialogueChoice& c) {
+                return c.action == npc::DialogueAction::AcceptQuest; }, take);
+            check(offered, "следующая глава — тут же, её можно взять");
+            if (offered) {
+                npc::applyChoice(reg, wd, *d, take);
+                const quests::Quest* got = nullptr;
+                for (const ecs::Entity qe : reg.get<quests::QuestLog>(p)->activeQuests)
+                    if (const auto* qq = reg.get<quests::Quest>(qe); qq && qq->isStory()) got = qq;
+                check(got && got->storyChapter == 2 && got->state == quests::QuestState::Active,
+                      "взята глава 3 — башня, не выходя из разговора");
+            }
+        }
+        npc::endDialogue(reg, (u32)p);
+        reg.get<quests::QuestLog>(p)->clear();
+    }
+
+    // ---- Стража стартовой деревни (номер 0) — на посту у околицы ----
+    // Номер 0 прежде читался как «ничей», и угроза стражи в стартовой
+    // деревне не считалась вовсе (аудит связности; проверки поведения не
+    // было — проверяющий PR #198). Страж стоит в восьми блоках от своего
+    // места, ближе к колодцу, и идёт к посту: под угрозой — наружу, у
+    // освобождённой деревни — к своему порогу.
+    const settlement::Resident* guardRes = nullptr;
+    for (const settlement::Resident& x : live->residents)
+        if (x.alive && x.job == settlement::Profession::Guard) { guardRes = &x; break; }
+    glm::vec3 wellPos{ 0.f };
+    const bool hasWell = store.wellOf(live->id, wellPos);
+    check(live->id == 0 && guardRes && hasWell, "в стартовой деревне (номер 0) есть стража и колодец");
+    const ecs::Entity guard = guardRes ? npc::spawnNpc(wd, reg, guardRes->npcType, guardRes->home, guardRes->key)
+                                       : ecs::Entity{};
+    if (auto* tag = reg.get<npc::NpcTag>(guard)) tag->home = live->id;
+    world::DayCycle noon;
+    noon.reset(0.5f, 0);
+    auto postOf = [&](glm::vec3& homePos) -> glm::vec3 {
+        auto* ai = reg.get<npc::NpcAI>(guard);
+        auto* tf = reg.get<ecs::Transform>(guard);
+        if (!ai || !tf) return glm::vec3(1e9f);
+        homePos = ai->homePos;
+        glm::vec3 in = wellPos - ai->homePos;
+        in.y = 0.f;
+        const f32 len = glm::length(in);
+        tf->position = ai->homePos + (len > 1e-3f ? in / len * 8.f : glm::vec3(8.f, 0.f, 0.f));
+        ai->state = npc::NpcAI::Idle;
+        ai->stateTime = 0.f;
+        npc::updateNpcs(wd, reg, sim::one({ ecs::Entity{}, glm::vec3(500.f, 80.f, 500.f) }), noon, 1.f / 60.f);
+        return ai->state == npc::NpcAI::Wander ? ai->wanderTarget : glm::vec3(1e9f);
+    };
+    glm::vec3 guardHome{ 0.f };
+    const glm::vec3 postBefore = postOf(guardHome);
+
+    // ---- Глава подземелья освобождает деревню ----
+    const quests::StoryChapter& hall = quests::storyChapter(5);
+    check(hall.freesVillage, "глава подземелья освобождает деревню");
+    {
+        const settlement::Situation before = settlement::situationOf(*live, &gen);
+        npc::ActiveDialogue* d = handIn(5);
+        const npc::DialogueNode* n = d ? d->findNode(d->currentNodeId) : nullptr;
+        check(n && n->id == npc::STORY_REPLY_NODE && n->text == config::tr(hall.reply),
+              "староста отвечает словами главы подземелья");
+        npc::endDialogue(reg, (u32)p);
+        const settlement::Situation after = settlement::situationOf(*live, &gen);
+        std::snprintf(m, sizeof(m), "угроза до — %s (сила %u), после — %s (сила %u); освобождена: %s",
+                      settlement::threatName(before.threat), before.threatLevel,
+                      settlement::threatName(after.threat), after.threatLevel, live->freed ? "да" : "нет");
+        check(before.threatLevel > 0 && live->freed != 0 && after.threat == settlement::Threat::None &&
+                  after.threatLevel == 0,
+              m);
+        const glm::vec3 home{ 10.f, 64.f, 0.f }, well{ 0.f, 64.f, 0.f };
+        check(npc::guardPost(home, well, before.threatLevel) != home &&
+                  npc::guardPost(home, well, after.threatLevel) == home,
+              "стража уходит с околицы к своему порогу");
+        glm::vec3 guardHome2{ 0.f };
+        const glm::vec3 postAfter = postOf(guardHome2);
+        const auto flat = [](glm::vec3 v) { v.y = 0.f; return glm::length(v); };
+        std::snprintf(m, sizeof(m), "страж стартовой деревни идёт: под угрозой — в %.1f блока от своего места "
+                      "(колодец в %.1f), освобождённой — в %.1f",
+                      (double)flat(postBefore - guardHome), (double)flat(wellPos - guardHome),
+                      (double)flat(postAfter - guardHome2));
+        check(flat(postBefore - guardHome) > 1.f && flat(postBefore - wellPos) > flat(guardHome - wellPos) &&
+                  flat(postAfter - guardHome2) < 0.01f,
+              m);
+        const u32 lit = world::villageDeeds(wd, live->site);
+        std::snprintf(m, sizeof(m), "у колодца огней %u из %u мест — и места для нового нет", lit,
+                      world::VILLAGE_DEED_SPOTS);
+        check(lit >= 2 && !world::lightVillageDeed(wd, live->site), m);
+        // Сдана — и глава звери у ограды больше не нужна: угрозы нет.
+        stockUp();
+        fresh(0);
+        const quests::Quest* q = offer();
+        check(q && q->storyChapter == 1, "освобождённой деревне не о чем просить — глава «нужда» пропущена");
+    }
+
+    // ---- Жители говорят о победе ----
+    {
+        const settlement::Resident* r = nullptr;
+        for (const settlement::Resident& x : live->residents)
+            if (x.alive && !x.newcomer) { r = &x; break; }
+        check(r != nullptr, "в деревне есть живой житель");
+        if (r) {
+            const ecs::Entity v = reg.create();
+            reg.add(v, ecs::Transform{ glm::vec3((f32)around.x + 2.5f, (f32)around.y + 1.f, (f32)around.z) });
+            npc::NpcTag tag;
+            tag.id = npc::NPC_VILLAGER;
+            tag.home = live->id;
+            tag.persistKey = r->key;
+            reg.add(v, tag);
+            reg.add(v, npc::NpcAI{});
+            const char* root = npc::npcRegistry().get(npc::NPC_VILLAGER).dialogueRoot;
+            const bool started = npc::startDialogue(reg, wd, (u32)p, (u32)v, root);
+            auto* d = reg.get<npc::ActiveDialogue>(p);
+            const u32 line = npc::victoryNode(npc::NpcRole::Villager, r->key);
+            std::string want;
+            for (const npc::DialogueNode& n : npc::dialogues().get(npc::VICTORY_DIALOGUE).nodes)
+                if (n.id == line) want = config::tr(n.text.c_str());
+            const npc::DialogueNode* root1 = d ? d->findNode(npc::dialogues().get(root).rootNodeId) : nullptr;
+            check(started && !want.empty() && root1 && root1->text == want,
+                  "житель здоровается словами о победе");
+            npc::endDialogue(reg, (u32)p);
+        }
+        check(npc::greetingOf(0, true, 1, true) == npc::Greeting::Victory &&
+                  npc::greetingOf(3, true, 1, true) == npc::Greeting::Memory,
+              "победа — сильнее дел и обстоятельств, слабее горя соседа");
+        check(npc::victoryNode(npc::NpcRole::Guard, 7) == 2 && npc::victoryNode(npc::NpcRole::Trader, 7) == 3 &&
+                  npc::victoryNode(npc::NpcRole::QuestGiver, 7) == 4 &&
+                  npc::victoryNode(npc::NpcRole::Villager, 2) != npc::victoryNode(npc::NpcRole::Villager, 3),
+              "у стражи, торговца и старосты — свои слова, у соседей — разные");
+        bool full = true;
+        for (u32 id = 1; id <= npc::VICTORY_NODES; ++id) {
+            bool has = false;
+            for (const npc::DialogueNode& n : npc::dialogues().get(npc::VICTORY_DIALOGUE).nodes) has |= n.id == id;
+            full = full && has;
+        }
+        check(full, "раздел реплик о победе полон");
+    }
+
+    // ---- Освобождение переживает сохранение ----
+    {
+        save::ByteWriter w;
+        store.write(w);
+        settlement::Settlements back;
+        save::ByteReader rd(w.data());
+        const bool read = back.read(rd);
+        const settlement::Settlement* again = read ? back.at(gen, cell.x, cell.y, SEED) : nullptr;
+        check(again && again->freed == live->freed &&
+                  settlement::situationOf(*again, &gen).threat == settlement::Threat::None,
+              "освобождённая деревня после загрузки — та же: угрозы нет");
+    }
+    reg.setService<settlement::Settlements>(nullptr);
+    jobs::gJobs.stop();
+}

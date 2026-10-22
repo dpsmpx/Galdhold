@@ -132,8 +132,13 @@ int main(int argc, char** argv) {
     if (at) {
         const bool village = !std::strcmp(at, "village"), tree = !std::strcmp(at, "tree");
         const bool dungeon = !std::strcmp(at, "dungeon");
-        if (!village && !tree && !dungeon) {
-            std::printf("isocheck: --at — village, tree или dungeon, а не «%s»\n", at);
+        // Указатель у дороги (3.3.4, шаг 7.1) — у выхода дороги из
+        // ближайшей деревни, у которой она есть.
+        const bool sign = !std::strcmp(at, "sign");
+        // Логово с приметами у середины (3.3.4, шаг 7.2).
+        const bool lair = !std::strcmp(at, "lair");
+        if (!village && !tree && !dungeon && !sign && !lair) {
+            std::printf("isocheck: --at — village, tree, dungeon, sign или lair, а не «%s»\n", at);
             return 1;
         }
         const world::TerrainGenerator gen(seed);
@@ -147,6 +152,24 @@ int main(int argc, char** argv) {
                         const world::VillageSite v = world::villageAt(a, b, seed, &gen);
                         found = v.exists;
                         c = v.center;
+                    } else if (lair) {
+                        const world::LairSite l = world::lairAt(a, b, seed, &gen);
+                        found = l.exists;
+                        c = l.center;
+                        if (found) std::printf("isocheck: логово ячейки (%d, %d), вид %u\n", a, b, (unsigned)l.kind);
+                    } else if (sign) {
+                        std::vector<world::RoadLink> roads;
+                        world::roadsFrom(a, b, seed, &gen, roads);
+                        for (const world::RoadLink& r : roads) {
+                            world::RoadSign rs[2];
+                            if (found || world::roadSigns(r, rs) == 0) continue;
+                            const world::RoadSign& here = r.a == glm::ivec2(a, b) ? rs[0] : rs[1];
+                            c = { here.post.x, 0, here.post.y };
+                            found = true;
+                            std::printf("isocheck: указатель у деревни (%d, %d): столб (%d, %d), "
+                                        "доска к (%d, %d)\n", a, b, here.post.x, here.post.y,
+                                        here.toWell.x, here.toWell.z);
+                        }
                     } else if (dungeon) {
                         // Подземелье под землёй (ROADMAP 3.2.10): середина
                         // снимка — между залом и колодцем входа, разрез —

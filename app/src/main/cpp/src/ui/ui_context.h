@@ -222,6 +222,11 @@ public:
     /// Где свободный курсор; clearHover — курсора нет (палец, захват).
     void setHover(float x, float y) { hoverOn_ = true; hoverX_ = x; hoverY_ = y; }
     void clearHover() { hoverOn_ = false; hoverHit_ = false; }
+    /// Где указатель мыши без нажатия, если он есть (метки карты:
+    /// наведение — подпись, ROADMAP 3.3.9).
+    bool  hovering() const { return hoverOn_; }
+    float hoverX() const   { return hoverX_; }
+    float hoverY() const   { return hoverY_; }
     /// Зона под курсором в прошлом кадре — верхняя, тем же правилом, что
     /// касание; крышка накрывает то, что под ней. false — ничего (или
     /// идёт нажатие: под пальцем подсвечивать нечего).

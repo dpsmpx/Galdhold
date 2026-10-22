@@ -17,6 +17,7 @@
 #include "../player/player.h"
 #include "../player/screen_action.h"
 #include "../books/book.h"
+#include "../map/known_map.h"
 #include "../world/chunk_manager.h"
 #include "../save/save_slot.h"
 #include "../items/inventory.h"
@@ -61,7 +62,8 @@ enum class Screen {
     /// паузы. Фоном — тот же мир тем же рендером, камера облетает
     /// место, где стоит игрок.
     MainMenu,
-    /// Редактор раскладки кнопок — поверх игры, с HUD как в игре.
+    /// Раскладка интерфейса — поверх игры, с HUD как в игре: экранные
+    /// кнопки, миникарта и служебная строка (ROADMAP 3.3.9).
     ButtonLayout,
     /// Презентация: ролик по отдельному миру (present/presentation.h).
     /// Открывается из главного меню и закрывается в него; мир под
@@ -81,9 +83,16 @@ enum class Screen {
     /// Клавиши и кнопки: переназначение (К5, W4). Открывается из
     /// настроек, вкладка «Управление».
     InputBinds,
-    /// Развёрнутая книга (books/book.h): из сумки — прочитать, из
-    /// паузы — перечитать.
+    /// Развёрнутая книга (books/book.h): из сумки — прочитать, с
+    /// полки — перечитать.
     Book,
+    /// Полка книг: кнопкой «Книги» из паузы (ROADMAP 3.3.9) — книги
+    /// библиотеки участника, книги из сумки и всегда книга-гайд.
+    Bookshelf,
+    /// Карта крупно (ROADMAP 3.3.9): та же карта участника, что на
+    /// миникарте, большим окном, север вверху. Клавиша M, на телефоне —
+    /// касание миникарты мимо меток.
+    Map,
 };
 
 /// Файл уведомлений сторонних лицензий в ассетах: сборка кладёт его из
@@ -112,8 +121,8 @@ constexpr const char* LEGAL_NOTICES_FILE = "THIRD_PARTY_NOTICES.txt";
 enum class MenuGroup : u8 {
     Character,   ///< развитие персонажа: атрибуты, навыки
     World,       ///< мир вокруг: репутация у фракций
-    Help,        ///< помощь: справка — книга-гайд (ROADMAP 3.3.5); «Игра» —
-                 ///< уже вкладка настроек, имя другое
+    Library,     ///< библиотека: «Книги» — полка книг (ROADMAP 3.3.9);
+                 ///< справка — книга-гайд на ней, своей кнопки у неё нет
 };
 constexpr u32 MENU_GROUPS = 3;
 
@@ -121,9 +130,6 @@ struct MenuEntry {
     config::StrKey label;
     Screen      target;
     MenuGroup   group;
-    /// Раздел — справка: открывает книгу-гайд (UiSystem::openGuide), а
-    /// не экран `target` сам по себе.
-    bool        guide = false;
 };
 const std::vector<MenuEntry>& menuEntries();
 
@@ -196,11 +202,25 @@ struct PauseLayout {
     /// Разделы и статистика целиком; пусто — не влезли и листаются.
     /// По нему подложка обжимает паузу (drawMenuBackdrop).
     Rect block{0.f, 0.f, 0.f, 0.f};
-    /// Библиотека: прочитанные книги значками под разделами (решение
-    /// автора 13 октября 2026). Нет прочитанных — нет и группы.
-    Rect libraryTitle{0.f, 0.f, 0.f, 0.f};
-    std::vector<std::pair<books::BookId, Rect>> books;
 };
+
+/// Полка книг: книга на полке — плитка со значком и названием, под
+/// рядом плиток — доска.
+struct BookshelfLayout {
+    struct Slot {
+        books::BookId id = books::BOOK_NONE;
+        Rect          r{0.f, 0.f, 0.f, 0.f};
+    };
+    Rect panel{0.f, 0.f, 0.f, 0.f};    ///< подложка полки
+    std::vector<Slot> books;
+    std::vector<Rect> planks;          ///< доска под каждым рядом
+};
+
+/// Какие книги стоят на полке и в каком порядке: книга-гайд — всегда и
+/// первой (справка доступна всегда, ROADMAP 3.3.5), дальше — прочитанные
+/// (`shelf`, books::Library) и лежащие в сумке (`bag` — те же биты), по
+/// номеру книги.
+std::vector<books::BookId> shelfBooks(u32 shelf, u32 bag);
 
 /// Раскладка развёрнутой книги: переплёт, страницы и листание.
 ///
@@ -735,6 +755,10 @@ public:
     /// переназначить: на компьютере все, на телефоне — с кнопкой
     /// геймпада (клавиатуры там почти не бывает).
     std::vector<controls::Action> bindRows() const;
+    /// Чем сделать действие на устройстве, которым играют сейчас
+    /// (navSource): кнопка геймпада, а с клавиатурой — кнопка мыши или
+    /// клавиша; пусто — ничем. Подсказка, где экранных кнопок нет.
+    std::string controlLabel(controls::Action a) const;
     BindsLayout bindsLayout() const;
     Scroll bindsScroll;
 
@@ -860,6 +884,9 @@ public:
     /// (ягоды, цветок, волокно); пусто — нечего. Подсказка «Сорвать»
     /// (ROADMAP 3.4.14).
     std::string lookGather;
+    /// Указатель у дороги под прицелом — куда он и далеко ли («К деревне
+    /// — неблизко»); пусто — не он. Подпись без нажатия (3.3.4, шаг 7.1).
+    std::string lookSign;
 
     /// ---- Полоса цели ----
     ///
@@ -930,9 +957,9 @@ public:
     void setWorldPreviewImage(VkImageView view, VkSampler sampler);
 
     /// Раскладки — ровно те, по которым экраны рисуют и ловят касания.
-    /// `shelf` — библиотека участника (books::Library::shelf): по ней
-    /// значки прочитанных книг.
-    PauseLayout pauseLayout(u32 shelf = 0) const;
+    PauseLayout pauseLayout() const;
+    /// `shelf` и `bag` — как у shelfBooks.
+    BookshelfLayout bookshelfLayout(u32 shelf, u32 bag) const;
     BookLayout bookLayout() const;
     MainMenuLayout mainMenuLayout() const;
     PresentationLayout presentationLayout() const;
@@ -1426,19 +1453,25 @@ public:
     /// Выбран этап: перейти к кадру с этим номером.
     std::function<void(u32 shot)> onPresentationGoto;
 
-    // ---- Редактор раскладки кнопок (ТЗ 5.2) ----
+    // ---- Раскладка интерфейса (ТЗ 5.2; ROADMAP 3.3.9) ----
     //
     // Открывается сразу поверх игры: игрок видит HUD таким, каким он
-    // будет, тащит кнопки пальцем и меняет размер выбранной. Пока
-    // экран открыт, раскладка живёт в черновике, а не в настройках:
-    // в settings.cfg она попадает только по «Применить», и после
-    // этого игрок сразу возвращается в игру. «Назад» — отказ.
+    // будет, тащит кнопки, миникарту и служебную строку пальцем или
+    // мышью и меняет размер выбранного. Пока экран открыт, раскладка
+    // живёт в черновике, а не в настройках: в settings.cfg она
+    // попадает только по «Применить», и после этого игрок сразу
+    // возвращается в игру. «Назад» — отказ.
     struct ButtonLayoutDraft {
         std::array<f32, config::Settings::BUTTON_SLOTS> offX{};
         std::array<f32, config::Settings::BUTTON_SLOTS> offY{};
         std::array<f32, config::Settings::BUTTON_SLOTS> size{};
+        /// Элементы HUD (cfg::HudItemSlot): сдвиг в точках холста и
+        /// размер — как HudLayout::ItemPlace.
+        std::array<f32, config::Settings::HUD_ITEMS> hudX{};
+        std::array<f32, config::Settings::HUD_ITEMS> hudY{};
+        std::array<f32, config::Settings::HUD_ITEMS> hudSize{};
         /// Штатная раскладка: все на своих местах, размер — единица.
-        ButtonLayoutDraft() { size.fill(1.f); }
+        ButtonLayoutDraft() { size.fill(1.f); hudSize.fill(1.f); }
     };
     ButtonLayoutDraft layoutEdit{};
     /// Какой раскладка была, когда редактор открыли, — для «Отменить правки».
@@ -1446,6 +1479,9 @@ public:
     /// Выбранная кнопка: слот раскладки и её номер во вводе.
     i32 layoutSelSlot = -1;
     u32 layoutSelId   = 0;
+    /// Выбранный элемент HUD (cfg::HudItemSlot); −1 — не элемент. Выбран
+    /// или он, или кнопка.
+    i32 layoutSelHud  = -1;
     /// Растёт, когда черновик поменяли кнопки редактора (сброс,
     /// по умолчанию, размер), — ввод по нему узнаёт, что пора взять
     /// раскладку из черновика. Перетаскивание его не трогает: ввод
@@ -1464,6 +1500,34 @@ public:
     void layoutRevert();
     /// «По умолчанию»: все кнопки на штатных местах и штатного размера.
     void layoutDefaults();
+    /// Элемент HUD `item` (cfg::HudItemSlot) — выбранным: «−» и «+»
+    /// меняют его размер.
+    void layoutSelectHud(u32 item);
+    /// Где стоит элемент HUD на экране раскладки — по черновику.
+    Rect layoutHudItem(u32 item) const { return layout_.item(item); }
+
+    // ---- Карта (ROADMAP 3.3.9) — для проверок ----
+    /// Метки миникарты и карты крупно последнего кадра: место и где на
+    /// экране.
+    /// area — место, о котором только узнал: область, а не метка (3.3.9,
+    /// шаг 10); x, y — середина области или точка у края.
+    struct MapMarkView { map::Place place; bool quest = false; f32 x = 0.f, y = 0.f; bool area = false; };
+    std::vector<MapMarkView> mapMarks(bool big) const;
+    /// Выбранная метка: есть ли, показано ли описание, какое место.
+    bool mapPickOn() const       { return mapPick_.on; }
+    bool mapPickDetails() const  { return mapPick_.details; }
+    map::Place mapPickPlace() const { return mapPick_.place; }
+    /// Область карты крупно и её кнопки масштаба.
+    Rect mapScreenArea() const;
+    Rect mapZoomButton(bool in) const;
+    /// Карта крупно: блоков от середины до верхнего края, предел
+    /// отдаления и что под серединой — как в последнем кадре.
+    f32       mapRange() const    { return mapRangeNow(); }
+    f32       mapRangeMax() const { return mapRangeMax_; }
+    glm::vec2 mapOrigin() const   { return mapOrigin_; }
+    /// Колесо мыши над картой крупно: масштаб к точке под курсором.
+    /// false — курсор не над ней.
+    bool mapWheel(f32 dy);
     /// Размер выбранной кнопки на шаг больше (`dir` > 0) или меньше.
     void layoutResize(i32 dir);
     static constexpr f32 LAYOUT_SIZE_STEP = 0.1f;
@@ -1508,6 +1572,8 @@ public:
         if (s == screen) return;
         // Черновик атрибутов живёт один заход на экран.
         if (s == Screen::Attributes) attrDraft = {};
+        // Карта крупно открывается на игроке; масштаб помнится.
+        if (s == Screen::Map) { mapCamSet_ = false; mapGesture_ = MapGesture{}; }
         for (u32 i = 0; i < navDepth; ++i) {
             if (navStack[i] == s) { navDepth = i; screen = s; return; }
         }
@@ -1640,11 +1706,12 @@ public:
     /// открытии: язык и реестры могли смениться. Открытая книга
     /// шелестит страницами (ROADMAP 3.3.8).
     void openBook(books::BookId id);
-    /// Справка: книга-гайд из паузы (ROADMAP 3.3.5). На полке — открыть;
-    /// в сумке (`bagSlot`) — прочитать командой участника, как «Читать»
-    /// в сумке: книга уйдёт на полку и откроется. Нет ни там, ни там —
-    /// просто открыть: справка доступна всегда.
-    void openGuide(bool onShelf, i32 bagSlot);
+    /// Книга с полки (ROADMAP 3.3.9). Прочитана — открыть; в сумке
+    /// (`bagSlot`) — прочитать командой участника, как «Читать» в сумке:
+    /// книга уйдёт в библиотеку и откроется. Нет ни там, ни там —
+    /// просто открыть: так стоит на полке книга-гайд, справка доступна
+    /// всегда.
+    void openShelfBook(books::BookId id, bool onShelf, i32 bagSlot);
     books::BookId openBookId() const { return openBook_.id; }
     /// Разворот, на котором открыта книга, и сколько их — по раскладке
     /// последнего кадра книги.
@@ -1672,6 +1739,36 @@ private:
     void drawTargetBar();
     void drawResonanceBar(player::Player& player);
     void drawStatusIcons(player::Player& player);
+    // ---- Карта (ROADMAP 3.3.9; ui_system_map.cpp) ----
+    /// Как мир ложится на экран: точка мира под серединой, масштаб и
+    /// базис «вперёд — вверх» (у миникарты — взгляд игрока, у карты
+    /// крупно — север).
+    struct MapView {
+        glm::vec2 origin{ 0.f };     ///< мир (x, z) под серединой
+        glm::vec2 center{ 0.f };     ///< середина на экране
+        f32       scale = 1.f;       ///< точек экрана на блок
+        glm::vec2 fw{ 0.f, -1.f };   ///< мир: что вверху экрана
+        glm::vec2 right{ 1.f, 0.f }; ///< мир: что справа
+        glm::vec2 toScreen(f32 wx, f32 wz) const {
+            const glm::vec2 d{ wx - origin.x, wz - origin.y };
+            return center + glm::vec2(glm::dot(d, right), -glm::dot(d, fw)) * scale;
+        }
+    };
+    /// Исследованная земля: ряды ячеек одного цвета — по
+    /// четырёхугольнику. `circle` — круг радиуса `rangeZ` блоков,
+    /// иначе прямоугольник ±rangeX × ±rangeZ (только без поворота).
+    void drawMapTerrain(const map::KnownMap& km, const MapView& v,
+                        f32 rangeX, f32 rangeZ, bool circle, f32 alpha);
+    /// Область места, о котором только узнал (3.3.9, шаг 10): круг
+    /// радиуса `r` точек — залитый (`fill`) и с контуром; с `clipR` > 0
+    /// контур — только внутри круга (clipC, clipR): так на миникарте, у
+    /// которой обрезки нет.
+    void drawMapArea(f32 x, f32 y, f32 r, UiColor c, bool fill,
+                     glm::vec2 clipC = glm::vec2(0.f), f32 clipR = 0.f);
+    /// Метка «✕» с тёмной обводкой; `s` — полуразмах.
+    void drawMapMark(f32 x, f32 y, f32 s, UiColor c);
+    /// Миникарта на HUD — в своём месте раскладки (HudLayout::minimap).
+    void drawMinimap(player::Player& player);
     /// Подсказка «использовать»: отпирает ремесло и зачарование.
     void drawInteractPrompt();
     void drawHudResources(player::Player& player);
@@ -1766,6 +1863,11 @@ private:
     void drawQuestLogScreen(player::Player& player);
     /// Текущая цель на HUD: что делать прямо сейчас.
     void drawQuestTracker(player::Player& player);
+    /// Подпись указателя под прицелом (lookSign) — без нажатия.
+    void drawSignCaption();
+    /// Строка цели на HUD после названия: счёт и сторона к месту
+    /// (3.3.4, шаг 6); нечего сказать — пусто.
+    std::string questTrackerLine(player::Player& player, const quests::Quest& q) const;
     /// Отметки по краю экрана: откуда игрока бьют.
     void drawHurtMarks(player::Player& player);
     /// Указатель на оставленное там, где игрок пал.
@@ -1786,6 +1888,8 @@ private:
     void drawLegalScreen();
     void drawInputBindsScreen();
     void drawBookScreen();
+    void drawBookshelfScreen(player::Player& player);
+    void drawMapScreen(player::Player& player);
     /// Разложить открытую книгу на страницы ширины `w` и высоты `h`
     /// (поле текста страницы): каждая глава — с новой страницы, запись
     /// не рвётся между страницами. У книги с главами впереди —
@@ -1824,6 +1928,88 @@ private:
     f32 drawPerfMeter(f32 x, f32 y, f32 cell, dbg::Grade g, UiColor tone);
     /// Редактор раскладки: рамки кнопок, панель и подсказка.
     void drawButtonLayoutEditor();
+    /// Места элементов HUD — в раскладку: на экране раскладки — из
+    /// черновика, иначе — из настроек. Зовётся каждым кадром: элементов
+    /// два, и раскладку ради них не пересобирать.
+    void syncHudItems();
+    /// Элемент HUD, который сейчас тащат на экране раскладки: какой,
+    /// где его взяли относительно левого верхнего угла.
+    struct HudDrag {
+        bool active = false;
+        u32  item = 0;
+        f32  grabX = 0.f, grabY = 0.f;
+    };
+    HudDrag hudDrag_{};
+    /// Метка карты, как её нарисовали в этом кадре: для касаний и
+    /// наведения (шаги 5–6 ROADMAP 3.3.9).
+    struct MapMarkHit {
+        map::Place place;
+        u8         how = 0;
+        bool       quest = false;
+        glm::vec2  at{ 0.f };
+        f32        r = 0.f;
+        /// Область места, о котором только узнал (at — её середина, r —
+        /// радиус на экране); касание внутри круга — её, если рядом нет
+        /// метки.
+        bool       area = false;
+        u16        toldBy = 0;   ///< кто рассказал (KnownPlace::toldBy)
+    };
+    std::vector<MapMarkHit> minimapMarks_;
+    std::vector<MapMarkHit> bigMapMarks_;
+    /// Выбранная метка: касанием (подпись, второе касание —
+    /// описание) или щелчком (сразу описание). Гаснет сама.
+    struct MapPick {
+        bool       on = false;
+        bool       details = false;
+        bool       big = false;          ///< на карте крупно, а не на миникарте
+        map::Place place;
+        f32        age = 0.f;
+    };
+    MapPick mapPick_{};
+    /// Карта крупно: что под серединой (мир x, z) и сколько блоков от
+    /// середины до верхнего края, как его выбрал игрок. Открыли заново —
+    /// середина на игроке (mapCamSet_), масштаб помнится. На экране —
+    /// mapRangeNow(): не дальше mapRangeMax_, рамки исследованного
+    /// (решение автора 19 октября 2026).
+    glm::vec2 mapOrigin_{ 0.f };
+    f32       mapRange_ = 128.f;
+    f32       mapRangeMax_ = 128.f;
+    bool      mapCamSet_ = false;
+    f32  mapRangeNow() const;
+    /// Точек экрана на блок на карте крупно.
+    f32  mapScale() const;
+    /// Пальцы и мышь на карте крупно: один ведёт карту, два — ещё и
+    /// щиплют. Повели дальше касания — это не нажатие метки.
+    struct MapGesture {
+        i32       id[2] = { -1, -1 };
+        glm::vec2 at[2]{};
+        glm::vec2 start{ 0.f };
+        bool      moved = false;
+    };
+    MapGesture mapGesture_{};
+    /// Касание на карте крупно (phase — как у routeTouch); true — оно
+    /// карты: ведение или щипок.
+    bool mapGestureTouch(i32 id, f32 px, f32 py, int phase);
+    /// Приблизить (k < 1) или отдалить (k > 1) карту крупно, не сдвигая
+    /// точку экрана (x, y).
+    void mapZoomAt(f32 k, f32 x, f32 y);
+    /// Сдвинуть карту крупно за пальцем на (dx, dy) точек экрана.
+    void mapPan(f32 dx, f32 dy);
+    /// Держать карту крупно в рамке исследованного: край окна не выходит
+    /// за неё, отдаление — пока она не поместится вся.
+    void clampMapCam(const map::KnownMap* km, const glm::vec2& feet);
+    /// Касание или щелчок по карте в (x, y): метка рядом — подпись, по
+    /// ней же второй раз — описание; мимо меток на миникарте — карта
+    /// крупно.
+    void mapTap(bool big, f32 x, f32 y, bool click);
+    /// Ближайшая к (x, y) метка в пределах досягаемости пальца.
+    const MapMarkHit* mapMarkAt(const std::vector<MapMarkHit>& marks, f32 x, f32 y) const;
+    /// Подпись над меткой и описание места.
+    void drawMapInfo(player::Player& player, const std::vector<MapMarkHit>& marks,
+                     bool big, const Rect& bounds);
+    /// Куда игрок смотрел по горизонтали в последний раз: глядя прямо
+    /// вниз или вверх, направления нет — миникарта держит прежнее.
+    glm::vec2 mapHeading_{ 0.f, -1.f };
     /// Сказать игре, что настройки поменялись.
     ///
     /// Раньше это был лямбда-объект на стеке drawSettingsScreen, и

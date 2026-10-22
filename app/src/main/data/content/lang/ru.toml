@@ -251,6 +251,11 @@
 "The old diggings are empty now. Some of us have nothing to do." = "Старые выработки опустели. Кому-то из нас теперь нечем заняться."
 
 # ---- Обстоятельства деревни (dialogues.toml, раздел situation) ----
+"Nobody fears the night any more. The children play outside until dark again." = "Ночи больше никто не боится. Дети снова играют на улице дотемна."
+"No more standing at the edge of the village all night. Now I keep watch by my own door." = "Больше не стою ночами на краю деревни. Теперь стерегу у своего порога."
+"The roads are calm, and people come to buy again. Good for trade, good for all of us." = "На дорогах спокойно, и за товаром снова приходят. Торговле хорошо — и всем нам тоже."
+"Look at the fires by the well. Every one of them is for what you have done for us." = "Посмотри на огни у колодца. Каждый из них — за твои дела для нас."
+"We sing at the well again, like in the old days. It is your doing, and everyone knows it." = "У колодца снова поют, как в старые времена. Это твоих рук дело, и все это знают."
 "Beasts prowl close to the village. Nobody goes far after dark." = "Звери бродят у самой деревни. В темноте далеко никто не ходит."
 "Blood was spilled here. The guards keep watch at the edge of the village." = "Здесь пролилась кровь. Стража стоит на краю деревни."
 "The roads are dangerous now. Caravans go missing." = "На дорогах опасно. Караваны пропадают."
@@ -363,13 +368,14 @@
 # происходила никогда — и проценты с эс попадали игроку на
 # экран как есть. Подставлять сюда нечего и по смыслу: у
 # «дойти» цель — место, а не имя, и место называется
-# координатами отдельной строкой.
+# словами отдельной строкой (сторона, даль, ориентир, примета;
+# 3.3.4, шаг 6.1), без координат.
 "Scout nearby" = "Разведка"
-"Explore the area near the village." = "Осмотреть окрестности деревни."
-"Scout the ruins" = "Старые развалины"
-"Locate the old ruins." = "Найти древние руины."
+"Go and see it with your own eyes, it is not far." = "Сходить и посмотреть своими глазами — это недалеко."
+"Have a look" = "Взглянуть"
+"Someone saw it from afar; find it and look at it up close." = "Кто-то видел это издалека — найти и осмотреть вблизи."
 "Chart the way" = "Проложить путь"
-"Reach the coordinates shown on your map." = "Дойти до места, указанного на карте."
+"Find the way there; it will stay on your map." = "Найти туда дорогу — она останется на карте."
 "Expedition" = "Дальний поход"
 "Travel far from safety to explore." = "Уйти далеко от обжитых мест."
 "Beyond the veil" = "За грань"
@@ -414,11 +420,45 @@
 "A delivery that will be remembered." = "Доставка, которую запомнят."
 
 # ---- Задания: добавки к описанию ----
-"Target: (%d, %d, %d)." = "Цель: (%d, %d, %d)."
-"Ruins at (%d, %d), buried %d blocks down." = "Руины в (%d, %d), закопано на %d блоков вглубь."
+"Buried %d blocks under the ruin." = "Закопано на %d блоков под руиной."
 "materials" = "материалы"
 
 # ---- Сюжетная цепочка ----
+"What the village lacks" = "Чего не хватает деревне"
+"The elder has no errand for a stranger yet, only a worry: the village is short of something it cannot do without." = """\
+    Поручений для чужака у старосты пока нет — есть забота: деревне не \
+    хватает того, без чего ей не прожить."""
+"Food for the village" = "Еда для деревни"
+"The storehouse is nearly empty, and there are more mouths than meals. Bring food." = """\
+    Склад почти пуст, а ртов больше, чем еды. Принести съестного."""
+"What the storehouse lacks" = "Чего нет на складе"
+"The village is running out of something it needs every day, and the trader cannot get more. Bring it." = """\
+    У деревни кончается то, без чего не обойтись и дня, а торговцу его \
+    не достать. Принести."""
+"Beasts at the fence" = "Звери у ограды"
+"Beasts from a den nearby come to the fence at night. Thin them out, so that people dare to step outside again." = """\
+    По ночам к ограде подходят звери из логова неподалёку. Проредить \
+    их, чтобы люди снова решались выйти за порог."""
+"Thank you. Strangers seldom take on our troubles. Now listen: there is more to be done." = """\
+    Спасибо. Чужие редко берутся за наши беды. А теперь слушай: дело \
+    есть и поважнее."""
+"So the road is still open, and the neighbours still stand. That is a weight off my heart." = """\
+    Значит, дорога ещё открыта, и соседи стоят. С души камень."""
+"From up there the whole valley is in view. Now you know where the trouble hides." = """\
+    Сверху видна вся долина. Теперь ты знаешь, где прячется беда."""
+"What the ruins kept is yours now. Use it better than those who walled it up." = """\
+    Что хранили руины, теперь твоё. Распорядись им лучше тех, кто его \
+    замуровал."""
+"There are fewer beasts, and people walk the road again. But something still stirs beneath the earth." = """\
+    Зверей стало меньше, люди снова ходят по дороге. Но под землёй \
+    что-то ещё ворочается."""
+"It is over. What waited down there waits no longer. The village owes you its quiet nights." = """\
+    Всё кончено. То, что ждало внизу, больше не ждёт. Деревня обязана \
+    тебе спокойными ночами."""
+"So the dead forest is real. Then so is the castle." = """\
+    Значит, мёртвый лес и правда есть. Тогда есть и замок."""
+"Nobody from here has ever gone that far. And yet here you stand again." = """\
+    Отсюда так далеко не ходил никто. А ты снова здесь."""
 "The road to the neighbours" = "Дорога к соседям"
 "The elder asks you to follow the stone road to the next village and find out why nobody comes from there." = """\
     Старик просит дойти до соседней деревни по каменной дороге и \
@@ -449,7 +489,8 @@
     живёт на его дне, ждёт уже давно. Покончить с ним."""
 
 "Need %d." = "Нужно %d."
-"Head for (%d, %d)." = "Идти к (%d, %d)."
+"Bring: %s, %d." = "Принести: %s, %d шт."
+"What next?" = "Что дальше?"
 
 # ---- Первая цель ----
 "Find people" = "Найти людей"
@@ -846,6 +887,7 @@
 "Made from: %s" = "Из чего: %s"
 "READ" = "ЧИТАТЬ"
 "The book is now in the pause menu" = "Книга — на полке в паузе"
+"Unread" = "Не прочитана"
 "You already have it" = "Уже есть"
 "Nothing to make right now. The Book of Recipes tells what is made of what." = "Сейчас сделать нечего. Что из чего делают — в книге рецептов."
 "Nothing to make right now. The Book of Recipes tells what is made of what: any village elder sells it." = "Сейчас сделать нечего. Что из чего делают — в книге рецептов: её продаёт староста любой деревни."
@@ -856,7 +898,7 @@
 "The road begins here" = "Здесь начинается дорога"
 "You are a traveller at the edge of the settled lands. A few villages and the roads between them are near; beyond them the land grows wild, and under its hills sleep old ruins, lairs and dungeons." = "Ты — путник на краю обжитых земель. Рядом — несколько деревень и дороги между ними; дальше земля дичает, а под холмами спят старые руины, логова и подземелья."
 "Further still lies the Black Forest, where the land itself has gone wrong. What waits there, the road will show." = "Ещё дальше — Чёрный лес, где сама земля стала недоброй. Что ждёт там — покажет дорога."
-"These notes tell how to live on the road. Once read, the book leaves your bag; the Help button in the pause menu opens it any time." = "Эти записки — о том, как жить в пути. Прочитанная, книга уйдёт из сумки; кнопка «Справка» в паузе откроет её в любой момент."
+"These notes tell how to live on the road. Once read, the book leaves your bag for the shelf: the Books button in the pause menu opens it any time." = "Эти записки — о том, как жить в пути. Прочитанная, книга уйдёт из сумки на полку: кнопка «Книги» в паузе откроет её в любой момент."
 "First steps" = "Первые шаги"
 "You start with empty hands. Usually a marker stands next to you: a post with a torch on the side of the village nearby, or, where no village is near, a small field well." = "Начинаешь ты с пустыми руками. Обычно рядом стоит знак: столб с факелом на стороне ближней деревни, а где деревни рядом нет — маленький полевой колодец."
 "Hold the Mine button on a tree or a bush: branches come off by hand and give a [item:stick] stick, sometimes [item:leaves] leaves. Gravel crumbles into [item:flint] flint." = "Удерживай кнопку «Добыча» на дереве или кусте: ветки ломаются руками и дают [item:stick] палку, иногда [item:leaves] листья. Щебень рассыпается [item:flint] кремнём."
@@ -867,6 +909,7 @@
 "Some buttons appear only when they are needed: Finisher once you have earned it, Guard and Dash when you learn them, Place block and Use item when your hand holds something to place or use. Holding a button shows its name." = "Иные кнопки появляются, когда в них есть нужда: «Добивание» — когда ты его заслужил, «Защита» и «Рывок» — когда научишься, «Поставить блок» и «Предмет» — когда в руке есть что ставить или чем пользоваться. Удержание кнопки показывает её имя."
 "Look at a villager, a workbench or a plant and press Interact: to talk, to work at a station, to pick berries." = "Наведи взгляд на жителя, верстак или растение и нажми «Действие»: поговорить, поработать у станка, сорвать ягоды."
 "The belt is the lower row of the bag: what lies there is at hand. In the settings the buttons can be moved and the stick put on the right; on a computer, keys and mouse buttons are set there too, on the Keys and buttons screen." = "Пояс — нижний ряд сумки: что лежит там, то под рукой. В настройках кнопки можно переставить, а стик — перенести вправо; на компьютере там же, на экране «Клавиши и кнопки», задаются клавиши и кнопки мыши."
+"The round map shows only the land you have walked and the places you have found. Touch a mark for its name, touch it again for more; touch the map elsewhere to open it large, where a finger drags it and a pinch zooms. On a computer M opens the large map, the wheel zooms and the mouse drags it; hold Tab to point at the marks of the small one. It can be turned off on the UI tab of the settings." = "Круглая карта показывает только землю, где ты прошёл, и места, что ты нашёл. Коснись метки — будет имя, ещё раз — подробности; коснись карты мимо меток — она откроется крупно: там её ведут пальцем и приближают щипком. На компьютере крупную карту открывает M, колесо приближает её, а мышь ведёт; чтобы навести курсор на метки маленькой, держи Tab. Выключить её можно во вкладке «Интерфейс» настроек."
 "Health, stamina and death" = "Здоровье, выносливость и смерть"
 "Three bars: health, mana and stamina. Running and fighting tire you, and blocked blows cost stamina; under water you also have breath, and it runs out." = "Три полосы: здоровье, мана и выносливость. Бег и бой утомляют, а принятый на защиту удар стоит выносливости; под водой ещё и дыхание, и оно кончается."
 "Food heals: [item:bread] bread, an [item:apple] apple, [item:berry_red] berries, cooked meat. A [item:potion_health_small] health potion heals more, and other potions bring back mana and stamina." = "Еда лечит: [item:bread] хлеб, [item:apple] яблоко, [item:berry_red] ягоды, жареное мясо. [item:potion_health_small] Зелье здоровья лечит сильнее, а другие зелья возвращают ману и выносливость."
@@ -889,6 +932,7 @@
 "Strike with Attack. Hold Guard to take blows on your weapon; under guard you walk slowly, and no guard covers your back. Once a guard has taught you, raise it right as a blow comes, and you parry: the attacker is stunned." = "Бей кнопкой «Удар». Держи «Защиту», чтобы принимать удары на оружие; под защитой идёшь медленно, и со спины защиты нет. Когда научит страж — подними её в самый миг удара, и отобьёшь: нападавший оглушён."
 "Hits in a row build Resonance: five steps, and each makes you stronger and quicker. Three seconds without a hit, and it fades." = "Удары подряд копят Резонанс: пять ступеней, и каждая делает тебя сильнее и быстрее. Три секунды без удара — и он угасает."
 "At full Resonance the Finisher is ready: a great blow shaped by the weapon in hand — a sweep of the sword, a crash of the axe, a long thrust of the spear." = "На полном Резонансе готово «Добивание» — большой удар по форме оружия в руке: размах меча, удар топора, длинный выпад копья."
+"Strike it with the Finisher button on the screen; on a computer, with the middle mouse button; on a gamepad, with R3, a press of the right stick. While it is ready, the words above the Resonance bar name the button. Each can be changed on the Keys and buttons screen." = "Бьют его кнопкой «Добивание» на экране; на компьютере — средней кнопкой мыши; на геймпаде — R3, нажатием правого стика. Пока оно готово, надпись над шкалой Резонанса называет кнопку. Любую из них можно сменить на экране «Клавиши и кнопки»."
 "The dash is learned on the road: a short burst that carries you out of harm's way." = "Рывку учатся в пути: короткий бросок уносит из-под удара."
 "Growing stronger" = "Как становятся сильнее"
 "Experience brings levels, and levels bring points. In the pause menu spend them on attributes — strength, agility, intelligence, endurance — and on skills." = "Опыт приносит уровни, уровни — очки. В паузе вкладывай их в атрибуты — силу, ловкость, разум, стойкость — и в навыки."
@@ -899,3 +943,77 @@
 "Rain, snow and storms pass over the land; water puts out fire." = "По земле проходят дождь, снег и бури; вода гасит огонь."
 "Saving" = "Сохранение"
 "The world saves itself from time to time and when you leave to the main menu. The disk button in the pause menu opens the save slots." = "Мир сохраняется сам — время от времени и при выходе в главное меню. Кнопка с дискетой в паузе открывает слоты сохранений."
+
+# Карта: миникарта, карта крупно и их метки (ROADMAP 3.3.9).
+"Dungeon" = "Подземелье"
+"Tree dungeon" = "Дерево-подземелье"
+"Castle" = "Замок"
+"Watchtower" = "Сторожевая башня"
+"Ruin" = "Руина"
+"Lair" = "Логово"
+"Wolf den" = "Волчье логово"
+"Bone field" = "Костяное поле"
+"Goblin camp" = "Гоблинская стоянка"
+"Slime bog" = "Слизневая топь"
+"Farmstead" = "Хлебная деревня"
+"Stonemason village" = "Каменная деревня"
+"Garrison" = "Сторожевая деревня"
+"Woodland hamlet" = "Лесная деревня"
+"Quest goal" = "Цель задания"
+"Hostile: expect a fight" = "Враждебное место: здесь будет бой"
+"Friendly: people, trade, tasks" = "Дружелюбное место: люди, торговля, задания"
+"Landmark: easy to spot from afar" = "Ориентир: виден издалека"
+"You have been here" = "Вы здесь бывали"
+"Known from a task" = "Известно из задания"
+"Heard from the locals" = "Слышал от местных"
+"You are here" = "Вы здесь"
+"%d m %s" = "%d м %s"
+"to the north" = "к северу"
+"to the north-east" = "к северо-востоку"
+"to the east" = "к востоку"
+"to the south-east" = "к юго-востоку"
+"to the south" = "к югу"
+"to the south-west" = "к юго-западу"
+"to the west" = "к западу"
+"to the north-west" = "к северо-западу"
+"Map" = "Карта"
+"Free cursor" = "Свободный курсор"
+# Область места, о котором только узнал, и рассказы жителей (3.3.9,
+# шаги 10–11; решение автора 21 октября 2026).
+"%s (somewhere here)" = "%s (где-то здесь)"
+"From the task \"%s\"" = "Из задания «%s»"
+"Told by: %s" = "Со слов: %s"
+"You are in this area" = "Вы в этой области"
+"About %d m %s" = "Около %d м %s"
+"Come closer to find the exact place" = "Подойдите ближе — место откроется"
+"What is there around here?" = "Что тут поблизости?"
+"Around here? %s — %s, %s." = "Тут поблизости? %s — %s, %s."
+"close by" = "совсем рядом"
+"a fair walk away" = "неблизко"
+"far away" = "далеко"
+"Anything else nearby?" = "А ещё что-нибудь?"
+"I know of nothing nearby that you have not seen yourself." = "Поблизости нет ничего, чего бы вы сами не видели."
+# Где место — словами, без координат (3.3.4, шаг 6; решение автора
+# 21 октября 2026): map/place_words.h, content/places.toml.
+"%s: you are here." = "%s: вы здесь."
+"%s: somewhere around here." = "%s: где-то здесь, в округе."
+"Sign: %s" = "Примета: %s"
+"The goal is right here." = "Цель — прямо здесь."
+"around here" = "где-то здесь"
+"Signpost" = "Указатель"
+"To the village" = "К деревне"
+"Goal: %s, %s." = "Цель: %s, %s."
+"near a village" = "у деревни"
+"near a dungeon entrance" = "у входа в подземелье"
+"near a giant hollow tree" = "у огромного полого дерева"
+"near a beasts' lair" = "у звериного логова"
+"near a castle" = "у замка"
+"near a watchtower" = "у сторожевой башни"
+"near old ruins" = "у старых развалин"
+"A well in the middle with houses around it; smoke rises over the roofs." = "Колодец посередине, вокруг дома; над крышами вьётся дым."
+"A low brick gatehouse with torches on its corner posts; steps lead down inside." = "Низкая кирпичная сторожка с факелами на угловых столбах; внутри ступени уходят вниз."
+"A huge hollow tree above the forest, with a door at its foot." = "Огромное полое дерево выше леса, у его подножия — дверь."
+"Gnawed bones, dug-up earth and trampled grass all around." = "Кругом обглоданные кости, разрытая земля и вытоптанная трава."
+"High stone walls with towers, deep in a dark forest." = "Высокие каменные стены с башнями в глубине тёмного леса."
+"A tall square stone tower with a lantern on top, seen from afar and at night." = "Высокая квадратная каменная башня с фонарём наверху — видна издалека и ночью."
+"Broken stone walls of an old house, with fallen stones all around." = "Обрушенные каменные стены старого дома, вокруг — упавшие камни."

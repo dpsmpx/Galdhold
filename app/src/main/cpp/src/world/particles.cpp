@@ -126,6 +126,7 @@ void Particles::emit(const Burst& b) {
         const u32 src = (b.color2 != 0 && frand() < 0.5f) ? b.color2 : b.color;
         p.color = shade(src, 0.86f + frand() * 0.28f);
         p.sky = lastSky_;
+        p.cullRadius = b.cullRadius;
         p.probed = false;
         p.resting = false;
         p.alive = true;
@@ -189,7 +190,8 @@ void Particles::update(VoxelWorld& world, const glm::vec3& eye, f32 dt) {
         const f32 dx = p.pos.x - eye.x;
         const f32 dy = p.pos.y - eye.y;
         const f32 dz = p.pos.z - eye.z;
-        const bool tooFar = dx * dx + dy * dy + dz * dz > cullSq;
+        const f32 d2 = dx * dx + dy * dy + dz * dz;
+        const bool tooFar = p.cullRadius > 0.f ? d2 > p.cullRadius * p.cullRadius : d2 > cullSq;
 
         if (p.life <= 0.f || tooFar || p.pos.y < -8.f) {
             p.alive = false;

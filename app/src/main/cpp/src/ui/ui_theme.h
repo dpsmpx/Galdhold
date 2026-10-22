@@ -187,6 +187,12 @@ constexpr UiColor Accent        = rgba(0xF2, 0xB3, 0x3D, 255);
 constexpr UiColor AccentPressed = rgba(0xFF, 0xD4, 0x78, 255);
 constexpr UiColor Danger        = rgba(0xC4, 0x44, 0x3C, 255);
 constexpr UiColor Success       = rgba(0x4F, 0xA8, 0x4A, 255);
+/// Метки карты по категориям (ROADMAP 3.3.9): светлые, чтобы читались
+/// поверх земли, и с тёмной обводкой.
+constexpr UiColor MapQuest      = rgba(0xF2, 0xB3, 0x3D, 255);   ///< цель задания — акцент
+constexpr UiColor MapHostile    = rgba(0xF2, 0x6B, 0x5E, 255);
+constexpr UiColor MapFriendly   = rgba(0x7F, 0xD9, 0x74, 255);
+constexpr UiColor MapLandmark   = rgba(0xE8, 0xEC, 0xF2, 255);
 
 // -- журнал событий (3.3.5): вид события — тоном строки --
 // Красное — опасное и плохое, зелёное — хорошее, синее — рядовое

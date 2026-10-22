@@ -74,16 +74,18 @@ QuestTemplateRegistry::QuestTemplateRegistry() {
     // «%s», которому нечего было подставить: название копировалось
     // через snprintf(dst, "%s", pattern), подстановка не
     // происходила никогда — и процент с эс попадали игроку в
-    // журнал как есть. Место, куда идти, называется координатами
-    // отдельной фразой, см. questDescription().
+    // журнал как есть. Цель — настоящее место (башня, руина, логово,
+    // вход подземелья, деревня; решение автора 21 октября 2026); что
+    // это и где — словами, у места (map::questWay), поэтому шаблоны о
+    // месте не говорят.
     set(QuestType::Explore, QuestDifficulty::Trivial,
-        "Scout nearby",   "Explore the area near the village.",
+        "Scout nearby",   "Go and see it with your own eyes, it is not far.",
         1, 1, 40, 8, 3);
     set(QuestType::Explore, QuestDifficulty::Easy,
-        "Scout the ruins","Locate the old ruins.",
+        "Have a look",    "Someone saw it from afar; find it and look at it up close.",
         1, 1, 120, 20, 8);
     set(QuestType::Explore, QuestDifficulty::Normal,
-        "Chart the way",  "Reach the coordinates shown on your map.",
+        "Chart the way",  "Find the way there; it will stay on your map.",
         1, 1, 350, 55, 15);
     set(QuestType::Explore, QuestDifficulty::Hard,
         "Expedition",     "Travel far from safety to explore.",

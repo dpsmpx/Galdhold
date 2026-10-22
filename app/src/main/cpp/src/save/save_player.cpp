@@ -12,6 +12,7 @@
 #include "../progression/skill_tree.h"
 #include "../progression/abilities.h"
 #include "../books/book.h"
+#include "../map/known_map.h"
 #include "../quests/quest.h"
 #include "../quests/story.h"
 #include "../factions/faction.h"
@@ -309,6 +310,13 @@ void serializePlayer(ByteWriter& w, ecs::Registry& reg, ecs::Entity player) {
     {
         const auto* lib = reg.get<books::Library>(player);
         w.varU32(lib ? lib->shelf : 0u);
+    }
+
+    // Карта: открытые места и исследованная земля (ROADMAP 3.3.9). Без
+    // неё загрузка стирала бы с миникарты всё пройденное.
+    {
+        const auto* km = reg.get<map::KnownMap>(player);
+        map::write(w, km ? *km : map::KnownMap{});
     }
 
     serializeInventory(w, reg, player);
@@ -626,6 +634,13 @@ bool deserializePlayer(ByteReader& r, ecs::Registry& reg, ecs::Entity player) {
         if (shelf & ~books::LIBRARY_ALL) return false;
         if (!reg.get<books::Library>(player)) reg.add(player, books::Library{});
         if (auto* lib = reg.get<books::Library>(player)) lib->shelf = shelf;
+    }
+
+    {
+        map::KnownMap km;
+        if (!map::read(r, km)) return false;
+        if (auto* cur = reg.get<map::KnownMap>(player)) *cur = std::move(km);
+        else reg.add(player, std::move(km));
     }
 
     if (!deserializeInventory(r, reg, player)) return false;

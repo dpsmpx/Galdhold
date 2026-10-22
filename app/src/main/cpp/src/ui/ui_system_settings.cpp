@@ -21,9 +21,9 @@ u32 settingsRowCount(SettingsTab tab, bool desktop) {
         // редактор раскладки и в «Клавиши и кнопки» (К5, W4).
         case SettingsTab::Input:  return 11u;
         // Масштаб, прозрачность, кадры в секунду, координаты, рамка
-        // цели (3.3.5), вход в окно отладки; на компьютере — ещё полный
-        // экран (К5, W5).
-        case SettingsTab::Ui:     return 6u + (desktop ? 1u : 0u);
+        // цели (3.3.5), миникарта (3.3.9), вход в окно отладки; на
+        // компьютере — ещё полный экран (К5, W5).
+        case SettingsTab::Ui:     return 7u + (desktop ? 1u : 0u);
         case SettingsTab::Audio:  return 3u;
         // Язык, автосейв, его интервал, журнал; снимок мира и слои
         // генерации — кнопками. Правовая информация — в главном меню.
@@ -181,6 +181,7 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
             StrKey::Binds_Title,
             StrKey::Settings_UiScale,      StrKey::Settings_UiOpacity,
             StrKey::Settings_ShowFps,      StrKey::Settings_ShowCoordinates,
+            StrKey::Settings_Minimap,
             StrKey::Settings_Master,       StrKey::Settings_Music,
             StrKey::Settings_Sfx,          StrKey::Settings_Language,
             StrKey::Settings_Autosave,     StrKey::Settings_AutosaveInterval,
@@ -291,8 +292,9 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
                              0.2f, 1.0f, T(StrKey::Settings_ButtonOpacity),
                              0.05f, [this](float v){ cfg::settings().buttonOpacity = v; notifySettingsChanged(); }, SliderUnit::Percent);
             }
-            // Раскладка кнопок (ТЗ 5.2): нажал — и сразу видишь HUD,
-            // по которому раскладываешь. Тумблер «режим перемещения»
+            // Раскладка интерфейса (ТЗ 5.2; было «Раскладка кнопок»,
+            // ROADMAP 3.3.9): нажал — и сразу видишь HUD, по которому
+            // раскладываешь: кнопки, миникарту и служебную строку. Тумблер «режим перемещения»
             // заставлял выходить из настроек, чтобы увидеть, что вышло.
             if (Rect r; nextRow(r)) {
                 drawButton(r, T(StrKey::Settings_ButtonLayout), ButtonTone::Normal,
@@ -357,6 +359,15 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
                     });
                     toggleWidget(ui_, r, idx, &s.fullscreen, T(StrKey::Settings_Fullscreen));
                 }
+            }
+            // Миникарта (3.3.9) — опциональная, по умолчанию включена;
+            // где она и какого размера — в «Раскладке интерфейса».
+            if (Rect r; nextRow(r)) {
+                int idx = ui_.pushInteractiveRect(r, [this]() {
+                    cfg::settings().showMinimap = !cfg::settings().showMinimap;
+                    notifySettingsChanged();
+                });
+                toggleWidget(ui_, r, idx, &s.showMinimap, T(StrKey::Settings_Minimap));
             }
             // Окно отладки — рядом с остальной служебной информацией.
             // Есть в любой сборке, выпуск тоже: это функция игры
@@ -571,6 +582,15 @@ const char* mouseLabel(platform::MouseButton b) {
         case M::X2:     return T(StrKey::Mouse_X2);
     }
     return "—";
+}
+
+std::string UiSystem::controlLabel(controls::Action a) const {
+    const u32 i = (u32)a;
+    if (i >= controls::ACTION_COUNT) return {};
+    const controls::Bindings b = controls::Bindings::from(cfg::settingsConst());
+    if (navSource_ == NavSource::Pad) return b.hasPad[i] ? padLabel(b.pad[i]) : std::string();
+    if (b.hasMouse[i]) return mouseLabel(b.mouse[i]);
+    return b.key[i] != platform::KeyCode::Unknown ? keyLabel(b.key[i]) : std::string();
 }
 
 std::vector<controls::Action> UiSystem::bindRows() const {

@@ -1275,23 +1275,49 @@ void testMusicPlaceFromWorld() {
               std::string::npos,
           "музыка: подземелье — под землёй или под крышей дерева-подземелья и замка; "
           "под другой крышей (дом, башня, навес) — нет");
-    // Дерево-подземелье и замок по сетке построек: внутри — да, рядом с
-    // деревней — нет.
+    // Дерево-подземелье и замок по сетке построек: внутри — да, за их
+    // краем — нет (у деревни своей ячейки их не бывает, и проверка у
+    // колодца ничего бы не сказала — проверяющий PR #198).
     {
         world::ChunkManager wd(0x7AEE, 1);
         const auto& gen = wd.generator();
-        bool tree = false, castle = false, village = true;
+        bool tree = false, castle = false, outside = true, edges = true;
+        u32 trees = 0, castles = 0, across = 0;
+        auto at = [](const glm::ivec3& c, i32 dx, i32 dz) {
+            return glm::vec3(c) + glm::vec3((f32)dx + 0.5f, 0.f, (f32)dz + 0.5f);
+        };
+        auto cell = [](f32 v) { return (i32)std::floor(v / (f32)world::SUPER_CHUNK_BLOCKS); };
+        // Внутри у самого края — со всех четырёх сторон. Сейчас края в
+        // соседнюю ячейку сетки не уходят (середина дерева — 32…95 блоков
+        // от начала ячейки, замка — 32…225): соседей insideHallBuilding
+        // смотрит на случай, если раскладка сдвинет постройку к краю, и
+        // `across` это лишь показывает.
+        auto rim = [&](const glm::ivec3& c, i32 r) {
+            for (const glm::ivec2 d : { glm::ivec2(r, 0), glm::ivec2(-r, 0), glm::ivec2(0, r), glm::ivec2(0, -r) }) {
+                const glm::vec3 p = at(c, d.x, d.y);
+                across += cell(p.x) != cell((f32)c.x) || cell(p.z) != cell((f32)c.z);
+                edges = edges && wd.insideHallBuilding(p);
+            }
+        };
         for (i32 sz = -12; sz <= 12; ++sz)
             for (i32 sx = -12; sx <= 12; ++sx) {
-                if (const world::DungeonSite t = world::treeDungeonAt(sx, sz, wd.seed(), &gen); t.exists && !tree)
-                    tree = wd.insideHallBuilding(glm::vec3(t.center) + glm::vec3(0.5f, 0.f, 0.5f));
-                if (const world::CastleSite c = world::castleAt(sx, sz, wd.seed(), &gen); c.exists && !castle)
-                    castle = wd.insideHallBuilding(glm::vec3(c.center) + glm::vec3(0.5f, 0.f, 0.5f));
-                if (const world::VillageSite v = world::villageAt(sx, sz, wd.seed(), &gen); v.exists)
-                    village = village && !wd.insideHallBuilding(glm::vec3(v.center) + glm::vec3(0.5f, 1.f, 0.5f));
+                if (const world::DungeonSite t = world::treeDungeonAt(sx, sz, wd.seed(), &gen); t.exists) {
+                    ++trees;
+                    tree = tree || wd.insideHallBuilding(at(t.center, 0, 0));
+                    rim(t.center, world::ChunkManager::TREE_HALL_REACH);
+                    outside = outside && !wd.insideHallBuilding(at(t.center, world::ChunkManager::TREE_HALL_REACH + 1, 0));
+                }
+                if (const world::CastleSite c = world::castleAt(sx, sz, wd.seed(), &gen); c.exists) {
+                    ++castles;
+                    castle = castle || wd.insideHallBuilding(at(c.center, 0, 0));
+                    rim(c.center, world::CASTLE_HALF);
+                    outside = outside && !wd.insideHallBuilding(at(c.center, world::CASTLE_HALF + 1, 0));
+                }
             }
-        check(tree && castle && village,
-              "внутри дерева-подземелья и замка — «зал», у колодца деревни — нет");
+        char m[256];
+        std::snprintf(m, sizeof(m), "внутри дерева-подземелья (%u) и замка (%u) — «зал», у края изнутри — "
+                      "тоже (точек края в соседней ячейке: %u), за краем — нет", trees, castles, across);
+        check(tree && castle && edges && outside, m);
     }
     check(src.find("musicCtx.inCombat = cachedAttacking_ > 0;") != std::string::npos,
           "бой для музыки — когда бьют, погоня — ступенчатое «враги рядом»");

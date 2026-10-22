@@ -447,6 +447,7 @@ void UiSystem::drawScrollbars() {
 // элементы: их не обводят.
 bool UiSystem::wheelScroll(f32 dy) {
     if (!hoverOn_) return false;
+    if (mapWheel(dy)) return true;
     for (auto& m : scrollMarks_) {
         if (!m.scroll || !m.view.contains(hoverX_, hoverY_)) continue;
         if (m.scroll->maxOffset < 0.5f) return false;

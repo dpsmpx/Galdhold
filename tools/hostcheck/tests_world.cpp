@@ -7,6 +7,9 @@
 #include "tests_common.h"
 #include "world/earthworks.h"
 #include "world/dungeon.h"
+#include "map/known_map.h"
+#include "map/place_words.h"
+#include <algorithm>
 #include <deque>
 #include <functional>
 #include <map>
@@ -1028,10 +1031,21 @@ void testSliceAroundStartVillage() {
                 if (dist2({ x, 0, z }, a) < 16 || dist2({ x, 0, z }, b) < 16) continue;
                 ++points;
                 const i32 s = gen.surfaceHeight(x, z);
+                // Доска над водой — настил моста (3.3.4, шаг 7.3): это
+                // дорога, а не постройка поперёк неё.
+                auto deck = [&](i32 y) {
+                    if (v.at(x, y, z) != world::PLANK) return false;
+                    for (i32 yy = y - 1; yy >= y - 12; --yy)
+                        if (v.at(x, yy, z) == world::WATER) return true;
+                    return false;
+                };
                 bool here = false;
                 for (i32 y = s - 8; y <= s + 12 && !here; ++y) {
                     switch (v.at(x, y, z)) {
-                        case world::WOOD: case world::LEAVES: case world::PLANK:
+                        case world::PLANK:
+                            here = !deck(y);
+                            break;
+                        case world::WOOD: case world::LEAVES:
                         case world::THATCH: case world::GLASS: case world::LANTERN:
                         case world::BRICK: case world::TORCH: case world::TRUNK:
                         case world::WORKBENCH: case world::ANVIL: case world::ALCHEMY_TABLE:
@@ -1045,14 +1059,14 @@ void testSliceAroundStartVillage() {
                 built += here ? 1 : 0;
                 i32 g = s + 12;
                 while (g > 0 && !v.solid(x, g, z) && v.at(x, g, z) != world::WATER) --g;
-                paved += v.at(x, g, z) == world::STONE ? 1 : 0;
+                paved += v.at(x, g, z) == world::STONE || deck(g) ? 1 : 0;
                 wet   += v.at(x, g, z) == world::WATER ? 1 : 0;
             }
             if (built == 0) ++clear;
             if (points > 0 && paved + wet == points) ++pavedAll;
         }
         std::snprintf(m, sizeof(m), "дорога от колодца до колодца: ничего поперёк в %d из %d, "
-                      "мощена (кроме бродов) в %d", clear, ROADS, pavedAll);
+                      "мощена (кроме бродов, с мостами) в %d", clear, ROADS, pavedAll);
         check(clear == ROADS && pavedAll == ROADS, m);
     }
 
@@ -1186,7 +1200,9 @@ void testSliceAroundStartVillage() {
         const ecs::Entity player = reg.create();
         reg.add(player, ecs::Transform{});
         reg.add(player, quests::QuestLog{});
-        reg.add(player, quests::StoryProgress{ 4, 0 });
+        // Пятая по счёту с нуля — подземелье: нулевая — нужда (С3).
+        reg.add(player, quests::StoryProgress{ 5, 0 });
+        check(quests::storyChapter(5).goal == quests::StoryGoal::Dungeon, "глава номер 5 — подземелье");
         const ecs::Entity e = quests::offerStoryChapter(reg, world, player,
                                                         p.at(SliceRole::StartVillage).center);
         const quests::Quest* q = e.valid() ? reg.get<quests::Quest>(e) : nullptr;
@@ -5028,7 +5044,8 @@ void testRegionRoads() {
                         if (here && (da < 60 * 60 || db < 60 * 60)) ++inVillage;
                         i32 g = s + 12;
                         while (g > 0 && !v.solid(x, g, z) && v.at(x, g, z) != world::WATER) --g;
-                        paved += v.at(x, g, z) == world::STONE ? 1 : 0;
+                        // Настил моста (3.3.4, шаг 7.3) — тоже дорога.
+                        paved += v.at(x, g, z) == world::STONE || v.at(x, g, z) == world::PLANK ? 1 : 0;
                         wet   += v.at(x, g, z) == world::WATER ? 1 : 0;
                     }
                     if (inVillage == 0) ++villageClear;
@@ -5037,6 +5054,187 @@ void testRegionRoads() {
         std::snprintf(m, sizeof(m), "новых дорог по вокселям %d: деревня на конце не загораживает %d, "
                       "мощено (с бродами) девять десятых и больше — %d", roads, villageClear, pavedAll);
         check(roads >= 6 && villageClear == roads && pavedAll == roads, m);
+    }
+
+    // Указатели у выходов дорог из деревень (3.3.4, шаг 7.1; решение
+    // автора 21 октября 2026): столб с доской сбоку от дороги, доска —
+    // вдоль дороги к деревне на другом конце; в воде указателя нет.
+    // Подпись под прицелом находит его по колонке — и столба, и доски.
+    {
+        constexpr u64 SEED = 0x71A6E;
+        world::TerrainGenerator gen(SEED);
+        Voxels v{ gen, SEED, {}, {} };
+        u32 signs = 0, standing = 0, wet = 0, pointing = 0, found = 0, beside = 0;
+        for (i32 rz = -1; rz <= 1 && signs < 16; ++rz)
+            for (i32 rx = -1; rx <= 1 && signs < 16; ++rx)
+                for (const world::RoadLink& r : world::regionRoads(rx, rz, SEED, &gen)) {
+                    world::RoadSign s[2];
+                    const u32 n = world::roadSigns(r, s);
+                    for (u32 i = 0; i < n && signs < 16; ++i) {
+                        ++signs;
+                        const glm::ivec2 p = s[i].post, b = p + s[i].step;
+                        const i32 g = gen.surfaceHeight(p.x, p.y);
+                        // В воде и у самой воды указатель не ставится
+                        // (FeatureContext::groundAt: русло, берег, коса).
+                        const auto hc = gen.hydrology().column(p.x, p.y, gen.column(p.x, p.y).surface);
+                        if (hc.waterTop >= 0 || hc.bank || hc.bar) ++wet;
+                        for (i32 y = g - 8; y <= g + 8; ++y)
+                            if (v.at(p.x, y, p.y) == world::WOOD && v.at(p.x, y + 1, p.y) == world::WOOD &&
+                                v.at(p.x, y + 2, p.y) == world::WOOD && v.at(b.x, y + 1, b.y) == world::PLANK &&
+                                v.at(b.x, y + 2, b.y) == world::PLANK && !v.solid(p.x, y + 3, p.y)) {
+                                ++standing;
+                                break;
+                            }
+                        const glm::ivec2 to{ s[i].toWell.x - p.x, s[i].toWell.z - p.y };
+                        if (s[i].step.x * to.x + s[i].step.y * to.y > 0) ++pointing;
+                        world::RoadSign a{}, c{};
+                        if (world::roadSignAt(p.x, p.y, SEED, &gen, a) && world::roadSignAt(b.x, b.y, SEED, &gen, c) &&
+                            a.post == p && c.post == p && a.toWell == s[i].toWell)
+                            ++found;
+                        // Не на дороге: до её оси по поперечной — больше
+                        // полуширины.
+                        const glm::ivec3 here = s[i].toWell == r.to ? r.from : r.to;
+                        const i32 ddx = s[i].toWell.x - here.x, ddz = s[i].toWell.z - here.z;
+                        const bool alongX = std::abs(ddx) >= std::abs(ddz);
+                        const i32 steps = std::max(std::abs(ddx), std::abs(ddz));
+                        const i32 k = alongX ? std::abs(p.x - here.x) : std::abs(p.y - here.z);
+                        const i32 axis = alongX ? here.z + ddz * k / steps : here.x + ddx * k / steps;
+                        if (std::abs((alongX ? p.y : p.x) - axis) > 1) ++beside;
+                    }
+                }
+        std::snprintf(m, sizeof(m), "указателей %u: стоят %u, у воды %u, доска к своей деревне %u, "
+                      "находятся по колонке %u, сбоку от дороги %u", signs, standing, wet, pointing, found,
+                      beside);
+        check(signs >= 8 && pointing == signs && found == signs && beside == signs &&
+                  standing + wet == signs && standing * 2 >= signs, m);
+    }
+
+    // Мосты (3.3.4, шаг 7.3; решение автора 21 октября 2026): дорога не
+    // обрывается у воды — над каждым шагом через русло не длиннее
+    // ROAD_BRIDGE_MAX, у которого суша по обе стороны, лежит настил выше
+    // воды.
+    {
+        constexpr u64 SEED = 0x71A6E;
+        world::TerrainGenerator gen(SEED);
+        Voxels v{ gen, SEED, {}, {} };
+        auto waterTop = [&](i32 x, i32 z) {
+            const auto col = gen.column(x, z);
+            return col.lavaTop > 0 ? -1 : gen.hydrology().column(x, z, col.surface).waterTop;
+        };
+        u32 bridges = 0, decked = 0, steps = 0;
+        for (i32 rz = -2; rz <= 2 && bridges < 6; ++rz)
+            for (i32 rx = -2; rx <= 2 && bridges < 6; ++rx)
+                for (const world::RoadLink& r : world::regionRoads(rx, rz, SEED, &gen)) {
+                    const i32 dx = r.to.x - r.from.x, dz = r.to.z - r.from.z;
+                    const i32 n = std::max(std::abs(dx), std::abs(dz));
+                    if (n <= 0) continue;
+                    auto at = [&](i32 i) { return glm::ivec2(r.from.x + dx * i / n, r.from.z + dz * i / n); };
+                    for (i32 i = 1; i < n && bridges < 6; ) {
+                        if (waterTop(at(i).x, at(i).y) < 0) { ++i; continue; }
+                        i32 j = i;
+                        while (j < n && waterTop(at(j).x, at(j).y) >= 0) ++j;
+                        const i32 first = i, last = j - 1;
+                        i = j;
+                        if (last >= n - 1 || last - first + 1 > world::ROAD_BRIDGE_MAX) continue;
+                        ++bridges;
+                        bool all = true;
+                        for (i32 k = first; k <= last; ++k) {
+                            const glm::ivec2 p = at(k);
+                            const i32 w = waterTop(p.x, p.y);
+                            bool deck = false;
+                            for (i32 y = w + 1; y <= w + 14 && !deck; ++y)
+                                deck = v.at(p.x, y, p.y) == world::PLANK;
+                            ++steps;
+                            all = all && deck;
+                        }
+                        if (all) ++decked;
+                    }
+                }
+        std::snprintf(m, sizeof(m), "мостов %u (шагов над водой %u): настил выше воды на всех — %u",
+                      bridges, steps, decked);
+        check(bridges >= 1 && decked == bridges, m);
+    }
+
+    // Дым над деревней (3.3.4, шаг 7.4): трубы — те, что построены
+    // (villageChimneys — план того же дома), под точкой дыма — верх
+    // трубы, над ней — воздух.
+    {
+        constexpr u64 SEED = 0x71A6E;
+        world::TerrainGenerator gen(SEED);
+        Voxels v{ gen, SEED, {}, {} };
+        u32 villages = 0, chimneys = 0, real = 0;
+        for (i32 sz = -3; sz <= 3 && villages < 4; ++sz)
+            for (i32 sx = -3; sx <= 3 && villages < 4; ++sx) {
+                if (!world::villageAt(sx, sz, SEED, &gen).exists) continue;
+                ++villages;
+                for (const glm::ivec3& c : world::villageChimneys(sx, sz, SEED, gen)) {
+                    ++chimneys;
+                    if (v.solid(c.x, c.y - 1, c.z) && v.solid(c.x, c.y - 2, c.z) &&
+                        v.at(c.x, c.y, c.z) == world::AIR)
+                        ++real;
+                }
+            }
+        std::snprintf(m, sizeof(m), "деревень %u, труб %u, над настоящей трубой %u", villages, chimneys, real);
+        check(villages >= 2 && chimneys >= villages && real == chimneys, m);
+        check(&world::villageChimneys(0, 0, SEED, gen) == &world::villageChimneys(0, 0, SEED, gen),
+              "трубы деревни считаются один раз (память на поток)");
+    }
+
+    // Приметы логова (3.3.4, шаг 7.2; решение автора 21 октября 2026):
+    // в середине — разрытая земля, вытоптанная трава и кости, и ничего не
+    // растёт. На костяном поле костей больше.
+    {
+        constexpr u64 SEED = 0x71A6E;
+        world::TerrainGenerator gen(SEED);
+        Voxels v{ gen, SEED, {}, {} };
+        u32 lairs = 0, marked = 0, plantsInCore = 0;
+        u32 bonesOf[2] = { 0, 0 }, coreOf[2] = { 0, 0 };   // [0] — прочие, [1] — костяное поле
+        std::vector<world::LairSite> seen;
+        // Логов — восемь и хотя бы одно костяное поле среди них: сравнение
+        // костей не должно молча пропускаться.
+        auto enough = [&] { return lairs >= 8 && coreOf[0] > 0 && coreOf[1] > 0; };
+        for (i32 sz = -12; sz <= 12 && !enough(); ++sz)
+            for (i32 sx = -12; sx <= 12 && !enough(); ++sx) {
+                const world::LairSite l = world::lairAt(sx, sz, SEED, &gen);
+                if (!l.exists) continue;
+                if (lairs >= 8 && (l.kind == world::LairKind::Skeletons) == (coreOf[1] > 0)) continue;
+                ++lairs;
+                seen.push_back(l);
+                const u32 k = l.kind == world::LairKind::Skeletons ? 1u : 0u;
+                u32 dug = 0, trampled = 0, bones = 0;
+                const i32 R = world::LAIR_SIGN_RADIUS;
+                for (i32 x = l.center.x - R; x <= l.center.x + R; ++x)
+                    for (i32 z = l.center.z - R; z <= l.center.z + R; ++z) {
+                        if (!world::inLairCore(l, x, z)) continue;
+                        const i32 g0 = gen.surfaceHeight(x, z);
+                        for (i32 y = g0 + 6; y >= g0 - 8; --y) {
+                            const u16 b = v.at(x, y, z);
+                            if (b == world::AIR || b == world::PROP_BONES) {
+                                if (b == world::PROP_BONES) ++bones;
+                                continue;
+                            }
+                            dug += b == world::DIRT ? 1u : 0u;
+                            trampled += b == world::DRY_GRASS ? 1u : 0u;
+                            ++coreOf[k];
+                            break;
+                        }
+                    }
+                bonesOf[k] += bones;
+                if (dug > 0 && trampled > 0 && bones > 0) ++marked;
+            }
+        for (const auto& [cc, ch] : v.chunks)
+            for (const world::FloraInstance& f : ch->flora) {
+                const i32 x = cc.first * world::CHUNK_SIZE + f.lx, z = cc.second * world::CHUNK_SIZE + f.lz;
+                for (const world::LairSite& l : seen)
+                    if (world::inLairCore(l, x, z)) ++plantsInCore;
+            }
+        std::snprintf(m, sizeof(m), "логов %u: с приметами (разрыто, вытоптано, кости) %u; растений в "
+                      "серединах %u; костей на сотню колонок — прочие %u, костяное поле %u",
+                      lairs, marked, plantsInCore, coreOf[0] ? bonesOf[0] * 100 / coreOf[0] : 0,
+                      coreOf[1] ? bonesOf[1] * 100 / coreOf[1] : 0);
+        check(lairs >= 3 && marked == lairs && plantsInCore == 0, m);
+        check(coreOf[0] > 0 && coreOf[1] > 0 && bonesOf[1] * coreOf[0] > bonesOf[0] * coreOf[1],
+              "на костяном поле костей больше");
     }
 }
 
@@ -8899,4 +9097,438 @@ void testStartHint() {
         said = said && src.find(std::string("cfg::tr(\"") + l + "\")") != std::string::npos &&
                ru.find(std::string("\"") + l + "\" = ") != std::string::npos;
     check(said, "журнал показывает подсказку, у обеих строк есть перевод");
+}
+
+// ------------------------------------------------------------
+// Карта участника (ROADMAP 3.3.9): только то, что игрок знает.
+//
+// Решение автора 19 октября 2026: земля — только исследованная, места —
+// к которым подходил или о которых узнал из задания; секретов нет: клад
+// под руиной не отмечается, у подземелья — вход, запечатанное не видно.
+// ------------------------------------------------------------
+void testKnownMap() {
+    group("карта участника: исследованное, открытые места, без секретов");
+    world::blocks();
+    items::items();
+    jobs::gJobs.start(2);
+    constexpr u64 SEED = 0xDEED18ull;
+    world::ChunkManager wd(SEED, 2);
+    const world::TerrainGenerator& gen = wd.generator();
+
+    // ---- 1. Места — на поверхности; тайников и залов нет ----
+    {
+        u32 places = 0, ruins = 0, dungeons = 0;
+        bool surfaceOnly = true, ruinsOverTreasure = true, doorNotHall = true, sealedHidden = true;
+        for (i32 sz = -6; sz <= 6; ++sz)
+            for (i32 sx = -6; sx <= 6; ++sx) {
+                bool cellDungeon = false;
+                for (const map::Place& p : map::placesIn(sx, sz, SEED, gen)) {
+                    ++places;
+                    // Площадка деревни или замка срезает склон на несколько
+                    // блоков; зал подземелья и камера клада — много ниже.
+                    if (p.at.y < gen.surfaceHeight(p.at.x, p.at.z) - 12) surfaceOnly = false;
+                    if (p.kind == map::PlaceKind::Ruin) {
+                        ++ruins;
+                        // Метка — у развалин на поверхности; клад, если
+                        // он есть, — под ней, а не сама метка.
+                        const auto r = world::ruinAt(sx, sz, SEED, &gen);
+                        const auto t = world::treasureAt(sx, sz, SEED, &gen);
+                        if (!r.exists || r.center.x != p.at.x || r.center.z != p.at.z ||
+                            (t.exists && p.at.y <= t.center.y))
+                            ruinsOverTreasure = false;
+                    }
+                    if (p.kind == map::PlaceKind::Dungeon) {
+                        ++dungeons;
+                        cellDungeon = true;
+                        const auto d = world::dungeonAt(sx, sz, SEED);
+                        if (p.at.y <= d.center.y) doorNotHall = false;
+                    }
+                }
+                const auto d = world::dungeonAt(sx, sz, SEED);
+                if (d.exists) {
+                    const glm::ivec2 door = world::dungeonEntrance(d.center, d.seed);
+                    if (!world::dungeonEntranceFits(gen, door.x, door.y) && cellDungeon)
+                        sealedHidden = false;
+                }
+            }
+        char m[160];
+        std::snprintf(m, sizeof(m), "мест вокруг начала: %u (руин %u, подземелий %u)",
+                      places, ruins, dungeons);
+        check(places > 0, m);
+        check(surfaceOnly, "каждая метка — на поверхности: под землёй карта ничего не знает");
+        check(ruinsOverTreasure, "руина отмечена по развалинам, на поверхности, а не камера клада");
+        check(doorNotHall, "у подземелья отмечен вход наверху, а не зал");
+        check(sealedHidden, "запечатанное подземелье на карту не попадает");
+        // Ответ из памяти — тот же.
+        check(&map::placesIn(0, 0, SEED, gen) == &map::placesIn(0, 0, SEED, gen),
+              "места клетки считаются один раз");
+    }
+
+    // ---- 1б. Метка не выдаёт клад ----
+    //
+    // Клад встаёт не под каждую руину (treasureGroundFits): над низкой
+    // землёй его нет. Отмечалась бы только руина с кладом — и по
+    // метке было бы видно, где копать. Руина без клада обязана быть
+    // на карте так же.
+    {
+        bool found = false, marked = false;
+        i32 at = 0;
+        for (i32 r = 0; r <= 64 && !found; ++r)
+            for (i32 sz = -r; sz <= r && !found; ++sz)
+                for (i32 sx = -r; sx <= r && !found; ++sx) {
+                    if (std::max(std::abs(sx), std::abs(sz)) != r) continue;
+                    if (!world::ruinAt(sx, sz, SEED, &gen).exists) continue;
+                    if (world::treasureAt(sx, sz, SEED, &gen).exists) continue;
+                    found = true;
+                    at = std::max(std::abs(sx), std::abs(sz));
+                    for (const map::Place& p : map::placesIn(sx, sz, SEED, gen))
+                        marked |= p.kind == map::PlaceKind::Ruin;
+                }
+        char m[160];
+        std::snprintf(m, sizeof(m), "руина без клада нашлась (в %d ячейках от начала)", at);
+        check(found, m);
+        check(marked, "и отмечена на карте, как руина с кладом: метка не выдаёт клад");
+    }
+
+    // ---- 2. Знание о месте ----
+    {
+        map::KnownMap km;
+        const map::Place p{ map::PlaceKind::Village, 0, { 10, 64, 20 } };
+        const bool first = km.learn(p, map::KNOWN_TOLD);
+        const bool again = km.learn(p, map::KNOWN_TOLD);
+        const bool seen  = km.learn(p, map::KNOWN_SEEN);
+        check(first && !again && seen && km.find(p) &&
+                  km.find(p)->how == (map::KNOWN_SEEN | map::KNOWN_TOLD) && km.places.size() == 1,
+              "место узнаётся раз, способы узнать копятся");
+        check(map::categoryOf(map::PlaceKind::Village) == map::PlaceCategory::Friendly &&
+                  map::categoryOf(map::PlaceKind::Dungeon) == map::PlaceCategory::Hostile &&
+                  map::categoryOf(map::PlaceKind::Lair) == map::PlaceCategory::Hostile &&
+                  map::categoryOf(map::PlaceKind::Watchtower) == map::PlaceCategory::Landmark &&
+                  map::categoryOf(map::PlaceKind::Ruin) == map::PlaceCategory::Landmark,
+              "категории: деревня — дружелюбное, подземелье и логово — враждебное, башня и руина — ориентир");
+        check(map::mapColor(world::AIR, 0) != 0, "цвет ячейки не бывает нулём — ноль значит «не видел»");
+    }
+
+    // ---- 2б. Узнанное, но не виденное, — областью (шаг 10) ----
+    //
+    // Середина круга сдвинута от места по его ключу: место — внутри, но
+    // не в середине, иначе середина выдала бы точку. Подошёл — метка.
+    {
+        const map::Place p{ map::PlaceKind::Watchtower, 0, { 300, 70, -140 } };
+        const glm::vec2 c = map::areaCenter(p);
+        const f32 R = (f32)map::AREA_RADIUS;
+        const f32 d = glm::length(c - glm::vec2(300.5f, -139.5f));
+        char m[160];
+        std::snprintf(m, sizeof(m), "середина области — в %.1f блоках от места (круг — %.0f)",
+                      (double)d, (double)R);
+        check(d >= map::AREA_SHIFT_MIN * R - 0.01f && d <= map::AREA_SHIFT_MAX * R + 0.01f, m);
+        check(c == map::areaCenter(p), "и та же при каждом вызове");
+        // Сдвиг — во все стороны, а не в одну: по восьми румбам.
+        u32 octants = 0;
+        for (i32 i = 0; i < 64; ++i) {
+            const map::Place q{ map::PlaceKind::Ruin, 0, { i * 97 - 3000, 64, i * 53 + 700 } };
+            const glm::vec2 dq = map::areaCenter(q) - glm::vec2((f32)q.at.x + 0.5f, (f32)q.at.z + 0.5f);
+            const i32 k = ((i32)std::lround(std::atan2(dq.y, dq.x) / 0.785398163f) % 8 + 8) % 8;
+            octants |= 1u << k;
+        }
+        u32 sides = 0;
+        for (u32 b = 0; b < 8; ++b) sides += (octants >> b) & 1u;
+        check(sides >= 6, "сдвиг середины — в разные стороны");
+
+        map::KnownMap km;
+        km.learn(p, map::KNOWN_HEARD, npc::NPC_VILLAGER);
+        const map::KnownPlace* k = km.find(p);
+        check(k && k->areaOnly() && k->toldBy == npc::NPC_VILLAGER,
+              "рассказанное жителем — областью, и помнится, кто рассказал");
+        km.learn(p, map::KNOWN_TOLD);
+        km.learn(p, map::KNOWN_HEARD, npc::NPC_GUARD);
+        k = km.find(p);
+        check(k && k->areaOnly() && k->toldBy == npc::NPC_VILLAGER,
+              "из задания — тоже область; помнится первый рассказавший");
+        km.learn(p, map::KNOWN_SEEN);
+        check(km.find(p) && !km.find(p)->areaOnly(), "подошёл сам — уже метка");
+        check(km.learn(map::Place{ map::PlaceKind::Ruin, 0, { 1, 2, 3 } }, map::KNOWN_TOLD, npc::NPC_VILLAGER) &&
+                  km.find(map::Place{ map::PlaceKind::Ruin, 0, { 1, 2, 3 } })->toldBy == 0,
+              "кто рассказал — только у рассказанного, у задания — никто");
+    }
+
+    // ---- 3. У колодца: земля вокруг и сама деревня ----
+    world::VillageSite site{};
+    for (i32 sz = -3; sz <= 3 && !site.exists; ++sz)
+        for (i32 sx = -3; sx <= 3 && !site.exists; ++sx) {
+            const auto v = world::villageAt(sx, sz, SEED, &gen);
+            if (v.exists) site = v;
+        }
+    check(site.exists, "деревня в мире нашлась");
+    if (!site.exists || !loadAroundWell(wd, site)) { jobs::gJobs.stop(); return; }
+
+    ecs::Registry reg;
+    const ecs::Entity pe = reg.create();
+    const glm::vec3 feet{ (f32)site.center.x + 3.5f, (f32)site.center.y + 0.1f, (f32)site.center.z + 0.5f };
+    const bool learned = map::explore(reg, pe, wd, feet);
+    const auto* km = reg.get<map::KnownMap>(pe);
+    check(km != nullptr, "знание — компонент участника");
+    if (!km) { jobs::gJobs.stop(); return; }
+    const map::Place village{ map::PlaceKind::Village, (u8)site.style, site.center };
+    const auto* kv = km->find(village);
+    check(learned && kv && (kv->how & map::KNOWN_SEEN), "деревня, у колодца которой стоишь, — открыта");
+    {
+        const i32 cx = map::cellOf((i32)feet.x), cz = map::cellOf((i32)feet.z);
+        const i32 far = map::cellOf((i32)feet.x + map::REVEAL_RADIUS + map::CELL * 3);
+        check(km->cell(cx, cz) != 0, "земля под ногами — на карте");
+        check(km->cell(far, cz) == 0, "дальше радиуса обзора — пусто");
+    }
+
+    // ---- 4. Задание называет место — оно на карте, хоть там и не был ----
+    {
+        map::Place target{};
+        bool found = false;
+        for (i32 sz = -6; sz <= 6 && !found; ++sz)
+            for (i32 sx = -6; sx <= 6 && !found; ++sx)
+                for (const map::Place& p : map::placesIn(sx, sz, SEED, gen)) {
+                    const f32 dx = (f32)p.at.x - feet.x, dz = (f32)p.at.z - feet.z;
+                    if (dx * dx + dz * dz < 200.f * 200.f) continue;
+                    target = p;
+                    found = true;
+                    break;
+                }
+        check(found, "место вдали от колодца нашлось");
+        if (found) {
+            check(!reg.get<map::KnownMap>(pe)->find(target), "до задания о нём ничего не известно");
+            reg.add(pe, quests::QuestLog{});
+            const ecs::Entity qe = reg.create();
+            quests::Quest q;
+            q.tmpl.type = quests::QuestType::Explore;
+            q.tmpl.targetLocation = target.at + glm::ivec3(3, 0, -2);
+            q.state = quests::QuestState::Active;
+            reg.add(qe, q);
+            reg.get<quests::QuestLog>(pe)->addActive(qe);
+            map::explore(reg, pe, wd, feet);
+            const auto* kt = reg.get<map::KnownMap>(pe)->find(target);
+            check(kt && kt->how == map::KNOWN_TOLD, "задание открыло место, а «видел» не поставило");
+            check(map::isQuestTarget(reg, pe, target) && !map::isQuestTarget(reg, pe, village),
+                  "место задания подсвечено как цель, деревня — нет");
+
+            // «Перебить» с местом — главы сюжета: логово, подземелье,
+            // звери у деревни. Их текст места не называет, и без карты
+            // искать его негде. У обычного «перебить» места нет — и на
+            // карту оно ничего не кладёт.
+            ecs::Registry r3;
+            const ecs::Entity p3 = r3.create();
+            r3.add(p3, quests::QuestLog{});
+            const ecs::Entity ke = r3.create();
+            quests::Quest kill;
+            kill.tmpl.type = quests::QuestType::Kill;
+            kill.tmpl.requiredCount = 4;
+            kill.state = quests::QuestState::Active;
+            r3.add(ke, kill);
+            r3.get<quests::QuestLog>(p3)->addActive(ke);
+            map::explore(r3, p3, wd, feet);
+            const auto* k3 = r3.get<map::KnownMap>(p3);
+            check(k3 && !k3->find(target) && !map::isQuestTarget(r3, p3, target),
+                  "«перебить» без места на карту ничего не кладёт");
+            r3.get<quests::Quest>(ke)->tmpl.targetLocation = target.at;
+            map::explore(r3, p3, wd, feet);
+            const auto* kk = r3.get<map::KnownMap>(p3)->find(target);
+            check(kk && kk->how == map::KNOWN_TOLD && map::isQuestTarget(r3, p3, target),
+                  "«перебить» с местом (глава сюжета) — место открыто и подсвечено как цель");
+        }
+    }
+
+    // ---- 4б. Где место задания — словами, без координат (3.3.4, 6.1) ----
+    //
+    // Решение автора 21 октября 2026: задание говорит, как житель, —
+    // название, сторона, даль, ориентир рядом и примета. Цифр нет ни
+    // одной: координаты выдавали точку, которую карта прячет. Пока
+    // места не видел, сторона и даль — до середины его области, а в
+    // области сторона не называется: иначе строка работала бы компасом.
+    {
+        map::Place target{};
+        bool found = false;
+        for (i32 sz = -6; sz <= 6 && !found; ++sz)
+            for (i32 sx = -6; sx <= 6 && !found; ++sx)
+                for (const map::Place& p : map::placesIn(sx, sz, SEED, gen)) {
+                    const f32 dx = (f32)p.at.x - feet.x, dz = (f32)p.at.z - feet.z;
+                    if (dx * dx + dz * dz < 300.f * 300.f) continue;
+                    target = p;
+                    found = true;
+                    break;
+                }
+        check(found, "место вдали нашлось");
+        if (found) {
+            quests::Quest q;
+            q.tmpl.type = quests::QuestType::Explore;
+            q.tmpl.targetLocation = target.at + glm::ivec3(3, 0, -2);
+            map::Place got{};
+            check(map::questPlace(q, SEED, gen, got) && got.kind == target.kind && got.at == target.at,
+                  "место задания — то, что стоит у его цели, и предложенное, и взятое");
+            quests::Quest none = q;
+            none.tmpl.type = quests::QuestType::Collect;
+            check(!map::questPlace(none, SEED, gen, got) &&
+                      map::questWay(none, nullptr, feet, SEED, gen).empty(),
+                  "у «принеси» места нет — и слов о нём тоже");
+
+            map::KnownMap km;
+            km.learn(target, map::KNOWN_TOLD);
+            const std::string way = map::questWay(q, &km, feet, SEED, gen);
+            const glm::vec2 c = map::areaCenter(target);
+            const f32 cdx = c.x - feet.x, cdz = c.y - feet.z;
+            check(way.find(config::tr(map::placeName(target))) != std::string::npos &&
+                      way.find(config::tr(map::compassDir(cdx, cdz))) != std::string::npos &&
+                      way.find(config::tr(map::distanceWord(std::sqrt(cdx * cdx + cdz * cdz)))) !=
+                          std::string::npos,
+                  "слова — название, сторона и даль до середины области");
+            check(*map::placeSign(target.kind) &&
+                      way.find(config::tr(map::placeSign(target.kind))) != std::string::npos,
+                  "и примета, по которой место узнать (content/places.toml)");
+            map::Place mark{};
+            check(!map::landmarkNear(target, SEED, gen, mark) ||
+                      way.find(config::tr(map::placeNear(mark.kind))) != std::string::npos,
+                  "ориентир рядом назван, если он есть");
+            check(std::none_of(way.begin(), way.end(), [](char ch) { return ch >= '0' && ch <= '9'; }),
+                  "ни одной цифры: координат нет");
+            for (u8 k = 0; k < (u8)map::PlaceKind::Count; ++k)
+                check(*map::placeNear((map::PlaceKind)k) && *map::placeSign((map::PlaceKind)k),
+                      "у каждого вида места — «рядом с …» и примета");
+
+            // Не видел: направление — к середине области; в области — нет.
+            check(map::headingPoint(target, &km) == c, "не видел — идти к середине области");
+            const glm::vec3 inArea{ c.x + 5.f, feet.y, c.y - 5.f };
+            check(!*map::placeHeading(target, &km, inArea), "в области сторона не называется");
+            // Увидел — к самому месту; у него — «вы здесь».
+            km.learn(target, map::KNOWN_SEEN);
+            const glm::vec2 at{ (f32)target.at.x + 0.5f, (f32)target.at.z + 0.5f };
+            check(map::headingPoint(target, &km) == at, "увидел — к самому месту");
+            const glm::vec3 east{ at.x + 100.f, feet.y, at.y };
+            check(std::string(map::placeHeading(target, &km, east)) == map::compassDir(-100.f, 0.f),
+                  "стоя восточнее, — «к западу»");
+            check(!*map::placeHeading(target, &km, glm::vec3(at.x + 2.f, feet.y, at.y)),
+                  "у самого места сторона не называется");
+        }
+    }
+
+    // ---- 4в. Житель рассказывает о месте поблизости (шаг 11) ----
+    //
+    // «Что тут поблизости?» — у всякого жителя деревни. Ответ — ближайшее
+    // место, которого участник не знает и не видит отсюда; оно — на карте
+    // областью, со слов жителя. Ещё раз — следующее: рассказанное не
+    // повторяется. Тайников среди мест нет вовсе (placesIn).
+    {
+        ecs::Registry r4;
+        const ecs::Entity pl = r4.create();
+        r4.add(pl, ecs::Transform{ feet });
+        r4.add(pl, npc::ActiveDialogue{});
+        r4.add(pl, factions::Reputation{});
+        const ecs::Entity guy = r4.create();
+        r4.add(guy, ecs::Transform{ feet });
+        npc::NpcTag tag;
+        tag.id = npc::NPC_VILLAGER;
+        tag.home = 1;
+        r4.add(guy, tag);
+        const bool started = npc::startDialogue(r4, wd, (u32)pl, (u32)guy,
+                                                npc::npcRegistry().get(npc::NPC_VILLAGER).dialogueRoot);
+        auto* dlg = r4.get<npc::ActiveDialogue>(pl);
+        npc::DialogueChoice ask{};
+        bool hasAsk = false;
+        if (started && dlg)
+            if (const auto* root = dlg->findNode(dlg->currentNodeId))
+                for (const npc::DialogueChoice& c : root->choices)
+                    if (c.action == npc::DialogueAction::AskAround) { ask = c; hasAsk = true; }
+        check(hasAsk, "у жителя деревни — «Что тут поблизости?»");
+        const glm::ivec3 here{ (i32)feet.x, (i32)feet.y, (i32)feet.z };
+        map::Place expect{};
+        const bool any = map::nearestUntold(nullptr, SEED, gen, here, expect);
+        check(any, "поблизости есть о чём рассказать");
+        if (hasAsk && any && dlg) {
+            npc::applyChoice(r4, wd, *dlg, ask);
+            const map::KnownMap* km = r4.get<map::KnownMap>(pl);
+            const map::KnownPlace* k = km ? km->find(expect) : nullptr;
+            check(dlg->currentNodeId == npc::TALE_NODE && k && k->how == map::KNOWN_HEARD &&
+                      k->toldBy == npc::NPC_VILLAGER && k->areaOnly(),
+                  "житель назвал ближайшее неизвестное место — на карте областью, со слов жителя");
+            const npc::DialogueNode* tale = dlg->findNode(npc::TALE_NODE);
+            check(tale && tale->text.find(config::tr(map::placeName(expect))) != std::string::npos,
+                  "в рассказе — что за место");
+            const f32 dx = (f32)(expect.at.x - here.x), dz = (f32)(expect.at.z - here.z);
+            check(dx * dx + dz * dz > (f32)(map::DISCOVER_RADIUS * map::DISCOVER_RADIUS) &&
+                      dx * dx + dz * dz <= (f32)(map::TALE_RADIUS * map::TALE_RADIUS),
+                  "рассказ — не о том, что видно отсюда, и не о дальнем крае мира");
+            map::Place next{};
+            const bool more = map::nearestUntold(km, SEED, gen, here, next);
+            npc::DialogueChoice again{};
+            bool hasAgain = false;
+            if (tale)
+                for (const npc::DialogueChoice& c : tale->choices)
+                    if (c.action == npc::DialogueAction::AskAround) { again = c; hasAgain = true; }
+            check(hasAgain, "после рассказа — «А ещё что-нибудь?»");
+            if (hasAgain) npc::applyChoice(r4, wd, *dlg, again);
+            km = r4.get<map::KnownMap>(pl);
+            check(!more || (km && km->find(next) && !(next.kind == expect.kind && next.at == expect.at) &&
+                            km->places.size() == 2),
+                  "ещё раз — следующее место; рассказанное не повторяется");
+        }
+    }
+
+    // ---- 5. Под землёй карта не открывается ----
+    {
+        ecs::Registry r2;
+        const ecs::Entity p2 = r2.create();
+        const glm::vec3 deep{ feet.x, 4.f, feet.z };
+        // Точка у коренной породы под колодцем — под землёй всегда; не
+        // так — проверка ниже не говорила бы ничего, и молча.
+        check(wd.underground(deep), "точка в глубине под колодцем — под землёй");
+        if (wd.underground(deep)) {
+            map::explore(r2, p2, wd, deep);
+            const auto* k2 = r2.get<map::KnownMap>(p2);
+            check(k2 && k2->tiles.empty(), "в глубине под землёй земля на карте не открывается");
+        }
+    }
+
+    // ---- 6. Сохранение ----
+    {
+        // Рассказанное жителем — с тем, кто рассказал.
+        reg.get<map::KnownMap>(pe)->learn(map::Place{ map::PlaceKind::Castle, 0, { -900, 70, 400 } },
+                                          map::KNOWN_HEARD, npc::NPC_GUARD);
+        const map::KnownMap& src = *reg.get<map::KnownMap>(pe);
+        save::ByteWriter w;
+        map::write(w, src);
+        save::ByteReader r(w.data());
+        map::KnownMap back;
+        bool same = map::read(r, back) && back.places.size() == src.places.size() &&
+                    back.tiles.size() == src.tiles.size();
+        for (usize i = 0; same && i < src.places.size(); ++i)
+            same = back.places[i].place.kind == src.places[i].place.kind &&
+                   back.places[i].place.at == src.places[i].place.at &&
+                   back.places[i].how == src.places[i].how &&
+                   back.places[i].toldBy == src.places[i].toldBy;
+        for (const auto& [key, t] : src.tiles) {
+            const auto it = back.tiles.find(key);
+            same = same && it != back.tiles.end() && it->second == t;
+        }
+        check(same, "карта переживает сохранение: места, способ узнать, кто рассказал и каждая ячейка");
+        // Рамка исследованного (предел карты крупно) — та же после
+        // чтения, хоть и не пишется; и в ней — каждая открытая ячейка.
+        bool framed = src.bounds.any && back.bounds.any &&
+                      back.bounds.cx0 == src.bounds.cx0 && back.bounds.cz0 == src.bounds.cz0 &&
+                      back.bounds.cx1 == src.bounds.cx1 && back.bounds.cz1 == src.bounds.cz1;
+        for (i32 cz = src.bounds.cz0 - 2; framed && cz <= src.bounds.cz1 + 2; ++cz)
+            for (i32 cx = src.bounds.cx0 - 2; cx <= src.bounds.cx1 + 2; ++cx) {
+                const bool in = cx >= src.bounds.cx0 && cx <= src.bounds.cx1 &&
+                                cz >= src.bounds.cz0 && cz <= src.bounds.cz1;
+                if (src.cell(cx, cz) && !in) framed = false;
+            }
+        check(framed, "рамка исследованного обнимает каждую открытую ячейку и переживает сохранение");
+        // Серии — короче сырых ячеек: неоткрытое идёт длинными кусками.
+        char m[160];
+        std::snprintf(m, sizeof(m), "плиток %zu — %zu байт (сырых было бы %zu)",
+                      src.tiles.size(), w.data().size(),
+                      src.tiles.size() * (usize)map::TILE_LEN * 2u);
+        check(w.data().size() < src.tiles.size() * (usize)map::TILE_LEN * 2u + 64u, m);
+        // Обрезанный файл не читается молча.
+        std::vector<u8> cut(w.data().begin(), w.data().end() - 3);
+        save::ByteReader rc(cut);
+        map::KnownMap bad;
+        check(!map::read(rc, bad), "обрезанная карта — ошибка чтения");
+    }
+    jobs::gJobs.stop();
 }

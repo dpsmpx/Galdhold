@@ -101,6 +101,16 @@ struct Placer {
     const TerrainGenerator& terrain;
     i32 bx, bz;
     u64 seed;
+    /// Логова, чья вытоптанная середина задевает чанк (3.3.4, шаг 7.2):
+    /// в ней не растёт ничего.
+    LairSite lairs[4] = {};
+    u32 lairCount = 0;
+
+    bool trampled(i32 wx, i32 wz) const {
+        for (u32 i = 0; i < lairCount; ++i)
+            if (inLairCore(lairs[i], wx, wz)) return true;
+        return false;
+    }
 
     i32 slopeAt(i32 lx, i32 lz) const {
         if (!ctx.padded) return 0;
@@ -141,6 +151,7 @@ struct Placer {
                 const i32 wz = gz * cell + margin + (i32)(((h >> 8) & 0xFFu) % (u32)span);
                 const i32 lx = wx - bx, lz = wz - bz;
                 if ((u32)lx >= (u32)CHUNK_SIZE || (u32)lz >= (u32)CHUNK_SIZE) continue;
+                if (trampled(wx, wz)) continue;
                 fn(lx, lz, wx, wz, h);
             }
     }
@@ -288,6 +299,7 @@ void placeFlora(Chunk& chunk, const FeatureContext& ctx) {
     if (!ctx.terrain) return;
     const TerrainGenerator& terrain = *ctx.terrain;
     Placer P{ chunk, ctx, terrain, chunk.coord.x * CHUNK_SIZE, chunk.coord.z * CHUNK_SIZE, ctx.seed };
+    P.lairCount = lairsTouching(P.bx, P.bz, CHUNK_SIZE, ctx.seed, &terrain, P.lairs, 4);
     const SimplexNoise& noise = terrain.floraNoise();
 
     // Доля деревьев по колонкам: её спрашивают все классы — подлесок
@@ -410,6 +422,7 @@ void placeFlora(Chunk& chunk, const FeatureContext& ctx) {
             const f32 nr = P.near(lx, lz);
             if (nr < 0.55f) continue;
             const i32 wx = P.bx + lx, wz = P.bz + lz;
+            if (P.trampled(wx, wz)) continue;
             const auto col = ctx.columnAt(lx, lz, wx, wz);
             const FloraProfile& pr = floraProfile(col.climate.biome);
             if (pr.reeds <= 0.f) continue;

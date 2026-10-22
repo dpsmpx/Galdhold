@@ -14,6 +14,7 @@
  * не хватало, — это сотня строк растеризатора и уже написанный
  * кодировщик PNG.
  */
+#include "map/known_map.h"
 #include "ui/ui_system.h"
 #include "ui/ui_atlas.h"
 #include "ui/game_atlas.h"
@@ -238,6 +239,7 @@ struct Opts {
     /// Выбранная ячейка сумки (номер слота, -1 — как задано выше):
     /// карточка предмета у неё.
     i32  select = -1;
+    i32  quest = -1;    ///< --quest N: выбранное задание в журнале
     /// Удар по блоку: набитая доля, 0 — не бьют. Показывает полосу
     /// под прицелом.
     f32  mining = 0.f;
@@ -245,6 +247,16 @@ struct Opts {
     bool pickups = false;
     /// Книга рецептов на полке: значок в паузе и в заголовке ремесла.
     bool shelf = false;
+    /// Карта участника для миникарты (3.3.9): пробная земля и места.
+    bool knownMap = false;
+    /// Метка карты, по которой коснуться после первого кадра; details —
+    /// дважды: описание, а не подпись.
+    i32  pick = -1;
+    bool details = false;
+    /// Карта крупно: щелчков колеса к середине (от себя — ближе) и
+    /// перетаскивание мышью на (dragX, dragY) точек — после первого кадра.
+    f32  wheel = 0.f;
+    f32  dragX = 0.f, dragY = 0.f;
     bool villagerShop = false;    ///< --villager: прилавок селянина из его личного запаса (3.2.9)
     /// Разворот открытой книги (--screen book), с нуля.
     i32  spread = 0;
@@ -484,6 +496,8 @@ int main(int argc, char** argv) {
             else if (v == "binds")      o.screen = ui::Screen::InputBinds;
             else if (v == "debug")      o.screen = ui::Screen::Debug;
             else if (v == "book")       o.screen = ui::Screen::Book;
+            else if (v == "shelf")      o.screen = ui::Screen::Bookshelf;
+            else if (v == "map")        o.screen = ui::Screen::Map;
             else if (v == "loading")    o.loading = true;
             else { std::printf("uishot: неизвестный экран «%s»\n", v.c_str()); return 1; }
         }
@@ -495,9 +509,15 @@ int main(int argc, char** argv) {
         else if (k == "--worn")   o.worn = true;
         else if (k == "--armor")  o.armor = true;
         else if (k == "--select") o.select = std::atoi(next());
+        else if (k == "--quest")  o.quest = std::atoi(next());
         else if (k == "--mining") o.mining = (f32)std::atof(next());
         else if (k == "--pickups") o.pickups = true;
         else if (k == "--shelf")  o.shelf = true;
+        else if (k == "--map")    o.knownMap = true;
+        else if (k == "--pick")   o.pick = std::atoi(next());
+        else if (k == "--details") o.details = true;
+        else if (k == "--wheel")  o.wheel = (f32)std::atof(next());
+        else if (k == "--drag")   { o.dragX = (f32)std::atof(next()); o.dragY = (f32)std::atof(next()); }
         else if (k == "--villager") o.villagerShop = true;
         else if (k == "--spread") o.spread = std::atoi(next());
         else if (k == "--book") {
@@ -807,11 +827,51 @@ int main(int argc, char** argv) {
         }
     }
     if (o.select >= 0) sys.selectedInvSlot = o.select;
+    if (o.quest >= 0) sys.selectedQuest = o.quest;
     if (o.station > 0) sys.nearbyStation = (crafting::StationType)o.station;
     if (!o.talk.empty()) sys.lookTalk = o.talk;
     if (o.shelf) {
         if (!reg.get<books::Library>(pl.entity())) reg.add(pl.entity(), books::Library{});
         reg.get<books::Library>(pl.entity())->add(o.book);
+    }
+    if (o.knownMap) {
+        // Пробная карта: луг, река с песчаным берегом, тропа, лес и
+        // неоткрытый край; места — деревня рядом, подземелье — цель
+        // задания (за краем, на ободе), руина и логово.
+        map::KnownMap km;
+        for (i32 cz = -30; cz <= 30; ++cz)
+            for (i32 cx = -30; cx <= 30; ++cx) {
+                if (cx * cx + cz * cz > 20 * 20 && cx > 4) continue;   // не был
+                u16 block = world::GRASS;
+                const i32 river = (i32)std::lround(std::sin((f32)cz * 0.25f) * 3.f) + 6;
+                if (std::abs(cx - river) <= 1)      block = world::WATER;
+                else if (std::abs(cx - river) == 2) block = world::SAND;
+                else if (cx < -8 && (cx + cz) % 3)  block = world::LEAVES;
+                else if (cz == -2 && cx < 4)        block = world::DIRT;
+                km.setCell(cx, cz, map::mapColor(block, 64 + (cx + cz) / 4));
+            }
+        km.learn({ map::PlaceKind::Village, 0, { -20, 64, -14 } }, map::KNOWN_SEEN);
+        km.learn({ map::PlaceKind::Ruin, 0, { 18, 64, 22 } }, map::KNOWN_SEEN);
+        km.learn({ map::PlaceKind::Lair, 1, { -28, 64, 26 } }, map::KNOWN_SEEN);
+        // Рассказанное жителем — областью (3.3.9, шаг 10).
+        km.learn({ map::PlaceKind::Watchtower, 0, { -70, 70, 60 } }, map::KNOWN_HEARD, npc::NPC_VILLAGER);
+        // Цель задания — настоящее место мира (3.3.4, шаг 6): ближайшее
+        // неувиденное; узнал о нём из задания — областью, журнал называет
+        // его словами (map::questWay).
+        map::Place goal{ map::PlaceKind::Dungeon, 0, { 150, 60, -90 } };
+        const glm::vec3 feet = pl.controller.state().position;
+        map::nearestUntold(&km, WORLD_SEED, wd.generator(),
+                           { (i32)feet.x, (i32)feet.y, (i32)feet.z }, goal);
+        km.learn(goal, map::KNOWN_TOLD);
+        reg.add(pl.entity(), std::move(km));
+        if (!reg.get<quests::QuestLog>(pl.entity())) reg.add(pl.entity(), quests::QuestLog{});
+        const ecs::Entity qe = reg.create();
+        quests::Quest q;
+        q.tmpl.type = quests::QuestType::Explore;
+        q.tmpl.targetLocation = goal.at;
+        q.state = quests::QuestState::Active;
+        reg.add(qe, q);
+        reg.get<quests::QuestLog>(pl.entity())->addActive(qe);
     }
     // Книга — открыта на заданном развороте: раскладка страниц — по
     // первому кадру, поэтому листают после него (см. ниже).
@@ -1038,6 +1098,38 @@ int main(int argc, char** argv) {
     if (o.scroll > 0.f && o.screen == ui::Screen::Crafting) {
         sys.scrollCraftingTo(o.scroll);
         sys.buildFrame(pl, wd, 60.f);
+    }
+    // Колесо и перетаскивание на карте крупно — тем же путём, что мышь.
+    if (o.screen == ui::Screen::Map && (o.wheel != 0.f || o.dragX != 0.f || o.dragY != 0.f)) {
+        const ui::Rect a = sys.mapScreenArea();
+        const f32 cx = a.x + a.w * 0.5f, cy = a.y + a.h * 0.5f;
+        if (o.wheel != 0.f) {
+            sys.setHover(cx, cy);
+            sys.wheelScroll(o.wheel);
+            sys.clearHover();
+            sys.buildFrame(pl, wd, 60.f);
+        }
+        if (o.dragX != 0.f || o.dragY != 0.f) {
+            sys.routeTouch(1, cx, cy, 0);
+            for (int i = 1; i <= 8; ++i)
+                sys.routeTouch(1, cx + o.dragX * (f32)i / 8.f, cy + o.dragY * (f32)i / 8.f, 2);
+            sys.routeTouch(1, cx + o.dragX, cy + o.dragY, 1);
+            sys.buildFrame(pl, wd, 60.f);
+        }
+    }
+    // Касание метки карты — тем же путём, что палец: подпись, второе —
+    // описание.
+    if (o.pick >= 0) {
+        const auto marks = sys.mapMarks(o.screen == ui::Screen::Map);
+        if ((usize)o.pick < marks.size()) {
+            const f32 x = marks[(usize)o.pick].x, y = marks[(usize)o.pick].y;
+            for (int t = 0; t < (o.details ? 2 : 1); ++t) {
+                sys.routeTouch(1, x, y, 0);
+                sys.buildFrame(pl, wd, 60.f);
+                sys.routeTouch(1, x, y, 1);
+                sys.buildFrame(pl, wd, 60.f);
+            }
+        }
     }
     if (o.spread > 0 && o.screen == ui::Screen::Book) {
         sys.turnBookPage(o.spread);

@@ -17,7 +17,7 @@
 ## Где запускать
 
 **WSL 2 + Ubuntu 24.04** — то же окружение, что в
-`Windows_Build_Instruction.md` и в облачной сессии. Проверки проекта
+`docs/WINDOWS_BUILD_INSTRUCTION.md` и в облачной сессии. Проверки проекта
 (`tools/hostcheck/run.sh`) — сценарий bash под Linux: lavapipe, glslang,
 Wine для проверки Windows-сборки. Claude Code ставится и запускается
 **внутри WSL**, а не из PowerShell.

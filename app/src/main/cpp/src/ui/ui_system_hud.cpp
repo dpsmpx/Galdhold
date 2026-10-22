@@ -3,6 +3,8 @@
  * @brief Интерфейс, UiSystem: HUD: полосы, прицел, подбор, сенсорные кнопки, хотбар, метки.
  */
 #include "ui_system_internal.h"
+#include "../map/known_map.h"
+#include "../map/place_words.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -68,6 +70,11 @@ void UiSystem::drawHud(player::Player& player,
     drawHudResources(player);
     drawResonanceBar(player);
     drawStatusIcons(player);
+    // Миникарта (ROADMAP 3.3.9) — опциональная; на экране раскладки
+    // её рисует редактор, в своей рамке.
+    if (cfg::settingsConst().showMinimap && !layout_.hudCompact() &&
+        screen != Screen::ButtonLayout)
+        drawMinimap(player);
     // Где меню заняло место пояса (пауза), пояса нет: тусклые ячейки
     // под кнопками меню читались как часть меню.
     if (!layout_.menuOverHotbar()) drawHotbar(player);
@@ -92,13 +99,15 @@ void UiSystem::drawHud(player::Player& player,
 
     // Строка задания — только на чистом HUD: под меню её место
     // отдано самому меню, а цель задания там и так открыта в журнале.
+    // В редакторе раскладки её тоже нет: её не раскладывают, а касание
+    // под панелью редактора открывало бы журнал.
     //
     // На низком экране строка стоит наверху, в полосе цели и плашки
     // подгрузки (HudLayout::questOnTop), и уступает её обеим: в драке
     // нужна полоса цели, при подгрузке — плашка.
     const bool bandBusy = layout_.questOnTop() &&
                           (loading() || ((target.dead || target.fill > 0.f) && target.alpha > 0.f));
-    if (!layout_.hudCompact() && !bandBusy) drawQuestTracker(player);
+    if (!layout_.hudCompact() && !bandBusy && screen != Screen::ButtonLayout) drawQuestTracker(player);
     // Подсказка «Использовать: наковальня» — тоже только на чистом HUD.
     // Под открытым ремеслом она звала открыть то, что уже открыто, и
     // просвечивала сквозь полупрозрачные строки недоступных рецептов.
@@ -547,6 +556,8 @@ void UiSystem::drawInteractPrompt() {
     const bool altar   = nearbyAltar;
     const bool talk    = !station && !altar && !lookTalk.empty();
     const bool gather  = !station && !altar && !talk && !lookGather.empty();
+    // Указатель у дороги — подпись без нажатия (3.3.4, шаг 7.1).
+    if (!station && !altar && !talk && !gather && !lookSign.empty()) { drawSignCaption(); return; }
     if (!station && !altar && !talk && !gather) return;
 
     const char* verb = talk ? T(StrKey::Hud_Talk) : gather ? T(StrKey::Hud_Gather) : T(StrKey::Hud_Use);
@@ -834,9 +845,16 @@ void UiSystem::drawResonanceBar(player::Player& player) {
     auto* reg = player.registryHandle();
     const auto* ab = reg ? reg->get<progression::Abilities>(player.entity()) : nullptr;
     if (res.finisherReady && ab && ab->has(progression::ABILITY_FINISHER)) {
-        const char* txt = T(StrKey::Hud_FinisherReady);
-        const float tw = ui_.textWidth(txt, theme::TEXT_LABEL);
-        ui_.text(txt, bx + bw - tw, by - layout_.dp(theme::SPACE_L_DP),
+        // Экранной кнопки нет (компьютер, геймпад) — подпись называет,
+        // чем бить: иначе финишер там не найти (поручение автора 19
+        // октября 2026).
+        std::string txt = T(StrKey::Hud_FinisherReady);
+        if (!padOnHud_) {
+            const std::string how = controlLabel(controls::Action::Finisher);
+            if (!how.empty()) txt += " — " + how;
+        }
+        const float tw = ui_.textWidth(txt.c_str(), theme::TEXT_LABEL);
+        ui_.text(txt.c_str(), bx + bw - tw, by - layout_.dp(theme::SPACE_L_DP),
                  theme::TEXT_LABEL, hudTint(rgba(255, 220, 60, 255)));
     }
 }
@@ -1143,26 +1161,85 @@ void UiSystem::drawQuestTracker(player::Player& player) {
         return;
     }
 
-    // Две строки — название и счёт — самой крупной ступенью до
-    // подписи, что встаёт в блок: блок в 40 dp высотой носил две
-    // строки по 5 dp, а читать его приходится на ходу. Длинное
-    // название ужимается, а не вылезает из блока, и в крайнем случае
-    // сокращается.
-    const f32 lineGap = layout_.dp(theme::SPACE_XS_DP);
+    // Одна строка цели (3.3.4, шаг 6; решение автора 21 октября 2026,
+    // две строки — отклонены): название, счёт, у задания с местом —
+    // сторона света от игрока, на ходу. Самой крупной ступенью до
+    // подписи, что встаёт в блок: читать её приходится на ходу. Мельче —
+    // до служебного текста, но не мельче трёх пятых подписи: пиксельный
+    // шрифт мельчает ступенями, и на низкой плотности ступень вниз —
+    // вдвое, строка читалась бы с трудом. Не встаёт и так — ужимается
+    // название: счёт и сторона нужнее на ходу, а полное название — в
+    // журнале, куда ведёт касание.
+    const std::string rest = questTrackerLine(player, *q);
+    const std::string line = rest.empty() ? title : title + " — " + rest;
     const f32 textW = hit.x + hit.w - pad - tx;
-    const f32 lineMaxH = (hit.h - lineGap - pad) * 0.5f;
-    const f32 ts = ui_.fitScale(title, textW, theme::TEXT_LABEL, lineMaxH);
-    const f32 lineH = ui_.textHeight(ts);
-    const f32 ty = hit.y + (hit.h - lineH * 2.f - lineGap) * 0.5f;
-    ui_.text(fitText(title, textW, ts), tx, ty, ts,
-             hudTint(pressed ? theme::Ink
-                             : (q->isComplete() ? theme::Success : theme::TextPrimary)));
+    const f32 maxH = hit.h - pad * 2.f;
+    const UiColor main = hudTint(pressed ? theme::Ink
+                                         : (q->isComplete() ? theme::Success : theme::TextPrimary));
+    const f32 labelPx = ui_.glyphPx(theme::TEXT_LABEL);
+    const f32 floorPx = std::max(ui_.glyphPx(theme::TEXT_CAPTION), std::ceil(labelPx * 0.6f));
+    const f32 ts = ui_.fitScale(line, textW, theme::TEXT_LABEL, maxH);
+    std::string shown = fitText(line, textW, ts);
+    f32 s = ts;
+    if (!rest.empty() && ui_.glyphPx(ts) < floorPx) {
+        // Ступень, что даёт floorPx: доля подписи (ширина строки линейна
+        // по пикселю шрифта).
+        const f32 fs = ui_.fitScale(rest, textW, theme::TEXT_LABEL * floorPx / labelPx, maxH);
+        const std::string tail = " — " + rest;
+        const f32 tailW = ui_.textWidth(tail, fs);
+        if (ui_.glyphPx(fs) >= floorPx && tailW < textW * 0.75f) {
+            shown = fitText(title, textW - tailW, fs) + tail;
+            s = fs;
+        }
+    }
+    ui_.text(shown, tx, hit.y + (hit.h - ui_.textHeight(s)) * 0.5f, s, main);
+}
 
-    char prog[48];
-    std::snprintf(prog, sizeof(prog), "%d / %d",
-                  (int)q->progress, (int)q->tmpl.requiredCount);
-    ui_.text(prog, tx, ty + lineH + lineGap, ts,
-             hudTint(pressed ? theme::Ink : theme::TextSecondary));
+void UiSystem::drawSignCaption() {
+    // Тем же местом, что подсказка, но без нажатия: указатель читают,
+    // с ним ничего не делают, и касание идёт в игру (3.3.4, шаг 7.1).
+    const Rect r = layout_.interactPrompt();
+    ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
+                withAlpha(theme::Panel, theme::ALPHA_HUD));
+    const char* head = cfg::tr("Signpost");
+    const f32 lw = ui_.textWidth(head, theme::TEXT_LABEL);
+    ui_.text(head, r.x + (r.w - lw) * 0.5f, r.y + layout_.dp(theme::SPACE_S_DP),
+             theme::TEXT_LABEL, theme::TextSecondary);
+    const f32 ns = ui_.fitScale(lookSign, r.w - layout_.dp(theme::SPACE_S_DP) * 2.f, theme::TEXT_BODY);
+    const f32 nw = ui_.textWidth(lookSign, ns);
+    ui_.text(lookSign, r.x + (r.w - nw) * 0.5f,
+             r.y + r.h - layout_.dp(theme::SPACE_S_DP) - ui_.textHeight(ns), ns, theme::TextPrimary);
+}
+
+std::string UiSystem::questTrackerLine(player::Player& player, const quests::Quest& q) const {
+    std::string line;
+    // Счёт — где есть что считать: у «дойди» и «откопай» он 0 / 1 и
+    // ничего не говорит, у «отстой» — секунды, их видно в журнале.
+    const bool counts = q.tmpl.type == quests::QuestType::Kill ||
+                        q.tmpl.type == quests::QuestType::Collect;
+    if (counts) {
+        char prog[32];
+        std::snprintf(prog, sizeof(prog), "%d/%d", (int)q.progress, (int)q.tmpl.requiredCount);
+        line += prog;
+    }
+    if (!world_ || q.isComplete() || !map::questHasPlace(q)) return line;
+    // Сторона — та же, что в журнале: пока места не видел — к середине
+    // его области, в области — «где-то здесь» (map/place_words.h).
+    auto* reg = player.registryHandle();
+    const map::KnownMap* km = reg ? reg->get<map::KnownMap>(player.entity()) : nullptr;
+    const glm::vec3 feet = player.controller.state().position;
+    map::Place p{};
+    const char* where = "";
+    if (map::questPlace(q, world_->seed(), world_->generator(), p)) {
+        where = map::placeHeading(p, km, feet);
+        if (!*where) where = "around here";
+    } else {
+        const glm::ivec3 t = q.tmpl.targetLocation;
+        where = map::compassDir((f32)t.x + 0.5f - feet.x, (f32)t.z + 0.5f - feet.z);
+    }
+    if (!line.empty()) line += ", ";
+    line += cfg::tr(where);
+    return line;
 }
 
 } // namespace ui

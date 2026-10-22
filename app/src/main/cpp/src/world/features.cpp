@@ -467,7 +467,7 @@ Layout layoutFor(i32 sx, i32 sz, u64 worldSeed) {
     // Ячейки среза решает не жребий, а раскладка по рельефу: что в
     // ячейке стоит и где. Место, которого срез не нашёл на суше,
     // остаётся пустым — жребию его не отдают. Логово постройкой не
-    // считается (блоков не ставит), его отдаёт lairAt.
+    // считается (стен нет, только приметы у середины), его отдаёт lairAt.
     if (inSliceArea(sx, sz)) {
         const SlicePlan& plan = slicePlan(worldSeed);
         const SliceRole role = plan.roleOf(sx, sz);
@@ -880,13 +880,18 @@ void stampHitchingRail(Chunk& c, const FeatureContext& ctx, i32 wx, i32 wz, bool
     }
 }
 
-/// Вывеска: столб и доска на кронштейне в сторону (ax, az) — видно с
-/// улицы, что в доме лавка или таверна.
-void stampSignPost(Chunk& c, const FeatureContext& ctx, i32 wx, i32 wz, i32 ax, i32 az) {
-    const i32 base = ctx.terrain->surfaceHeight(wx, wz);
+/// Столб и доска на кронштейне в сторону (ax, az); base — первый воздух
+/// над землёй у столба. Вывеска лавки и указатель у дороги — одно.
+void stampSignPostAt(Chunk& c, i32 wx, i32 base, i32 wz, i32 ax, i32 az) {
     for (i32 y = 0; y < 3; ++y) putWorld(c, wx, base + y, wz, WOOD, true);
     putWorld(c, wx + ax, base + 2, wz + az, PLANK, true);
     putWorld(c, wx + ax, base + 1, wz + az, PLANK, true);
+}
+
+/// Вывеска: столб и доска на кронштейне в сторону (ax, az) — видно с
+/// улицы, что в доме лавка или таверна.
+void stampSignPost(Chunk& c, const FeatureContext& ctx, i32 wx, i32 wz, i32 ax, i32 az) {
+    stampSignPostAt(c, wx, ctx.terrain->surfaceHeight(wx, wz), wz, ax, az);
 }
 
 /// Фонарный столб.
@@ -3033,6 +3038,21 @@ TreasureSite treasureAt(i32 superX, i32 superZ, u64 worldSeed,
     return site;
 }
 
+RuinSite ruinAt(i32 superX, i32 superZ, u64 worldSeed,
+                const TerrainGenerator* terrain)
+{
+    RuinSite site;
+    if (!terrain) return site;
+    const structs::Layout L = structs::layoutFor(superX, superZ, worldSeed);
+    if (L.kind != structs::Ruin) return site;
+    // Та же середина, что у stampRuin и treasureAt.
+    const i32 cx = (L.minBlock.x + L.maxBlock.x) / 2;
+    const i32 cz = (L.minBlock.z + L.maxBlock.z) / 2;
+    site.exists = true;
+    site.center = { cx, terrain->surfaceHeight(cx, cz), cz };
+    return site;
+}
+
 TreasureSite nearestTreasure(const glm::ivec3& from, u64 worldSeed,
                              const TerrainGenerator* terrain,
                              i32 maxBlocks)
@@ -3415,9 +3435,9 @@ LairSite lairAt(i32 superX, i32 superZ, u64 worldSeed,
     if (structs::layoutFor(superX, superZ, worldSeed).kind != structs::None)
         return lair;
 
-    // И не в начале пути. Логово блоков не ставит, поэтому перебор
-    // точки появления видит вокруг чистое поле — а в поле стая
-    // волков, и первое, что узнаёт игрок о мире, это экран смерти.
+    // И не в начале пути. Стен у логова нет, поэтому перебор точки
+    // появления видит вокруг чистое поле — а в поле стая волков, и
+    // первое, что узнаёт игрок о мире, это экран смерти.
     if (structs::isHomeCell(superX, superZ)) return lair;
 
     // Свой хэш, не структурный: иначе «пусто» и «логово» решались бы
@@ -3476,6 +3496,56 @@ LairSite lairCovering(i32 wx, i32 wz, u64 worldSeed,
             if (ddx * ddx + ddz * ddz <= l.radius * l.radius) return l;
         }
     return LairSite{};
+}
+
+u32 lairsTouching(i32 x0, i32 z0, i32 size, u64 worldSeed, const TerrainGenerator* terrain,
+                  LairSite* out, u32 max)
+{
+    const i32 S = structs::SUPER_BLOCKS;
+    // Середина логова — не ближе 64 к краю своей ячейки (lairAt), но у
+    // среза — где угодно: ячейки берутся с запасом в радиус примет.
+    auto cellOf = [](i32 v) { return v >= 0 ? v / S : -((-v - 1) / S) - 1; };
+    const i32 sx0 = cellOf(x0 - LAIR_SIGN_RADIUS), sx1 = cellOf(x0 + size + LAIR_SIGN_RADIUS);
+    const i32 sz0 = cellOf(z0 - LAIR_SIGN_RADIUS), sz1 = cellOf(z0 + size + LAIR_SIGN_RADIUS);
+    u32 n = 0;
+    for (i32 sz = sz0; sz <= sz1; ++sz)
+        for (i32 sx = sx0; sx <= sx1; ++sx) {
+            const LairSite l = lairAt(sx, sz, worldSeed, terrain);
+            if (!l.exists || n >= max) continue;
+            const i32 cx = std::clamp(l.center.x, x0, x0 + size - 1);
+            const i32 cz = std::clamp(l.center.z, z0, z0 + size - 1);
+            if (inLairCore(l, cx, cz)) out[n++] = l;
+        }
+    return n;
+}
+
+void applyLairSigns(Chunk& chunk, const FeatureContext& ctx) {
+    if (!ctx.terrain) return;
+    const i32 bx = chunk.coord.x * CHUNK_SIZE, bz = chunk.coord.z * CHUNK_SIZE;
+    LairSite lairs[4];
+    const u32 n = lairsTouching(bx, bz, CHUNK_SIZE, ctx.seed, ctx.terrain, lairs, 4);
+    for (u32 i = 0; i < n; ++i) {
+        const LairSite& l = lairs[i];
+        // Костяное поле — костями и усеяно; прочие — объедками у лёжки.
+        const u32 bonesPerMille = l.kind == LairKind::Skeletons ? 110u : 45u;
+        const u64 salt = ctx.seed ^ 0x1A125167ull;
+        for (i32 lx = 0; lx < CHUNK_SIZE; ++lx)
+            for (i32 lz = 0; lz < CHUNK_SIZE; ++lz) {
+                const i32 wx = bx + lx, wz = bz + lz;
+                if (!inLairCore(l, wx, wz)) continue;
+                bool wet = false;
+                const i32 g = ctx.groundAt(lx, lz, wx, wz, &wet);
+                if (wet || g < 2 || g >= CHUNK_SIZE_Y) continue;
+                const u16 top = chunk.at(lx, g - 1, lz);
+                // Только по земле: дорога, постройка, камень — как были.
+                if (top != GRASS && top != DRY_GRASS && top != DIRT && top != SNOW) continue;
+                // Разрыто — пятнами по два блока, а не сыпью.
+                const bool dug = hashXZ(wx >> 1, wz >> 1, salt) % 100u < 32u;
+                put(chunk, lx, g - 1, lz, dug ? DIRT : DRY_GRASS);
+                if (hashXZ(wx, wz, salt ^ 0xB0E5ull) % 1000u < bonesPerMille)
+                    put(chunk, lx, g, lz, PROP_BONES, false);
+            }
+    }
 }
 
 bool structureCovers(i32 wx, i32 wz, u64 worldSeed,
@@ -3642,9 +3712,97 @@ void roadsNear(i32 wx, i32 wz, i32 margin, u64 worldSeed, const TerrainGenerator
 //
 // Дорога кладётся на поверхность тем же putOnGround, что и деревенские
 // дорожки: он сам находит землю и сам отказывается класть камень на
-// камень или в воду. Поэтому дорога честно обрывается у реки и на
-// скалах — мост через ущелье здесь не строится.
+// камень или в воду. Через воду — мост (3.3.4, шаг 7.3; решение автора
+// 21 октября 2026): прежде дорога обрывалась у реки (аудит связности,
+// §3.3). Через ущелье моста нет: дорога идёт по склону.
 namespace {
+
+/// Верхний блок воды в колонке; -1 — воды нет. Чужая колонка — тем же
+/// запросом к гидрологии, что сделает генерация её чанка: настил моста
+/// на границе чанков сходится.
+i32 waterTopAt(const FeatureContext& ctx, i32 lx, i32 lz, i32 wx, i32 wz) {
+    const TerrainGenerator::Column col = ctx.columnAt(lx, lz, wx, wz);
+    if (col.lavaTop > 0) return -1;
+    return ctx.terrain->hydrology().column(wx, wz, col.surface).waterTop;
+}
+
+/// Мосты дороги a → b в своём чанке: каждый отрезок над водой не длиннее
+/// ROAD_BRIDGE_MAX, у которого по обе стороны суша, — настил из досок от
+/// берега к берегу, высота — от одного берега к другому по прямой, но
+/// не ниже блока над водой; по краям через два шага — столбики перил.
+/// Шаги — те же, что у укладки (stampRoad), целыми (Р2).
+void stampBridges(Chunk& c, const FeatureContext& ctx, const glm::ivec3& a, const glm::ivec3& b,
+                  i32 bx0, i32 bx1, i32 bz0, i32 bz1) {
+    const i32 dx = b.x - a.x, dz = b.z - a.z;
+    const i32 steps = std::max(std::abs(dx), std::abs(dz));
+    if (steps <= 0) return;
+    const bool alongX = std::abs(dx) >= std::abs(dz);
+    const i32 cx0 = c.coord.x * CHUNK_SIZE, cz0 = c.coord.z * CHUNK_SIZE;
+    auto at = [&](i32 i) { return glm::ivec2(a.x + dx * i / steps, a.z + dz * i / steps); };
+    // Шаги дороги в пределах чанка — и запас на мост, что начинается за
+    // его краем.
+    i32 lo = steps + 1, hi = -1;
+    for (i32 i = 0; i <= steps; ++i) {
+        const glm::ivec2 p = at(i);
+        if (p.x < bx0 || p.x > bx1 || p.y < bz0 || p.y > bz1) continue;
+        lo = std::min(lo, i);
+        hi = std::max(hi, i);
+    }
+    if (hi < 0) return;
+    lo = std::max(0, lo - ROAD_BRIDGE_MAX - 1);
+    hi = std::min(steps, hi + ROAD_BRIDGE_MAX + 1);
+    static thread_local std::vector<i32> water;
+    water.assign((usize)(hi - lo + 1), -1);
+    for (i32 i = lo; i <= hi; ++i) {
+        const glm::ivec2 p = at(i);
+        water[(usize)(i - lo)] = waterTopAt(ctx, p.x - cx0, p.y - cz0, p.x, p.y);
+    }
+    auto groundTop = [&](i32 i) {
+        const glm::ivec2 p = at(i);
+        return ctx.groundAt(p.x - cx0, p.y - cz0, p.x, p.y) - 1;
+    };
+    // Настил и перила — только в воздух и в воду. Берег вровень с
+    // настилом остаётся землёй (и мостовой другой дороги, что идёт
+    // здесь поперёк). Русло, которое уже засыпала постройка (деревня
+    // кладёт под участок землю, building_plan), моста не получает:
+    // настил над её землёй встал бы поперёк улицы. Своя колонка — по
+    // земле до построек (ctx.bare); чужую кладёт её чанк, и ответ у
+    // него тот же.
+    auto place = [&](i32 wx, i32 wy, i32 wz, u16 block) {
+        const i32 lx = wx - cx0, lz = wz - cz0;
+        if ((u32)lx >= (u32)CHUNK_SIZE || (u32)lz >= (u32)CHUNK_SIZE) return;
+        if (ctx.bare && ctx.ground) {
+            const usize k = (usize)lx * CHUNK_SIZE + lz;
+            const i32 g = ctx.ground[k];
+            if (ctx.bare[k * 2 + 1] == WATER && (u32)g < (u32)CHUNK_SIZE_Y && c.at(lx, g, lz) != WATER)
+                return;
+        }
+        const u16 cur = getWorld(c, wx, wy, wz);
+        if (cur == AIR || cur == WATER) putWorld(c, wx, wy, wz, block, true);
+    };
+    for (i32 i = lo; i <= hi; ) {
+        if (water[(usize)(i - lo)] < 0) { ++i; continue; }
+        i32 j = i;
+        i32 top = -1;
+        while (j <= hi && water[(usize)(j - lo)] >= 0) top = std::max(top, water[(usize)(j++ - lo)]);
+        const i32 first = i, last = j - 1;
+        i = j;
+        // Берег с обеих сторон — в просмотренном, и мост не длиннее
+        // предела; иначе брод, как было.
+        if (first <= lo || last >= hi || last - first + 1 > ROAD_BRIDGE_MAX) continue;
+        const i32 ga = groundTop(first - 1), gb = groundTop(last + 1);
+        const i32 span = last - first + 2;
+        for (i32 k = first; k <= last; ++k) {
+            const i32 deck = std::max(ga + (gb - ga) * (k - first + 1) / span, top + 1);
+            const glm::ivec2 p = at(k);
+            for (i32 w = -ROAD_HALF; w <= ROAD_HALF; ++w)
+                place(alongX ? p.x : p.x + w, deck, alongX ? p.y + w : p.y, PLANK);
+            if ((k - first) % 3 == 0)
+                for (const i32 w : { -ROAD_HALF - 1, ROAD_HALF + 1 })
+                    place(alongX ? p.x : p.x + w, deck + 1, alongX ? p.y + w : p.y, WOOD);
+        }
+    }
+}
 
 void stampRoad(Chunk& c, const FeatureContext& ctx,
                const glm::ivec3& a, const glm::ivec3& b,
@@ -3670,7 +3828,67 @@ void stampRoad(Chunk& c, const FeatureContext& ctx,
     }
 }
 
+/// Указатель — в своём чанке: столб или доска, что сюда попадают.
+/// Высота — земля у столба после рек (groundAt отвечает о чужой колонке
+/// так же, как ответит генерация соседа): доска в соседнем чанке висит
+/// на той же высоте, что столб здесь. В воде указатель не ставится.
+void stampRoadSign(Chunk& c, const FeatureContext& ctx, const RoadSign& s) {
+    const i32 x0 = c.coord.x * CHUNK_SIZE, z0 = c.coord.z * CHUNK_SIZE;
+    auto mine = [&](glm::ivec2 p) {
+        return p.x >= x0 && p.x < x0 + CHUNK_SIZE && p.y >= z0 && p.y < z0 + CHUNK_SIZE;
+    };
+    if (!mine(s.post) && !mine(s.post + s.step)) return;
+    bool wet = false;
+    const i32 base = ctx.groundAt(s.post.x - x0, s.post.y - z0, s.post.x, s.post.y, &wet);
+    if (wet || base < 1) return;
+    stampSignPostAt(c, s.post.x, base, s.post.y, s.step.x, s.step.y);
+}
+
 } // namespace
+
+u32 roadSigns(const RoadLink& r, RoadSign out[2]) {
+    const i32 dx = r.to.x - r.from.x, dz = r.to.z - r.from.z;
+    const i32 steps = std::max(std::abs(dx), std::abs(dz));
+    // Короткая дорога: указатели двух концов встали бы друг у друга.
+    if (steps < ROAD_SIGN_FROM_WELL * 2 + 8) return 0;
+    const bool alongX = std::abs(dx) >= std::abs(dz);
+    // Сбоку, а не на дороге: за её край и ещё на блок.
+    constexpr i32 SIDE = ROAD_HALF + 2;
+    u32 n = 0;
+    for (const bool atTo : { false, true }) {
+        const glm::ivec3 here = atTo ? r.to : r.from;
+        const glm::ivec3 there = atTo ? r.from : r.to;
+        const i32 ddx = there.x - here.x, ddz = there.z - here.z;
+        // Та же прямая, что у укладки (stampRoad), — целыми, как она:
+        // один мир на всех платформах (Р2).
+        const i32 x = here.x + ddx * ROAD_SIGN_FROM_WELL / steps;
+        const i32 z = here.z + ddz * ROAD_SIGN_FROM_WELL / steps;
+        // Справа по ходу от деревни: у двух дорог из одной деревни
+        // столбы не сходятся. Север — к −Z, восток — к +X.
+        RoadSign s;
+        s.post = alongX ? glm::ivec2(x, z + (ddx > 0 ? SIDE : -SIDE))
+                        : glm::ivec2(x + (ddz > 0 ? -SIDE : SIDE), z);
+        s.step = alongX ? glm::ivec2(ddx > 0 ? 1 : -1, 0) : glm::ivec2(0, ddz > 0 ? 1 : -1);
+        s.toWell = there;
+        s.toCell = atTo ? r.a : r.b;
+        out[n++] = s;
+    }
+    return n;
+}
+
+bool roadSignAt(i32 x, i32 z, u64 worldSeed, const TerrainGenerator* terrain, RoadSign& out) {
+    static thread_local std::vector<RoadLink> roads;
+    roads.clear();
+    roadsNear(x, z, ROAD_HALF + 4, worldSeed, terrain, roads);
+    const glm::ivec2 at{ x, z };
+    for (const RoadLink& r : roads) {
+        RoadSign s[2];
+        const u32 n = roadSigns(r, s);
+        for (u32 i = 0; i < n; ++i)
+            if (s[i].post == at || s[i].post + s[i].step == at) { out = s[i]; return true; }
+    }
+    return false;
+}
 
 void applyRoads(Chunk& chunk, const FeatureContext& ctx) {
     const i32 bx0 = chunk.coord.x * CHUNK_SIZE - 2;
@@ -3685,7 +3903,16 @@ void applyRoads(Chunk& chunk, const FeatureContext& ctx) {
     roads.clear();
     roadsNear(chunk.coord.x * CHUNK_SIZE + CHUNK_SIZE / 2, chunk.coord.z * CHUNK_SIZE + CHUNK_SIZE / 2,
               CHUNK_SIZE, ctx.seed, ctx.terrain, roads);
-    for (const RoadLink& r : roads) stampRoad(chunk, ctx, r.from, r.to, bx0, bx1, bz0, bz1);
+    for (const RoadLink& r : roads) {
+        stampRoad(chunk, ctx, r.from, r.to, bx0, bx1, bz0, bz1);
+        stampBridges(chunk, ctx, r.from, r.to, bx0, bx1, bz0, bz1);
+    }
+    // Указатели у выходов дорог из деревень (3.3.4, шаг 7.1).
+    for (const RoadLink& r : roads) {
+        RoadSign signs[2];
+        const u32 n = roadSigns(r, signs);
+        for (u32 i = 0; i < n; ++i) stampRoadSign(chunk, ctx, signs[i]);
+    }
 }
 
 /// Замок в своём чанке: 32x32 колонки, ни одной лишней.
@@ -3991,6 +4218,8 @@ void generateChunkVoxels(Chunk& chunk, const TerrainGenerator& terrain,
     // Дороги ПОСЛЕ построек: они идут от деревни к деревне, и
     // деревенская мостовая должна остаться сверху, а не под ними.
     applyRoads(chunk, fctx);
+    // Приметы логова — тоже до растений: в его середине они не растут.
+    applyLairSigns(chunk, fctx);
     clk.lap(dbg::GenRoadsMs);
     // Бочаги — до растений, тайников и провалов: те выгрызают землю,
     // и вода, налитая после них, повисла бы над ямой.

@@ -230,6 +230,7 @@ add_library(native-lib SHARED
     src/ui/ui_system_button_layout.cpp
     src/ui/ui_system_craft.cpp
     src/ui/ui_system_hud.cpp
+    src/ui/ui_system_map.cpp
     src/ui/ui_system_inventory.cpp
     src/ui/ui_system_menu.cpp
     src/ui/ui_system_pause.cpp
@@ -333,6 +334,11 @@ add_library(native-lib SHARED
 
     # Книги: общий класс книг (книга рецептов — первая)
     src/books/book.cpp
+
+    # Карта участника: исследованная земля и открытые места (3.3.9); где
+    # место — словами (3.3.4, шаг 6)
+    src/map/known_map.cpp
+    src/map/place_words.cpp
 
     # Звук игры: события, музыка, реестр звуков
     src/audio/audio_events.cpp

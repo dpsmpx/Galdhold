@@ -5,6 +5,8 @@
 #include "fire.h"
 #include "block_types.h"
 #include "particles.h"
+#include "building_plan.h"
+#include "features.h"
 #include "../combat/components.h"
 #include "../combat/damage.h"
 #include "../combat/status_effects.h"
@@ -53,6 +55,59 @@ void steamPuff(const glm::vec3& at) {
 }
 
 } // namespace
+
+void chimneySmoke(ChunkManager& world, const glm::vec3& eye, f32 dt) {
+    // Дальше этого труба не дымит: дальше её и не видно за туманом.
+    constexpr f32 RADIUS = 112.f;
+    // Клуб из каждой трубы — раз в столько секунд, со сдвигом по месту
+    // трубы: деревня не пыхтит хором.
+    constexpr f32 PERIOD = 0.9f;
+    constexpr u32 CHIMNEY_SMOKE = 0xB8B2A8A0u;
+    static f32 clock = 0.f;
+    const f32 was = clock;
+    clock += dt;
+    if (clock > 3600.f) clock -= 3600.f;   // фазы вне зависимости от долгой игры
+    constexpr i32 S = SUPER_CHUNK_BLOCKS;
+    auto cellOf = [](f32 v) { return (i32)std::floor(v / (f32)S); };
+    // Трубы деревни — только когда её чанки построены. План домов
+    // спрашивает землю после рек: у построенной деревни гидрология уже
+    // посчитана, и трубы — доли миллисекунды один раз на деревню
+    // (замер 21 октября 2026: 0,5–0,8 мс), а у не построенной считать
+    // пришлось бы реки на главном потоке — сотни миллисекунд (Р15).
+    constexpr i32 VILLAGE_REACH = 64;
+    auto built = [&](i32 x, i32 z) { return world.getVoxel(x, 1, z) != UNKNOWN; };
+    for (i32 sz = cellOf(eye.z - RADIUS); sz <= cellOf(eye.z + RADIUS); ++sz)
+        for (i32 sx = cellOf(eye.x - RADIUS); sx <= cellOf(eye.x + RADIUS); ++sx) {
+            const VillageSite v = villageAt(sx, sz, world.seed(), &world.generator());
+            if (!v.exists) continue;
+            const glm::ivec3 w = v.center;
+            if (!built(w.x, w.z) || !built(w.x - VILLAGE_REACH, w.z) || !built(w.x + VILLAGE_REACH, w.z) ||
+                !built(w.x, w.z - VILLAGE_REACH) || !built(w.x, w.z + VILLAGE_REACH))
+                continue;
+            for (const glm::ivec3& c : villageChimneys(sx, sz, world.seed(), world.generator())) {
+                const f32 dx = (f32)c.x + 0.5f - eye.x, dz = (f32)c.z + 0.5f - eye.z;
+                if (dx * dx + dz * dz > RADIUS * RADIUS) continue;
+                const f32 phase = (f32)(feat_util::hashXZ(c.x, c.z, 0x5A0Eu) & 0xFFFFu) / 65536.f * PERIOD;
+                const f32 now = clock + phase, before = (clock < was ? was - 3600.f : was) + phase;
+                if (std::floor(now / PERIOD) == std::floor(before / PERIOD)) continue;
+                // Труба цела и над ней воздух; чанк не загружен — не дымит.
+                const u16 top = world.getVoxel(c.x, c.y - 1, c.z), above = world.getVoxel(c.x, c.y, c.z);
+                if (top == UNKNOWN || !blocks().get(top).isSolid || above != AIR) continue;
+                Burst b;
+                b.origin  = glm::vec3((f32)c.x + 0.5f, (f32)c.y + 0.1f, (f32)c.z + 0.5f);
+                b.dir     = glm::vec3(0.f, 1.f, 0.f);
+                b.count   = 1;
+                b.speed   = 0.7f;
+                b.spread  = 0.2f;
+                b.size    = 0.42f;
+                b.life    = 5.f;
+                b.gravity = -0.35f;
+                b.color   = CHIMNEY_SMOKE;
+                b.cullRadius = RADIUS + 16.f;
+                particles().emit(b);
+            }
+        }
+}
 
 FireField& fires() {
     static FireField f;

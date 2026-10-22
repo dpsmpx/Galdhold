@@ -13,6 +13,7 @@
 #include "../items/gathering.h"
 #include "../items/item_def.h"
 #include "../items/loot_table.h"
+#include "../map/place_words.h"
 #include "../mobs/boss_profile.h"
 #include "../mobs/mob_def.h"
 #include "../npc/dialogue.h"
@@ -61,6 +62,8 @@ bool registerAll(const platform::Assets& assets) {
     settlement::loadStockRules(assets, err);
     npc::DialogueRegistry::load(assets, err);
     quests::loadStory(assets, err);
+    // Приметы мест — ни на что не ссылаются.
+    map::loadPlaceWords(assets, err);
     config::loadContentTranslations(assets, err);
 
     // Житель ссылается на диалог ключом: опечатка в npcs.toml иначе

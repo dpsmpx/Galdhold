@@ -31,9 +31,10 @@ enum class StrKey : u16 {
     Menu_Crafting, Menu_Trade, Menu_Worlds,
     // Главное меню и выход в него; группы паузы.
     Menu_MainMenu, Menu_Play, Menu_GameTitle,
-    Menu_GroupCharacter, Menu_GroupWorld, Menu_GroupStats, Menu_GroupBooks,
-    // Группа «Игра» паузы: справка — книга-гайд (ROADMAP 3.3.5).
-    Menu_GroupHelp, Menu_Help,
+    Menu_GroupCharacter, Menu_GroupWorld, Menu_GroupStats,
+    // Группа «Библиотека» паузы: кнопка «Книги» — полка книг (ROADMAP
+    // 3.3.9; справки отдельной кнопкой нет — она книга на полке).
+    Menu_GroupLibrary, Menu_Books,
     // Оглавление книги — первый разворот книги с главами.
     Book_Contents,
     // Презентация: кнопка в главном меню и её экран.
@@ -84,7 +85,7 @@ enum class StrKey : u16 {
     Settings_JoystickOpacity, Settings_ButtonScale, Settings_ButtonOpacity,
     Settings_ButtonLayout, Settings_LayoutHint, Settings_ResetLayout, Layout_UndoChanges,
     Settings_LayoutSize,
-    Settings_UiScale, Settings_UiOpacity, Settings_ShowFps,
+    Settings_UiScale, Settings_UiOpacity, Settings_ShowFps, Settings_Minimap, Map_North, Map_Title,
     Settings_ShowCoordinates, Settings_ShowTargetOutline, Settings_Fullscreen,
     Settings_Master, Settings_Music, Settings_Sfx,
     Settings_Language, Settings_Autosave, Settings_AutosaveInterval,

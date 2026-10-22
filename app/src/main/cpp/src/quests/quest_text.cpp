@@ -57,7 +57,7 @@ const char* collectTargetName(const Quest& q) {
 std::string questTitle(const Quest& q) {
     switch (q.textSource) {
         case QuestTextSource::Story:
-            return config::tr(storyChapter(q.storyChapter).title);
+            return config::tr(storyTitleOf(q));
         case QuestTextSource::FirstStepVillage:
         case QuestTextSource::FirstStepWood:
             return config::tr(firstStepTitle(q.textSource));
@@ -84,17 +84,19 @@ std::string questDescription(const Quest& q) {
     switch (q.textSource) {
         case QuestTextSource::Story: {
             // К рассказу главы дописывается то, что от игрока
-            // требуется на деле: сколько бить или куда идти. Текст
+            // требуется на деле: сколько бить или что принести. Текст
             // главы — это история, а не задание, и без этой строки
             // игрок читает красивое и не понимает, что ему делать.
-            std::string s = config::tr(storyChapter(q.storyChapter).text);
-            s += ' ';
-            if (q.tmpl.type == QuestType::Kill)
+            // Куда идти — не здесь: словами, у места (map::questWay;
+            // решение автора 21 октября 2026 — без координат).
+            std::string s = config::tr(storyTextOf(q));
+            if (q.tmpl.type == QuestType::Kill) {
+                s += ' ';
                 s += config::trf("Need %d.", q.tmpl.requiredCount);
-            else
-                s += config::trf("Head for (%d, %d).",
-                                 q.tmpl.targetLocation.x,
-                                 q.tmpl.targetLocation.z);
+            } else if (q.tmpl.type == QuestType::Collect) {
+                s += ' ';
+                s += config::trf("Bring: %s, %d.", collectTargetName(q), q.tmpl.requiredCount);
+            }
             return s;
         }
         case QuestTextSource::FirstStepVillage:
@@ -116,28 +118,13 @@ std::string questDescription(const Quest& q) {
         case QuestType::Defend:
             return config::trf(def.descPattern, count);
 
-        case QuestType::Explore: {
-            // Координаты цели — отдельной фразой, а не частью
-            // шаблона: у всех пяти сложностей они одни и те же, и
-            // повторять их в пяти строках значило бы завести пять
-            // мест, где можно ошибиться.
-            std::string s = config::tr(def.descPattern);
-            s += ' ';
-            s += config::trf("Target: (%d, %d, %d).",
-                             q.tmpl.targetLocation.x,
-                             q.tmpl.targetLocation.y,
-                             q.tmpl.targetLocation.z);
-            return s;
-        }
         case QuestType::Treasure: {
             // Глубину называем отдельно: без неё игрок стоит на
-            // нужном месте и не понимает, что копать надо вниз.
+            // нужном месте и не понимает, что копать надо вниз. Где
+            // руина — словами, у места (map::questWay).
             std::string s = config::tr(def.descPattern);
             s += ' ';
-            s += config::trf("Ruins at (%d, %d), buried %d blocks down.",
-                             q.tmpl.targetLocation.x,
-                             q.tmpl.targetLocation.z,
-                             TREASURE_DEPTH);
+            s += config::trf("Buried %d blocks under the ruin.", TREASURE_DEPTH);
             return s;
         }
         default:

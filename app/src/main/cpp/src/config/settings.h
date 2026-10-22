@@ -38,6 +38,15 @@ enum ButtonSlot : u8 {
 };
 static_assert((u32)Btn_SlotCount == 10, "BUTTON_SLOTS должен совпадать с Btn_SlotCount");
 
+/// Элементы HUD, которые двигают в «Раскладке интерфейса» вместе с
+/// кнопками (ROADMAP 3.3.9). Порядок — порядок хранения
+/// (`hud_<N>_offset`), новые — в конец, как у кнопок.
+enum HudItemSlot : u32 {
+    Hud_Minimap = 0,
+    Hud_DebugLines,   ///< служебная строка: счётчик кадров и координаты
+    Hud_SlotCount,
+};
+
 enum class Language : u8 {
     English = 0,
     Russian,
@@ -82,6 +91,13 @@ struct Settings : EngineSettings {
     /// Меняется в редакторе раскладки вместе с положением.
     f32  buttonSize[BUTTON_SLOTS] = { 1.f, 1.f, 1.f, 1.f, 1.f,
                                       1.f, 1.f, 1.f, 1.f, 1.f };
+    /// Элементы HUD из «Раскладки интерфейса» (HudItemSlot): сдвиг от
+    /// места по умолчанию — в точках холста и как у правши (у левши
+    /// отражается вместе со всем HUD, Р16), размер — 0.6 .. 1.6.
+    static constexpr u32 HUD_ITEMS = Hud_SlotCount;
+    f32  hudItemX[HUD_ITEMS] = {};
+    f32  hudItemY[HUD_ITEMS] = {};
+    f32  hudItemSize[HUD_ITEMS] = { 1.f, 1.f };
 
     /// --- UI ---
     f32 uiScale             = 1.0f;    // 0.85 .. 1.30
@@ -94,6 +110,9 @@ struct Settings : EngineSettings {
     /// чанке. Отдельно от окна отладки: короткая строка нужна и без
     /// полного окна.
     bool showCoordinates    = false;
+    /// Миникарта на HUD (ROADMAP 3.3.9): опциональная, по умолчанию
+    /// включена (ответ автора 19 октября 2026).
+    bool showMinimap        = true;
     /// Рамка блока или существа под прицелом (3.3.5, постановка автора:
     /// «опцией, по умолчанию включённой»). Выключенная прячет только
     /// рамку прицела и обводку существ: пока блок бьют, набитое на нём

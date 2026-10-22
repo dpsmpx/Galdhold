@@ -252,6 +252,32 @@ text = "I have little to sell. We barely have enough ourselves."
 id = 10
 text = "Our stores are full this year. Nobody here goes to bed hungry."
 
+# Деревня освобождена (С3, решение автора 18 октября 2026): после главы,
+# что её освобождает, жители говорят о победе (npc::victoryNode). Реплика
+# заменяет приветствие, если вспомнить о своём горе жителю нечего
+# (раздел memories). 1 и 5 — жители (у соседей разные), 2 — стража: она
+# ушла с околицы, 3 — торговец, 4 — раздатчик заданий.
+[victory]
+[[victory.node]]
+id = 1
+text = "Nobody fears the night any more. The children play outside until dark again."
+
+[[victory.node]]
+id = 2
+text = "No more standing at the edge of the village all night. Now I keep watch by my own door."
+
+[[victory.node]]
+id = 3
+text = "The roads are calm, and people come to buy again. Good for trade, good for all of us."
+
+[[victory.node]]
+id = 4
+text = "Look at the fires by the well. Every one of them is for what you have done for us."
+
+[[victory.node]]
+id = 5
+text = "We sing at the well again, like in the old days. It is your doing, and everyone knows it."
+
 # Вещи с историей, которые житель узнаёт у героя (ROADMAP 3.2.11;
 # npc::keepsakeNode): реплика заменяет любое приветствие. 1 — нож
 # пропавшего охотника: узнают в стартовой деревне — он был отсюда.

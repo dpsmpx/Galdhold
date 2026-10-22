@@ -8,6 +8,8 @@
 #include "controls/desktop_controls.h"
 #include "controls/bindings.h"
 #include "ui/logo_icon.h"
+#include "map/known_map.h"
+#include "map/place_words.h"
 
 // ------------------------------------------------------------
 // Переключатели настроек
@@ -1852,11 +1854,12 @@ void testOneLanguageEverywhere() {
         check(ct.find(mob) == std::string::npos, "и только его");
     }
 
-    // ---- 3a. «Дойти» и «докопаться» называют место ----
+    // ---- 3a. Место — не координатами ----
     //
-    // Координаты дописываются к описанию отдельной фразой. Без них
-    // задание звучит как «уйди далеко» и не выполняется: цель есть,
-    // а где она — не сказано.
+    // Решение автора 21 октября 2026: координаты выдавали точку,
+    // которую карта прячет за областью, и разведка в случайную точку
+    // держалась только на них. Описание говорит, что сделать; где —
+    // словами, у места (map::questWay, testKnownMap, раздел 4б).
     {
         for (auto ty : { quests::QuestType::Explore,
                          quests::QuestType::Treasure }) {
@@ -1865,12 +1868,22 @@ void testOneLanguageEverywhere() {
             q.tmpl.difficulty = quests::QuestDifficulty::Normal;
             q.tmpl.targetLocation = { 1234, 64, -567 };
             const std::string de = quests::questDescription(q);
-            check(de.find("1234") != std::string::npos,
+            check(de.find("1234") == std::string::npos && de.find("567") == std::string::npos,
                   ty == quests::QuestType::Explore
-                      ? "«дойти» называет, куда идти"
-                      : "«докопаться» называет, где копать");
-            check(de.find("-567") != std::string::npos,
-                  "и вторую координату тоже");
+                      ? "«дойти» — без координат"
+                      : "«докопаться» — без координат");
+        }
+        for (u8 ch = 0; ch < quests::storyChapterCount(); ++ch) {
+            quests::Quest q{};
+            q.textSource = quests::QuestTextSource::Story;
+            q.storyChapter = ch;
+            q.tmpl.type = quests::storyChapter(ch).type;
+            q.tmpl.targetLocation = { 1234, 64, -567 };
+            q.tmpl.requiredCount = 4;
+            q.tmpl.targetMobId = mobs::MOB_WOLF;
+            q.tmpl.targetItemId = items::ITEM_APPLE;
+            if (quests::questDescription(q).find("1234") != std::string::npos)
+                check(false, "глава сюжета называет координаты");
         }
         // Глубина у тайника названа: стоять на месте и не копать —
         // ровно то, чем это кончалось без неё.
@@ -1893,7 +1906,22 @@ void testOneLanguageEverywhere() {
             q.tmpl.targetLocation = { 10, 64, 20 };
             if (hasLatin(quests::questTitle(q).c_str())) ++bad;
             if (hasLatin(quests::questDescription(q).c_str())) ++bad;
+            // Ответ раздатчика на сдачу (С3).
+            if (hasLatin(config::tr(quests::storyChapter(ch).reply))) ++bad;
+            // У «нужды» — каждый исход: еда, товар, звери.
+            if (quests::storyChapter(ch).goal == quests::StoryGoal::Need)
+                for (const auto& [type, item] : { std::pair{ quests::QuestType::Collect, items::ITEM_APPLE },
+                                                  std::pair{ quests::QuestType::Collect, items::ITEM_WOOD },
+                                                  std::pair{ quests::QuestType::Kill, items::ITEM_NONE } }) {
+                    q.tmpl.type = type;
+                    q.tmpl.targetItemId = item;
+                    q.tmpl.targetMobId = mobs::MOB_WOLF;
+                    q.tmpl.requiredCount = 4;
+                    if (hasLatin(quests::questTitle(q).c_str())) ++bad;
+                    if (hasLatin(quests::questDescription(q).c_str())) ++bad;
+                }
         }
+        if (hasLatin(config::tr("What next?"))) ++bad;
         for (auto src : { quests::QuestTextSource::FirstStepVillage,
                           quests::QuestTextSource::FirstStepWood }) {
             quests::Quest q{};
@@ -1956,9 +1984,11 @@ void testOneLanguageEverywhere() {
     // случившееся или видит, чем живёт деревня.
     {
         int bad = 0, lines = 0;
-        for (u16 id = 1; id <= npc::NPC_COUNT + 1; ++id) {
-            const char* root = id < npc::NPC_COUNT ? npc::npcRegistry().get(id).dialogueRoot
-                             : id == npc::NPC_COUNT ? npc::MEMORY_DIALOGUE : npc::SITUATION_DIALOGUE;
+        for (u16 id = 1; id <= npc::NPC_COUNT + 2; ++id) {
+            const char* root = id < npc::NPC_COUNT       ? npc::npcRegistry().get(id).dialogueRoot
+                             : id == npc::NPC_COUNT     ? npc::MEMORY_DIALOGUE
+                             : id == npc::NPC_COUNT + 1 ? npc::SITUATION_DIALOGUE
+                                                        : npc::VICTORY_DIALOGUE;
             if (!root) continue;
             const auto& tm = npc::dialogues().get(root);
             for (const auto& n : tm.nodes) {
@@ -2708,6 +2738,10 @@ void testHudAndButtonsDoNotOverlap() {
         };
         for (u32 i = 0; i < ui::HudLayout::STATUS_ICONS; ++i)
             rects.push_back({ "значок состояния", L.statusIcon(i) });
+        // Миникарта (3.3.9) — на месте по умолчанию: ни на что не
+        // налезает и кнопками не накрыта (поручение автора: «не должна
+        // перекрывать другие части интерфейса»).
+        rects.push_back({ "миникарта", L.minimap() });
         for (u32 i = 0; i < L.hotbarVisibleSlots(); ++i)
             rects.push_back({ "ячейка пояса", L.hotbarSlot(i) });
 
@@ -2899,33 +2933,42 @@ void testHudAndButtonsDoNotOverlap() {
     check(problems == 0,
           "на семи экранах: ни наложений, ни целей мельче 48 dp");
 
-    // Счётчик кадров — СЛЕВА и крупнее подписи.
+    // Счётчик кадров — у кнопок меню и сумки, с их стороны (поручение
+    // автора 19 октября 2026, ROADMAP 3.3.9).
     //
     // Стоял он по постоянной 180-й точке от верха и лежал прямо на
-    // полосе выносливости; потом переехал в верхнюю середину, а
-    // середина отведена важным уведомлениям. Теперь — левый край,
-    // сразу за столбцом полос, где пусто при любом размере экрана.
+    // полосе выносливости; потом — в верхней середине, отведённой
+    // важным уведомлениям; потом — за столбцом полос, на другой стороне
+    // от кнопок. Теперь — у столбца навигации, под рядом значков
+    // состояний; миникарта — там же (на тесном экране — между ними).
     {
-        for (const auto& sz : sizes) {
+        for (const auto& sz : sizes)
+          for (int mirror = 0; mirror < 2; ++mirror) {
             const ui::HudLayout L(sz.w, sz.h,
                                   ui::theme::Metrics::fromDensityDpi(sz.dpi),
-                                  ui::SafeInsets{});
+                                  ui::SafeInsets{}, mirror != 0);
             const ui::Rect d = L.debugLine(0);
-            const ui::Rect bar = L.resourceBar(0);
-            char msg[200];
+            const ui::Rect nav = L.navButton(0);
+            const ui::Rect mm = L.minimap();
+            const f32 gapMax = L.dp(ui::theme::SPACE_L_DP) * 2.f;
+            // Расстояние от служебной строки до столбца — пустое или
+            // через миникарту.
+            const f32 dist = mirror ? d.x - (nav.x + nav.w) : nav.x - (d.x + d.w);
+            const f32 viaMap = mm.w + gapMax;
+            char msg[220];
             std::snprintf(msg, sizeof(msg),
-                          "%s: счётчик слева (x %.0f при середине %.0f)",
-                          sz.name, (double)d.x, (double)(sz.w * 0.5f));
-            check(d.x < sz.w * 0.5f, msg);
-            // Не просто «левее середины», а ПРИЖАТ к столбцу полос.
-            // Плашка по центру верха тоже начинается левее середины,
-            // и одним этим условием их не различить.
-            const f32 limit = bar.x + bar.w + L.dp(ui::theme::SPACE_L_DP) * 2.f;
-            std::snprintf(msg, sizeof(msg),
-                          "%s: и прижат к столбцу полос (%.0f при пределе %.0f)",
-                          sz.name, (double)d.x, (double)limit);
-            check(d.x >= bar.x + bar.w && d.x <= limit, msg);
-        }
+                          "%s%s: счётчик у кнопок меню и сумки (зазор %.0f, предел %.0f)",
+                          sz.name, mirror ? " (левша)" : "", (double)dist, (double)viaMap);
+            check(dist >= 0.f && dist <= viaMap, msg);
+            std::snprintf(msg, sizeof(msg), "%s%s: счётчик — под строкой уровня и значками",
+                          sz.name, mirror ? " (левша)" : "");
+            check(d.y >= L.statusIcon(0).y + L.statusIcon(0).h && d.y < nav.y + nav.h * 2.f, msg);
+            const f32 mdist = mirror ? mm.x - (nav.x + nav.w) : nav.x - (mm.x + mm.w);
+            std::snprintf(msg, sizeof(msg), "%s%s: миникарта у столбца навигации (%.0f)",
+                          sz.name, mirror ? " (левша)" : "", (double)mdist);
+            check(mdist >= 0.f && mdist <= gapMax && mm.w >= L.dp(ui::HudLayout::MINIMAP_MIN_DP) - 0.5f,
+                  msg);
+          }
         const std::string uis = readUiSystemSource();
         check(uis.find("drawDebugLine(0, buf, theme::TEXT_BODY") != std::string::npos,
               "и набран основным кеглем, а не подписью");
@@ -4522,8 +4565,8 @@ void testDebugWindow() {
             readSource("app/src/main/cpp/src/main.cpp");
         check(src.find("VOXEL_DEV_TOOLS") == std::string::npos,
               "вход в окно отладки не зависит от флага сборки — он есть и в выпуске");
-        check(ui::settingsRowCount(ui::SettingsTab::Ui) == 6 &&
-              ui::settingsRowCount(ui::SettingsTab::Ui, true) == 7,
+        check(ui::settingsRowCount(ui::SettingsTab::Ui) == 7 &&
+              ui::settingsRowCount(ui::SettingsTab::Ui, true) == 8,
               "строка входа — во вкладке «Интерфейс» на телефоне и на компьютере");
     }
 
@@ -5140,6 +5183,8 @@ void testMenuFocusNavigation() {
         { ui::Screen::NewWorld, -1, "новый мир" },    { ui::Screen::IsoSnapshot, -1, "снимок" },
         { ui::Screen::GenLayers, -1, "слои" },        { ui::Screen::Legal, -1, "правовая" },
         { ui::Screen::InputBinds, -1, "клавиши" },
+        { ui::Screen::Bookshelf, -1, "полка книг" },
+        { ui::Screen::Map, -1, "карта" },
         { ui::Screen::Settings, 0, "настройки: управление" }, { ui::Screen::Settings, 1, "настройки: интерфейс" },
         { ui::Screen::Settings, 2, "настройки: аудио" },      { ui::Screen::Settings, 3, "настройки: игра" },
         { ui::Screen::Settings, 4, "настройки: графика" },
@@ -5844,6 +5889,44 @@ void testDesktopKeysAndPadButtons() {
     check(b.actionForKey(K::Escape) == Ac::Count && b.actionForKey(K::F3) == Ac::Count &&
           b.actionForKey(K::F11) == Ac::Count, "Esc, F3, F11 — закреплены, не действия");
 
+    // Финишер — средняя кнопка мыши и R3, клавиши нет (решение автора
+    // 19 октября 2026): до того на компьютере и геймпаде его не было.
+    {
+        using P = platform::Key;
+        using M = platform::MouseButton;
+        const u32 f = (u32)Ac::Finisher;
+        check(b.key[f] == K::Unknown && b.actionForKey(K::Unknown) == Ac::Count &&
+                  b.hasMouse[f] && b.actionForMouse(M::Middle) == Ac::Finisher &&
+                  controls::padBindable(Ac::Finisher) && b.actionForPad(P::PadThumbR) == Ac::Finisher,
+              "финишер — средняя кнопка мыши и R3, без клавиши");
+        const std::string mc = readSource("app/src/main/cpp/src/main.cpp");
+        check(mc.find("case A::Finisher: touch.injectGamepadButton(btnFinisher_, down);") !=
+                  std::string::npos,
+              "действие жмёт ту же кнопку финишера, что палец на экране");
+
+        // Подсказка «финишер готов» — чем бить на устройстве игрока.
+        UiRig rig(1920, 1080, 160);
+        const auto saved = config::settings().inputBinds;
+        config::settings().inputBinds.clear();
+        rig.sys.noteNavSource(ui::UiSystem::NavSource::Keys);
+        const bool mouse = rig.sys.controlLabel(Ac::Finisher) == ui::mouseLabel(M::Middle);
+        rig.sys.noteNavSource(ui::UiSystem::NavSource::Pad);
+        const bool pad = rig.sys.controlLabel(Ac::Finisher) == "R3";
+        // Средняя ушла прыжку — у финишера ни мыши, ни клавиши.
+        config::settings().inputBinds = { { "bind_mouse_jump", "MouseMiddle" } };
+        rig.sys.noteNavSource(ui::UiSystem::NavSource::Keys);
+        const bool nothing = rig.sys.controlLabel(Ac::Finisher).empty();
+        config::settings().inputBinds = { { "bind_key_finisher", "G" },
+                                       { "bind_mouse_jump", "MouseMiddle" } };
+        const bool key = rig.sys.controlLabel(Ac::Finisher) == "G";
+        config::settings().inputBinds = saved;
+        check(mouse && pad && nothing && key,
+              "подсказка — кнопкой мыши, клавишей или геймпада, чем играют");
+        const std::string hud = readSource("app/src/main/cpp/src/ui/ui_system_hud.cpp");
+        check(hud.find("controlLabel(controls::Action::Finisher)") != std::string::npos,
+              "«финишер готов» без экранных кнопок называет кнопку");
+    }
+
     check(controls::padButtonsShown(false, true, false), "играют пальцем — кнопки видны");
     check(!controls::padButtonsShown(false, false, false),
           "мышью, клавиатурой, геймпадом — спрятаны");
@@ -6485,6 +6568,8 @@ void testMenuWidthLimit() {
         { ui::Screen::Worlds, -1, "миры" },             { ui::Screen::NewWorld, -1, "новый мир" },
         { ui::Screen::Legal, -1, "правовая информация" },
         { ui::Screen::InputBinds, -1, "клавиши и кнопки" },
+        { ui::Screen::Bookshelf, -1, "полка книг" },
+        { ui::Screen::Map, -1, "карта" },
     };
     struct Sz { i32 w, h, dpi; bool pc; const char* name; };
     const Sz SIZES[] = {
@@ -6575,6 +6660,8 @@ void testOneLayoutOnEveryScreen() {
         { ui::Screen::Enchant, -1, "зачарование" },     { ui::Screen::Worlds, -1, "миры" },
         { ui::Screen::Legal, -1, "правовая информация" },
         { ui::Screen::InputBinds, -1, "клавиши и кнопки" }, { ui::Screen::Debug, -1, "окно отладки" },
+        { ui::Screen::Bookshelf, -1, "полка книг" },
+        { ui::Screen::Map, -1, "карта" },
     };
     struct Sz { i32 w, h, dpi; bool pc; const char* name; };
     const Sz SIZES[] = {
@@ -6739,6 +6826,25 @@ void testInputBindings() {
     controls::Bindings::defaults().storeTo(r);
     check(r.inputBinds.empty(), "умолчания — пустой список");
 
+    // Действие без клавиши (финишер): тот, у кого её взяли, остаётся
+    // без клавиши — как с кнопками мыши и геймпада, — и это переживает
+    // файл.
+    {
+        controls::Bindings nb = controls::Bindings::defaults();
+        check(nb.bindKey(Ac::Finisher, K::F) && nb.actionForKey(K::F) == Ac::Finisher &&
+                  nb.key[(u32)Ac::Attack] == K::Unknown && nb.hasMouse[(u32)Ac::Attack],
+              "финишер на F — удар без клавиши, мышь у него своя");
+        config::Settings ns;
+        nb.storeTo(ns);
+        bool none = false;
+        for (const auto& kv : ns.inputBinds)
+            none |= kv.first == "bind_key_attack" && kv.second == "None";
+        check(ns.inputBinds.size() == 2 && none, "в настройках — клавиша финишера и «None» у удара");
+        const controls::Bindings nback = controls::Bindings::from(ns);
+        check(nback.key[(u32)Ac::Finisher] == K::F && nback.key[(u32)Ac::Attack] == K::Unknown,
+              "действие без клавиши переживает settings.cfg");
+    }
+
     // Мусор из файла не ломает раскладку.
     config::Settings junk;
     junk.inputBinds = { { "bind_key_jump", "Esc" }, { "bind_key_nonsense", "W" },
@@ -6768,9 +6874,9 @@ void testInputBindings() {
         using M = platform::MouseButton;
         controls::Bindings mb = controls::Bindings::defaults();
         check(mb.actionForMouse(M::Left) == Ac::Attack && mb.actionForMouse(M::Right) == Ac::Block &&
-              mb.actionForMouse(M::Middle) == Ac::Count && mb.actionForMouse(M::X1) == Ac::Count &&
+              mb.actionForMouse(M::Middle) == Ac::Finisher && mb.actionForMouse(M::X1) == Ac::Count &&
               mb.actionForMouse(M::X2) == Ac::Count,
-              "мышь по умолчанию: левая — удар, правая — защита, прочие свободны");
+              "мышь по умолчанию: левая — удар, правая — защита, средняя — финишер, боковые свободны");
         check(!mb.bindMouse(Ac::LookUp, M::X1) && !mb.hasMouse[(u32)Ac::LookUp],
               "взгляд — у самой мыши: на кнопку его не повесить");
         check(mb.bindMouse(Ac::Dash, M::X1) && mb.actionForMouse(M::X1) == Ac::Dash,
@@ -7955,6 +8061,8 @@ void testEveryTouchTargetIsBigEnough() {
         { ui::Screen::IsoSnapshot, -1, "снимок мира" }, { ui::Screen::GenLayers, -1, "слои" },
         { ui::Screen::Legal, -1, "правовая информация" }, { ui::Screen::MainMenu, -1, "главное меню" },
         { ui::Screen::InputBinds, -1, "клавиши и кнопки" },
+        { ui::Screen::Bookshelf, -1, "полка книг" },
+        { ui::Screen::Map, -1, "карта" },
     };
 
     int small = 0, crossed = 0, zones = 0;
@@ -9759,6 +9867,8 @@ void testSettingsButtonsWork() {
           "координаты" },
         { ui::SettingsTab::Ui,     4, &config::Settings::showTargetOutline,
           "рамка цели" },
+        { ui::SettingsTab::Ui,     5, &config::Settings::showMinimap,
+          "миникарта" },
         { ui::SettingsTab::Game,   1, &config::Settings::autosaveEnabled,
           "автосохранение" },
     };
@@ -11802,6 +11912,418 @@ void testButtonLayoutShowsButtons() {
     config::settings() = savedCfg;
 }
 
+// ------------------------------------------------------------
+// Раскладка интерфейса (ROADMAP 3.3.9): кроме кнопок двигаются и меняют
+// размер миникарта и служебная строка — пальцем и мышью, в черновике до
+// «Применить», в пределах экрана; место — в точках холста от места по
+// умолчанию, у левши — отражённое.
+// ------------------------------------------------------------
+void testInterfaceLayoutHudItems() {
+    group("раскладка интерфейса: миникарта и служебная строка двигаются");
+    const config::Settings savedCfg = config::settingsConst();
+    config::settings() = config::Settings{};
+    config::L().setLanguage(config::Language::Russian);
+    check(std::string(config::T(config::StrKey::Settings_ButtonLayout)) == "Раскладка интерфейса",
+          "пункт настроек — «Раскладка интерфейса»");
+    config::L().setLanguage(config::Language::English);
+    check(std::string(config::T(config::StrKey::Settings_ButtonLayout)) == "Interface Layout",
+          "и по-английски");
+    config::L().setLanguage(savedCfg.language);
+
+    for (int desktop = 0; desktop < 2; ++desktop)
+      for (int mirror = 0; mirror < 2; ++mirror) {
+        config::settings() = config::Settings{};
+        config::settings().joystickLeftHanded = mirror == 0;
+        UiRig rig(2400, 1080, 420, desktop != 0);
+        auto& sys = rig.sys;
+        int saved = 0;
+        sys.onSettingsChanged = [&saved]() { ++saved; };
+        sys.enterGame();
+        rig.frame();
+        const char* tag = desktop ? (mirror ? "монитор, левша" : "монитор")
+                                  : (mirror ? "телефон, левша" : "телефон");
+        char msg[200];
+        const ui::Rect home = sys.layoutHudItem(config::Hud_Minimap);
+        sys.openButtonLayout();
+        rig.frame();
+        check(sys.screen == ui::Screen::ButtonLayout, "редактор открыт");
+
+        // Тащим миникарту: палец (мышь) вниз в её середине, ведём к
+        // середине экрана, отпускаем. У левши миникарта у левого края, и
+        // влево её дальше края не увести.
+        const f32 cx = home.x + home.w * 0.5f, cy = home.y + home.h * 0.5f;
+        const f32 dx = mirror ? 300.f : -300.f;
+        sys.routeTouch(1, cx, cy, 0);
+        rig.frame();
+        sys.routeTouch(1, cx + dx, cy + 120.f, 2);
+        rig.frame();
+        sys.routeTouch(1, cx + dx, cy + 120.f, 1);
+        rig.frame();
+        const ui::Rect moved = sys.layoutHudItem(config::Hud_Minimap);
+        std::snprintf(msg, sizeof(msg), "%s: миникарта уехала за пальцем (%.0f, %.0f)",
+                      tag, (double)(moved.x - home.x), (double)(moved.y - home.y));
+        check(std::fabs(moved.x - (home.x + dx)) < 1.f && std::fabs(moved.y - (home.y + 120.f)) < 1.f,
+              msg);
+        check(sys.layoutSelHud == (i32)config::Hud_Minimap && sys.layoutSelSlot < 0,
+              "отпущенная — выбранная");
+        check(config::settingsConst().hudItemX[config::Hud_Minimap] == 0.f,
+              "до «Применить» настройки не тронуты");
+
+        // Размер: «+» — у выбранной миникарты.
+        rig.tap([&] { return sys.buttonLayoutUi().plus; });
+        check(std::fabs(sys.layoutEdit.hudSize[config::Hud_Minimap] - 1.1f) < 1e-4f,
+              "«+» увеличивает миникарту на десятую");
+
+        // За край не утащить.
+        {
+            const ui::Rect d0 = sys.layoutHudItem(config::Hud_DebugLines);
+            const f32 x = d0.x + 4.f, y = d0.y + 4.f;
+            sys.routeTouch(2, x, y, 0);
+            rig.frame();
+            sys.routeTouch(2, 5000.f, -900.f, 2);
+            rig.frame();
+            sys.routeTouch(2, 5000.f, -900.f, 1);
+            rig.frame();
+            const ui::Rect d1 = sys.layoutHudItem(config::Hud_DebugLines);
+            std::snprintf(msg, sizeof(msg), "%s: служебная строка за край не уходит", tag);
+            check(d1.x + d1.w <= 2400.f + 0.5f && d1.y >= -0.5f, msg);
+        }
+
+        // «Применить» — в настройки и в игру; место то же, что в черновике.
+        rig.tap([&] { return sys.buttonLayoutUi().apply; });
+        check(saved == 1 && sys.screen == ui::Screen::Hud, "«Применить» сохраняет и ведёт в игру");
+        const auto& st = config::settingsConst();
+        // К середине у обоих — для правши это влево: сдвиг меньше нуля.
+        std::snprintf(msg, sizeof(msg), "%s: сдвиг — в точках и как у правши (%.1f)",
+                      tag, (double)st.hudItemX[config::Hud_Minimap]);
+        check(st.hudItemX[config::Hud_Minimap] < 0.f && st.hudItemY[config::Hud_Minimap] > 0.f &&
+                  std::fabs(st.hudItemSize[config::Hud_Minimap] - 1.1f) < 1e-4f, msg);
+        const ui::Rect inGame = sys.layoutHudItem(config::Hud_Minimap);
+        check(std::fabs(inGame.y - moved.y) < 1.f && inGame.w > moved.w,
+              "в игре миникарта там, где её оставили, и крупнее");
+
+        // «По умолчанию» — всё на места.
+        sys.openButtonLayout();
+        rig.frame();
+        rig.tap([&] { return sys.buttonLayoutUi().defaults; });
+        const ui::Rect back = sys.layoutHudItem(config::Hud_Minimap);
+        check(std::fabs(back.x - home.x) < 0.5f && std::fabs(back.y - home.y) < 0.5f &&
+                  std::fabs(back.w - home.w) < 0.5f,
+              "«По умолчанию» возвращает миникарту на место");
+        sys.onBackPressed();
+        rig.frame();
+        check(std::fabs(sys.layoutHudItem(config::Hud_Minimap).w - inGame.w) < 0.5f,
+              "«назад» без «Применить» оставляет прежнюю раскладку");
+      }
+
+    // ---- Место переживает settings.cfg ----
+    {
+        const std::string path = "build/hostcheck/hud_items_settings.cfg";
+        config::Settings a;
+        a.hudItemX[config::Hud_Minimap] = -123.5f;
+        a.hudItemY[config::Hud_Minimap] = 40.f;
+        a.hudItemSize[config::Hud_DebugLines] = 1.4f;
+        a.save(path);
+        config::Settings b;
+        b.load(path);
+        check(std::fabs(b.hudItemX[config::Hud_Minimap] + 123.5f) < 0.01f &&
+                  std::fabs(b.hudItemY[config::Hud_Minimap] - 40.f) < 0.01f &&
+                  std::fabs(b.hudItemSize[config::Hud_DebugLines] - 1.4f) < 1e-3f,
+              "место и размер элементов HUD переживают settings.cfg");
+    }
+    config::settings() = savedCfg;
+    config::L().setLanguage(savedCfg.language);
+}
+
+// ------------------------------------------------------------
+// Миникарта и карта крупно (ROADMAP 3.3.9): только знание участника;
+// касание метки — подпись, второе — описание, мимо меток — карта
+// крупно; на компьютере — M и свободный курсор (Tab).
+// ------------------------------------------------------------
+void testMinimapAndMap() {
+    group("миникарта: только известное, подпись и описание, карта крупно");
+    const config::Settings savedCfg = config::settingsConst();
+    config::settings() = config::Settings{};
+    check(config::settingsConst().showMinimap, "миникарта по умолчанию включена");
+
+    UiRig rig(2400, 1080, 420);
+    auto& sys = rig.sys;
+    const ecs::Entity pe = rig.pl.entity();
+    // Игрок — в (0, 64, 0), смотрит на север (−Z).
+    map::KnownMap km;
+    // Метки — подальше от середины: в середине — стрелка игрока, и
+    // касание там должно уйти мимо меток (досягаемость — половина цели
+    // касания).
+    const map::Place village{ map::PlaceKind::Village, 0, { 20, 64, -30 } };
+    const map::Place ruin{ map::PlaceKind::Ruin, 0, { -30, 64, 15 } };
+    const map::Place dungeon{ map::PlaceKind::Dungeon, 0, { 200, 60, 0 } };
+    km.learn(village, map::KNOWN_SEEN);
+    km.learn(ruin, map::KNOWN_SEEN);
+    km.learn(dungeon, map::KNOWN_TOLD);
+    // Рассказанное жителем, рядом с игроком: областью (3.3.9, шаг 10);
+    // игрок — внутри её круга.
+    const map::Place tower{ map::PlaceKind::Watchtower, 0, { 10, 70, 12 } };
+    km.learn(tower, map::KNOWN_HEARD, npc::NPC_VILLAGER);
+    // Рамка исследованного шире ближней карты и на широком экране (на
+    // 2400x1080 карта крупно — 2,9 к 1): её можно вести.
+    for (i32 cz = -20; cz <= 20; ++cz)
+        for (i32 cx = -20; cx <= 20; ++cx) km.setCell(cx, cz, map::mapColor(world::GRASS, 64));
+    rig.reg.add(pe, std::move(km));
+    rig.reg.add(pe, quests::QuestLog{});
+    {
+        const ecs::Entity qe = rig.reg.create();
+        quests::Quest q;
+        q.tmpl.type = quests::QuestType::Explore;
+        q.tmpl.targetLocation = dungeon.at;
+        q.state = quests::QuestState::Active;
+        rig.reg.add(qe, q);
+        rig.reg.get<quests::QuestLog>(pe)->addActive(qe);
+    }
+    sys.enterGame();
+    rig.frame();
+
+    // ---- Метки: известные места; цель задания за краем — на ободе ----
+    {
+        const auto marks = sys.mapMarks(false);
+        auto has = [&](const map::Place& p) {
+            for (const auto& m : marks)
+                if (m.place.kind == p.kind && m.place.at == p.at) return true;
+            return false;
+        };
+        check(marks.size() == 3 && has(village) && has(ruin) && has(dungeon) && !has(tower),
+              "на миникарте — три известных места; область рассказанного — контуром, касание её не ловит");
+        const ui::Rect mm = sys.layout().minimap();
+        bool inside = true, questOnRim = false;
+        for (const auto& m : marks) {
+            inside = inside && mm.contains(m.x, m.y);
+            if (m.quest) {
+                const f32 d = glm::length(glm::vec2(m.x, m.y) -
+                                          glm::vec2(mm.x + mm.w * 0.5f, mm.y + mm.h * 0.5f));
+                questOnRim = d > mm.w * 0.3f && m.place.kind == map::PlaceKind::Dungeon;
+            }
+        }
+        check(inside, "все метки — в круге миникарты");
+        check(questOnRim, "далёкая цель задания — на ободе, в её сторону");
+        // Вперёд (север) — вверху: деревня к северу выше середины.
+        for (const auto& m : marks)
+            if (m.place.kind == map::PlaceKind::Village)
+                check(m.y < mm.y + mm.h * 0.5f, "север — вверху, пока игрок смотрит на север");
+    }
+    // Неизвестного места на миникарте нет.
+    {
+        const map::Place lair{ map::PlaceKind::Lair, 1, { 5, 64, 5 } };
+        bool lairShown = false;
+        for (const auto& m : sys.mapMarks(false)) lairShown |= m.place.kind == map::PlaceKind::Lair;
+        check(!lairShown && !rig.reg.get<map::KnownMap>(pe)->find(lair),
+              "место, о котором участник не знает, не отмечено");
+    }
+
+    // ---- Касание: подпись, второе — описание, мимо — карта крупно ----
+    {
+        auto markOf = [&](const map::Place& p) {
+            for (const auto& m : sys.mapMarks(false))
+                if (m.place.kind == p.kind && m.place.at == p.at) return ui::Rect{ m.x - 1.f, m.y - 1.f, 2.f, 2.f };
+            return ui::Rect{};
+        };
+        rig.tap([&] { return markOf(village); });
+        check(sys.mapPickOn() && !sys.mapPickDetails() && sys.mapPickPlace().at == village.at,
+              "первое касание метки — подпись");
+        rig.tap([&] { return markOf(village); });
+        check(sys.mapPickOn() && sys.mapPickDetails(), "второе касание той же — описание");
+        rig.tap([&] { return markOf(ruin); });
+        check(sys.mapPickOn() && !sys.mapPickDetails() && sys.mapPickPlace().at == ruin.at,
+              "касание другой метки — её подпись");
+        // Середина миникарты — стрелка игрока, меток там нет.
+        rig.tap([&] {
+            const ui::Rect mm = sys.layout().minimap();
+            return ui::Rect{ mm.x + mm.w * 0.5f - 1.f, mm.y + mm.h * 0.5f - 1.f, 2.f, 2.f };
+        });
+        check(sys.screen == ui::Screen::Map, "касание миникарты мимо меток — карта крупно");
+    }
+
+    // ---- Карта крупно ----
+    {
+        rig.frame();
+        check(sys.mapMarks(true).size() == 4, "на карте крупно — те же места и область рассказанного");
+        {
+            bool towerArea = false, dungeonArea = false, villageMark = false;
+            for (const auto& m : sys.mapMarks(true)) {
+                if (m.place.kind == map::PlaceKind::Watchtower) towerArea = m.area;
+                if (m.place.kind == map::PlaceKind::Dungeon) dungeonArea = m.area;
+                if (m.place.kind == map::PlaceKind::Village) villageMark = !m.area;
+            }
+            check(towerArea && dungeonArea && villageMark,
+                  "рассказанное и известное из задания — областью, виденное — меткой");
+            // Середина области на экране — не точка места.
+            const glm::vec2 c = map::areaCenter(tower);
+            check(glm::length(c - glm::vec2(10.5f, 12.5f)) >= map::AREA_SHIFT_MIN * (f32)map::AREA_RADIUS - 0.01f,
+                  "середина области — не само место");
+        }
+
+        // Рамка исследованного — ячейки −20…20: блоки −80…84.
+        const ui::Rect a = sys.mapScreenArea();
+        const f32 aspect = a.w / a.h;
+        const f32 lo = -80.f, hi = 84.f;
+        auto viewInside = [&] {
+            const glm::vec2 o = sys.mapOrigin();
+            const f32 hz = sys.mapRange(), hx = hz * aspect;
+            auto axis = [](f32 c, f32 half, f32 l, f32 h) {
+                return h - l <= half * 2.f ? std::fabs(c - (l + h) * 0.5f) < 0.01f
+                                           : c - half >= l - 0.01f && c + half <= h + 0.01f;
+            };
+            return axis(o.x, hx, lo, hi) && axis(o.y, hz, lo, hi);
+        };
+        check(sys.mapRange() <= sys.mapRangeMax() + 0.01f &&
+                  sys.mapRangeMax() <= (hi - lo) * 0.5f * 1.2f && viewInside(),
+              "отдалённая до упора — исследованное целиком, а не пустота вокруг");
+
+        // Колесо — к точке под курсором; дальше рамки — нет.
+        const f32 cx = a.x + a.w * 0.5f, cy = a.y + a.h * 0.5f;
+        sys.setHover(cx, cy);
+        const f32 r0 = sys.mapRange();
+        check(sys.wheelScroll(1.f) && std::fabs(sys.mapRange() - r0 / 1.25f) < 0.01f,
+              "колесо от себя — ближе");
+        sys.wheelScroll(-20.f);
+        rig.frame();
+        check(std::fabs(sys.mapRange() - sys.mapRangeMax()) < 0.01f && viewInside(),
+              "колесо на себя — дальше, но не дальше рамки исследованного");
+        rig.tap([&] { return sys.mapZoomButton(true); });
+        check(std::fabs(sys.mapRange() - sys.mapRangeMax() * 0.5f) < 0.01f, "«+» — вдвое ближе");
+        rig.tap([&] { return sys.mapZoomButton(false); });
+        check(std::fabs(sys.mapRange() - sys.mapRangeMax()) < 0.01f, "«−» — вдвое дальше");
+
+        // Ведение: зажать и вести — карта едет; за рамку не уходит; с
+        // метки — метка не нажимается.
+        sys.wheelScroll(20.f);
+        rig.frame();
+        const f32 rNear = sys.mapRange();
+        check(rNear * aspect * 2.f < hi - lo, "приближенная карта уже рамки — её можно вести");
+        // Где на карте крупно метка места этого вида; нет — false.
+        auto markOn = [&](map::PlaceKind kind, glm::vec2& out) {
+            for (const auto& m : sys.mapMarks(true))
+                if (m.place.kind == kind && !m.quest) { out = { m.x, m.y }; return true; }
+            return false;
+        };
+        glm::vec2 mk{ 0.f };
+        const bool ruinShown = markOn(map::PlaceKind::Ruin, mk);
+        const glm::vec2 o0 = sys.mapOrigin();
+        sys.routeTouch(1, mk.x, mk.y, 0);
+        for (i32 i = 1; i <= 4; ++i) sys.routeTouch(1, mk.x - 20.f * (f32)i, mk.y, 2);
+        sys.routeTouch(1, mk.x - 80.f, mk.y, 1);
+        rig.frame();
+        check(ruinShown && sys.mapOrigin().x > o0.x + 0.5f && !sys.mapPickOn(),
+              "повели влево с метки — карта ушла к востоку, метка не нажата");
+        sys.routeTouch(1, cx, cy, 0);
+        sys.routeTouch(1, cx - 5000.f, cy - 5000.f, 2);
+        sys.routeTouch(1, cx - 5000.f, cy - 5000.f, 1);
+        rig.frame();
+        check(viewInside() && std::fabs(sys.mapOrigin().x + sys.mapRange() * aspect - hi) < 0.05f,
+              "увели далеко — край окна стоит на краю исследованного");
+
+        // Щипок: два пальца врозь — ближе, вдвое дальше друг от друга — вдвое.
+        sys.wheelScroll(-20.f);
+        rig.frame();
+        const f32 rFar = sys.mapRange();
+        sys.routeTouch(2, cx - 50.f, cy, 0);
+        sys.routeTouch(3, cx + 50.f, cy, 0);
+        sys.routeTouch(3, cx + 150.f, cy, 2);
+        sys.routeTouch(3, cx + 150.f, cy, 1);
+        sys.routeTouch(2, cx - 50.f, cy, 1);
+        rig.frame();
+        check(std::fabs(sys.mapRange() - rFar * 0.5f) < 0.05f && !sys.mapPickOn(),
+              "щипок врозь — ближе, касание при этом не срабатывает");
+
+        // Касание метки на месте — по-прежнему подпись.
+        sys.wheelScroll(-20.f);
+        rig.frame();
+        const bool villageShown = markOn(map::PlaceKind::Village, mk);
+        rig.tap([&] { return ui::Rect{ mk.x - 1.f, mk.y - 1.f, 2.f, 2.f }; });
+        check(villageShown && sys.mapPickOn() && sys.mapPickPlace().at == village.at,
+              "касание метки — подпись");
+        sys.onBackPressed();
+        check(sys.screen == ui::Screen::Hud, "«назад» — снова в игру");
+
+        // Открыли снова — середина опять на игроке (в рамке).
+        sys.openScreen(ui::Screen::Map);
+        rig.frame();
+        check(viewInside(), "открыта снова — в рамке исследованного");
+        sys.onBackPressed();
+        sys.clearHover();
+    }
+
+    // ---- Выключенная — не рисуется и не нажимается ----
+    config::settings().showMinimap = false;
+    rig.frame();
+    check(sys.mapMarks(false).empty(), "выключенная миникарта меток не рисует");
+    config::settings().showMinimap = true;
+
+    // ---- Компьютер: M — карта, Tab — свободный курсор ----
+    {
+        using K = platform::KeyCode;
+        using Ac = controls::Action;
+        const controls::Bindings b = controls::Bindings::defaults();
+        check(b.actionForKey(K::M) == Ac::Map && b.actionForKey(K::Tab) == Ac::FreeCursor,
+              "по умолчанию M — карта, Tab — свободный курсор");
+        check(!controls::padBindable(Ac::Map) && !controls::padBindable(Ac::FreeCursor),
+              "на кнопки геймпада они не вешаются");
+        controls::CaptureInputs in;
+        in.inGame = true;
+        in.hudOnly = true;
+        check(controls::wantsMouseCapture(in), "в игре мышью курсор захвачен");
+        in.freeCursor = true;
+        check(!controls::wantsMouseCapture(in), "пока держат свободный курсор — он свободен");
+    }
+
+    // ---- Названия и описания — на языке игрока ----
+    {
+        config::L().setLanguage(config::Language::Russian);
+        bool ru = true;
+        for (const char* en : { "Village", "Dungeon", "Tree dungeon", "Castle", "Watchtower", "Ruin",
+                                "Lair", "Wolf den", "Bone field", "Goblin camp", "Slime bog",
+                                "Farmstead", "Stonemason village", "Garrison", "Woodland hamlet",
+                                "Quest goal", "Hostile: expect a fight",
+                                "Friendly: people, trade, tasks", "Landmark: easy to spot from afar",
+                                "You have been here", "Known from a task", "You are here",
+                                "%d m %s", "to the north", "to the north-east", "to the east",
+                                "to the south-east", "to the south", "to the south-west",
+                                "to the west", "to the north-west", "Map", "Free cursor",
+                                // Область, рассказы жителей, место словами,
+                                // указатель (3.3.9, шаги 10–12; 3.3.4, шаги 6–7).
+                                "%s (somewhere here)", "From the task \"%s\"", "Told by: %s",
+                                "Heard from the locals", "You are in this area", "About %d m %s",
+                                "Come closer to find the exact place", "What is there around here?",
+                                "Around here? %s — %s, %s.", "Anything else nearby?",
+                                "I know of nothing nearby that you have not seen yourself.",
+                                "close by", "a fair walk away", "far away", "around here",
+                                "%s: you are here.", "%s: somewhere around here.", "Sign: %s",
+                                "The goal is right here.", "Goal: %s, %s.", "Signpost",
+                                "To the village" }) {
+            if (std::string(config::tr(en)) == en) {
+                ru = false;
+                char m[160];
+                std::snprintf(m, sizeof(m), "нет перевода: «%s»", en);
+                check(false, m);
+            }
+        }
+        // Ориентир и примета каждого вида места — из places.toml.
+        for (u8 k = 0; k < (u8)map::PlaceKind::Count; ++k)
+            for (const char* en : { map::placeNear((map::PlaceKind)k), map::placeSign((map::PlaceKind)k) })
+                if (*en && std::string(config::tr(en)) == en) {
+                    ru = false;
+                    char m[200];
+                    std::snprintf(m, sizeof(m), "нет перевода: «%.150s»", en);
+                    check(false, m);
+                }
+        check(ru, "у названий мест, описаний и сторон света есть перевод");
+        for (u8 st = 0; st < (u8)world::VillageStyle::Count; ++st) {
+            const char* en = world::villageStyleName((world::VillageStyle)st);
+            check(std::string(config::tr(en)) != en, "уклад деревни на карте — по-русски");
+        }
+        config::L().setLanguage(savedCfg.language);
+    }
+    config::settings() = savedCfg;
+}
+
 void testButtonLayoutEditor() {
     group("раскладка кнопок: редактор поверх игры, черновик до «Применить»");
 
@@ -11862,15 +12384,32 @@ void testButtonLayoutEditor() {
     check(sys.screen == ui::Screen::ButtonLayout, "одно нажатие пункта — и редактор открыт");
 
     // ---- HUD как в игре, но нажимается только панель ----
+    //
+    // И элементы HUD, которые раскладывают здесь же (миникарта,
+    // служебная строка, 3.3.9): их выбирают касанием и тащат, а панель
+    // стоит мимо них. Ровно они и ничего больше — касания экранных
+    // кнопок по-прежнему идут вводу.
     frame();
     const ui::ButtonLayoutUi L = sys.buttonLayoutUi();
     const std::vector<ui::Rect> hits = sys.interactiveRects();
+    auto same = [](const ui::Rect& a, const ui::Rect& b) {
+        return std::fabs(a.x - b.x) < 0.5f && std::fabs(a.y - b.y) < 0.5f &&
+               std::fabs(a.w - b.w) < 0.5f && std::fabs(a.h - b.h) < 0.5f;
+    };
     bool onlyPanel = !hits.empty();
-    for (const ui::Rect& r : hits)
+    u32 hudItemsHit = 0;
+    for (const ui::Rect& r : hits) {
+        bool hudItem = false;
+        for (u32 k = 0; k < ui::HudLayout::ITEMS; ++k)
+            hudItem |= same(r, sys.layout().item(k));
+        if (hudItem) { ++hudItemsHit; continue; }
         onlyPanel &= r.x >= L.panel.x - 0.5f && r.y >= L.panel.y - 0.5f &&
                      r.x + r.w <= L.panel.x + L.panel.w + 0.5f &&
                      r.y + r.h <= L.panel.y + L.panel.h + 0.5f;
+    }
     check(onlyPanel, "нажимается только панель: касания кнопок идут вводу");
+    check(hudItemsHit == ui::HudLayout::ITEMS,
+          "и элементы HUD из раскладки — каждый своей зоной");
     check(!sys.layout().hudCompact(), "HUD не сжат — такой же, как в игре");
 
     // ---- Выбрали, увеличили, сбросили ----
@@ -11975,7 +12514,7 @@ void testPauseShowsWorldStats() {
     ui::formatPlaytime(3u * 3600u + 12u * 60u, b, sizeof(b));
     check(std::string(b) == "3 ч 12 мин", "больше — часами и минутами");
     // Доля — от числа глав в story.toml, а не от зашитого: две главы
-    // из семи — 28 %.
+    // из восьми — 25 %.
     check(ui::pauseStoryPercent(0) == 0 &&
           ui::pauseStoryPercent(2) == 200u / quests::storyChapterCount() &&
           ui::pauseStoryPercent(quests::storyChapterCount()) == 100 &&
@@ -12205,4 +12744,133 @@ void testBlockOutline() {
     // Факел — сквозной, но выбирается.
     check(physics::pickable(world::TORCH) && !physics::pickable(world::WATER) &&
           !physics::pickable(world::AIR), "факел выбирается прицелом, вода и воздух — нет");
+}
+
+// ------------------------------------------------------------
+// Строка цели на HUD (3.3.4, шаг 6.3; решение автора 21 октября 2026):
+// название, счёт там, где есть что считать, и у задания с местом —
+// сторона света от игрока, на ходу. Пока места не видел — к середине
+// его области (map::placeHeading), как в журнале.
+// ------------------------------------------------------------
+void testQuestTrackerGoalLine() {
+    group("HUD: строка цели — название, счёт и сторона");
+    UiRig rig(2400, 1080, 420);
+    rig.sys.enterGame();
+    const ecs::Entity pe = rig.pl.entity();
+    if (!rig.reg.get<quests::QuestLog>(pe)) rig.reg.add(pe, quests::QuestLog{});
+    const u64 seed = rig.wd.seed();
+    const glm::vec3 feet = rig.pl.controller.state().position;
+
+    map::Place target{};
+    bool found = false;
+    for (i32 sz = -4; sz <= 4 && !found; ++sz)
+        for (i32 sx = -4; sx <= 4 && !found; ++sx)
+            for (const map::Place& p : map::placesIn(sx, sz, seed, rig.wd.generator())) {
+                const f32 dx = (f32)p.at.x - feet.x, dz = (f32)p.at.z - feet.z;
+                if (dx * dx + dz * dz < 250.f * 250.f) continue;
+                target = p;
+                found = true;
+                break;
+            }
+    check(found, "место для разведки нашлось");
+
+    auto drawn = [&]() {
+        std::vector<std::string> seen;
+        rig.sys.setTextSink(&seen);
+        rig.frame();
+        rig.sys.setTextSink(nullptr);
+        std::string all;
+        for (const auto& t : seen) all += t + "\n";
+        return all;
+    };
+    auto add = [&](quests::Quest q) {
+        q.state = quests::QuestState::Active;
+        const ecs::Entity e = rig.reg.create();
+        rig.reg.add(e, q);
+        rig.reg.get<quests::QuestLog>(pe)->addActive(e);
+        return e;
+    };
+
+    // «Принеси» — счёт, без стороны: несут раздатчику.
+    quests::Quest coll{};
+    coll.tmpl.type = quests::QuestType::Collect;
+    coll.tmpl.difficulty = quests::QuestDifficulty::Easy;
+    coll.tmpl.targetBlockId = world::WOOD;
+    coll.tmpl.requiredCount = 8;
+    coll.tmpl.targetLocation = { 300, 64, 300 };
+    coll.progress = 5;
+    const ecs::Entity ce = add(coll);
+    std::string hud = drawn();
+    bool anyDir = false;
+    for (const char* d : { "to the north", "to the north-east", "to the east", "to the south-east",
+                           "to the south", "to the south-west", "to the west", "to the north-west" })
+        anyDir |= hud.find(config::tr(d)) != std::string::npos;
+    check(hud.find(quests::questTitle(coll)) != std::string::npos && hud.find("5/8") != std::string::npos,
+          "«принеси» — название и счёт");
+    check(!anyDir, "и без стороны: у «принеси» места нет");
+    rig.reg.get<quests::QuestLog>(pe)->activeQuests.clear();
+    rig.reg.destroy(ce);
+
+    // Разведка к месту — название и сторона к середине области.
+    if (found) {
+        quests::Quest ex{};
+        ex.tmpl.type = quests::QuestType::Explore;
+        ex.tmpl.difficulty = quests::QuestDifficulty::Normal;
+        ex.tmpl.requiredCount = 1;
+        ex.tmpl.targetLocation = target.at;
+        add(ex);
+        hud = drawn();
+        const glm::vec2 c = map::areaCenter(target);
+        const std::string dir = config::tr(map::compassDir(c.x - feet.x, c.y - feet.z));
+        // Одной строкой: сторона — целиком в конце, название — с начала
+        // (не встаёт — ужимается, полное — в журнале).
+        const std::string title = quests::questTitle(ex);
+        bool line = false;
+        for (usize at = 0; at < hud.size();) {
+            const usize end = std::min(hud.find('\n', at), hud.size());
+            const std::string row = hud.substr(at, end - at);
+            line |= row.size() > dir.size() && row.compare(row.size() - dir.size(), dir.size(), dir) == 0 &&
+                    row.compare(0, std::min<usize>(4, title.size()), title, 0, std::min<usize>(4, title.size())) == 0;
+            at = end + 1;
+        }
+        check(line, "разведка — название и сторона к середине области места, одной строкой");
+        check(hud.find("0/1") == std::string::npos, "счёта 0/1 у разведки нет");
+    }
+
+    // Одна строка и на тесном экране (решение автора 21 октября 2026:
+    // две строки отклонены): ужимается название, сторона остаётся целой.
+    if (found) {
+        UiRig small(640, 360, 240);
+        small.sys.enterGame();
+        const ecs::Entity spe = small.pl.entity();
+        if (!small.reg.get<quests::QuestLog>(spe)) small.reg.add(spe, quests::QuestLog{});
+        quests::Quest q{};
+        q.tmpl.type = quests::QuestType::Explore;
+        q.tmpl.difficulty = quests::QuestDifficulty::Normal;
+        q.tmpl.requiredCount = 1;
+        q.tmpl.targetLocation = target.at;
+        q.state = quests::QuestState::Active;
+        const ecs::Entity e = small.reg.create();
+        small.reg.add(e, q);
+        small.reg.get<quests::QuestLog>(spe)->addActive(e);
+        std::vector<ui::UiContext::TextRun> runs;
+        small.sys.setTextRunSink(&runs);
+        small.frame();
+        small.sys.setTextRunSink(nullptr);
+        const glm::vec3 f = small.pl.controller.state().position;
+        const glm::vec2 c = map::areaCenter(target);
+        const std::string dir = config::tr(map::compassDir(c.x - f.x, c.y - f.z));
+        const ui::Rect tr = small.sys.questTrackerRect();
+        u32 inTracker = 0;
+        bool whole = false;
+        for (const auto& r : runs) {
+            if (!tr.contains(r.x + r.w * 0.5f, r.y + r.h * 0.5f)) continue;
+            ++inTracker;
+            whole |= r.s.size() >= dir.size() && r.s.compare(r.s.size() - dir.size(), dir.size(), dir) == 0 &&
+                     r.x + r.w <= tr.x + tr.w + 0.5f;
+        }
+        char m[160];
+        std::snprintf(m, sizeof(m), "на тесном экране — одна строка, сторона целиком (строк %u)", inTracker);
+        check(inTracker == 1 && whole, m);
+    }
 }

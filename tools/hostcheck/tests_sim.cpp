@@ -1978,23 +1978,42 @@ void testContentFiles() {
         check(npc::dialogues().get("healer").nodes[0].choices[0].action ==
               npc::DialogueAction::Heal, "целитель лечит выбором из файла");
 
-        check(quests::storyChapterCount() == 7, "в цепочке семь глав из content/story.toml");
-        const auto& castle = quests::storyChapter(6);
+        check(quests::storyChapterCount() == 8, "в цепочке восемь глав из content/story.toml");
+        const auto& castle = quests::storyChapter(7);
         check(castle.goal == quests::StoryGoal::Castle && castle.type == quests::QuestType::Explore &&
               castle.rewards.xp == 6000 && castle.rewards.gold == 420 &&
               castle.rewards.reputationDelta == 28 &&
               castle.difficulty == quests::QuestDifficulty::Epic,
               "последняя глава: замок, награда и сложность из файла");
-        check(quests::storyChapter(2).type == quests::QuestType::Treasure &&
-              quests::storyChapter(0).type == quests::QuestType::Explore &&
-              quests::storyChapter(1).goal == quests::StoryGoal::Watchtower &&
+        check(quests::storyChapter(3).type == quests::QuestType::Treasure &&
               quests::storyChapter(1).type == quests::QuestType::Explore &&
-              quests::storyChapter(3).type == quests::QuestType::Kill &&
-              quests::storyChapter(4).goal == quests::StoryGoal::Dungeon &&
-              quests::storyChapter(4).type == quests::QuestType::Kill,
+              quests::storyChapter(2).goal == quests::StoryGoal::Watchtower &&
+              quests::storyChapter(2).type == quests::QuestType::Explore &&
+              quests::storyChapter(4).type == quests::QuestType::Kill &&
+              quests::storyChapter(5).goal == quests::StoryGoal::Dungeon &&
+              quests::storyChapter(5).type == quests::QuestType::Kill,
               "вид задания следует из цели главы");
-        check(std::string(quests::storyChapter(0).text).find("next village and") !=
+        check(std::string(quests::storyChapter(1).text).find("next village and") !=
               std::string::npos, "перенос строки в тексте главы не рвёт слова");
+        // С3 (решение автора 18 октября 2026): первая — по нужде деревни,
+        // каждую сдают раздатчику и слышат ответ, подземелье освобождает.
+        const auto& need = quests::storyChapter(0);
+        bool variants = true;
+        for (u32 v = 0; v < (u32)quests::StoryNeed::Count; ++v)
+            variants = variants && need.needTitle[v] && need.needTitle[v][0] && need.needText[v] &&
+                       need.needText[v][0];
+        check(need.goal == quests::StoryGoal::Need && need.type == quests::QuestType::Collect &&
+                  !need.needItems.empty() && variants,
+              "первая глава — нужда: что можно попросить и слова на каждый исход");
+        bool replies = true;
+        u32 freeing = 0;
+        for (u8 i = 0; i < quests::storyChapterCount(); ++i) {
+            replies = replies && quests::storyChapter(i).reply[0] != '\0';
+            freeing += quests::storyChapter(i).freesVillage;
+        }
+        check(replies, "у каждой главы — ответ раздатчика на сдачу");
+        check(freeing == 1 && quests::storyChapter(5).freesVillage,
+              "деревню освобождает одна глава — подземелье, последняя в срезе");
     }
     {
         struct Mem : platform::Assets {

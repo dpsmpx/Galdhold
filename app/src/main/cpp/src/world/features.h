@@ -127,6 +127,9 @@ void applyStructures(Chunk& chunk, const FeatureContext& ctx);
 /// Кладутся после структур и до растений: мостовая деревни должна
 /// остаться сверху, а лес — не прорасти сквозь дорогу.
 void applyRoads(Chunk& chunk, const FeatureContext& ctx);
+/// Приметы логова в чанке: разрытая земля, вытоптанная трава, кости
+/// (lairsTouching, LAIR_SIGN_RADIUS).
+void applyLairSigns(Chunk& chunk, const FeatureContext& ctx);
 
 /// Запрос структур мира.
 ///
@@ -351,6 +354,37 @@ void roadsFrom(i32 sx, i32 sz, u64 worldSeed, const TerrainGenerator* terrain,
 void roadsNear(i32 wx, i32 wz, i32 margin, u64 worldSeed, const TerrainGenerator* terrain,
                std::vector<RoadLink>& out);
 
+/// Мост (3.3.4, шаг 7.3) длиннее этого не строится, блоков: дорога
+/// через озеро или морской залив остаётся бродом, а не мостом на сотню
+/// блоков.
+constexpr i32 ROAD_BRIDGE_MAX = 24;
+
+// ---- Указатели у дорог (ROADMAP 3.3.4, шаг 7.1) ----
+//
+// Решение автора 21 октября 2026: у выхода каждой дороги из деревни —
+// столб с доской (как вывеска лавки), доска смотрит вдоль дороги на
+// деревню на другом конце. Дороги прямые от колодца до колодца, и
+// развилки — у деревень: указатель у выхода — он же на развилке.
+// Надписей в мире нет; куда он — подпись под прицелом.
+
+/// Указатель — за столько блоков от колодца по дороге: за кольцом домов
+/// (villageGroundFits — до 36).
+constexpr i32 ROAD_SIGN_FROM_WELL = 42;
+
+struct RoadSign {
+    glm::ivec2 post{ 0 };     ///< колонка столба
+    glm::ivec2 step{ 0 };     ///< от столба к доске: вдоль дороги, к цели
+    glm::ivec3 toWell{ 0 };   ///< колодец деревни, куда показывает
+    glm::ivec2 toCell{ 0 };   ///< её ячейка сетки
+};
+
+/// Указатели обоих концов дороги — сколько, и сами в `out`; у короткой
+/// дороги (концы ближе 2 × ROAD_SIGN_FROM_WELL) их нет.
+u32 roadSigns(const RoadLink& r, RoadSign out[2]);
+
+/// Указатель, чей столб или доска — в колонке (x, z); false — нет.
+bool roadSignAt(i32 x, i32 z, u64 worldSeed, const TerrainGenerator* terrain, RoadSign& out);
+
 // ---- Годится ли место: одно правило на постройку и на её выбор ----
 //
 // Сетка построек ставит их по хэшу, а срез у начала пути (slice.h) —
@@ -411,9 +445,10 @@ WatchtowerSite watchtowerAt(i32 superX, i32 superZ, u64 worldSeed,
 /// водится гуще обычного.
 ///
 /// Логово кладётся на ту же сетку супер-чанков, что и структуры, и
-/// считается из того же хэша. Блоков оно не ставит: это правило
-/// спавна, а не постройка, и генератор чанка про него не знает
-/// ничего.
+/// считается из того же хэша. Это правило спавна, а не постройка:
+/// стен у него нет. С 21 октября 2026 у середины — приметы (кости,
+/// разрытая земля, вытоптанная трава; applyLairSigns, ниже), чтобы
+/// логово было видно глазами, а не только по тварям.
 enum class LairKind : u8 {
     None = 0,
     Wolves,     ///< волчье логово
@@ -467,6 +502,19 @@ struct TreasureSite {
 /// Тайник в супер-чанке (sx, sz), если он там есть.
 TreasureSite treasureAt(i32 superX, i32 superZ, u64 worldSeed,
                         const TerrainGenerator* terrain);
+
+/// Руина в супер-чанке (sx, sz): середина развалин на поверхности.
+///
+/// Есть всегда, когда ячейка — руина (её ставит stampRuin), с кладом
+/// под ней или без: клад встаёт не под каждую (treasureGroundFits).
+/// Карта (map::KnownMap) отмечает место по ней, а не по кладу — иначе
+/// по метке было бы видно, у какой руины камера есть.
+struct RuinSite {
+    bool       exists = false;
+    glm::ivec3 center{0};   ///< середина развалин, на поверхности
+};
+RuinSite ruinAt(i32 superX, i32 superZ, u64 worldSeed,
+                const TerrainGenerator* terrain);
 
 /// Ближайший тайник к точке, не дальше maxBlocks. Спрашивают квесты:
 /// подсказка ведёт к настоящему кладу, а не к случайной точке.
@@ -526,6 +574,30 @@ CastleSite castleAt(i32 superX, i32 superZ, u64 worldSeed,
 /// но центр смещён, и точка у края ячейки попадает в логово соседа.
 LairSite lairCovering(i32 wx, i32 wz, u64 worldSeed,
                       const TerrainGenerator* terrain);
+
+// ---- Приметы логова (ROADMAP 3.3.4, шаг 7.2) ----
+//
+// Решение автора 21 октября 2026: издали видно, что там звери, —
+// кругом обглоданные кости, разрытая земля и вытоптанная трава.
+// Прежде логово блоков не ставило вовсе: это было правило спавна, и
+// узнать его можно было только по тварям. Приметы — в середине, на
+// LAIR_SIGN_RADIUS блоков, а не на весь круг спавна (40–71): тот
+// задевает соседние поля и опушки. Растения в середине не растут
+// (вытоптано). Всё по ключу колонки и целыми (Р2).
+
+/// Середина логова с приметами, блоков.
+constexpr i32 LAIR_SIGN_RADIUS = 12;
+
+/// Колонка — в середине логова l.
+inline bool inLairCore(const LairSite& l, i32 wx, i32 wz) {
+    const i32 dx = wx - l.center.x, dz = wz - l.center.z;
+    return dx * dx + dz * dz <= LAIR_SIGN_RADIUS * LAIR_SIGN_RADIUS;
+}
+
+/// Логова, чья середина задевает квадрат [x0, x0 + size) × [z0, z0 +
+/// size); сколько — и сами в out, не больше max.
+u32 lairsTouching(i32 x0, i32 z0, i32 size, u64 worldSeed, const TerrainGenerator* terrain,
+                  LairSite* out, u32 max);
 
 /// Стоит ли на этой колонке постройка — любая.
 ///

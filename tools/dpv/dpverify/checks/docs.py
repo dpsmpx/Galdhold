@@ -13,7 +13,9 @@ BACKTICK = re.compile(r"`([^`\n]+)`")
 FOREIGN = re.compile(r"^([A-Za-z][\w.-]*):(\S.*)$")
 FOREIGN_BEFORE = re.compile(r"([A-Za-z][\w.-]*):$")
 DOC_NAME = re.compile(r"^[A-Z][A-Z0-9_]*\.md$")
-PLACEHOLDER = re.compile(r"[<>{}$…]")
+# Подстановки и регэкспы — не пути: <имя>, {x}, $VAR, …, а обратная косая черта в пути
+# репозитория не встречается — это экранирование (run\.sh, находка пилота VoxelRPG).
+PLACEHOLDER = re.compile(r"[<>{}$…\\]")
 SCHEME = re.compile(r"^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//)")
 LINK_TARGET = re.compile(r"\]\([^)]*\)")
 PATH_ENTRY = {"path": ("str", REQUIRED), "reason": ("str", REQUIRED)}
@@ -177,6 +179,8 @@ class Links(Check):
             self._code_ref(path, n, m.group(1).strip())
         plain = LINK_TARGET.sub(lambda m: " " * len(m.group(0)), BACKTICK.sub(lambda m: " " * len(m.group(0)), line))
         for m in self.plain.finditer(plain):
+            if plain[m.end():m.end() + 1] == "\\":  # дальше экранирование — регэксп (run\.sh), не путь
+                continue
             before = FOREIGN_BEFORE.search(plain[:m.start()])
             if before:
                 self._foreign(path, n, before.group(1), m.group(1))

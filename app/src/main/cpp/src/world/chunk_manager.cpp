@@ -36,15 +36,20 @@ bool ChunkManager::roofed(const glm::vec3& feet) const {
 bool ChunkManager::insideHallBuilding(const glm::vec3& feet) const {
     const i32 x = (i32)std::floor(feet.x);
     const i32 z = (i32)std::floor(feet.z);
-    const i32 sx = (i32)std::floor((f32)x / (f32)SUPER_CHUNK_BLOCKS);
-    const i32 sz = (i32)std::floor((f32)z / (f32)SUPER_CHUNK_BLOCKS);
     const TerrainGenerator& g = generator();
-    if (const DungeonSite t = treeDungeonAt(sx, sz, seed(), &g); t.exists)
-        if (std::abs(x - t.center.x) <= TREE_HALL_REACH && std::abs(z - t.center.z) <= TREE_HALL_REACH)
-            return true;
-    if (const CastleSite c = castleAt(sx, sz, seed(), &g); c.exists)
-        if (std::abs(x - c.center.x) <= CASTLE_HALF && std::abs(z - c.center.z) <= CASTLE_HALF)
-            return true;
+    // Ячейки, до которых достаёт замок от этой точки: ось дерева или
+    // замка у края своей ячейки, а стоят уже по ту сторону — в соседней.
+    constexpr i32 R = std::max(TREE_HALL_REACH, CASTLE_HALF);
+    auto cellOf = [](i32 v) { return (i32)std::floor((f32)v / (f32)SUPER_CHUNK_BLOCKS); };
+    for (i32 sz = cellOf(z - R); sz <= cellOf(z + R); ++sz)
+        for (i32 sx = cellOf(x - R); sx <= cellOf(x + R); ++sx) {
+            if (const DungeonSite t = treeDungeonAt(sx, sz, seed(), &g); t.exists)
+                if (std::abs(x - t.center.x) <= TREE_HALL_REACH && std::abs(z - t.center.z) <= TREE_HALL_REACH)
+                    return true;
+            if (const CastleSite c = castleAt(sx, sz, seed(), &g); c.exists)
+                if (std::abs(x - c.center.x) <= CASTLE_HALF && std::abs(z - c.center.z) <= CASTLE_HALF)
+                    return true;
+        }
     return false;
 }
 

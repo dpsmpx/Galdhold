@@ -12,6 +12,8 @@ STRICT_FP_BEGIN
 #include "../content/identity.h"
 #include <algorithm>
 #include <cstdlib>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace world {
@@ -453,6 +455,8 @@ BuildingPlan housePlan(const FeatureContext& ctx, i32 wx, i32 wz, i32 w, i32 d, 
         const i32 a = sh.chimneyLeft ? -1 : W;
         const i32 b0 = std::min(D / 2, D - 1), b1 = std::min(b0 + sh.chimney - 1, D - 1);
         box(a, b0, a, b1, surf, roofTop + 1, sh.stone);
+        const glm::ivec2 c = at(a, b0);
+        plan.smoke.push_back({ c.x, roofTop + 2, c.y });
     }
 
     // Фонарь под потолком каждого этажа. Раньше здесь лежала лужа ЛАВЫ.
@@ -585,6 +589,41 @@ VillageHouse villageHouse(const FeatureContext& ctx, const VillageSite& v, i32 s
     h.plan = housePlan(ctx, plot.x, plot.z, plot.w, plot.d, v.seed + index * 31u, plot.face,
                        houseShape(h.role, h.key, villageMaterialsOf(v.style)));
     return h;
+}
+
+const std::vector<glm::ivec3>& villageChimneys(i32 sx, i32 sz, u64 worldSeed,
+                                               const TerrainGenerator& terrain) {
+    // Дым спрашивают каждый кадр, а план дома — сотни действий: трубы
+    // деревни считаются один раз. Земля под домом — точечными запросами
+    // (FeatureContext без карт чанка): ответ тот же, что у генерации.
+    struct Cache {
+        u64 seed = 0;
+        std::unordered_map<u64, std::vector<glm::ivec3>> cells;
+    };
+    thread_local Cache cache;
+    if (cache.seed != worldSeed || cache.cells.size() > 256) {
+        cache.cells.clear();
+        cache.seed = worldSeed;
+    }
+    const u64 key = ((u64)(u32)sx << 32) | (u64)(u32)sz;
+    if (auto it = cache.cells.find(key); it != cache.cells.end()) return it->second;
+    std::vector<glm::ivec3> out;
+    const VillageSite v = villageAt(sx, sz, worldSeed, &terrain);
+    if (v.exists) {
+        const FeatureContext ctx{ &terrain, worldSeed };
+        VillagePlot plots[VILLAGE_PLOTS_MAX];
+        const u32 n = villagePlots(v, terrain, worldSeed, plots);
+        std::vector<Household> roster;
+        villageRoster(v, sx, sz, worldSeed, roster);
+        i32 owner[VILLAGE_PLOTS_MAX];
+        houseOwners(v, n, roster, owner);
+        for (u32 i = 0; i < n; ++i) {
+            if (!plots[i].built) continue;
+            const VillageHouse h = villageHouse(ctx, v, sx, sz, plots[i], i, roster, owner);
+            out.insert(out.end(), h.plan.smoke.begin(), h.plan.smoke.end());
+        }
+    }
+    return cache.cells.emplace(key, std::move(out)).first->second;
 }
 
 void stampPlan(Chunk& c, const FeatureContext& ctx, const BuildingPlan& plan) {

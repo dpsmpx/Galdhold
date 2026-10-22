@@ -76,6 +76,8 @@
 #include "render/iso_save.h"
 
 #include "books/book.h"
+#include "map/known_map.h"
+#include "map/place_words.h"
 #include "player/player.h"
 #include "player/player_command.h"
 #include "player/screen_action.h"
@@ -2561,6 +2563,7 @@ struct Engine final : platform::App {
             effectiveGraphics().particles).precipDensity);
         precip.update(*world, eye, weather.precip(), weather.snowMix(),
                       weather.wind(), dt);
+        world::chimneySmoke(*world, eye, dt);
         world::particles().update(*world, eye, dt);
         audio::events().setRain(weather.precip() * (1.f - weather.snowMix()));
 
@@ -3303,6 +3306,9 @@ struct Engine final : platform::App {
                 const glm::ivec3 ip{ (i32)p.position.x, (i32)p.position.y,
                                      (i32)p.position.z };
                 quests::notifyLocationReached(registry, (u32)p.entity, ip);
+                // Карта участника: земля вокруг, места рядом и места
+                // заданий (ROADMAP 3.3.9) — на той же доле такта.
+                map::explore(registry, p.entity, *world, p.position);
             }
 
             // Первая цель. Выдаётся здесь, а не при рождении: цель
@@ -3719,6 +3725,9 @@ struct Engine final : platform::App {
             precip.update(*world, eye, weather.precip(), weather.snowMix(),
                           weather.wind(), dt);
 
+            // Дым из труб деревень вокруг (3.3.4, шаг 7.4) — в тот же
+            // пул, до его хода.
+            world::chimneySmoke(*world, eye, dt);
             // Осколки живут в том же кадре и вокруг тех же глаз.
             world::particles().update(*world, eye, dt);
 
@@ -3800,6 +3809,25 @@ struct Engine final : platform::App {
                     if (tag && nai && nai->state != npc::NpcAI::Dead &&
                         npc::npcRegistry().get(tag->id).name)
                         ui->lookTalk = npc::npcRegistry().name(tag->id);
+                }
+                // Указатель у дороги под прицелом — куда он и далеко ли
+                // (3.3.4, шаг 7.1): читают его издали, а не вплотную. Луч
+                // свой: блок под прицелом (look) — в досягаемости руки,
+                // TARGET_REACH, а указатель читается и с 8 блоков.
+                ui->lookSign.clear();
+                constexpr f32 SIGN_READ_REACH = 8.f;
+                const physics::RayHit far = with == With::None || with == With::Block
+                    ? player->targetBlock(*world, SIGN_READ_REACH) : physics::RayHit{};
+                if (far.hit && (far.blockType == world::WOOD || far.blockType == world::PLANK)) {
+                    world::RoadSign sign;
+                    if (world::roadSignAt(far.block.x, far.block.z, world->seed(),
+                                          &world->generator(), sign)) {
+                        const glm::vec3 feet = player->controller.state().position;
+                        const f32 dx = (f32)sign.toWell.x + 0.5f - feet.x;
+                        const f32 dz = (f32)sign.toWell.z + 0.5f - feet.z;
+                        ui->lookSign = cfg::trf("%s — %s", cfg::tr("To the village"),
+                                                cfg::tr(map::distanceWord(std::sqrt(dx * dx + dz * dz))));
+                    }
                 }
             }
         }
@@ -4238,6 +4266,7 @@ struct Engine final : platform::App {
             if (down) ui->captureMouse(b);
             return true;
         }
+        if (down && ui) ui->noteNavSource(ui::UiSystem::NavSource::Keys);
         // Нажатие — по раскладке, отпускание — то, что взяли при нажатии.
         const controls::MouseHold step = controls::mouseStep(binds_, mouseHolds_, b, down);
         if (!down) {
@@ -4250,7 +4279,7 @@ struct Engine final : platform::App {
         // в меню — только экраны: ими же экран и закрывают, как клавишей.
         if (!window_.mouseCaptured()) {
             if (b == platform::MouseButton::Left) return false;
-            if (a != A::Inventory && a != A::Quests && a != A::Pause) return false;
+            if (a != A::Inventory && a != A::Quests && a != A::Pause && a != A::Map) return false;
         }
         // В игре кнопка без действия тоже взята: левая иначе пришла бы
         // касанием в середину экрана.
@@ -4343,6 +4372,8 @@ struct Engine final : platform::App {
         // Остальное — по раскладке игрока (К5, W4). Клавиша без действия
         // тоже взята: иначе платформа прочла бы её «как геймпад» по
         // прежним местам, мимо переназначения.
+        // Подсказки (меню, «финишер готов») — клавиатурой, раз играют ею.
+        if (down && ui) ui->noteNavSource(ui::UiSystem::NavSource::Keys);
         const controls::Action a = binds_.actionForKey(k);
         if (a != controls::Action::Count) performAction(a, down);
         return true;
@@ -4401,6 +4432,7 @@ struct Engine final : platform::App {
         in.hudOnly   = ui && ui->screen == ui::Screen::Hud;
         in.dead      = player && player->dead;
         in.touchLast = !mouseLast_;
+        in.freeCursor = held_[(u32)controls::Action::FreeCursor];
         const bool want = hasFocus && controls::wantsMouseCapture(in);
         if (!want) releaseMouseButtons();
         window_.setMouseCaptured(want);
@@ -4453,12 +4485,19 @@ struct Engine final : platform::App {
             case A::Interact: touch.injectGamepadButton(btnInteract_, down); break;
             case A::UseItem:  touch.injectGamepadButton(btnUseItem_, down);  break;
             case A::Dash:     touch.injectGamepadButton(btnDash_, down);     break;
+            // Та же экранная кнопка, что на телефоне: способность и
+            // готовность проверяет игрок (решение автора 19 октября 2026).
+            case A::Finisher: touch.injectGamepadButton(btnFinisher_, down); break;
             case A::Sprint:   touch.injectGamepadSprint(down);               break;
             case A::Inventory: if (down) toggleScreen(ui::Screen::Inventory); break;
             case A::Quests:    if (down) toggleScreen(ui::Screen::QuestLog);  break;
             case A::Pause:     if (down && ui) ui->togglePause();             break;
             // Тем же переключателем, что экранная кнопка камеры.
             case A::CameraView: touch.injectGamepadButton(btnCamera_, down);   break;
+            // Карта крупно — экран, как сумка (ROADMAP 3.3.9); курсор —
+            // состоянием (held_), его читает updateMouseCapture.
+            case A::Map:        if (down) toggleScreen(ui::Screen::Map);      break;
+            case A::FreeCursor: break;
             default:
                 if (down && a >= A::Hotbar1 && a <= A::Hotbar9)
                     hotbarKey((u32)a - (u32)A::Hotbar1);
@@ -4508,6 +4547,8 @@ struct Engine final : platform::App {
                 // курке, под тем же пальцем, что стик направления: рвутся
                 // туда, куда идут; защита — на правом, под тем же
                 // пальцем, что удар на X: блок и удар чередуют одной рукой.
+                // Подсказки — кнопками геймпада, раз играют им.
+                if (down && ui) ui->noteNavSource(ui::UiSystem::NavSource::Pad);
                 const controls::Action a = binds_.actionForPad(k);
                 if (a != controls::Action::Count) performAction(a, down);
                 return true;

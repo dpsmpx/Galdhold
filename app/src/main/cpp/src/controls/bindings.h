@@ -13,6 +13,10 @@
  * автора 13 октября 2026): по умолчанию левая — удар (по блоку под
  * прицелом — добыча), правая — защита, как было зашито в W3.
  *
+ * Финишер — средняя кнопка мыши и R3, клавиши по умолчанию нет (решение
+ * автора 19 октября 2026): до того он был только экранной кнопкой. У
+ * действия без клавиши она KeyCode::Unknown, в settings.cfg — «None».
+ *
  * Не переназначаются: Esc — «назад», F3 — окно отладки, F11 — полный
  * экран; стики и Start/Back геймпада; колесо мыши (пояс, списки, с
  * левым Alt — дальность камеры).
@@ -30,8 +34,12 @@ namespace controls {
 enum class Action : u8 {
     MoveForward, MoveBack, MoveLeft, MoveRight,
     LookUp, LookDown, LookLeft, LookRight,
-    Jump, Attack, Block, Break, Place, Interact, UseItem, Dash, Sprint,
+    Jump, Attack, Block, Break, Place, Interact, UseItem, Dash, Finisher, Sprint,
     Inventory, Quests, Pause, CameraView,
+    /// Карта крупно и свободный курсор (ROADMAP 3.3.9): карта — экран,
+    /// курсор — пока держат: камера стоит, мышью наводят на метки
+    /// миникарты и жмут их.
+    Map, FreeCursor,
     Hotbar1, Hotbar2, Hotbar3, Hotbar4, Hotbar5, Hotbar6, Hotbar7, Hotbar8, Hotbar9,
     Count
 };
@@ -84,8 +92,9 @@ struct Bindings {
     Action actionForMouse(platform::MouseButton b) const;
 
     /// Повесить действие на клавишу. Была она занята другим действием —
-    /// тому достаётся прежняя клавиша этого: раскладка не теряет ни
-    /// одного действия. false — клавиша закреплена.
+    /// тому достаётся прежняя клавиша этого; не было её (финишер по
+    /// умолчанию) — то остаётся без клавиши, как и с кнопками мыши и
+    /// геймпада. false — клавиша закреплена.
     bool bindKey(Action a, platform::KeyCode k);
     /// То же для кнопки геймпада. false — действие или кнопка не те.
     bool bindPad(Action a, platform::Key k);
