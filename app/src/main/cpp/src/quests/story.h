@@ -131,7 +131,7 @@ ecs::Entity offerStoryChapter(ecs::Registry& reg,
 /// оно ещё лежит, уничтожается.
 ///
 /// @return номер уничтоженной сущности предложения (0 — её не было):
-///         тот, кто её предлагал (npc::NpcAI::offeredQuest), должен
+///         тот, кто её предлагал (npc::NpcAI::offers), должен
 ///         её забыть
 u32 releaseStoryOffer(ecs::Registry& reg, ecs::Entity player);
 

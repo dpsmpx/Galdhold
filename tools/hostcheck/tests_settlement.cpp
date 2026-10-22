@@ -5235,7 +5235,7 @@ void testStoryChapterFromVillage() {
         reg.add(qe, q);
         reg.get<quests::QuestLog>(p)->addActive(qe);
         sp->activeId = q.id;
-        if (auto* ai = reg.get<npc::NpcAI>(giver)) ai->offeredQuest = 0;
+        if (auto* ai = reg.get<npc::NpcAI>(giver)) ai->offerTo(reg.stableId(p), 0);
         const char* root = npc::npcRegistry().get(npc::NPC_QUEST_GIVER).dialogueRoot;
         if (!npc::startDialogue(reg, wd, (u32)p, (u32)giver, root)) return nullptr;
         auto* d = reg.get<npc::ActiveDialogue>(p);
@@ -5538,7 +5538,7 @@ void testErrandsToVillagers() {
         o.giverKey     = giverKey;
         o.seed         = seed;
         const ecs::Entity qe = quests::generateQuest(reg, wd, o);
-        if (auto* ai = reg.get<npc::NpcAI>(giver)) { ai->offeredQuest = (u32)qe; ai->offerCooldown = 0.f; }
+        if (auto* ai = reg.get<npc::NpcAI>(giver)) { ai->offerTo(reg.stableId(p), (u32)qe); ai->offerCooldown = 0.f; }
         return qe;
     };
     auto* inv = reg.get<items::Inventory>(p);

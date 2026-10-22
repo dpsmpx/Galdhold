@@ -904,6 +904,83 @@ void testSecretTreasureAndItsQuest() {
 // Теперь цель — место из map::placesIn, которого участник не знает, на
 // расстоянии по сложности; знает всё вокруг — разведки нет вовсе.
 // ------------------------------------------------------------
+// Предложение задания — своё у каждого участника (Р3): «Разведка»
+// строится по карте того, кто спросил, и прежде раздатчик держал одно
+// предложение на всех — второму участнику он предлагал то, что
+// построил по знанию первого (проверяющий PR #198).
+// ------------------------------------------------------------
+void testQuestOfferPerParticipant() {
+    group("предложение задания — своё у каждого участника (Р3)");
+    world::blocks();
+    items::items();
+    constexpr u64 SEED = 0x5C0E7ull;
+    if (!jobs::gJobs.running()) jobs::gJobs.start(2);
+    world::ChunkManager world(SEED, 2);
+    const auto& gen = world.generator();
+    const glm::vec3 at{ 0.5f, (f32)gen.surfaceHeight(0, 0) + 1.f, 0.5f };
+    // Первый знает всё вокруг — ему разведки нет; второй не знает ничего.
+    map::KnownMap all;
+    for (i32 sz = -7; sz <= 7; ++sz)
+        for (i32 sx = -7; sx <= 7; ++sx)
+            for (const map::Place& p : map::placesIn(sx, sz, SEED, gen)) all.learn(p, map::KNOWN_SEEN);
+    const char* root = npc::npcRegistry().get(npc::NPC_QUEST_GIVER).dialogueRoot;
+    u32 givers = 0, own = 0, kept = 0, knownExplores = 0, freshExplores = 0, accepted = 0;
+    for (u32 g = 0; g < 24; ++g) {
+        ecs::Registry reg;
+        auto participant = [&](const map::KnownMap* km) {
+            const ecs::Entity e = reg.create();
+            reg.add(e, ecs::Transform{ at });
+            reg.add(e, quests::QuestLog{});
+            reg.add(e, npc::ActiveDialogue{});
+            // Цепочка пройдена: раздатчик предлагает побочное поручение,
+            // а не очередную главу.
+            quests::StoryProgress done;
+            done.chapter = quests::STORY_CHAPTERS_MAX;
+            reg.add(e, done);
+            if (km) reg.add(e, *km);
+            return e;
+        };
+        const ecs::Entity knows = participant(&all), fresh = participant(nullptr);
+        const ecs::Entity giver = reg.create();
+        reg.setStableId(giver, 0x6100ull + g);
+        reg.add(giver, ecs::Transform{ at + glm::vec3(1.f, 0.f, 0.f) });
+        npc::NpcTag tag;
+        tag.id = npc::NPC_QUEST_GIVER;
+        reg.add(giver, tag);
+        reg.add(giver, npc::NpcAI{});
+        if (!npc::startDialogue(reg, world, (u32)knows, (u32)giver, root)) continue;
+        const u32 first = reg.get<npc::NpcAI>(giver)->offeredTo(reg.stableId(knows));
+        if (!npc::startDialogue(reg, world, (u32)fresh, (u32)giver, root)) continue;
+        const npc::NpcAI& ai = *reg.get<npc::NpcAI>(giver);
+        const u32 second = ai.offeredTo(reg.stableId(fresh));
+        const auto* q1 = reg.get<quests::Quest>(first);
+        const auto* q2 = reg.get<quests::Quest>(second);
+        if (!q1 || !q2) continue;
+        ++givers;
+        own += first != second;
+        kept += ai.offeredTo(reg.stableId(knows)) == first;
+        knownExplores += q1->tmpl.type == quests::QuestType::Explore;
+        freshExplores += q2->tmpl.type == quests::QuestType::Explore;
+        // Взял своё — своё и снято; чужое предложение остаётся.
+        npc::DialogueChoice take{};
+        take.action = npc::DialogueAction::AcceptQuest;
+        if (auto* d = reg.get<npc::ActiveDialogue>(fresh)) npc::applyChoice(reg, world, *d, take);
+        accepted += q2->state == quests::QuestState::Active && ai.offeredTo(reg.stableId(fresh)) == 0 &&
+                    ai.offeredTo(reg.stableId(knows)) == first;
+    }
+    char m[200];
+    std::snprintf(m, sizeof(m), "раздатчиков %u: у второго своё предложение %u, первому прежнее %u",
+                  givers, own, kept);
+    check(givers >= 12 && own == givers && kept == givers, m);
+    std::snprintf(m, sizeof(m), "разведка — по знанию спросившего: знающему всё — %u, новичку — %u",
+                  knownExplores, freshExplores);
+    check(knownExplores == 0 && freshExplores > 0, m);
+    std::snprintf(m, sizeof(m), "взял своё — снято только его предложение (%u из %u)", accepted, givers);
+    check(accepted == givers, m);
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
 void testExploreLeadsToARealPlace() {
     group("разведка: к настоящему месту, которого игрок не знает");
     world::blocks();

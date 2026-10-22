@@ -226,8 +226,29 @@ struct NpcAI {
     /// нём остаётся до смены времени суток.
     bool  settled = false;
 
-    /// Только для QuestGiver — текущий предложенный квест
-    u32   offeredQuest = 0;
+    /// Только для QuestGiver — предложенное задание, своё у каждого
+    /// участника (Р3): «Разведка» строится по карте того, кто спросил, и
+    /// второму житель предложит место, которого не знает он. Участник —
+    /// устойчивый номер его тела (Registry::stableId).
+    struct QuestOffer {
+        u64 who   = 0;
+        u32 quest = 0;
+    };
+    std::vector<QuestOffer> offers;
+    u32 offeredTo(u64 who) const {
+        for (const QuestOffer& o : offers)
+            if (o.who == who) return o.quest;
+        return 0;
+    }
+    /// Предложить `quest` участнику `who`; 0 — снять предложение.
+    void offerTo(u64 who, u32 quest) {
+        std::erase_if(offers, [&](const QuestOffer& o) { return o.who == who; });
+        if (quest != 0) offers.push_back({ who, quest });
+    }
+    /// Снять предложение этого задания у всех, кому оно сделано.
+    void forgetOffer(u32 quest) {
+        std::erase_if(offers, [&](const QuestOffer& o) { return o.quest == quest; });
+    }
     f32   offerCooldown = 0.f;
 
     /// Диалог (когда активен)

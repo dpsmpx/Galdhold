@@ -263,8 +263,7 @@ ecs::Entity offerNextChapter(ecs::Registry& reg, world::ChunkManager& world,
     if (const u32 dropped = quests::releaseStoryOffer(reg, player)) {
         auto& ais = reg.pool<NpcAI>();
         for (usize i = 0; i < ais.size(); ++i)
-            if (auto* other = reg.get<NpcAI>(ais.entityAt((u32)i)); other && other->offeredQuest == dropped)
-                other->offeredQuest = 0;
+            if (auto* other = reg.get<NpcAI>(ais.entityAt((u32)i))) other->forgetOffer(dropped);
     }
     const auto* tag = reg.get<NpcTag>(npcEntity);
     return quests::offerStoryChapter(reg, world, player, npcPos,
@@ -490,9 +489,10 @@ bool startDialogue(ecs::Registry& reg,
     auto* ai = reg.get<NpcAI>(npcEntity);
     auto* npcTag = reg.get<NpcTag>(npcEntity);
     if (ai && npcTag && npcTag->id == NPC_QUEST_GIVER) {
-        // Если уже есть предложенный квест — обновляем опции
-        // Если нет — генерируем квест
-        if (ai->offeredQuest == 0) {
+        // Предложение — своё у каждого участника (Р3): есть — обновляем
+        // опции, нет — генерируем по его знанию и его уровню.
+        const u64 asker = reg.stableId(reg.fromId(playerEntity));
+        if (ai->offeredTo(asker) == 0) {
             // Найдём позицию NPC
             glm::ivec3 npcPos{0};
             if (auto* tf = reg.get<ecs::Transform>(npcEntity)) {
@@ -557,12 +557,12 @@ bool startDialogue(ecs::Registry& reg,
                 if (auto* q = reg.get<quests::Quest>(qe))
                     q->giverId = opts.giverId;
             }
-            ai->offeredQuest = (u32)qe;
+            ai->offerTo(asker, (u32)qe);
         }
 
         // Обновляем узел 2 — опции про квест
         if (auto* node = active->findNode(2))
-            fillOfferNode(reg, world, playerEntity, *node, ai->offeredQuest);
+            fillOfferNode(reg, world, playerEntity, *node, ai->offeredTo(asker));
     }
 
     // CompleteQuest — всегда добавляем опцию «сдать квест», если есть готовые
@@ -667,7 +667,9 @@ bool applyChoice(ecs::Registry& reg,
     case DialogueAction::AcceptQuest: {
         auto* ai = reg.get<NpcAI>(dlg.npcEntity);
         if (!ai) { dlg.active = false; return false; }
-        auto* q = reg.get<quests::Quest>(ai->offeredQuest);
+        const u64 asker = reg.stableId(reg.fromId(dlg.playerEntity));
+        const u32 offered = ai->offeredTo(asker);
+        auto* q = reg.get<quests::Quest>(offered);
         if (!q) { dlg.active = false; return false; }
         if (q->state != quests::QuestState::Available) {
             dlg.active = false; return false;
@@ -709,11 +711,11 @@ bool applyChoice(ecs::Registry& reg,
         // Добавляем в журнал игрока
         auto* log = reg.get<quests::QuestLog>(dlg.playerEntity);
         if (log) {
-            log->addActive(reg.fromId(ai->offeredQuest));
+            log->addActive(reg.fromId(offered));
         }
 
-        // Очищаем offeredQuest — NPC будет предлагать новый квест
-        ai->offeredQuest = 0;
+        // Предложение снято — этому участнику житель предложит новое.
+        ai->offerTo(asker, 0);
         ai->offerCooldown = 5.f;
 
         LOGI("Quest accepted: %s (id=%u)", quests::questTitle(*q).c_str(), q->id);
@@ -821,31 +823,33 @@ bool applyChoice(ecs::Registry& reg,
         // чем кончилось, и что дальше.
         if (storyReply) {
             auto* ai = reg.get<NpcAI>(dlg.npcEntity);
-            if (ai && ai->offeredQuest != 0) {
+            const u64 asker = reg.stableId(reg.fromId(dlg.playerEntity));
+            if (ai && ai->offeredTo(asker) != 0) {
                 // Поручение, предложенное, пока глава была на руках,
                 // уступает место следующей главе.
-                const auto* off = reg.get<quests::Quest>(ai->offeredQuest);
+                const u32 had = ai->offeredTo(asker);
+                const auto* off = reg.get<quests::Quest>(had);
                 if (!off || (off->state == quests::QuestState::Available && !off->isStory())) {
-                    if (off) reg.destroy(reg.fromId(ai->offeredQuest));
-                    ai->offeredQuest = 0;
+                    if (off) reg.destroy(reg.fromId(had));
+                    ai->offerTo(asker, 0);
                 }
             }
-            if (ai && ai->offeredQuest == 0) {
+            if (ai && ai->offeredTo(asker) == 0) {
                 glm::ivec3 npcPos{ 0 };
                 if (auto* tf = reg.get<ecs::Transform>(dlg.npcEntity))
                     npcPos = { (i32)tf->position.x, (i32)tf->position.y, (i32)tf->position.z };
                 const ecs::Entity next = offerNextChapter(reg, world, dlg.playerEntity, dlg.npcEntity, npcPos);
                 if (auto* nq = reg.get<quests::Quest>(next)) {
                     nq->giverId = speaker;
-                    ai->offeredQuest = next.id;
+                    ai->offerTo(asker, next.id);
                 }
             }
             DialogueNode reply{};
             reply.id = STORY_REPLY_NODE;
             reply.text = config::tr(storyReply);
             DialogueNode* offerNode = dlg.findNode(2);
-            if (ai && ai->offeredQuest != 0 && offerNode) {
-                fillOfferNode(reg, world, dlg.playerEntity, *offerNode, ai->offeredQuest);
+            if (ai && ai->offeredTo(asker) != 0 && offerNode) {
+                fillOfferNode(reg, world, dlg.playerEntity, *offerNode, ai->offeredTo(asker));
                 if (!offerNode->choices.empty()) {
                     DialogueChoice next{};
                     next.text = config::tr("What next?");
