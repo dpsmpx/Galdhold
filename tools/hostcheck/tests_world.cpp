@@ -7928,8 +7928,9 @@ void testPropCatalog() {
         const bool stone = drop.size() == 1 && drop[0].itemId == items::ITEM_STONE;
         drop.clear();
         items::harvestDrops(PROP_CANDLE, 1, drop, 1);
-        check(wood && stone && drop.empty(),
-              "стол разбирается деревом, очаг — камнем, свеча — ничем");
+        // Мелкая вещь — своим предметом (решение автора 22 октября 2026).
+        check(wood && stone && drop.size() == 1 && drop[0].itemId == items::ITEM_PROP_CANDLE,
+              "стол разбирается деревом, очаг — камнем, свеча — свечой");
         check(harvestOf(PROP_TABLE).tool == Tool::Axe && harvestOf(PROP_HEARTH).tool == Tool::Pickaxe &&
               harvestOf(PROP_BOOKS).tool == Tool::None,
               "мебель — топором, очаг — киркой, мелочь — рукой");

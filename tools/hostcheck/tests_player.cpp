@@ -6027,6 +6027,9 @@ void testEveryBlockGivesItself() {
             if (items::items().get(t).name && items::items().isTool(t))
                 breaks = items::harvestSeconds(b, t) >= 0.f;
         if (!breaks) continue;
+        // Паутина — сторожевая нить: рвётся и ничего не даёт (своё
+        // выражение, не нить соседних игр; ROADMAP/Защита проекта).
+        if (b == world::PROP_COBWEB) continue;
         ++checked;
         std::vector<items::ItemStack> out;
         items::harvestDrops(b, 1, out, 0x51DEull + b);
@@ -6051,7 +6054,7 @@ void testEveryBlockGivesItself() {
               r.blockToItem(world::LANTERN) == items::ITEM_LANTERN &&
               r.blockToItem(world::GLASS) == items::ITEM_GLASS &&
               r.blockToItem(world::PROP_CANDLE) == items::ITEM_PROP_CANDLE &&
-              r.blockToItem(world::PROP_COBWEB) == items::ITEM_PROP_COBWEB &&
+              r.blockToItem(world::PROP_COBWEB) == items::ITEM_NONE &&
               r.blockToItem(world::PROP_TABLE) == items::ITEM_WOOD,
-          "солома, фонарь, стекло и мелкие вещи — свои предметы; стол — древесина");
+          "солома, фонарь, стекло и мелкие вещи — свои предметы; стол — древесина; паутина — ничего");
 }

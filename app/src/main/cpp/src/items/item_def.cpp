@@ -59,7 +59,6 @@ constexpr ItemKey KEYS[] = {
     { ITEM_PROP_ORE_BASKET, "prop_ore_basket" },
     { ITEM_PROP_PELTS, "prop_pelts" },
     { ITEM_PROP_CHAIN, "prop_chain" },
-    { ITEM_PROP_COBWEB, "prop_cobweb" },
     { ITEM_TORCH, "torch" },
     { ITEM_PLANK, "plank" },
     { ITEM_WORKBENCH, "workbench" },

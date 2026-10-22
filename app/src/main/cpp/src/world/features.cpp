@@ -36,7 +36,7 @@ namespace {
 ///
 /// Определение ниже, рядом с раскладкой структур: она объявлена
 /// дальше по тексту, а нужна здесь.
-bool structureBlocks(i32 wx, i32 wz, u64 seed);
+bool structureBlocks(i32 wx, i32 wz, u64 seed, const TerrainGenerator* terrain);
 bool roadBlocks(i32 wx, i32 wz, u64 seed, const TerrainGenerator* terrain);
 bool castleBlocks(i32 wx, i32 wz, u64 seed, const TerrainGenerator* terrain);
 } // namespace
@@ -582,7 +582,11 @@ namespace {
 ///
 /// Запас в четыре блока: крона шире ствола, и дерево вплотную к стене
 /// накрывает крышу.
-bool structureBlocks(i32 wx, i32 wz, u64 seed) {
+///
+/// С рельефом — то, что встало: подземелье — по его входу (dungeonAt
+/// берёт одну из раскладок), руина и алтарь, которым не нашлось земли,
+/// места не занимают. Без рельефа — по сетке, как прежде.
+bool structureBlocks(i32 wx, i32 wz, u64 seed, const TerrainGenerator* terrain) {
     constexpr i32 MARGIN = 4;
     const i32 sx = (i32)std::floor((f32)wx / (f32)structs::SUPER_BLOCKS);
     const i32 sz = (i32)std::floor((f32)wz / (f32)structs::SUPER_BLOCKS);
@@ -596,7 +600,12 @@ bool structureBlocks(i32 wx, i32 wz, u64 seed) {
             if (L.kind == structs::Dungeon) {
                 const glm::ivec3 hall{ (L.minBlock.x + L.maxBlock.x) / 2, 0,
                                        (L.minBlock.z + L.maxBlock.z) / 2 };
-                const glm::ivec2 door = dungeonEntrance(hall, L.seed);
+                glm::ivec2 door = dungeonEntrance(hall, L.seed);
+                if (terrain) {
+                    const DungeonSite d = dungeonAt(sx + dx, sz + dz, seed, *terrain);
+                    if (!d.exists) continue;
+                    door = dungeonEntrance(d.center, d.seed);
+                }
                 // Сторожка (±WALL_R) с крыльцом до +7 по X.
                 if (wx >= door.x - 4 - MARGIN && wx <= door.x + 7 + MARGIN &&
                     std::abs(wz - door.y) <= 4 + MARGIN)
@@ -605,6 +614,12 @@ bool structureBlocks(i32 wx, i32 wz, u64 seed) {
             }
             if (wx < L.minBlock.x - MARGIN || wx > L.maxBlock.x + MARGIN) continue;
             if (wz < L.minBlock.z - MARGIN || wz > L.maxBlock.z + MARGIN) continue;
+            // Земля решается после рамки: точка в рамке — редкость.
+            if (terrain && L.kind == structs::Ruin && !ruinAt(sx + dx, sz + dz, seed, terrain).exists)
+                continue;
+            if (terrain && L.kind == structs::Altar &&
+                !altarGroundFits(*terrain, (L.minBlock.x + L.maxBlock.x) / 2, (L.minBlock.z + L.maxBlock.z) / 2))
+                continue;
             return true;
         }
     return false;
@@ -641,7 +656,7 @@ bool castleBlocks(i32 wx, i32 wz, u64 seed, const TerrainGenerator* terrain) {
 } // namespace
 
 bool buildingNear(i32 wx, i32 wz, u64 worldSeed, const TerrainGenerator* terrain) {
-    return structureBlocks(wx, wz, worldSeed) || roadBlocks(wx, wz, worldSeed, terrain) ||
+    return structureBlocks(wx, wz, worldSeed, terrain) || roadBlocks(wx, wz, worldSeed, terrain) ||
            castleBlocks(wx, wz, worldSeed, terrain);
 }
 
@@ -1911,22 +1926,30 @@ bool dungeonEntranceFits(const TerrainGenerator& terrain, i32 x, i32 z) {
     return approachFits(terrain, x, z, g) && sitePadGroundFits(terrain, x, z, g);
 }
 
+namespace {
+/// Суша: выше моря и не в озере и не в русле гидросети — та же вода,
+/// что не пускает деревню (villagePadFit). Только по уровню моря озёра
+/// и реки выше него проходили бы за сушу.
+bool dryGround(const TerrainGenerator& terrain, i32 x, i32 z, i32 g) {
+    return g >= TerrainGenerator::SEA_LEVEL + 2 && terrain.hydrology().column(x, z, g).waterTop < 0;
+}
+} // namespace
+
 bool ruinGroundFits(const TerrainGenerator& terrain, i32 x, i32 z) {
-    constexpr i32 DRY = TerrainGenerator::SEA_LEVEL + 2;
     constexpr i32 REACH = 7, SLOPE = 4;
     const i32 g = terrain.naturalSurfaceHeight(x, z);
-    if (g < DRY) return false;
+    if (!dryGround(terrain, x, z, g)) return false;
     static const i32 C[4][2] = { { REACH, 0 }, { -REACH, 0 }, { 0, REACH }, { 0, -REACH } };
     for (const auto& q : C) {
         const i32 h = terrain.naturalSurfaceHeight(x + q[0], z + q[1]);
-        if (h < DRY || std::abs(h - g) > SLOPE) return false;
+        if (std::abs(h - g) > SLOPE || !dryGround(terrain, x + q[0], z + q[1], h)) return false;
     }
     return true;
 }
 
 bool altarGroundFits(const TerrainGenerator& terrain, i32 x, i32 z) {
     const i32 g = terrain.naturalSurfaceHeight(x, z);
-    if (g < TerrainGenerator::SEA_LEVEL + 2) return false;
+    if (!dryGround(terrain, x, z, g)) return false;
     static const i32 C[4][2] = { { 1, 1 }, { 1, -1 }, { -1, 1 }, { -1, -1 } };
     for (const auto& q : C)
         if (std::abs(terrain.naturalSurfaceHeight(x + q[0], z + q[1]) - g) > 1) return false;
@@ -3695,7 +3718,7 @@ void applyLairSigns(Chunk& chunk, const FeatureContext& ctx) {
 bool structureCovers(i32 wx, i32 wz, u64 worldSeed,
                      const TerrainGenerator* terrain)
 {
-    if (structureBlocks(wx, wz, worldSeed)) return true;
+    if (structureBlocks(wx, wz, worldSeed, terrain)) return true;
     return castleBlocks(wx, wz, worldSeed, terrain);
 }
 

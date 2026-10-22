@@ -4040,7 +4040,13 @@ void testItemVoxelModels() {
             const items::ItemDef& d = items::items().get(id);
             const bool station = d.category == items::ItemCategory::Block &&
                                  world::isModelBlock(d.payload.blockId);
-            if (station) {
+            // Вещь интерьера — предмет той модели и того размера, каким
+            // стоит в мире (свой предмет, решение автора 22 октября 2026):
+            // свеча мала, мешок — с полблока.
+            const bool prop = station && world::isPropBlock(d.payload.blockId);
+            if (prop) {
+                if (longest > 32 || world > 1.f || world < 0.1f) ++tooBig;
+            } else if (station) {
                 if (longest > 32 || world > 1.f || world < 0.7f) ++tooBig;
             } else if (longest > 16 || world > 0.6f || world < 0.1f) ++tooBig;
         }
@@ -4049,7 +4055,7 @@ void testItemVoxelModels() {
         check(missing == 0, m);
         check(empty == 0, "и ни одна не пуста");
         check(tooBig == 0, "размером с ладонь: до шестнадцати вокселей, 0.1..0.6 блока; "
-                           "станок и алтарь — с блок");
+                           "станок и алтарь — с блок, вещь интерьера — как стоит в мире");
     }
 
     // ---- 2. Меш: только видимые грани, слитые, наружу ----

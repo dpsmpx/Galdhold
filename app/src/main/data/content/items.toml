@@ -957,10 +957,3 @@ stack = 64
 value = 2
 block = "prop_chain"
 
-[prop_cobweb]
-name = "Cobweb"
-kind = "block"
-stack = 64
-value = 1
-block = "prop_cobweb"
-
