@@ -104,8 +104,16 @@ f32 flatDist2(const glm::ivec3& a, f32 x, f32 z) {
 /// места высота поверхности больше нуля.
 /// То же у взятого задания: подсветка и «узнал из задания» — только у
 /// своих, а не у предложенных.
+/// Дело к жителю — точка, а не место карты: дом получателя, место
+/// работы у деревни. Ближайшим местом была бы сама деревня: цель
+/// говорила бы «где-то здесь» тому, кто в ней стоит, а деревня горела бы
+/// целью задания.
+bool errandPoint(const quests::Quest& q) {
+    return q.tmpl.type == quests::QuestType::Deliver || q.tmpl.type == quests::QuestType::Defend;
+}
+
 bool placeGoal(const quests::Quest& q) {
-    return q.state == quests::QuestState::Active && questHasPlace(q);
+    return q.state == quests::QuestState::Active && questHasPlace(q) && !errandPoint(q);
 }
 
 bool samePlace(const Place& a, const Place& b) {
@@ -118,7 +126,7 @@ bool questHasPlace(const quests::Quest& q) {
     const auto t = q.tmpl.type;
     if (t == quests::QuestType::Kill) return q.tmpl.targetLocation != glm::ivec3(0);
     return t == quests::QuestType::Explore || t == quests::QuestType::Defend ||
-           t == quests::QuestType::Treasure;
+           t == quests::QuestType::Deliver || t == quests::QuestType::Treasure;
 }
 
 const std::vector<Place>& placesIn(i32 sx, i32 sz, u64 seed,
@@ -314,7 +322,7 @@ bool isQuestTarget(ecs::Registry& reg, ecs::Entity pe, const Place& p) {
 
 bool questPlace(const quests::Quest& q, u64 seed, const world::TerrainGenerator& terrain,
                 Place& out) {
-    if (!questHasPlace(q)) return false;
+    if (!questHasPlace(q) || errandPoint(q)) return false;
     const glm::ivec3 t = q.tmpl.targetLocation;
     const f32 x = (f32)t.x + 0.5f, z = (f32)t.z + 0.5f;
     f32 best = (f32)(QUEST_MATCH_RADIUS * QUEST_MATCH_RADIUS);

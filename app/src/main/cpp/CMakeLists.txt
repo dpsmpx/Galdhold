@@ -284,6 +284,7 @@ add_library(native-lib SHARED
     src/quests/quest_text.cpp
     src/quests/quest_generator.cpp
     src/quests/story.cpp
+    src/quests/errands.cpp
 
     # NPC
     src/npc/dialogue.cpp

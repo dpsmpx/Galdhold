@@ -1213,6 +1213,11 @@ void UiSystem::drawSignCaption() {
 
 std::string UiSystem::questTrackerLine(player::Player& player, const quests::Quest& q) const {
     std::string line;
+    // «Защити» в бою — сколько ещё держаться, а не куда идти: он и так
+    // на месте.
+    if (q.tmpl.type == quests::QuestType::Defend && q.isActive() &&
+        q.defendStage == quests::DEFEND_UNDER_ATTACK)
+        return cfg::trf("Beasts! Hold out: %d s.", (int)std::ceil(q.defendTimer));
     // Счёт — где есть что считать: у «дойди» и «откопай» он 0 / 1 и
     // ничего не говорит, у «отстой» — секунды, их видно в журнале.
     const bool counts = q.tmpl.type == quests::QuestType::Kill ||

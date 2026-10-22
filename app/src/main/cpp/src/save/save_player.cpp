@@ -16,6 +16,7 @@
 #include "../quests/quest.h"
 #include "../quests/story.h"
 #include "../factions/faction.h"
+#include "../settlement/profession.h"
 #include <glm/glm.hpp>
 #include <algorithm>
 #include <cstdio>
@@ -86,6 +87,13 @@ void writeQuest(ByteWriter& w, const quests::Quest& q) {
     w.writeI32(q.rewards.reputationDelta);
     w.writeU8((u8)q.rewards.reputationFaction);
     w.writeU8(q.rewards.ability);
+
+    // Дело к жителю — «доставь» и «защити» (3.2.8): кто он и где бой.
+    w.writeU64(q.villageId);
+    w.writeU64(q.partnerKey);
+    w.writeU8(q.partnerJob);
+    w.writeU8(q.defendStage);
+    w.writeF32(q.defendTimer);
 }
 
 bool readQuest(ByteReader& r, quests::Quest& q) {
@@ -140,6 +148,11 @@ bool readQuest(ByteReader& r, quests::Quest& q) {
     q.rewards.reputationFaction = (factions::FactionId)rewardFaction;
     if (!r.u8v(q.rewards.ability)) return false;
     if (q.rewards.ability & ~progression::ABILITY_ALL) return false;
+
+    if (!r.u64v(q.villageId) || !r.u64v(q.partnerKey)) return false;
+    if (!r.u8v(q.partnerJob) || q.partnerJob >= (u8)settlement::Profession::Count) return false;
+    if (!r.u8v(q.defendStage) || q.defendStage > quests::DEFEND_UNDER_ATTACK) return false;
+    if (!r.f32v(q.defendTimer) || !(q.defendTimer >= 0.f && q.defendTimer < 1.0e6f)) return false;
     return true;
 }
 
