@@ -495,7 +495,8 @@ void testStoryItems() {
         pl.init(reg, glm::vec3(0.5f, 64.f, 0.5f));
         world::fires().reset();
         std::vector<render::PointLight> lights;
-        render::gameLights(&pl, lights);
+        const sim::ParticipantView one{ pl.entity(), pl.controller.state().position };
+        render::gameLights(reg, sim::one(one), lights);
         auto lit = [&]() {
             u32 n = 0;
             for (const render::PointLight& l : lights) n += l.power > 0.f;
@@ -507,9 +508,26 @@ void testStoryItems() {
             hand.itemId = items::ITEM_KEEPER_LANTERN;
             hand.count  = 1;
         }
-        render::gameLights(&pl, lights);
+        render::gameLights(reg, sim::one(one), lights);
         const u32 held = lit();
         check(dark == 0 && held == 1, "фонарь в руке светит, без него — темно");
+
+        // Свет — у каждого участника с телом (Р3): факел второго светит
+        // у него, а не у первого (проверяющий, 16 октября 2026).
+        player::Player second;
+        second.init(reg, glm::vec3(20.5f, 64.f, 0.5f));
+        if (items::Inventory* inv = second.inventory()) {
+            items::ItemStack& hand = inv->at(items::INV_HOTBAR_OFFSET + inv->activeHotbar);
+            hand.itemId = items::ITEM_TORCH;
+            hand.count  = 1;
+        }
+        const sim::ParticipantView both[2] = {
+            one, { second.entity(), second.controller.state().position } };
+        render::gameLights(reg, sim::Participants(both, 2), lights);
+        bool atSecond = false;
+        for (const render::PointLight& l : lights)
+            atSecond = atSecond || (l.power > 0.f && std::fabs(l.pos.x - 20.5f) < 1.f);
+        check(lit() == 2 && atSecond, "у двух участников — два огня, и у второго — свой, у его ступней");
     }
 
     // ---- Нож пропавшего охотника ----

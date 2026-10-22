@@ -4065,7 +4065,11 @@ struct Engine final : platform::App {
             entityLayer_.setParticles(particleInstances.data(), (u32)particleInstances.size(),
                                       material);
             render->setOutline(render::aimOutline(P.world(), P.target(), &P.hero()));
-            render::gameLights(&P.hero(), gameLights_);
+            {
+                // В ролике участник с телом — его герой.
+                const sim::ParticipantView hero{ P.hero().entity(), P.hero().controller.state().position };
+                render::gameLights(P.registry(), sim::one(hero), gameLights_);
+            }
             render->setTransientLights(gameLights_.data(), (u32)gameLights_.size());
             overlayPlayer_ = &P.hero();
             overlayWorld_  = &P.world();
@@ -4123,7 +4127,8 @@ struct Engine final : platform::App {
             entityLayer_.setOutline(look.entity, kind);
             render->setOutline(render::aimOutline(*world, beingFirst ? physics::RayHit{} : hit,
                                                   player.get(), aimFrame));
-            render::gameLights(player.get(), gameLights_);
+            // Свет в руке и на поясе — у каждого участника с телом (Р3).
+            render::gameLights(registry, participants_, gameLights_);
             render->setTransientLights(gameLights_.data(), (u32)gameLights_.size());
             overlayPlayer_ = player.get();
             overlayWorld_  = world.get();

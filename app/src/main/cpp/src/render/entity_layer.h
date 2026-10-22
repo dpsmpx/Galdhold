@@ -19,6 +19,7 @@
 #include "lights.h"
 #include "../physics/raycast.h"
 #include "../world/voxel_world.h"
+#include "../sim/participants.h"
 #include <vector>
 
 namespace player { class Player; }
@@ -90,9 +91,15 @@ OutlineTarget aimOutline(const world::VoxelWorld& world, const physics::RayHit& 
                          const player::Player* player, bool aimFrame = true);
 
 /// Источники света, которые знает только игра: факел или фонарь в
-/// руке, фонарь на поясе и огонь — горящие пятна, горящие существа и
-/// струя из ладони.
-void gameLights(const player::Player* player, std::vector<PointLight>& out);
+/// руке и фонарь на поясе каждого участника с телом (Р3: у второго
+/// игрока свой свет) и огонь — горящие пятна, горящие существа и струя
+/// из ладони.
+void gameLights(const ecs::Registry& reg, sim::Participants who, std::vector<PointLight>& out);
+
+/// Свет, который несёт тело `body` со ступнями в `feet`: светильник в
+/// активной ячейке сумки и надетый фонарь. Без сумки — ничего.
+void carriedLights(const ecs::Registry& reg, ecs::Entity body, const glm::vec3& feet,
+                   std::vector<PointLight>& out);
 
 /// Огонь на поясе (items::ItemDef::lightBlock — фонарь смотрителя,
 /// ROADMAP 3.2.11): тот же блок, что светит, но висит у бедра и прикрыт

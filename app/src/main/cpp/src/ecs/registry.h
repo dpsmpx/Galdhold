@@ -257,6 +257,14 @@ public:
         return reg_.try_get<T>(h);
     }
 
+    /// Только для чтения: тем, кто мир не меняет (свет кадра).
+    template<typename T>
+    const T* get(Entity e) const {
+        const EnttEntity h = e.toEntt();
+        if (!reg_.valid(h)) return nullptr;
+        return reg_.try_get<T>(h);
+    }
+
     template<typename T>
     bool has(Entity e) {
         const EnttEntity h = e.toEntt();
