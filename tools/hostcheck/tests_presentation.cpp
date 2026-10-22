@@ -5,6 +5,7 @@
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.
 // ============================================================
 #include "tests_common.h"
+#include "present/director.h"
 
 
 // ============================================================
@@ -573,6 +574,44 @@ void testPresentationRuns() {
     }
     world::particles().reset();
     jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+// Подъём заслонённой камеры ролика: вниз — не быстрее предела по дуге.
+//
+// Подъём на длинной стреле был ограничен линейной скоростью, а спуск шёл
+// долей пути за кадр: на стреле длиннее ~31 блока (MAX_PULL такое
+// допускает) шаг глаза в кадр переходил порог testPresentationRuns — 1,6
+// блока (проверяющий PR #198). Здесь — сам шаг, без мира ролика.
+// ------------------------------------------------------------
+void testCameraRiseIsBounded() {
+    group("ролик: заслонённая камера поднимается и опускается без скачка");
+    char m[200];
+    f32 worst = 0.f, worstLen = 0.f;
+    bool reaches = true, climbs = true;
+    for (const f32 len : { 8.f, 20.f, 31.f, 40.f, 60.f, 90.f })
+        for (const f32 dt : { 1.f / 60.f, 1.f / 30.f, 0.1f }) {
+            // Вниз с самого верха до рисунка сценария.
+            f32 rise = 1.05f;
+            for (int k = 0; k < (int)(20.f / dt) && rise > 1e-3f; ++k) {
+                const f32 next = present::riseToward(rise, 0.f, len, dt);
+                const f32 arc = std::fabs(next - rise) * len;
+                // Порог шага — на кадр в 30 Гц: шаг длиннее кадра длиннее.
+                const f32 perFrame = arc * (1.f / 30.f) / dt;
+                if (perFrame > worst) { worst = perFrame; worstLen = len; }
+                climbs = climbs && next <= rise;
+                rise = next;
+            }
+            reaches = reaches && rise < 0.01f;
+            // Вверх — к цели и не дальше неё.
+            const f32 up = present::riseToward(0.f, 0.3f, len, dt);
+            climbs = climbs && up > 0.f && up <= 0.3f;
+        }
+    std::snprintf(m, sizeof(m), "спуск: самый длинный шаг глаза %.2f блока за кадр 30 Гц (стрела %.0f) — "
+                  "меньше 1,6", (double)worst, (double)worstLen);
+    check(worst < 1.6f, m);
+    check(reaches, "и спуск доходит до рисунка сценария за 20 с на любой стреле");
+    check(climbs, "спуск не поднимает камеру, подъём идёт к цели и не дальше");
 }
 
 void testPresentationScreen() {

@@ -383,6 +383,7 @@ void testContentFiles();
 void testPresentationScript();
 void testPresentationEdits();
 void testPresentationRuns();
+void testCameraRiseIsBounded();
 void testPresentationScreen();
 void testTextIsReadableAndFits();
 extern bool g_contentLoaded;
@@ -800,6 +801,7 @@ int main(int argc, char** argv) {
     RUN(testPresentationScript);
     RUN(testPresentationEdits);
     RUN(testPresentationRuns);
+    RUN(testCameraRiseIsBounded);
     RUN(testPresentationScreen);
     RUN(testTextIsReadableAndFits);
 
