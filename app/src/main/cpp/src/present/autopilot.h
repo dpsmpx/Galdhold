@@ -89,6 +89,10 @@ private:
     void lay(player::Player& hero, f32 dt, PilotOutput& out);
     void duel(world::ChunkManager& world, ecs::Registry& reg, player::Player& hero, f32 local, f32 dt,
               PilotOutput& out);
+    /// Бой с тварью `foe`: подойти, смотреть в середину тела, на замах
+    /// — закрыться, в досягаемости — бить. У поединка и у самообороны.
+    void fight(world::ChunkManager& world, ecs::Registry& reg, player::Player& hero, ecs::Entity foe,
+               f32 dt, PilotOutput& out);
     void light(world::ChunkManager& world, player::Player& hero, f32 dt, PilotOutput& out);
 
     Beat beat_ = Beat::Count;

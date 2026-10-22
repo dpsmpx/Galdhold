@@ -437,7 +437,17 @@ void testPresentationRuns() {
             // Днём: ночью жители по распорядку спят дома.
             P.go((u32)present::Beat::Village);
             arrive();
-            live(2.f);
+            // Мир ролика живёт тактом, а не шагом кадра (Р22, «тем же
+            // тактом»): за две секунды — 120 тактов по 1/60 с, сколько бы
+            // кадров их ни разбили; кадр в 1/30 с — два такта.
+            {
+                const u64 before = P.registry().sim().tick;
+                live(2.f);
+                const u64 ticks = P.registry().sim().tick - before;
+                std::snprintf(m, sizeof(m), "мир ролика — тактом: за 2 с кадрами по 1/30 — %llu тактов",
+                              (unsigned long long)ticks);
+                check(ticks >= 119 && ticks <= 121, m);
+            }
             auto& npcs = reg.pool<npc::NpcAI>();
             std::vector<std::pair<ecs::Entity, glm::vec3>> was;
             for (usize i = 0; i < npcs.size(); ++i) {

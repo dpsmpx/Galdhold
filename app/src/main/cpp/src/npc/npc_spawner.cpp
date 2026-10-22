@@ -159,6 +159,17 @@ bool generateVillageNpcs(world::ChunkManager& world,
 
 namespace {
 
+/// Построен ли чанк под точкой. Житель, караванщик и переселенец
+/// встают только в построенный: в непостроенном мир читается твёрдым,
+/// и тело, поставленное туда, физика выталкивала вверх, пока чанк
+/// строился (деревня в 200 блоках при дальности прорисовки меньше).
+/// Встанут, когда построят.
+bool builtAt(const world::ChunkManager& world, f32 x, f32 z) {
+    const i32 bx = (i32)std::floor(x), bz = (i32)std::floor(z);
+    const auto chunk = world.findChunk(bx >> 5, bz >> 5);
+    return chunk && chunk->generated.load(std::memory_order_acquire);
+}
+
 /// Где стоит хозяин общей постройки (3.2.6): в ней, у входа изнутри.
 /// Участок — его таверна или мастерская (Resident::house); дома на
 /// участке нет (раскладка с рельефом его не построила) — false, и он
@@ -382,6 +393,7 @@ void NpcSpawner::update(world::ChunkManager& world,
                      r.job == settlement::Profession::Master) &&
                     r.house != settlement::NO_HOUSE)
                     keeperSpot(world.generator(), home->site, worldSeed, r.house, at);
+                if (!builtAt(world, at.x, at.z)) continue;
                 const NpcSpec s{ r.npcType, at };
                 const u64 key = r.key;
 
@@ -456,7 +468,7 @@ void NpcSpawner::update(world::ChunkManager& world,
             const glm::vec3 p = c.position();
             if (sim::nearestParticipantDist2(who, p) > spawnDist() * spawnDist()) continue;
             const i32 bx = (i32)std::floor(p.x), bz = (i32)std::floor(p.z);
-            if (!world.findChunk(bx >> 5, bz >> 5)) continue;
+            if (!builtAt(world, p.x, p.z)) continue;
             // Земля — настоящая, а не расчётная: у реки и в ложбине она
             // ниже поверхности рельефа.
             i32 gy = world.generator().surfaceHeight(bx, bz);
@@ -475,7 +487,7 @@ void NpcSpawner::update(world::ChunkManager& world,
             const glm::vec3 p = m.position();
             if (sim::nearestParticipantDist2(who, p) > spawnDist() * spawnDist()) continue;
             const i32 bx = (i32)std::floor(p.x), bz = (i32)std::floor(p.z);
-            if (!world.findChunk(bx >> 5, bz >> 5)) continue;
+            if (!builtAt(world, p.x, p.z)) continue;
             i32 gy = world.generator().surfaceHeight(bx, bz);
             for (i32 k = 0; k < 16 && gy > 1 && world.getVoxel(bx, gy - 1, bz) == world::AIR; ++k) --gy;
             if (world.getVoxel(bx, gy - 1, bz) == world::AIR) continue;

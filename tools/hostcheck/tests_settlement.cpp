@@ -323,8 +323,11 @@ void testMigrantWalksTheRoad() {
         }
         return out;
     };
+    // Где стоит игрок: посреди дороги, а для жителей, стоящих в
+    // деревне, — у её колодца (житель встаёт только в построенный чанк).
+    glm::vec3 viewer = playerPos;
     auto tick = [&](int n) {
-        for (int i = 0; i < n; ++i) spawner.update(world, reg, sim::one({ ecs::Entity{}, playerPos }), SEED);
+        for (int i = 0; i < n; ++i) spawner.update(world, reg, sim::one({ ecs::Entity{}, viewer }), SEED);
     };
 
     const u64 first = sendOff();
@@ -361,6 +364,8 @@ void testMigrantWalksTheRoad() {
 
     // ---- Стоял в мире, когда полночь увела его, — поворачивает к дороге ----
     {
+        viewer = { (f32)A.x + 0.5f, (f32)A.y, (f32)A.z + 0.5f };
+        check(loadUntilReady(world, viewer, A.x, A.z), "деревня, откуда уходят, построена");
         tick(60 * 2);
         u64 standing = 0;
         for (const auto& res : from->residents) {
@@ -381,6 +386,8 @@ void testMigrantWalksTheRoad() {
     }
 
     // ---- Дошёл — живёт у соседа ----
+    viewer = playerPos;
+    check(loadUntilReady(world, viewer, mx, mz), "середина дороги снова построена");
     const u64 second = sendOff();
     found.clear();
     for (int i = 0; i < 60 * 6 && found.empty(); ++i) { tick(1); found = withKey(second); }
@@ -410,7 +417,9 @@ void testDeadNpcStaysDead() {
     npc::npcRegistry();
 
     constexpr u64 SEED = 4242;
-    world::ChunkManager mgr(SEED, 1);
+    // Жители встают только в построенных чанках (NpcSpawner): мир
+    // вокруг деревни строится, как у игрока, с дальностью шире деревни.
+    world::ChunkManager mgr(SEED, 3);
 
     // Та же деревня, что и в проверке домов, и найденная тем же
     // способом — через общую раскладку, а не копию её правил.
@@ -424,6 +433,8 @@ void testDeadNpcStaysDead() {
                 if (s2.exists) { site = s2; homeId = settlement::settlementId(a, b); }
             }
     if (!site.exists) { check(false, "деревня не нашлась"); return; }
+    if (!jobs::gJobs.running()) jobs::gJobs.start(2);
+    if (!loadAroundWell(mgr, site)) { jobs::gJobs.stop(); return; }
 
     const glm::vec3 home{
         (f32)site.center.x,
@@ -594,6 +605,7 @@ void testDeadNpcStaysDead() {
         check(s->alive() < fed, "в деревне без еды умирают от голода");
         check(liveHere == s->alive(), "и на улицах её жителей столько, сколько живых в записях");
     }
+    jobs::gJobs.stop();
 }
 
 // ------------------------------------------------------------
@@ -640,7 +652,9 @@ void testResidentKeyIsNeverZero() {
     // надо её же: правило «ключ = npcPersistentKey» проверяется рядом
     // (testSettlementBaseline), а здесь — что ноль из него не выходит.
     constexpr u64 SEED = 4242;
-    world::ChunkManager mgr(SEED, 1);
+    // Жители встают только в построенных чанках (NpcSpawner): мир
+    // вокруг деревни строится, как у игрока, с дальностью шире деревни.
+    world::ChunkManager mgr(SEED, 3);
     usize villages = 0;
     usize residents = 0;
     usize zeroResidents = 0;
@@ -676,6 +690,8 @@ void testResidentKeyIsNeverZero() {
                 if (s2.exists) site = s2;
             }
     if (!site.exists) { check(false, "деревня не нашлась"); return; }
+    if (!jobs::gJobs.running()) jobs::gJobs.start(2);
+    if (!loadAroundWell(mgr, site)) { jobs::gJobs.stop(); return; }
 
     const glm::vec3 home{
         (f32)site.center.x,
@@ -705,6 +721,7 @@ void testResidentKeyIsNeverZero() {
                 born, after, distinct());
     check(after == born, "через минуту их столько же, а не куча копий");
     check(distinct() == after, "и у каждого свой ключ");
+    jobs::gJobs.stop();
 }
 
 // ------------------------------------------------------------
@@ -3644,7 +3661,9 @@ void testResidentsMaterializeOnce() {
 
     constexpr u64 SEED = 4242;
     constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
-    world::ChunkManager mgr(SEED, 1);
+    // Жители встают только в построенных чанках (NpcSpawner): мир
+    // вокруг деревни строится, как у игрока, с дальностью шире деревни.
+    world::ChunkManager mgr(SEED, 3);
     world::VillageSite site;
     settlement::SettlementId homeId = 0;
     for (i32 r = 0; r < 12 && !site.exists; ++r)
@@ -3655,6 +3674,8 @@ void testResidentsMaterializeOnce() {
                 if (s2.exists) { site = s2; homeId = settlement::settlementId(a, b); }
             }
     if (!site.exists) { check(false, "деревня не нашлась"); return; }
+    if (!jobs::gJobs.running()) jobs::gJobs.start(2);
+    if (!loadAroundWell(mgr, site)) { jobs::gJobs.stop(); return; }
     const glm::vec3 home{ (f32)site.center.x,
                           (f32)mgr.generator().surfaceHeight(site.center.x, site.center.z),
                           (f32)site.center.z };
@@ -3737,6 +3758,7 @@ void testResidentsMaterializeOnce() {
     for (usize i = 0; i < picks.size(); ++i)
         if (const auto* p = picks.get(picks.entityAt((u32)i))) again[p->stack.itemId] += p->stack.count;
     check(again == cargo, "и не удваивается, пока тело лежит");
+    jobs::gJobs.stop();
 }
 
 // ------------------------------------------------------------

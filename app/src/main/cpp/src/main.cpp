@@ -4073,7 +4073,7 @@ struct Engine final : platform::App {
             render->setTransientLights(gameLights_.data(), (u32)gameLights_.size());
             overlayPlayer_ = &P.hero();
             overlayWorld_  = &P.world();
-            render->prepareFrame(vk, P.world(), P.registry(), t, dt);
+            render->prepareFrame(vk, P.world(), P.registry(), t, dt, P.drawAlpha());
             if (render->takeTuneChange()) cfg::settings().save(settingsPath);
             // Ролику уведомления поверх кадра не нужны.
             (void)render->takeTuneNotice();

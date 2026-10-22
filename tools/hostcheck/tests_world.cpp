@@ -6718,13 +6718,19 @@ void testVillageHousesAreBuildings() {
     // Спавнер раскладку деревни СПРАШИВАЕТ у генератора, а не
     // повторяет его правила у себя. Пока повторял, расхождение было
     // бы молчаливым: сдвинутый порог — и жители стоят в чистом поле.
+    //
+    // Житель встаёт только в построенный чанк: деревню — построить.
     {
+        const bool ownJobs = !jobs::gJobs.running();
+        if (ownJobs) jobs::gJobs.start(2);
+        world::ChunkManager live(SEED, 2);
+        if (!loadAroundWell(live, site)) { if (ownJobs) jobs::gJobs.stop(); return; }
         ecs::Registry reg;
         npc::NpcSpawner sp;
         const glm::vec3 at{ (f32)site.center.x, 64.f, (f32)site.center.z };
         // Спавнер копит свой таймер по 1/60 за вызов и просыпается
         // раз в 0.75 с. Один вызов не делает ничего.
-        for (int i = 0; i < 60; ++i) sp.update(mgr, reg, sim::one({ ecs::Entity{}, at }), SEED);
+        for (int i = 0; i < 60; ++i) sp.update(live, reg, sim::one({ ecs::Entity{}, at }), SEED);
 
         auto& pool = reg.pool<npc::NpcTag>();
         int far = 0, total = 0;
@@ -6739,6 +6745,7 @@ void testVillageHousesAreBuildings() {
         }
         check(total > 0, "жители появились");
         check(far == 0, "и все — внутри той деревни, которую построил генератор");
+        if (ownJobs) jobs::gJobs.stop();
     }
 }
 

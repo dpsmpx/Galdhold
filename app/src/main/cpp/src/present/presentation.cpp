@@ -8,6 +8,7 @@
 #include "../world/features.h"
 #include "../world/particles.h"
 #include "../ecs/components.h"
+#include "../ecs/interpolation.h"
 #include "../combat/projectile.h"
 #include "../combat/status_effects.h"
 #include "../entity/motion.h"
@@ -89,7 +90,7 @@ void Presentation::update(f32 dt) {
         return;
     }
 
-    // Долгий кадр (приложение сворачивали, система притормозила) мир
+    // Долгий кадр (приложение сворачивали, система притормозила) ролик
     // проживает шагом не длиннее MAX_STEP_S, а камера не проматывает:
     // пропущенное — пропущено.
     const f32 step = std::clamp(dt, 0.f, MAX_STEP_S);
@@ -104,7 +105,15 @@ void Presentation::update(f32 dt) {
     // выходят враждебные.
     day_.reset(now_.timeOfDay, day_.day());
 
-    tick(step);
+    // Живой мир — тактом, как в игре (правило «симуляция —
+    // фиксированным тактом», Р22 «тем же тактом»): прежде ИИ, физика,
+    // бой и автопилот шли шагом кадра до 0,1 с.
+    const u32 n = sim_.advance(step);
+    for (u32 k = 0; k < n; ++k) {
+        reg_.sim() = { SCENE_SEED, sim_.ticks() - n + k + 1 };
+        ecs::rememberPositions(reg_);
+        tick(sim_.step());
+    }
 
     precip_.update(*world_, now_.eye, now_.rain, 0.f, glm::vec2(WIND_X, WIND_Z), step);
     world::particles().update(*world_, now_.eye, step);
@@ -174,6 +183,7 @@ void Presentation::go(u32 shot) {
 
 void Presentation::frame(f32 dt) {
     now_ = sample(t_);
+    scriptLook_ = now_.look;
     const Cast cast{ hero_.controller.state().position, pilot_.foe() };
     director_.frame(*world_, reg_, cast, dt, now_);
 }
@@ -192,12 +202,14 @@ void Presentation::tick(f32 dt) {
 
     // ---- Мир вокруг участников — порядком игры (main.cpp) ----
     //
-    // Участники — герой и место, куда смотрит камера: мир живёт и там,
-    // где идёт кадр, даже если героя в нём нет. У места тела нет —
-    // напасть там не на кого, но жители и твари вокруг него есть.
+    // Участники — герой и место кадра сценария: мир живёт и там, где
+    // идёт кадр, даже если героя в нём нет. У места тела нет — напасть
+    // там не на кого, но жители и твари вокруг него есть. Место — по
+    // сценарию, а не по глазу режиссёра (Director сглаживает камеру и
+    // уводит её за живой целью): спавн от сглаживания не зависит.
     participants_.clear();
     participants_.push_back({ hero_.entity(), hero_.controller.state().position, hero_.lookDir() });
-    participants_.push_back({ ecs::Entity{}, now_.look });
+    participants_.push_back({ ecs::Entity{}, scriptLook_ });
     const sim::Participants who(participants_.data(), participants_.size());
 
     spawner_->update(*world_, reg_, who, day_, SCENE_SEED, dt);

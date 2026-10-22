@@ -1598,6 +1598,18 @@ void testSpawnsStandOnGround() {
                 if (v.exists) site = v;
             }
         check(site.exists, "деревня нашлась");
+        // Чанки деревни ещё не построены — жители ждут: в непостроенном
+        // мир читается твёрдым, и поставленных туда физика выталкивала
+        // вверх (ролик: деревня в 200 блоках за дальностью прорисовки).
+        if (site.exists) {
+            ecs::Registry r0;
+            npc::NpcSpawner n0;
+            const glm::vec3 well{ (f32)site.center.x + 0.5f, (f32)site.center.y + 1.f,
+                                  (f32)site.center.z + 0.5f };
+            for (i32 i = 0; i < 8; ++i) n0.update(wd, nextTick(r0), sim::one({ ecs::Entity{}, well }), SEED, 0.5f);
+            check(r0.pool<npc::NpcTag>().size() == 0,
+                  "чанки деревни не построены — жителей нет: ждут, а не висят в непостроенном");
+        }
         if (site.exists && loadAroundWell(wd, site))
             audit("деревня", wd, SEED,
                   { (f32)site.center.x + 0.5f, (f32)site.center.y + 1.f,
