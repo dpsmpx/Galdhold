@@ -68,12 +68,10 @@ void writeQuest(ByteWriter& w, const quests::Quest& q) {
     w.writeI32(q.tmpl.targetLocation.z);
     w.writeI32(q.tmpl.targetRadius);
     w.writeI32(q.tmpl.requiredCount);
-    w.writeF32(q.tmpl.timeLimit);
     w.writeU8((u8)q.tmpl.giverFaction);
 
     w.writeU8((u8)q.state);
     w.writeI32(q.progress);
-    w.writeF32(q.timeRemaining);
     w.writeU64(q.giverId);
     w.writeU64(q.ownerId);
 
@@ -113,7 +111,6 @@ bool readQuest(ByteReader& r, quests::Quest& q) {
     r.i32v(q.tmpl.targetLocation.z);
     r.i32v(q.tmpl.targetRadius);
     r.i32v(q.tmpl.requiredCount);
-    r.f32v(q.tmpl.timeLimit);
     u8 giverFaction = 0;
     r.u8v(giverFaction);
     q.tmpl.giverFaction = (factions::FactionId)giverFaction;
@@ -123,7 +120,6 @@ bool readQuest(ByteReader& r, quests::Quest& q) {
     if (stateU > (u8)quests::QuestState::Abandoned) return false;
     q.state = (quests::QuestState)stateU;
     r.i32v(q.progress);
-    r.f32v(q.timeRemaining);
     if (!r.u64v(q.giverId)) return false;
     if (!r.u64v(q.ownerId)) return false;
     quests::ensureQuestIdAbove(q.id);

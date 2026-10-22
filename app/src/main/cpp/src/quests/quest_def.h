@@ -87,7 +87,6 @@ struct QuestTemplate {
     glm::ivec3      targetLocation {0};       // для Explore / Defend
     i32             targetRadius   = 0;
     i32             requiredCount  = 0;
-    f32             timeLimit      = 0.f;     // 0 = без ограничения
     factions::FactionId giverFaction = factions::FactionId::None;
 };
 
@@ -98,7 +97,6 @@ struct Quest {
     QuestTemplate  tmpl{};
     QuestState     state         = QuestState::Available;
     i32            progress      = 0;
-    f32            timeRemaining = 0.f;
 
     /// Откуда берётся текст задания.
     ///

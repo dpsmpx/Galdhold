@@ -3286,14 +3286,14 @@ struct Engine final : platform::App {
         lap(dbg::SimCombatMs);
         progression::tickProgression(registry, dt);
 
-        // Своё у каждого участника: отметки «откуда ударили», сроки
-        // заданий и цели «принеси N таких-то».
+        // Своё у каждого участника: отметки «откуда ударили» и цели
+        // «принеси N таких-то». Срока у заданий нет (решение автора
+        // 18 октября 2026).
         for (const sim::ParticipantView& p : participants_) {
             // Отметки гаснут сами: у них своё время жизни, не
             // привязанное ни к бою, ни к здоровью.
             if (auto* hm = registry.get<combat::HurtMarks>(p.entity))
                 combat::tickHurtMarks(*hm, dt);
-            quests::tickQuestTime(registry, (u32)p.entity, dt);
             // Цели «принеси N таких-то» считаются по сумке, а не по
             // событиям подбора: потратил принесённое — цель снова не
             // выполнена.

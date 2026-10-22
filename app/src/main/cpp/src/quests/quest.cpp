@@ -210,28 +210,6 @@ bool notifyLocationReached(ecs::Registry& reg, u32 playerEntity,
     return changed;
 }
 
-bool tickQuestTime(ecs::Registry& reg, u32 playerEntity, f32 dt) {
-    auto* log = reg.get<QuestLog>(playerEntity);
-    if (!log) return false;
-
-    bool changed = false;
-
-    for (ecs::Entity qe : log->activeQuests) {
-        auto* q = reg.get<Quest>(qe);
-        if (!q) continue;
-        if (q->state != QuestState::Active) continue;
-        if (q->tmpl.timeLimit <= 0.f) continue;
-
-        q->timeRemaining -= dt;
-        if (q->timeRemaining <= 0.f) {
-            q->timeRemaining = 0.f;
-            q->state = QuestState::Failed;
-            changed = true;
-        }
-    }
-    return changed;
-}
-
 bool isReadyToTurnIn(ecs::Registry& reg, ecs::Entity questEntity) {
     auto* q = reg.get<Quest>(questEntity);
     if (!q) return false;

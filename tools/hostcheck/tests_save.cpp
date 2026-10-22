@@ -2167,7 +2167,6 @@ void testPlayerSaveRoundTrip() {
     quests::Quest q{};
     q.id = 555;
     q.progress = 3;
-    q.timeRemaining = 61.5f;
     q.rewards.xp = 900;
     q.rewards.gold = 250;
     q.textSource = quests::QuestTextSource::Story;

@@ -93,10 +93,6 @@ bool notifyItemCollected(ecs::Registry& reg, u32 playerEntity,
 bool notifyLocationReached(ecs::Registry& reg, u32 playerEntity,
                            const glm::ivec3& position);
 
-/// Тик квестов с ограничением по времени.
-/// Возвращает true, если что-то изменилось.
-bool tickQuestTime(ecs::Registry& reg, u32 playerEntity, f32 dt);
-
 /// Проверка: можно ли сдать квест (state == Completed).
 bool isReadyToTurnIn(ecs::Registry& reg, ecs::Entity questEntity);
 

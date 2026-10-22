@@ -692,41 +692,6 @@ void testStoryChainRunsInOrder() {
         check(sq != nullptr, "побочное поручение выдаётся по-прежнему");
         if (sq) check(!sq->isStory(), "и сюжетным оно не притворяется");
     }
-
-    // ---- 8. «Убей» и «собери» без срока ----
-    //
-    // Срок нигде не был виден, таймер не заводился, и такое поручение
-    // проваливалось первым же тактом после взятия (аудит связности;
-    // решение автора 18 октября 2026 — сроков нет).
-    {
-        bool none = true, alive = true;
-        u32 seen = 0;
-        for (u64 s = 1; s <= 40 && seen < 6; ++s) {
-            ecs::Registry sreg;
-            const ecs::Entity who = sreg.create();
-            sreg.add(who, ecs::Transform{});
-            sreg.add(who, quests::QuestLog{});
-            quests::QuestGenOptions opts{};
-            opts.giverPos     = home;
-            opts.playerLevel  = 3;
-            opts.allowKill    = true;
-            opts.allowCollect = true;
-            opts.seed         = s * 7919u;
-            const ecs::Entity se = quests::generateQuest(sreg, world, opts);
-            auto* sq = sreg.get<quests::Quest>(se);
-            if (!sq || (sq->tmpl.type != quests::QuestType::Kill &&
-                        sq->tmpl.type != quests::QuestType::Collect)) continue;
-            ++seen;
-            none = none && sq->tmpl.timeLimit <= 0.f;
-            sq->state = quests::QuestState::Active;
-            sreg.get<quests::QuestLog>(who)->addActive(se);
-            for (int t = 0; t < 120; ++t) quests::tickQuestTime(sreg, (u32)who, 1.f);
-            alive = alive && sq->state == quests::QuestState::Active;
-        }
-        char mm[160];
-        std::snprintf(mm, sizeof(mm), "«убей» и «собери» (%u шт.) — без срока и живы через две минуты", seen);
-        check(seen >= 2 && none && alive, mm);
-    }
 }
 
 // ------------------------------------------------------------
