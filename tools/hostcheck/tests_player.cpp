@@ -3445,6 +3445,8 @@ void testArmorAndAccessories() {
     };
 
     // ---- 1. Предметы: место, прибавка, модель, рецепт, починка ----
+    // Русское имя — при русском языке, который проверка включает сама.
+    const RussianForTest ru;
     u32 bad = 0;
     const char* firstBad = nullptr;
     EquipBonus leatherSet, ironSet;

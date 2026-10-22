@@ -17,15 +17,6 @@
 
 namespace {
 
-/// Русский — на время проверки, после неё — прежний язык: проверки
-/// дальше ждут английский по умолчанию (бой ждал «Wolf», а получал
-/// «Волк»).
-struct RussianForTest {
-    config::Language was = config::L().language();
-    RussianForTest() { config::L().setLanguage(config::Language::Russian); }
-    ~RussianForTest() { config::L().setLanguage(was); }
-};
-
 bool hasTextOn(const std::vector<std::string>& seen, const char* part) {
     for (const auto& s : seen) if (s.find(part) != std::string::npos) return true;
     return false;

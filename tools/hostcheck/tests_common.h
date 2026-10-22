@@ -257,6 +257,17 @@ void fillFlat(world::Chunk& c, i32 height, u16 block) {
 
 } // namespace
 
+/// Русский — на время проверки, после неё — прежний язык. Проверка, что
+/// ждёт русских слов (config::tr), включает его сама: иначе она зелёная
+/// только после тех, кто включил его раньше по порядку, а дальше
+/// проверки ждут английский по умолчанию (бой ждал «Wolf», а получал
+/// «Волк»).
+struct RussianForTest {
+    config::Language was = config::L().language();
+    RussianForTest() { config::L().setLanguage(config::Language::Russian); }
+    ~RussianForTest() { config::L().setLanguage(was); }
+};
+
 /// Одни ли воксели у двух чанков — из черновика или из слоёв (Chunk::copyVoxels).
 inline bool sameVoxels(const world::Chunk& a, const world::Chunk& b) {
     std::vector<u16> va((usize)world::CHUNK_VOL), vb((usize)world::CHUNK_VOL);
