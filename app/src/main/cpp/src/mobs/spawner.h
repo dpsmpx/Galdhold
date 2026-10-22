@@ -56,8 +56,10 @@ ecs::Entity spawnMob(world::ChunkManager& world,
 /// Одна особь (count 1 или вид-одиночка) — без группы. Член группы не
 /// встаёт ближе `minDist` к участнику из `who`: у другого на глазах
 /// тварь из воздуха не появляется. Поставленные — в `placed`, если он
-/// задан (спавнер считает их по чанкам). Возвращает, сколько
-/// поставлено.
+/// задан (спавнер считает их по чанкам). `admit`, если задан, решает,
+/// встанет ли член группы в точке: член у края стоит уже в соседнем
+/// чанке, и предел того чанка — его, а не чанка первой особи. Возвращает,
+/// сколько поставлено.
 u32 spawnGroup(world::ChunkManager& world,
                ecs::Registry& reg,
                u16 mobId,
@@ -67,7 +69,8 @@ u32 spawnGroup(world::ChunkManager& world,
                u32 room,
                sim::Participants who = {},
                f32 minDist = 0.f,
-               std::vector<ecs::Entity>* placed = nullptr);
+               std::vector<ecs::Entity>* placed = nullptr,
+               const std::function<bool(const glm::vec3&)>& admit = {});
 
 /// Павший хозяин подземелья: его зал и кто добил.
 struct SlainBoss {

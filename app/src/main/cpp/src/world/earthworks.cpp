@@ -137,12 +137,11 @@ SitePad sitePadUncached(i32 sx, i32 sz, u64 seed, const TerrainGenerator& terrai
         pad.center = { tree.center.x, y, tree.center.z };
         return pad;
     }
-    // Сторожка входа в подземелье — там, где вход есть: без него
-    // подземелье запечатано, и ровнять нечего.
-    const DungeonSite d = dungeonAt(sx, sz, seed);
+    // Сторожка входа в подземелье: подземелье есть только с входом на
+    // суше (dungeonAt), и площадка — под ним.
+    const DungeonSite d = dungeonAt(sx, sz, seed, terrain);
     if (!d.exists) return pad;
     const glm::ivec2 door = dungeonEntrance(d.center, d.seed);
-    if (!dungeonEntranceFits(terrain, door.x, door.y)) return pad;
     pad.exists = true;
     pad.center = { door.x, terrain.naturalSurfaceHeight(door.x, door.y), door.y };
     return pad;

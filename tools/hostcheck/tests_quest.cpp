@@ -765,7 +765,7 @@ void testSecretTreasureAndItsQuest() {
             // Под руинами, а не где попало: деревня, подземелье и
             // замок — чужие места.
             if (world::villageAt(sx, sz, SEED, &gen).exists ||
-                world::dungeonAt(sx, sz, SEED).exists ||
+                world::dungeonAt(sx, sz, SEED, gen).exists ||
                 world::treeDungeonAt(sx, sz, SEED, &gen).exists)
                 ++notRuin;
             if (!site.exists) site = t;

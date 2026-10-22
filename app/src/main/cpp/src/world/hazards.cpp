@@ -174,7 +174,7 @@ void trapPointsNear(const glm::vec3& around, u64 worldSeed,
             // (world::dungeonLayout): за два шага до проёма комнаты и
             // зала со стороны колодца и посреди хода ветви — в коридоре,
             // где её не видно, а не в комнате, где видно.
-            const world::DungeonSite d = world::dungeonAt(sx, sz, worldSeed);
+            const world::DungeonSite d = world::dungeonAt(sx, sz, worldSeed, terrain);
             if (d.exists) {
                 const world::DungeonLayout L = world::dungeonLayout(d.center.x, d.center.z, d.seed);
                 for (u32 i = 0; i < L.trapCount; ++i) {
@@ -359,7 +359,7 @@ u32 TreasureKeeper::update(world::ChunkManager& world, ecs::Registry& reg,
         // (world::dungeonLayout, ROADMAP 3.2.10): дошедший до середины
         // тупика получает всё разом, как в камере под руиной, но меньше —
         // тупик стерегут ловушка и паутина, а не свод.
-        if (const world::DungeonSite ds = world::dungeonAt(c.x, c.y, worldSeed); ds.exists) {
+        if (const world::DungeonSite ds = world::dungeonAt(c.x, c.y, worldSeed, world.generator()); ds.exists) {
             const world::DungeonLayout L = world::dungeonLayout(ds.center.x, ds.center.z, ds.seed);
             for (u32 i = 0; i < L.cacheCount; ++i) {
                 const glm::ivec3 cp = L.caches[i];

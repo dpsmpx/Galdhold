@@ -772,7 +772,7 @@ void testHomeIsLivable() {
         world::TerrainGenerator gen(seed);
         for (i32 sx = -1; sx <= 0; ++sx)
             for (i32 sz = -1; sz <= 0; ++sz) {
-                if (world::dungeonAt(sx, sz, seed).exists) ++dungeons;
+                if (world::dungeonAt(sx, sz, seed, gen).exists) ++dungeons;
                 if (world::sinkholeAt(sx, sz, seed, &gen).exists) ++sinks;
                 if (world::lairAt(sx, sz, seed, &gen).exists) ++nearLairs;
             }
@@ -920,7 +920,7 @@ void testSliceAroundStartVillage() {
         if (inCells) ++cellsOk;
         bool empty = true;
         for (const glm::ivec2 h : { glm::ivec2{ -1, -1 }, glm::ivec2{ -1, 0 }, glm::ivec2{ 0, -1 } }) {
-            empty &= !world::dungeonAt(h.x, h.y, seed).exists &&
+            empty &= !world::dungeonAt(h.x, h.y, seed, gen).exists &&
                      !world::lairAt(h.x, h.y, seed, &gen).exists &&
                      !world::treasureAt(h.x, h.y, seed, &gen).exists;
             if (world::villageAt(h.x, h.y, seed, &gen).exists) empty &= h == a;
@@ -940,7 +940,7 @@ void testSliceAroundStartVillage() {
         const auto t  = world::watchtowerAt(tw.cell.x, tw.cell.y, seed, &gen);
         const auto tr = world::treasureAt(ru.cell.x, ru.cell.y, seed, &gen);
         const auto l  = world::lairAt(lr.cell.x, lr.cell.y, seed, &gen);
-        const auto d  = world::dungeonAt(dg.cell.x, dg.cell.y, seed);
+        const auto d  = world::dungeonAt(dg.cell.x, dg.cell.y, seed, gen);
         const glm::ivec2 door = d.exists ? world::dungeonEntrance(d.center, d.seed) : glm::ivec2{ 0 };
         if (v0.exists && v1.exists && t.exists && tr.exists && l.exists && d.exists &&
             world::dungeonEntranceFits(gen, door.x, door.y))
@@ -1103,7 +1103,7 @@ void testSliceAroundStartVillage() {
         if (v.at(tc.x, top + 2, tc.z) == world::LANTERN) ++lanterns;
 
         const auto d = world::dungeonAt(p.at(SliceRole::Dungeon).cell.x,
-                                        p.at(SliceRole::Dungeon).cell.y, seed);
+                                        p.at(SliceRole::Dungeon).cell.y, seed, gen);
         const glm::ivec2 door = world::dungeonEntrance(d.center, d.seed);
         const i32 g = gen.surfaceHeight(door.x, door.y);
         const glm::ivec3 mid{ (door.x + d.center.x) / 2, 0, (door.y + d.center.z) / 2 };
@@ -1155,7 +1155,7 @@ void testSliceAroundStartVillage() {
         ok &= q4 && q4->tmpl.targetLocation == l.center && q4->tmpl.targetMobId == lairMob(l.kind);
         const quests::Quest* q5 = next();
         const auto d = world::dungeonAt(p.at(SliceRole::Dungeon).cell.x,
-                                        p.at(SliceRole::Dungeon).cell.y, seed);
+                                        p.at(SliceRole::Dungeon).cell.y, seed, gen);
         // Глава 5 ведёт к Полому Владыке в любом мире (ROADMAP 3.2.10,
         // шаг 9): подземелье среза помечено, и босс по пометке тот же.
         ok &= q5 && d.slice && q5->tmpl.targetLocation == d.center &&
@@ -1173,10 +1173,11 @@ void testSliceAroundStartVillage() {
     {
         std::set<u16> outside;
         i32 marked = 0, found = 0;
+        const world::TerrainGenerator d00dGen(0xD00Du);
         for (i32 sz = -12; sz <= 12; ++sz)
             for (i32 sx = -12; sx <= 12; ++sx) {
                 if (world::inSliceArea(sx, sz)) continue;
-                const auto d = world::dungeonAt(sx, sz, 0xD00Du);
+                const auto d = world::dungeonAt(sx, sz, 0xD00Du, d00dGen);
                 if (!d.exists) continue;
                 ++found;
                 marked += d.slice;
@@ -1206,7 +1207,7 @@ void testSliceAroundStartVillage() {
         const ecs::Entity e = quests::offerStoryChapter(reg, world, player,
                                                         p.at(SliceRole::StartVillage).center);
         const quests::Quest* q = e.valid() ? reg.get<quests::Quest>(e) : nullptr;
-        check(!q || q->tmpl.targetLocation != world::dungeonAt(dc.x, dc.y, seed).center,
+        check(!q || q->tmpl.targetLocation != world::dungeonAt(dc.x, dc.y, seed, world.generator()).center,
               "босс среза побеждён — глава ведёт к другому подземелью или ждёт");
         reg.setService<mobs::Spawner>(nullptr);
     }
@@ -2231,7 +2232,7 @@ void testFallsTrapsAndAmbushes() {
             world::DungeonSite d;
             for (i32 sz = -6; sz <= 6 && !d.exists; ++sz)
                 for (i32 sx = -6; sx <= 6 && !d.exists; ++sx)
-                    d = world::dungeonAt(sx, sz, SEED);
+                    d = world::dungeonAt(sx, sz, SEED, world.generator());
             check(d.exists, "подземелье для разбора найдено");
             if (d.exists) {
                 hazards::trapPointsNear(
@@ -2258,7 +2259,7 @@ void testFallsTrapsAndAmbushes() {
             bool bare = true;
             for (i32 sz = 14; sz <= 16 && bare; ++sz)
                 for (i32 sx = 14; sx <= 16 && bare; ++sx)
-                    if (world::dungeonAt(sx, sz, SEED).exists ||
+                    if (world::dungeonAt(sx, sz, SEED, world.generator()).exists ||
                         world::castleAt(sx, sz, SEED, &world.generator()).exists)
                         bare = false;
             if (bare) check(pts.empty(), "в чистом поле ловушек нет");
@@ -5235,6 +5236,30 @@ void testRegionRoads() {
         check(lairs >= 3 && marked == lairs && plantsInCore == 0, m);
         check(coreOf[0] > 0 && coreOf[1] > 0 && bonesOf[1] * coreOf[0] > bonesOf[0] * coreOf[1],
               "на костяном поле костей больше");
+
+        // Вид логова — свой по месту в трёх случаях из четырёх (решение
+        // автора 22 октября 2026): волки — лес, тайга, равнина, тундра;
+        // слизни — болото и берег; кости — пустыня, вулкан, Чёрный лес;
+        // гоблины — горы и саванна. По хэшу совпадало бы около четверти.
+        int fits = 0, total = 0;
+        for (i32 sz = -10; sz <= 10; ++sz)
+            for (i32 sx = -10; sx <= 10; ++sx) {
+                const world::LairSite l = world::lairAt(sx, sz, SEED, &gen);
+                if (!l.exists) continue;
+                ++total;
+                const world::BiomeId b = gen.naturalColumn(l.center.x, l.center.z).climate.biome;
+                const world::LairKind want =
+                    (b == world::Forest || b == world::Taiga || b == world::Plains || b == world::Tundra)
+                        ? world::LairKind::Wolves
+                    : (b == world::Swamp || b == world::Beach || b == world::Ocean) ? world::LairKind::Slimes
+                    : (b == world::Desert || b == world::Volcanic || b == world::Blight)
+                        ? world::LairKind::Skeletons
+                        : world::LairKind::Goblins;
+                fits += l.kind == want;
+            }
+        std::snprintf(m, sizeof(m), "вид логова по месту — у %d из %d (по хэшу было бы около четверти)",
+                      fits, total);
+        check(total > 20 && fits * 10 >= total * 6, m);
     }
 }
 
@@ -5286,6 +5311,40 @@ void testVillagesDifferFromEachOther() {
     // что уклад считается почти всегда одинаково.
     for (u8 i = 0; i < (u8)world::VillageStyle::Count; ++i)
         check(seen[i] * 10 < villages * 9, "и ни один не вытеснил прочие");
+    // Уклад — свой по месту в трёх случаях из четырёх (решение автора
+    // 22 октября 2026): лесная — в лесу, тайге, болоте; каменная — в
+    // горах, пустыне, тундре; хлебная — на равнине, в саванне, у берега;
+    // сторожевая — у Чёрного леса и вулкана. По одному хэшу совпадало
+    // бы около четверти.
+    {
+        int fits = 0, total = 0;
+        for (i32 sz = -14; sz <= 14; ++sz)
+            for (i32 sx = -14; sx <= 14; ++sx) {
+                const auto v = world::villageAt(sx, sz, SEED, &gen);
+                if (!v.exists) continue;
+                ++total;
+                auto b = [&](i32 dx, i32 dz) {
+                    return gen.naturalColumn(v.center.x + dx, v.center.z + dz).climate.biome;
+                };
+                bool grim = false;
+                for (const glm::ivec2 o : { glm::ivec2(0), glm::ivec2(128, 0), glm::ivec2(-128, 0),
+                                            glm::ivec2(0, 128), glm::ivec2(0, -128) })
+                    grim |= b(o.x, o.y) == world::Blight || b(o.x, o.y) == world::Volcanic;
+                const world::BiomeId here = b(0, 0);
+                const world::VillageStyle want =
+                    grim ? world::VillageStyle::Garrison
+                    : (here == world::Forest || here == world::Taiga || here == world::Swamp)
+                        ? world::VillageStyle::Woodland
+                    : (here == world::Mountains || here == world::Desert || here == world::Tundra)
+                        ? world::VillageStyle::Stonemason
+                        : world::VillageStyle::Farmstead;
+                fits += v.style == want;
+            }
+        char m[160];
+        std::snprintf(m, sizeof(m), "уклад по месту — у %d деревень из %d (по хэшу было бы около четверти)",
+                      fits, total);
+        check(total > 20 && fits * 10 >= total * 6, m);
+    }
 
     // ---- 2. Уклад — один и тот же при каждом запросе ----
     //
@@ -5298,8 +5357,9 @@ void testVillagesDifferFromEachOther() {
             (i32)std::floor((f32)samples[0].center.z / 256.f), SEED, &gen);
         check(again.exists && again.style == samples[0].style,
               "повторный запрос отдаёт тот же уклад");
-        check(world::villageStyleOf(samples[0].seed) == samples[0].style,
-              "и считается он из зерна деревни, а не из чего-то ещё");
+        check(world::villageStyleOf(samples[0].seed, gen, samples[0].center.x, samples[0].center.z) ==
+                  samples[0].style,
+              "и считается он одной функцией — из зерна деревни и места");
     }
 
     // ---- 3. Материалы у укладов разные ----
@@ -7462,7 +7522,7 @@ void testDungeonLayout() {
         DungeonLayout L;
         for (i32 sz = -8; sz <= 8 && !L.cacheCount; ++sz)
             for (i32 sx = -8; sx <= 8 && !L.cacheCount; ++sx) {
-                d = world::dungeonAt(sx, sz, SEED);
+                d = world::dungeonAt(sx, sz, SEED, mgr.generator());
                 if (d.exists) L = dungeonLayout(d.center.x, d.center.z, d.seed);
             }
         check(L.cacheCount > 0, "подземелье с тайником найдено");
@@ -9140,11 +9200,11 @@ void testKnownMap() {
                     if (p.kind == map::PlaceKind::Dungeon) {
                         ++dungeons;
                         cellDungeon = true;
-                        const auto d = world::dungeonAt(sx, sz, SEED);
+                        const auto d = world::dungeonAt(sx, sz, SEED, gen);
                         if (p.at.y <= d.center.y) doorNotHall = false;
                     }
                 }
-                const auto d = world::dungeonAt(sx, sz, SEED);
+                const auto d = world::dungeonAt(sx, sz, SEED, gen);
                 if (d.exists) {
                     const glm::ivec2 door = world::dungeonEntrance(d.center, d.seed);
                     if (!world::dungeonEntranceFits(gen, door.x, door.y) && cellDungeon)

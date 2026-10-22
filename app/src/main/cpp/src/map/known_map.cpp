@@ -139,12 +139,11 @@ const std::vector<Place>& placesIn(i32 sx, i32 sz, u64 seed,
     auto surface = [&](i32 x, i32 z) { return glm::ivec3{ x, terrain.surfaceHeight(x, z), z }; };
     if (const auto v = world::villageAt(sx, sz, seed, &terrain); v.exists)
         out.push_back({ PlaceKind::Village, (u8)v.style, v.center });
-    // У подземелья наверху — только вход; без входа оно запечатано и
-    // с поверхности его не видно — места нет.
-    if (const auto d = world::dungeonAt(sx, sz, seed); d.exists) {
+    // У подземелья наверху — только вход (подземелье без входа на суше
+    // не строится вовсе, dungeonAt).
+    if (const auto d = world::dungeonAt(sx, sz, seed, terrain); d.exists) {
         const glm::ivec2 door = world::dungeonEntrance(d.center, d.seed);
-        if (world::dungeonEntranceFits(terrain, door.x, door.y))
-            out.push_back({ PlaceKind::Dungeon, 0, surface(door.x, door.y) });
+        out.push_back({ PlaceKind::Dungeon, 0, surface(door.x, door.y) });
     }
     if (const auto t = world::treeDungeonAt(sx, sz, seed, &terrain); t.exists)
         out.push_back({ PlaceKind::TreeDungeon, 0, surface(t.center.x, t.center.z) });
