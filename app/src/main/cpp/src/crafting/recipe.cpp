@@ -29,12 +29,17 @@ const char* stationName(StationType t) {
 
 namespace {
 
+/// Где делают или чинят — поле `station`: имена — по порядку StationType.
+StationType readStation(data::Table& t, data::Errors& err) {
+    return (StationType)t.choice("station", { "none", "workbench", "anvil", "alchemy" },
+                                 (u32)StationType::None, err);
+}
+
 /// Один рецепт из файла.
 Recipe readRecipe(data::Table& t, std::string& name, data::Errors& err) {
     Recipe r;
     name = t.string("name", err);
-    r.station = (StationType)t.choice("station", { "none", "workbench", "anvil", "alchemy" },
-                                      (u32)StationType::None, err);
+    r.station = readStation(t, err);
     r.requiredLevel       = (u16)t.integer("level", 1, err);
     r.requiresCraftMaster = t.boolean("craft_master", false, err);
 
@@ -90,8 +95,7 @@ RepairRule readRepair(data::Table& t, u16& item, data::Errors& err) {
     const i64 cost = t.integer("cost", err);
     if (cost < 1 || cost > 64) t.fail(err, "cost", "от одной до 64 штук");
     r.fullCost = (u16)std::clamp<i64>(cost, 1, 64);
-    r.station = (StationType)t.choice("station", { "none", "workbench", "anvil", "alchemy" },
-                                      (u32)StationType::None, err);
+    r.station = readStation(t, err);
     t.finish(err);
     return r;
 }
