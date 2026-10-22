@@ -5435,6 +5435,34 @@ void testErrandsToVillagers() {
     }
     check(SEED != 0, "мир со стартовой деревней нашёлся");
     if (SEED == 0) return;
+
+    // Стартовая деревня — с кузнецом и лекарем при любом укладе (решение
+    // автора 22 октября 2026): лесная по месту их не держит.
+    {
+        u32 worlds = 0, withSmith = 0, woodland = 0;
+        std::vector<world::Household> roster;
+        for (u64 k = 0; k < 24; ++k) {
+            const u64 s2 = 0x57A7ull + k * 7919ull;
+            const world::SliceSite& v = world::slicePlan(s2).at(world::SliceRole::StartVillage);
+            if (!v.exists) continue;
+            world::TerrainGenerator g2(s2);
+            const world::VillageSite site = world::villageAt(v.cell.x, v.cell.y, s2, &g2);
+            if (!site.exists) continue;
+            ++worlds;
+            woodland += site.style == world::VillageStyle::Woodland ? 1u : 0u;
+            world::villageRoster(site, v.cell.x, v.cell.y, s2, roster);
+            bool smith = false, healer = false;
+            for (const world::Household hh : roster) {
+                smith = smith || hh == world::Household::Smith;
+                healer = healer || hh == world::Household::Healer;
+            }
+            withSmith += smith && healer ? 1u : 0u;
+        }
+        std::snprintf(m, sizeof(m), "стартовых деревень %u (лесных %u) — с кузнецом и лекарем %u",
+                      worlds, woodland, withSmith);
+        check(worlds >= 12 && woodland > 0 && withSmith == worlds, m);
+    }
+
     jobs::gJobs.start(2);
     world::ChunkManager wd(SEED, 2);
     const world::TerrainGenerator& gen = wd.generator();

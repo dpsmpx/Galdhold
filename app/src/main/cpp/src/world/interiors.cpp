@@ -8,6 +8,7 @@
 STRICT_FP_BEGIN
 #include "interiors.h"
 #include "block_types.h"
+#include "slice.h"
 #include "../content/identity.h"
 #include "../content/random_streams.h"
 #include "../sim/keyed_random.h"
@@ -75,12 +76,18 @@ void villageRoster(const VillageSite& v, i32 sx, i32 sz, u64 worldSeed,
     // Торговцы. В ремесленной их больше: там есть чем торговать.
     out.push_back(Household::Trader);
     if (style == VillageStyle::Stonemason || ((h >> 20) & 1)) out.push_back(Household::Trader);
+    // Стартовая деревня среза — с кузнецом и лекарем при любом укладе
+    // (решение автора 22 октября 2026): урок Резонанса, починка и лечение
+    // в первые минуты есть у всех, а уклад по месту делает её лесной
+    // чаще прежнего.
+    const bool start = inSliceArea(sx, sz) &&
+                       slicePlan(worldSeed).roleOf(sx, sz) == SliceRole::StartVillage;
     // Кузнец. В ремесленной — двое: она тем и живёт. В лесной его нет
     // вовсе — до кузни оттуда ходят к соседям.
-    if (style != VillageStyle::Woodland) out.push_back(Household::Smith);
+    if (style != VillageStyle::Woodland || start) out.push_back(Household::Smith);
     if (style == VillageStyle::Stonemason) out.push_back(Household::Smith);
     // Лекарь. В сторожевой он нужнее прочего, в лесной его нет.
-    if (style != VillageStyle::Woodland) out.push_back(Household::Healer);
+    if (style != VillageStyle::Woodland || start) out.push_back(Household::Healer);
     // Стража. В сторожевой её вдвое: деревню держат как заставу.
     i32 guards = 3 + (i32)((h >> 22) & 0x3);
     if (style == VillageStyle::Garrison) guards *= 2;
