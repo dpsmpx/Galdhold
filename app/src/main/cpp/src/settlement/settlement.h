@@ -120,8 +120,21 @@ inline bool siteExhausted(const Site& s) { return s.amount == 0 && s.regrow == 0
 /// ходят караваны. Из базы, не хранится.
 struct Link {
     SettlementId to = 0;
-    u32 days = 1;   ///< сколько суток идёт караван
+    u32 days = 1;   ///< сколько суток идёт караван — по длине пути
+    /// Путь дороги (world::RoadLink::path) от своего колодца к колодцу
+    /// соседа: где прямая уходит в широкую воду, дорога её обходит, и
+    /// караван идёт по ней, а не напрямик.
+    std::vector<glm::ivec2> road;
 };
+
+/// Точка ломаной на доле пройденного пути 0..1 — по длине. Высота — y
+/// ломаной: её точки на земле не меряются.
+glm::vec3 alongRoad(const std::vector<glm::vec3>& path, f32 progress);
+/// Путь дороги поселения s к соседу to в мировых точках: середины
+/// колонок, высота — колодца отправителя. Нет такой дороги — прямая от
+/// колодца к колодцу.
+std::vector<glm::vec3> roadPoints(const struct Settlement& s, SettlementId to, const glm::vec3& a,
+                                  const glm::vec3& b);
 
 /// Караван в пути: груз ушёл со склада отправителя и ещё не лёг на склад
 /// получателя. Лежит у отправителя — и в его отклонении при сохранении.
@@ -132,16 +145,17 @@ struct Caravan {
 };
 
 /// Караван на дороге сейчас — то, что видно в мире и что можно отнять
-/// (шаг 4.5). Путь — прямая от колодца отправителя к колодцу получателя,
-/// пройденная доля — по часам мира: караван выходит в полночь суток
-/// отправки и приходит в полночь суток прибытия.
+/// (шаг 4.5). Путь — дорога от колодца отправителя к колодцу получателя
+/// (Link::road), пройденная доля — по часам мира: караван выходит в
+/// полночь суток отправки и приходит в полночь суток прибытия.
 struct CaravanView {
     SettlementId from = 0, to = 0;
     u64 key = 0;                 ///< caravanKey: сущность в мире — по нему
     glm::vec3 a{ 0.f }, b{ 0.f };
+    std::vector<glm::vec3> path; ///< от a до b по дороге
     f32 progress = 0.f;          ///< доля пути, 0..1
     std::vector<Stock> cargo;
-    glm::vec3 position() const { return a + (b - a) * progress; }
+    glm::vec3 position() const { return alongRoad(path, progress); }
 };
 
 /// Житель в пути к соседу своего региона (шаг 4.7): ушёл из residents и
@@ -161,8 +175,9 @@ struct MigrantView {
     u64 key = 0;
     u16 npcType = 0;
     glm::vec3 a{ 0.f }, b{ 0.f };
+    std::vector<glm::vec3> path; ///< от a до b по дороге
     f32 progress = 0.f;
-    glm::vec3 position() const { return a + (b - a) * progress; }
+    glm::vec3 position() const { return alongRoad(path, progress); }
 };
 
 /// Сосед принимает пришлого от голода, только если еды на складе у

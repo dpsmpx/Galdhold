@@ -9806,3 +9806,32 @@ void testOreByBiomeAndDepth() {
               !world::oreCommonIn(world::Swamp, world::IRON_ORE),
           "руда заданий — по таблице генератора");
 }
+
+// SCRATCH-ROADS: временная разведка, удалить.
+void testScratchRoads() {
+    group("scratch roads");
+    const u64 seed = 4242;
+    world::TerrainGenerator t(seed);
+    std::vector<i32> raw;
+    auto t0 = std::chrono::steady_clock::now();
+    for (i32 i = 0; i < 2000; ++i) raw.push_back(t.column(i * 3, i * 2).surface);
+    auto t1 = std::chrono::steady_clock::now();
+    i32 acc = 0;
+    for (i32 i = 0; i < 2000; ++i) acc += t.hydrology().column(i * 3, i * 2, raw[(usize)i]).waterTop;
+    auto t2 = std::chrono::steady_clock::now();
+    for (i32 i = 0; i < 2000; ++i) acc += t.hydrology().column(i * 3, i * 2, raw[(usize)i]).waterTop;
+    auto t3 = std::chrono::steady_clock::now();
+    for (i32 i = 0; i < 2000; ++i) acc += t.surfaceHeight(i * 3, i * 2);
+    auto t4 = std::chrono::steady_clock::now();
+    for (i32 i = 0; i < 2000; ++i) { const auto n = t.hydrology().node(i * 3 >> 5, i * 2 >> 5); acc += n.lakeLevel; }
+    auto t5 = std::chrono::steady_clock::now();
+    for (i32 i = 0; i < 2000; ++i) acc += t.column(i * 3, i * 2).surface;
+    auto t6 = std::chrono::steady_clock::now();
+    for (i32 i = 0; i < 2000; ++i) acc += t.column(i * 3 + 1, i * 2).surface;
+    auto t7 = std::chrono::steady_clock::now();
+    auto us = [](auto a, auto b) { return std::chrono::duration<f64, std::micro>(b - a).count() / 2000.0; };
+    char m[240];
+    std::snprintf(m, sizeof(m), "column %.1f us, hydro cold %.1f us, hydro warm %.1f us, surfaceHeight %.1f us, node %.2f us, column again %.1f, neighbour %.1f (%d)",
+                  us(t0, t1), us(t1, t2), us(t2, t3), us(t3, t4), us(t4, t5), us(t5, t6), us(t6, t7), acc);
+    check(true, m);
+}

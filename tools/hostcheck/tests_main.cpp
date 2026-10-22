@@ -280,6 +280,7 @@ void testRuinResonanceSign();
 void testHouseShapesByRole();
 void testTwoStoreyHouses();
 void testVillageHousesAreBuildings();
+void testScratchRoads();
 void testYardsByRole();
 void testVillagesDifferFromEachOther();
 void testBlockEconomy();
@@ -698,6 +699,7 @@ int main(int argc, char** argv) {
     RUN(testHouseShapesByRole);
     RUN(testTwoStoreyHouses);
     RUN(testVillageHousesAreBuildings);
+    RUN(testScratchRoads);
     RUN(testYardsByRole);
     RUN(testVillagesDifferFromEachOther);
     RUN(testBlockEconomy);

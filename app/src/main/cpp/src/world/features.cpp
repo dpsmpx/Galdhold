@@ -20,6 +20,7 @@ STRICT_FP_BEGIN
 #include "../core/log.h"
 #include <cmath>
 #include <algorithm>
+#include <limits>
 #include <vector>
 
 namespace world {
@@ -690,7 +691,9 @@ bool roadBlocks(i32 wx, i32 wz, u64 seed, const TerrainGenerator* terrain) {
     roads.clear();
     roadsNear(wx, wz, (i32)KEEP + 1, seed, terrain, roads);
     for (const RoadLink& r : roads)
-        if (nearSegment(r.from, r.to)) return true;
+        for (usize k = 1; k < r.path.size(); ++k)
+            if (nearSegment({ r.path[k - 1].x, 0, r.path[k - 1].y }, { r.path[k].x, 0, r.path[k].y }))
+                return true;
     return false;
 }
 
@@ -1192,9 +1195,11 @@ void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
         static thread_local std::vector<RoadLink> mine;
         mine.clear();
         roadsFrom(sx, sz, ctx.seed, ctx.terrain, mine);
+        // Дорога выходит из деревни прямо до первого излома
+        // (ROAD_BEND_FROM_WELL — за деревней).
         for (const RoadLink& r : mine) {
-            const glm::ivec3 far = r.a == glm::ivec2{ sx, sz } ? r.to : r.from;
-            roadTo.push_back({ (f32)far.x + 0.5f, (f32)far.z + 0.5f });
+            const glm::ivec2 far = r.leaving({ sx, sz });
+            roadTo.push_back({ (f32)far.x + 0.5f, (f32)far.y + 0.5f });
         }
         for (i32 k = 0; k < streetCount; ++k)
             if (!streets[k].road && (streets[k].toX != cx || streets[k].toZ != cz))
@@ -1427,8 +1432,8 @@ void villageLayoutUncached(const VillageSite& v, const TerrainGenerator& terrain
         std::vector<RoadLink> mine;
         roadsFrom(sx, sz, worldSeed, &terrain, mine);
         for (const RoadLink& r : mine) {
-            const glm::ivec3 far = r.a == glm::ivec2{ sx, sz } ? r.to : r.from;
-            const glm::vec2 end{ (f32)far.x + 0.5f, (f32)far.z + 0.5f };
+            const glm::ivec2 far = r.leaving({ sx, sz });
+            const glm::vec2 end{ (f32)far.x + 0.5f, (f32)far.y + 0.5f };
             roadEnds.push_back(end);
             f32 a = dmath::atan2(end.y - well.y, end.x - well.x);
             if (a < 0.f) a += PI2;
@@ -3721,11 +3726,240 @@ bool structureCovers(i32 wx, i32 wz, u64 worldSeed,
 // ============================================================
 
 f32 RoadLink::length() const {
-    const f32 dx = (f32)(to.x - from.x), dz = (f32)(to.z - from.z);
-    return std::sqrt(dx * dx + dz * dz);
+    f32 sum = 0.f;
+    for (usize i = 1; i < path.size(); ++i) {
+        const f32 dx = (f32)(path[i].x - path[i - 1].x), dz = (f32)(path[i].y - path[i - 1].y);
+        sum += std::sqrt(dx * dx + dz * dz);
+    }
+    return sum;
+}
+
+glm::ivec2 RoadLink::leaving(glm::ivec2 cell) const {
+    if (path.size() < 2) return cell == a ? glm::ivec2(to.x, to.z) : glm::ivec2(from.x, from.z);
+    return cell == a ? path[1] : path[path.size() - 2];
+}
+
+i32 roadWaterTop(const TerrainGenerator& terrain, const TerrainGenerator::Column& col, i32 wx, i32 wz) {
+    if (col.lavaTop > 0) return -1;
+    if (col.surface <= TerrainGenerator::SEA_LEVEL) return TerrainGenerator::SEA_LEVEL;
+    return terrain.hydrology().column(wx, wz, col.surface).waterTop;
+}
+
+bool roadSegmentBridged(const TerrainGenerator& terrain, glm::ivec2 a, glm::ivec2 b) {
+    const i32 dx = b.x - a.x, dz = b.y - a.y;
+    const i32 steps = std::max(std::abs(dx), std::abs(dz));
+    i32 run = 0;
+    for (i32 i = 0; i <= steps; ++i) {
+        const i32 x = steps > 0 ? a.x + dx * i / steps : a.x;
+        const i32 z = steps > 0 ? a.y + dz * i / steps : a.y;
+        if (roadWaterTop(terrain, terrain.column(x, z), x, z) < 0) { run = 0; continue; }
+        if (i == 0 || i == steps || ++run > ROAD_BRIDGE_MAX) return false;
+    }
+    return true;
 }
 
 namespace {
+
+// ---- Путь дороги в обход широкой воды (решение автора 22 октября 2026) ----
+//
+// Прямая от колодца до колодца остаётся прямой, пока каждая её
+// переправа — мост (roadSegmentBridged). Иначе путь ищется по грубой
+// сетке гидрологии (узлы через hydro::NODE блоков): узел моря, озера и
+// реки шире ROAD_RIVER_NARROW закрыт, узел узкой реки открыт с наценкой
+// за мост. Найденный путь выпрямляется: от точки — к самому дальнему
+// узлу пути, к которому прямая не задевает закрытого узла; изломы — на
+// сухих узлах дальше ROAD_BEND_FROM_WELL от колодцев. Каждый отрезок
+// проверяется по блокам; не прошёл — делится узлом пути посередине.
+// Обхода нет и в своих ячейках — дорога остаётся прямой, с бродом,
+// как была.
+
+/// Река не шире этого — узел пути через неё открыт: по узлу русло меряет
+/// сток, а дорога пересекает его наискось, и запас до моста нужен.
+constexpr f32 ROAD_RIVER_NARROW = 16.f;
+
+enum class RoadNode : u8 { Open, River, Closed };
+
+struct RoadGrid {
+    const hydro::Hydrology* h = nullptr;
+    i32 i0 = 0, j0 = 0, w = 0, d = 0;   ///< узлы окна: [i0, i0+w) × [j0, j0+d)
+    std::vector<u8> memo;               ///< 0 — не спрошен, иначе RoadNode + 1
+
+    bool inside(i32 i, i32 j) const { return i >= i0 && j >= j0 && i < i0 + w && j < j0 + d; }
+    RoadNode at(i32 i, i32 j) {
+        if (!inside(i, j)) return RoadNode::Closed;
+        u8& m = memo[(usize)((j - j0) * w + (i - i0))];
+        if (m == 0) {
+            const hydro::NodeInfo n = h->node(i, j);
+            RoadNode r = RoadNode::Open;
+            if ((n.flags & (hydro::NF_SEA | hydro::NF_LAKE)) || n.lakeLevel >= 0) r = RoadNode::Closed;
+            else if (n.flags & hydro::NF_RIVER)
+                r = 2.f * hydro::halfWidthForFlow(n.flow) > ROAD_RIVER_NARROW ? RoadNode::Closed : RoadNode::River;
+            m = (u8)((u8)r + 1u);
+        }
+        return (RoadNode)(m - 1u);
+    }
+    /// Ближайший к точке узел закрыт — по пробам через пол-узла.
+    bool lineClear(glm::ivec2 a, glm::ivec2 b, bool corners) {
+        const i32 dx = b.x - a.x, dz = b.y - a.y;
+        const i32 n = std::max(1, std::max(std::abs(dx), std::abs(dz)) / (hydro::NODE / 4));
+        for (i32 k = 0; k <= n; ++k) {
+            const i32 x = a.x + dx * k / n, z = a.y + dz * k / n;
+            if (corners) {
+                // Все четыре узла вокруг: прямая мимо озера не проходит
+                // между узлами незамеченной.
+                const i32 i = x >> hydro::NODE_SHIFT, j = z >> hydro::NODE_SHIFT;
+                for (i32 q = 0; q < 4; ++q)
+                    if (inside(i + (q & 1), j + (q >> 1)) && at(i + (q & 1), j + (q >> 1)) == RoadNode::Closed)
+                        return false;
+            } else {
+                const i32 i = (x + hydro::NODE / 2) >> hydro::NODE_SHIFT;
+                const i32 j = (z + hydro::NODE / 2) >> hydro::NODE_SHIFT;
+                if (at(i, j) == RoadNode::Closed) return false;
+            }
+        }
+        return true;
+    }
+};
+
+/// Путь по узлам от узла s к узлу g (A*, восемь соседей, без среза
+/// угла у закрытого узла). Цены целые — один мир на всех платформах
+/// (Р2): шаг 10, наискось 14, через узкую реку +40, у закрытого узла
+/// +10 — дорога держится от воды подальше. Пусто — пути нет.
+std::vector<glm::ivec2> roadNodePath(RoadGrid& g, glm::ivec2 s, glm::ivec2 t) {
+    const usize n = (usize)g.w * (usize)g.d;
+    auto idx = [&](i32 i, i32 j) { return (usize)((j - g.j0) * g.w + (i - g.i0)); };
+    std::vector<i32> cost(n, std::numeric_limits<i32>::max());
+    std::vector<i32> from(n, -1);
+    std::vector<u8> done(n, 0);
+    auto heur = [&](i32 i, i32 j) {
+        const i32 dx = std::abs(i - t.x), dz = std::abs(j - t.y);
+        return 10 * std::max(dx, dz) + 4 * std::min(dx, dz);
+    };
+    struct Q { i32 f, c; u32 k; };
+    auto later = [](const Q& a, const Q& b) {
+        return a.f != b.f ? a.f > b.f : a.c != b.c ? a.c < b.c : a.k > b.k;
+    };
+    std::vector<Q> open;
+    const usize sk = idx(s.x, s.y);
+    cost[sk] = 0;
+    open.push_back({ heur(s.x, s.y), 0, (u32)sk });
+    static const i32 DIR[8][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 },
+                                   { 1, 1 }, { 1, -1 }, { -1, 1 }, { -1, -1 } };
+    while (!open.empty()) {
+        std::pop_heap(open.begin(), open.end(), later);
+        const Q q = open.back();
+        open.pop_back();
+        if (done[q.k]) continue;
+        done[q.k] = 1;
+        const i32 ci = g.i0 + (i32)(q.k % (u32)g.w), cj = g.j0 + (i32)(q.k / (u32)g.w);
+        if (ci == t.x && cj == t.y) break;
+        for (const auto& dd : DIR) {
+            const i32 ni = ci + dd[0], nj = cj + dd[1];
+            if (!g.inside(ni, nj)) continue;
+            const RoadNode r = g.at(ni, nj);
+            const bool goal = ni == t.x && nj == t.y;
+            if (r == RoadNode::Closed && !goal) continue;
+            const bool diag = dd[0] != 0 && dd[1] != 0;
+            if (diag && (g.at(ci + dd[0], cj) == RoadNode::Closed || g.at(ci, cj + dd[1]) == RoadNode::Closed))
+                continue;
+            i32 step = diag ? 14 : 10;
+            if (r == RoadNode::River) step += 40;
+            for (const auto& ee : DIR)
+                if (g.at(ni + ee[0], nj + ee[1]) == RoadNode::Closed) { step += 10; break; }
+            const usize nk = idx(ni, nj);
+            if (q.c + step >= cost[nk]) continue;
+            cost[nk] = q.c + step;
+            from[nk] = (i32)q.k;
+            open.push_back({ cost[nk] + heur(ni, nj), cost[nk], (u32)nk });
+            std::push_heap(open.begin(), open.end(), later);
+        }
+    }
+    std::vector<glm::ivec2> out;
+    const usize tk = idx(t.x, t.y);
+    if (from[tk] < 0 && tk != sk) return out;
+    for (i32 k = (i32)tk; k >= 0; k = from[(usize)k])
+        out.push_back({ g.i0 + k % g.w, g.j0 + k / g.w });
+    std::reverse(out.begin(), out.end());
+    return out;
+}
+
+/// Путь дороги from → to в окне [x0, x1] × [z0, z1] (блоки, включительно).
+std::vector<glm::ivec2> routeRoad(const TerrainGenerator* terrain, glm::ivec3 from3, glm::ivec3 to3,
+                                  i32 x0, i32 z0, i32 x1, i32 z1) {
+    const glm::ivec2 from{ from3.x, from3.z }, to{ to3.x, to3.z };
+    std::vector<glm::ivec2> straight{ from, to };
+    if (!terrain) return straight;
+    // Окно — узлы внутри ячеек, с полотном дороги в запасе.
+    constexpr i32 PAD = ROAD_HALF + 2;
+    RoadGrid g;
+    g.h = &terrain->hydrology();
+    g.i0 = (x0 + PAD + hydro::NODE - 1) >> hydro::NODE_SHIFT;
+    g.j0 = (z0 + PAD + hydro::NODE - 1) >> hydro::NODE_SHIFT;
+    g.w = std::max(0, ((x1 - PAD) >> hydro::NODE_SHIFT) - g.i0 + 1);
+    g.d = std::max(0, ((z1 - PAD) >> hydro::NODE_SHIFT) - g.j0 + 1);
+    if (g.w < 2 || g.d < 2) return straight;
+    g.memo.assign((usize)g.w * (usize)g.d, 0);
+
+    // Прямая далеко от закрытых узлов — прямая; рядом — по блокам.
+    if (g.lineClear(from, to, true) || roadSegmentBridged(*terrain, from, to)) return straight;
+
+    auto nodeOf = [&](glm::ivec2 p) {
+        return glm::ivec2(std::clamp((p.x + hydro::NODE / 2) >> hydro::NODE_SHIFT, g.i0, g.i0 + g.w - 1),
+                          std::clamp((p.y + hydro::NODE / 2) >> hydro::NODE_SHIFT, g.j0, g.j0 + g.d - 1));
+    };
+    const std::vector<glm::ivec2> nodes = roadNodePath(g, nodeOf(from), nodeOf(to));
+    if (nodes.size() < 2) return straight;
+
+    // Точки пути: колодцы на концах, узлы между ними — в блоках.
+    std::vector<glm::ivec2> pts;
+    pts.push_back(from);
+    for (usize k = 1; k + 1 < nodes.size(); ++k) pts.push_back(nodes[k] * hydro::NODE);
+    pts.push_back(to);
+    const i64 keep2 = (i64)ROAD_BEND_FROM_WELL * ROAD_BEND_FROM_WELL;
+    auto far = [&](glm::ivec2 p, glm::ivec2 q) {
+        const i64 dx = p.x - q.x, dz = p.y - q.y;
+        return dx * dx + dz * dz >= keep2;
+    };
+    auto bend = [&](usize k) {
+        const glm::ivec2 nd = nodes[k];
+        return g.at(nd.x, nd.y) == RoadNode::Open && far(pts[k], from) && far(pts[k], to);
+    };
+
+    // Выпрямление: от точки — к самому дальнему узлу, видному прямо.
+    std::vector<usize> keepIdx{ 0 };
+    for (usize cur = 0; cur + 1 < pts.size();) {
+        usize next = cur + 1;
+        for (usize j = pts.size() - 1; j > cur + 1; --j) {
+            if (j + 1 != pts.size() && !bend(j)) continue;
+            if (g.lineClear(pts[cur], pts[j], false)) { next = j; break; }
+        }
+        keepIdx.push_back(next);
+        cur = next;
+    }
+
+    // Проверка по блокам: отрезок с бродом делится узлом посередине.
+    std::vector<usize> out{ keepIdx.front() };
+    for (usize k = 1; k < keepIdx.size(); ++k) {
+        std::vector<usize> stack{ keepIdx[k] };
+        while (!stack.empty()) {
+            const usize lo = out.back(), hi = stack.back();
+            if (hi - lo >= 2 && !roadSegmentBridged(*terrain, pts[lo], pts[hi])) {
+                usize mid = (lo + hi) / 2;
+                for (usize dm = 0; dm < hi - lo; ++dm) {
+                    if (mid + dm < hi && bend(mid + dm)) { mid += dm; break; }
+                    if (dm < mid - lo && bend(mid - dm)) { mid -= dm; break; }
+                }
+                stack.push_back(mid);
+                continue;
+            }
+            out.push_back(hi);
+            stack.pop_back();
+        }
+    }
+    std::vector<glm::ivec2> path;
+    for (const usize k : out) path.push_back(pts[k]);
+    return path;
+}
 
 /// Дороги региона — заново, без памяти.
 std::vector<RoadLink> regionRoadsUncached(i32 rx, i32 rz, u64 worldSeed,
@@ -3773,25 +4007,58 @@ std::vector<RoadLink> regionRoadsUncached(i32 rx, i32 rz, u64 worldSeed,
         r.from = vs[e.i].c;
         r.to = vs[e.j].c;
         r.inRegion = true;
-        out.push_back(r);
+        // В пределах своего региона: так дорогу находит roadsNear.
+        r.path = routeRoad(terrain, r.from, r.to, x0 * SUPER_CHUNK_BLOCKS, z0 * SUPER_CHUNK_BLOCKS,
+                           (x0 + REGION_CELLS) * SUPER_CHUNK_BLOCKS - 1,
+                           (z0 + REGION_CELLS) * SUPER_CHUNK_BLOCKS - 1);
+        out.push_back(std::move(r));
     }
     return out;
 }
 
 /// Дорога через границу регионов: деревни соседних по стороне ячеек.
+/// Путь — в пределах этих двух ячеек. Память на поток, как у дорог
+/// региона: спрашивают на каждый чанк, а путь в обход воды не даром.
 bool crossRoad(glm::ivec2 a, glm::ivec2 b, u64 worldSeed, const TerrainGenerator* terrain,
                RoadLink& out) {
     if (regionOfCell(a.x) == regionOfCell(b.x) && regionOfCell(a.y) == regionOfCell(b.y))
         return false;
+    struct Memo {
+        u64 worldSeed = 0, terrainSeed = 0;
+        glm::ivec2 a{ 0 }, b{ 0 };
+        bool withTerrain = false, valid = false, exists = false;
+        RoadLink road;
+    };
+    static thread_local Memo memo[128];
+    const u64 tSeed = terrain ? terrain->seed() : 0;
+    Memo& m = memo[hashXZ(a.x * 3 + b.x, a.y * 5 + b.y, 0xC205ULL) & 127u];
+    if (m.valid && m.a == a && m.b == b && m.worldSeed == worldSeed &&
+        m.withTerrain == (terrain != nullptr) && m.terrainSeed == tSeed) {
+        if (m.exists) out = m.road;
+        return m.exists;
+    }
+    m.valid = true;
+    m.a = a;
+    m.b = b;
+    m.worldSeed = worldSeed;
+    m.terrainSeed = tSeed;
+    m.withTerrain = terrain != nullptr;
+    m.exists = false;
     const VillageSite va = villageAt(a.x, a.y, worldSeed, terrain);
     if (!va.exists) return false;
     const VillageSite vb = villageAt(b.x, b.y, worldSeed, terrain);
     if (!vb.exists) return false;
-    out.a = a;
-    out.b = b;
-    out.from = va.center;
-    out.to = vb.center;
-    out.inRegion = false;
+    m.road.a = a;
+    m.road.b = b;
+    m.road.from = va.center;
+    m.road.to = vb.center;
+    m.road.inRegion = false;
+    m.road.path = routeRoad(terrain, va.center, vb.center, std::min(a.x, b.x) * SUPER_CHUNK_BLOCKS,
+                            std::min(a.y, b.y) * SUPER_CHUNK_BLOCKS,
+                            (std::max(a.x, b.x) + 1) * SUPER_CHUNK_BLOCKS - 1,
+                            (std::max(a.y, b.y) + 1) * SUPER_CHUNK_BLOCKS - 1);
+    m.exists = true;
+    out = m.road;
     return true;
 }
 
@@ -3878,13 +4145,11 @@ void roadsNear(i32 wx, i32 wz, i32 margin, u64 worldSeed, const TerrainGenerator
 // §3.3). Через ущелье моста нет: дорога идёт по склону.
 namespace {
 
-/// Верхний блок воды в колонке; -1 — воды нет. Чужая колонка — тем же
-/// запросом к гидрологии, что сделает генерация её чанка: настил моста
-/// на границе чанков сходится.
+/// Верхний блок воды в колонке; -1 — воды нет (roadWaterTop: русло,
+/// озеро и море). Чужая колонка — тем же запросом, что сделает генерация
+/// её чанка: настил моста на границе чанков сходится.
 i32 waterTopAt(const FeatureContext& ctx, i32 lx, i32 lz, i32 wx, i32 wz) {
-    const TerrainGenerator::Column col = ctx.columnAt(lx, lz, wx, wz);
-    if (col.lavaTop > 0) return -1;
-    return ctx.terrain->hydrology().column(wx, wz, col.surface).waterTop;
+    return roadWaterTop(*ctx.terrain, ctx.columnAt(lx, lz, wx, wz), wx, wz);
 }
 
 /// Мосты дороги a → b в своём чанке: каждый отрезок над водой не длиннее
@@ -4008,18 +4273,25 @@ void stampRoadSign(Chunk& c, const FeatureContext& ctx, const RoadSign& s) {
 } // namespace
 
 u32 roadSigns(const RoadLink& r, RoadSign out[2]) {
-    const i32 dx = r.to.x - r.from.x, dz = r.to.z - r.from.z;
-    const i32 steps = std::max(std::abs(dx), std::abs(dz));
+    if (r.path.size() < 2) return 0;
     // Короткая дорога: указатели двух концов встали бы друг у друга.
-    if (steps < ROAD_SIGN_FROM_WELL * 2 + 8) return 0;
-    const bool alongX = std::abs(dx) >= std::abs(dz);
+    i32 total = 0;
+    for (usize k = 1; k < r.path.size(); ++k)
+        total += std::max(std::abs(r.path[k].x - r.path[k - 1].x), std::abs(r.path[k].y - r.path[k - 1].y));
+    if (total < ROAD_SIGN_FROM_WELL * 2 + 8) return 0;
     // Сбоку, а не на дороге: за её край и ещё на блок.
     constexpr i32 SIDE = ROAD_HALF + 2;
     u32 n = 0;
     for (const bool atTo : { false, true }) {
         const glm::ivec3 here = atTo ? r.to : r.from;
         const glm::ivec3 there = atTo ? r.from : r.to;
-        const i32 ddx = there.x - here.x, ddz = there.z - here.z;
+        // Вдоль отрезка от колодца до первого излома: излом — дальше
+        // указателя (ROAD_BEND_FROM_WELL).
+        const glm::ivec2 next = r.leaving(atTo ? r.b : r.a);
+        const i32 ddx = next.x - here.x, ddz = next.y - here.z;
+        const i32 steps = std::max(std::abs(ddx), std::abs(ddz));
+        if (steps <= ROAD_SIGN_FROM_WELL) continue;
+        const bool alongX = std::abs(ddx) >= std::abs(ddz);
         // Та же прямая, что у укладки (stampRoad), — целыми, как она:
         // один мир на всех платформах (Р2).
         const i32 x = here.x + ddx * ROAD_SIGN_FROM_WELL / steps;
@@ -4064,10 +4336,20 @@ void applyRoads(Chunk& chunk, const FeatureContext& ctx) {
     roads.clear();
     roadsNear(chunk.coord.x * CHUNK_SIZE + CHUNK_SIZE / 2, chunk.coord.z * CHUNK_SIZE + CHUNK_SIZE / 2,
               CHUNK_SIZE, ctx.seed, ctx.terrain, roads);
-    for (const RoadLink& r : roads) {
-        stampRoad(chunk, ctx, r.from, r.to, bx0, bx1, bz0, bz1);
-        stampBridges(chunk, ctx, r.from, r.to, bx0, bx1, bz0, bz1);
-    }
+    for (const RoadLink& r : roads)
+        for (usize k = 1; k < r.path.size(); ++k) {
+            const glm::ivec3 a{ r.path[k - 1].x, 0, r.path[k - 1].y }, b{ r.path[k].x, 0, r.path[k].y };
+            stampRoad(chunk, ctx, a, b, bx0, bx1, bz0, bz1);
+            stampBridges(chunk, ctx, a, b, bx0, bx1, bz0, bz1);
+            // Излом: квадрат во всю ширину, чтобы на повороте полотно
+            // не разошлось углом.
+            if (k + 1 < r.path.size())
+                for (i32 dz = -ROAD_HALF; dz <= ROAD_HALF; ++dz)
+                    for (i32 dx = -ROAD_HALF; dx <= ROAD_HALF; ++dx) {
+                        const i32 x = b.x + dx, z = b.z + dz;
+                        if (x >= bx0 && x <= bx1 && z >= bz0 && z <= bz1) putOnGround(chunk, ctx, x, z, STONE);
+                    }
+        }
     // Указатели у выходов дорог из деревень (3.3.4, шаг 7.1).
     for (const RoadLink& r : roads) {
         RoadSign signs[2];
