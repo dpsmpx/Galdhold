@@ -195,6 +195,7 @@
 "Alchemy Table" = "Алхимический стол"
 "Enchant Altar" = "Алтарь зачарования"
 "Anvil and Forge" = "Наковальня с горном"
+"Anvil and Brick Forge" = "Наковальня с кирпичным горном"
 "Smelt Iron Ingot" = "Выплавить железный слиток"
 "Smelt Gold Ingot" = "Выплавить золотой слиток"
 "Cloth Strips" = "Полосы ткани"
@@ -805,9 +806,9 @@
     Руками берётся только рыхлое; камню, руде и дереву нужны кирка или \
     топор нужной ступени. Инструмент изнашивается и чинится."""
 "Craft from what you gather" = "Ремесло из собранного"
-"No starting kit: sticks fall from leaves, flint from gravel - and here is the first pickaxe. 56 recipes, in the field and at stations." = """\
+"No starting kit: sticks fall from leaves, flint from gravel - and here is the first pickaxe. 57 recipes, in the field and at stations." = """\
     Стартового набора нет: палки падают с листвы, кремень — из щебня, \
-    и вот первая кирка. 56 рецептов — в поле и на станциях."""
+    и вот первая кирка. 57 рецептов — в поле и на станциях."""
 "Every item is a model" = "Каждый предмет — модель"
 "Tools, weapons, potions and food are made of small voxels. Loot hovers, sparkles with its rarity color and flies to the player." = """\
     Инструменты, оружие, зелья и еда собраны из мелких вокселей. \

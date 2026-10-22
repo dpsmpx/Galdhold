@@ -1849,11 +1849,25 @@ void testContentFiles() {
     {
         const auto& R = crafting::recipes();
         const auto& sticks = R.get(1);
-        check(R.count() == 56 && sticks.id == 1 && std::string(sticks.name) == "Sticks" &&
+        check(R.count() == 57 && sticks.id == 1 && std::string(sticks.name) == "Sticks" &&
               sticks.output.itemId == items::ITEM_STICK && sticks.output.count == 4 &&
               sticks.tool == world::Tool::Axe && sticks.toolTier == 1 &&
               sticks.inputs.size() == 1 && sticks.inputs[0].itemId == items::ITEM_WOOD,
               "первый рецепт в файле — палки из полена топором");
+        // Горн — и из камня, и из кирпича (решение автора 22 октября
+        // 2026): кирпичу и кладке подземелья есть во что идти, дорога к
+        // железу без покупок — через камень — остаётся.
+        bool fromStone = false, fromBrick = false;
+        for (const crafting::Recipe* r : R.findByOutput(items::ITEM_ANVIL))
+            for (const crafting::RecipeIngredient& in : r->inputs) {
+                if (in.itemId == items::ITEM_STONE && in.count == 12) fromStone = true;
+                if (in.itemId == items::ITEM_BRICK && in.count == 8) fromBrick = true;
+            }
+        items::Inventory masonry;
+        masonry.addItem(items::ITEM_DUNGEON_BRICK, 5);
+        masonry.addItem(items::ITEM_BRICK, 3);
+        check(fromStone && fromBrick && crafting::ingredientCount(masonry, items::ITEM_BRICK) == 8,
+              "наковальня с горном — из камня или из кирпича; тёмная кладка идёт за кирпич");
         const crafting::Recipe* hatchet = nullptr;
         const crafting::Recipe* staff = nullptr;
         for (const auto& r : R.all()) {

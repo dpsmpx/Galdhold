@@ -179,6 +179,18 @@ output = "anvil"
 tool = "pickaxe"
 tool_tier = 2
 
+# Тот же горн из кирпича (решение автора 22 октября 2026): дешевле
+# камня — кто нашёл кирпич у каменщиков или выломал кладку подземелья
+# (тёмная и мшистая идут за кирпич). Каменный рецепт остаётся: дорога
+# к железу без покупок не ломается.
+[[recipe]]
+name = "Anvil and Brick Forge"
+station = "workbench"
+inputs = { brick = 8, iron_ore = 3, wood = 2 }
+output = "anvil"
+tool = "pickaxe"
+tool_tier = 2
+
 [[recipe]]
 name = "Alchemy Table"
 station = "workbench"
