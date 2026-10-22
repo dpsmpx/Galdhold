@@ -780,27 +780,6 @@ void forEachPathCell(i32 x0, i32 z0, i32 x1, i32 z1, Fn&& fn) {
     }
 }
 
-/// Ложится ли утварь двора хоть одной клеткой на дорожку `walk`.
-/// След — как у укладки: грядка 3×3, стог 2×2, поленница и сушильня —
-/// три клетки вдоль оси, коновязь — четыре, забор — угол по пять.
-bool yardOnWalk(const YardPiece& y, i32 wx, i32 wz, const std::vector<glm::ivec2>& walk) {
-    auto hits = [&](i32 x0, i32 z0, i32 w, i32 d) {
-        for (const glm::ivec2& c : walk)
-            if (c.x >= x0 && c.x < x0 + w && c.y >= z0 && c.y < z0 + d) return true;
-        return false;
-    };
-    auto line = [&](i32 n) { return y.alongX ? hits(wx, wz, n, 1) : hits(wx, wz, 1, n); };
-    switch (y.item) {
-        case YardItem::Garden:       return hits(wx, wz, 3, 3);
-        case YardItem::Haystack:     return hits(wx, wz, 2, 2);
-        case YardItem::Woodpile:
-        case YardItem::DryingRack:   return line(3);
-        case YardItem::HitchingRail: return line(4);
-        case YardItem::Fence:        return hits(wx, wz, 5, 1) || hits(wx, wz, 1, 5);
-    }
-    return false;
-}
-
 /// Шаг наружу из двери — поперёк фасада.
 glm::ivec2 doorOut(const VillagePlot& p) {
     return { p.face == Facing::NegX ? -1 : p.face == Facing::PosX ? 1 : 0,

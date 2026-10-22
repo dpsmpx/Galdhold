@@ -271,9 +271,6 @@ ecs::Entity offerNextChapter(ecs::Registry& reg, world::ChunkManager& world,
                                      tag ? tag->home : settlement::NO_SETTLEMENT);
 }
 
-/// Узел предложения: описание задания `offered`, где его место —
-/// словами для того, кто слушает (map::questWay), и «взять» или «не
-/// сейчас». Предлагать нечего — вариантов нет.
 /// Поселение жителя (NpcTag::home): его склад и казна. Посыльный — ничей.
 settlement::Settlement* npcHome(ecs::Registry& reg, u32 npcEntity) {
     const auto* tag = reg.get<NpcTag>(npcEntity);
@@ -301,6 +298,9 @@ bool canTakeDelivery(ecs::Registry& reg, u32 playerEntity, const settlement::Set
     return true;
 }
 
+/// Узел предложения: описание задания `offered`, где его место —
+/// словами для того, кто слушает (map::questWay), и «взять» или «не
+/// сейчас». Предлагать нечего — вариантов нет.
 void fillOfferNode(ecs::Registry& reg, world::ChunkManager& world, u32 playerEntity,
                    DialogueNode& node, u32 offered) {
     node.choices.clear();
@@ -596,10 +596,6 @@ bool startDialogue(ecs::Registry& reg,
 // ============================================================
 // applyChoice
 // ============================================================
-namespace {
-
-} // namespace
-
 bool applyChoice(ecs::Registry& reg,
                  world::ChunkManager& world,
                  ActiveDialogue& dlg,

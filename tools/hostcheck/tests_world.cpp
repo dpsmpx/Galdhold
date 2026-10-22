@@ -9205,11 +9205,15 @@ void testKnownMap() {
                         if (p.at.y <= d.center.y) doorNotHall = false;
                     }
                 }
+                // Подземелье есть только со входом (dungeonAt перебирает
+                // раскладки): встало — вход на суше; не встало — и на карте
+                // его нет.
                 const auto d = world::dungeonAt(sx, sz, SEED, gen);
                 if (d.exists) {
                     const glm::ivec2 door = world::dungeonEntrance(d.center, d.seed);
-                    if (!world::dungeonEntranceFits(gen, door.x, door.y) && cellDungeon)
-                        sealedHidden = false;
+                    if (!world::dungeonEntranceFits(gen, door.x, door.y)) sealedHidden = false;
+                } else if (cellDungeon) {
+                    sealedHidden = false;
                 }
             }
         char m[160];
@@ -9219,7 +9223,7 @@ void testKnownMap() {
         check(surfaceOnly, "каждая метка — на поверхности: под землёй карта ничего не знает");
         check(ruinsOverTreasure, "руина отмечена по развалинам, на поверхности, а не камера клада");
         check(doorNotHall, "у подземелья отмечен вход наверху, а не зал");
-        check(sealedHidden, "запечатанное подземелье на карту не попадает");
+        check(sealedHidden, "подземелье есть только со входом на суше, и только такое — на карте");
         // Ответ из памяти — тот же.
         check(&map::placesIn(0, 0, SEED, gen) == &map::placesIn(0, 0, SEED, gen),
               "места клетки считаются один раз");
@@ -9592,6 +9596,63 @@ void testKnownMap() {
         check(!map::read(rc, bad), "обрезанная карта — ошибка чтения");
     }
     jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+// Места построек по земле (решение автора 22 октября 2026; аудит
+// связности, §3.2): руина и алтарь — на суше, а суша — и не в воде
+// гидросети (озеро, русло выше моря), не только выше моря; утварь двора
+// — не на дорожке от двери.
+// ------------------------------------------------------------
+void testPlacesStandOnLand() {
+    group("постройки по земле: руина и алтарь не в озере и не в русле, утварь не на дорожке");
+    world::blocks();
+    constexpr u64 SEED = 0xC0FFEEull;
+    world::TerrainGenerator gen(SEED);
+    const auto& hydro = gen.hydrology();
+    constexpr i32 SEA = world::TerrainGenerator::SEA_LEVEL;
+
+    // Вода гидросети выше моря: на ней — ни руины, ни алтаря.
+    u32 wet = 0, wetRuin = 0, wetAltar = 0;
+    for (i32 r = 0; r <= 300 && wet < 24; ++r)
+        for (i32 dz = -r; dz <= r && wet < 24; ++dz)
+            for (i32 dx = -r; dx <= r && wet < 24; ++dx) {
+                if (std::max(std::abs(dx), std::abs(dz)) != r) continue;
+                const i32 x = dx * 16, z = dz * 16;
+                const i32 g = gen.naturalSurfaceHeight(x, z);
+                if (g < SEA + 2 || hydro.column(x, z, g).waterTop < 0) continue;
+                ++wet;
+                wetRuin  += world::ruinGroundFits(gen, x, z) ? 1u : 0u;
+                wetAltar += world::altarGroundFits(gen, x, z) ? 1u : 0u;
+            }
+    char m[200];
+    std::snprintf(m, sizeof(m), "вода гидросети выше моря: точек %u, руина встала бы на %u, алтарь — на %u",
+                  wet, wetRuin, wetAltar);
+    check(wet >= 8 && wetRuin == 0 && wetAltar == 0, m);
+
+    // Вставшие руины — на суше: середина не в воде.
+    u32 ruins = 0, dryRuins = 0;
+    for (i32 sz = -10; sz <= 10; ++sz)
+        for (i32 sx = -10; sx <= 10; ++sx) {
+            const world::RuinSite rs = world::ruinAt(sx, sz, SEED, &gen);
+            if (!rs.exists) continue;
+            ++ruins;
+            const i32 g = gen.naturalSurfaceHeight(rs.center.x, rs.center.z);
+            if (g >= SEA + 2 && hydro.column(rs.center.x, rs.center.z, g).waterTop < 0) ++dryRuins;
+        }
+    std::snprintf(m, sizeof(m), "руин в 21×21 ячейках: %u, на суше %u", ruins, dryRuins);
+    check(ruins > 0 && dryRuins == ruins, m);
+
+    // Утварь двора — не на дорожке: след каждой вещи.
+    using world::YardItem;
+    const std::vector<glm::ivec2> walk{ { 2, 0 }, { 0, 4 } };
+    check(world::yardOnWalk({ YardItem::Woodpile, 0, 0, true }, 0, 0, walk) &&
+          !world::yardOnWalk({ YardItem::Woodpile, 0, 0, true }, 0, 1, walk) &&
+          world::yardOnWalk({ YardItem::HitchingRail, 0, 0, false }, 0, 1, walk) &&
+          !world::yardOnWalk({ YardItem::Haystack, 0, 0, true }, 3, 0, walk) &&
+          world::yardOnWalk({ YardItem::Garden, 0, 0, true }, 0, 2, walk) &&
+          world::yardOnWalk({ YardItem::Fence, 0, 0, true }, 0, 0, walk),
+          "след утвари на дорожке узнаётся: поленница, коновязь, грядка, забор — да, мимо — нет");
 }
 
 // ------------------------------------------------------------
