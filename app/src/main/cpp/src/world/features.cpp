@@ -1892,19 +1892,6 @@ static bool approachFits(const TerrainGenerator& terrain, i32 x, i32 z, i32 g) {
     return true;
 }
 
-bool dungeonEntranceFits(const TerrainGenerator& terrain, i32 x, i32 z) {
-    const i32 g = terrain.naturalSurfaceHeight(x, z);
-    if (g < TerrainGenerator::SEA_LEVEL + 2) return false;
-    using dungeon::WALL_R;
-    static const i32 C[4][2] = { { WALL_R, WALL_R }, { WALL_R, -WALL_R },
-                                 { -WALL_R, WALL_R }, { -WALL_R, -WALL_R } };
-    for (const auto& q : C) {
-        const i32 h = terrain.naturalSurfaceHeight(x + q[0], z + q[1]);
-        if (h < TerrainGenerator::SEA_LEVEL + 2 || std::abs(h - g) > 3) return false;
-    }
-    return approachFits(terrain, x, z, g) && sitePadGroundFits(terrain, x, z, g);
-}
-
 namespace {
 /// Суша: выше моря и не в озере и не в русле гидросети — та же вода,
 /// что не пускает деревню (villagePadFit). Только по уровню моря озёра
@@ -1913,6 +1900,21 @@ bool dryGround(const TerrainGenerator& terrain, i32 x, i32 z, i32 g) {
     return g >= TerrainGenerator::SEA_LEVEL + 2 && terrain.hydrology().column(x, z, g).waterTop < 0;
 }
 } // namespace
+
+bool dungeonEntranceFits(const TerrainGenerator& terrain, i32 x, i32 z) {
+    // Суша — и не в реке (dryGround): вход, пришедшийся в русло выше
+    // моря, прорезал бы его сухой канавой подхода.
+    const i32 g = terrain.naturalSurfaceHeight(x, z);
+    if (!dryGround(terrain, x, z, g)) return false;
+    using dungeon::WALL_R;
+    static const i32 C[4][2] = { { WALL_R, WALL_R }, { WALL_R, -WALL_R },
+                                 { -WALL_R, WALL_R }, { -WALL_R, -WALL_R } };
+    for (const auto& q : C) {
+        const i32 h = terrain.naturalSurfaceHeight(x + q[0], z + q[1]);
+        if (std::abs(h - g) > 3 || !dryGround(terrain, x + q[0], z + q[1], h)) return false;
+    }
+    return approachFits(terrain, x, z, g) && sitePadGroundFits(terrain, x, z, g);
+}
 
 bool ruinGroundFits(const TerrainGenerator& terrain, i32 x, i32 z) {
     constexpr i32 REACH = 7, SLOPE = 4;
