@@ -120,8 +120,8 @@ void applyOres(Chunk& chunk, const FeatureContext& ctx) {
     Chunk::Draft& vox = chunk.draft();
     // Обходятся жилы, а не воксели. Прежде каждый воксель камня
     // спрашивал 27 соседних клеток (TerrainGenerator::oreAt): в горном
-    // чанке это миллионы хэшей — ради жил, которых выше 84-го блока нет
-    // вовсе, и такой чанк генерировался втрое дольше обычного.
+    // чанке это миллионы хэшей, и такой чанк генерировался втрое дольше
+    // обычного.
     //
     // Ответ тот же, что у oreAt, до вокселя: там из перекрывшихся жил
     // побеждает клетка, меньшая по (y, z, x), — здесь жилы кладутся от
@@ -140,11 +140,22 @@ void applyOres(Chunk& chunk, const FeatureContext& ctx) {
     const i32 cz0 = (baseZ >> 2) - 1, cz1 = ((baseZ + CHUNK_SIZE - 1) >> 2) + 1;
     const i32 cy1 = std::min(top, CHUNK_SIZE_Y - 1) / C + 1;
 
+    // Колонка столбика клеток (oreColumn) — по разу на столбик: биом и
+    // глубина жилы — по ней. Своя колонка чанка — из готовой карты,
+    // чужая — тем же запросом, что у соседа.
+    constexpr i32 SPAN = CHUNK_SIZE / C + 2;
+    static thread_local TerrainGenerator::Column cols[SPAN][SPAN];
+    for (i32 vcz = cz0; vcz <= cz1; ++vcz)
+        for (i32 vcx = cx0; vcx <= cx1; ++vcx) {
+            const i32 wx = vcx * C + C / 2, wz = vcz * C + C / 2;
+            cols[vcz - cz0][vcx - cx0] = ctx.columnAt(wx - baseX, wz - baseZ, wx, wz);
+        }
+
     for (i32 vcy = cy1; vcy >= -1; --vcy)
         for (i32 vcz = cz1; vcz >= cz0; --vcz)
             for (i32 vcx = cx1; vcx >= cx0; --vcx) {
                 Vein v;
-                if (!terrain.oreVeinAt(vcx, vcy, vcz, v)) continue;
+                if (!terrain.oreVeinAt(vcx, vcy, vcz, cols[vcz - cz0][vcx - cx0], v)) continue;
                 const f32 r2 = v.radius * v.radius;
                 const i32 x0 = std::max(0, (i32)std::floor(v.center.x - v.radius) - baseX);
                 const i32 x1 = std::min(CHUNK_SIZE - 1, (i32)std::ceil(v.center.x + v.radius) - baseX);

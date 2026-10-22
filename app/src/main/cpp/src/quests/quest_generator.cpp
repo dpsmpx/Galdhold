@@ -212,6 +212,10 @@ u16 pickBlockId(world::ChunkManager& world,
         if (n < 6) pool[n++] = id;
     };
 
+    // Что лежит на поверхности — по биому; руда — та, что здесь правда
+    // лежит в жилах (world::oreCommonIn — та же таблица, что у
+    // генератора; аудит связности, §3.1): золото просят в горах,
+    // пустыне и у вулкана, железо — где его жилы.
     switch (biome) {
         case world::Ocean:
         case world::Beach:
@@ -220,41 +224,26 @@ u16 pickBlockId(world::ChunkManager& world,
             break;
         case world::Plains:
         case world::Forest:
+        case world::Savanna:
             addPool(WOOD);
             addPool(DIRT);
             addPool(STONE);
-            addPool(IRON_ORE);
             break;
         case world::Taiga:
         case world::Tundra:
             addPool(SNOW);
             addPool(WOOD);
             addPool(STONE);
-            addPool(IRON_ORE);
             break;
         case world::Desert:
             addPool(SAND);
             addPool(STONE);
-            addPool(GOLD_ORE);
-            break;
-        case world::Savanna:
-            addPool(WOOD);
-            addPool(STONE);
-            addPool(IRON_ORE);
             break;
         case world::Mountains:
-            addPool(STONE);
-            addPool(IRON_ORE);
-            addPool(GOLD_ORE);
-            break;
-        case world::Swamp:
-            addPool(DIRT);
-            addPool(WOOD);
-            break;
         case world::Volcanic:
             addPool(STONE);
-            addPool(GOLD_ORE);
             break;
+        case world::Swamp:
         case world::Blight:
             addPool(WOOD);
             addPool(DIRT);
@@ -262,6 +251,8 @@ u16 pickBlockId(world::ChunkManager& world,
         default:
             addPool(STONE);
     }
+    for (const u16 ore : { IRON_ORE, GOLD_ORE })
+        if (world::oreCommonIn(biome, ore)) addPool(ore);
 
     if (n == 0) return STONE;
 

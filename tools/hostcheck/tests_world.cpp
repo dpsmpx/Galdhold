@@ -9532,3 +9532,93 @@ void testKnownMap() {
     }
     jobs::gJobs.stop();
 }
+
+// ------------------------------------------------------------
+// Руда по биому и глубине (решение автора 22 октября 2026; аудит
+// связности, §3.1): жила — по глубине под землёй, а не по высоте мира
+// (в горах руда есть и в склонах выше 80-го блока); вид и густота — по
+// биому одной таблицей с заданиями (world::oreProfile, oreCommonIn);
+// руды меньше прежнего — «одной жилы хватает на всё».
+// ------------------------------------------------------------
+void testOreByBiomeAndDepth() {
+    group("руда: по биому и глубине, реже прежнего; задания — по той же таблице");
+    world::blocks();
+    constexpr u64 SEED = 0xC0FFEEull;
+    world::TerrainGenerator gen(SEED);
+    slicecheck::Voxels v{ gen, SEED, {}, {} };
+
+    // Место биома: квадрат 64x64, весь в одном биоме (по углам и
+    // середине) и не ниже minTop посередине — ближайший к началу по
+    // спирали шагом в 64 блока.
+    auto findBiome = [&](world::BiomeId b, glm::ivec2& out, i32 minTop = 0) {
+        for (i32 r = 0; r <= 64; ++r)
+            for (i32 dz = -r; dz <= r; ++dz)
+                for (i32 dx = -r; dx <= r; ++dx) {
+                    if (std::max(std::abs(dx), std::abs(dz)) != r) continue;
+                    const i32 x = dx * 64, z = dz * 64;
+                    bool all = true;
+                    for (const glm::ivec2 o : { glm::ivec2(0), glm::ivec2(63, 0), glm::ivec2(0, 63),
+                                                glm::ivec2(63, 63), glm::ivec2(32, 32) })
+                        all = all && gen.biomeAt(x + o.x, z + o.y) == b;
+                    if (all && gen.column(x + 32, z + 32).surface >= minTop) { out = { x, z }; return true; }
+                }
+        return false;
+    };
+    struct Count { u32 rock = 0, iron = 0, gold = 0, goldShallow = 0, high = 0; };
+    auto scan = [&](glm::ivec2 at) {
+        Count c;
+        for (i32 x = at.x; x < at.x + 64; ++x)
+            for (i32 z = at.y; z < at.y + 64; ++z) {
+                const i32 s = gen.column(x, z).surface;
+                for (i32 y = 2; y < s - 3 && y < world::CHUNK_SIZE_Y; ++y) {
+                    const u16 b = v.at(x, y, z);
+                    if (b != world::STONE && b != world::IRON_ORE && b != world::GOLD_ORE) continue;
+                    ++c.rock;
+                    if (b == world::STONE) continue;
+                    c.iron += b == world::IRON_ORE ? 1u : 0u;
+                    c.gold += b == world::GOLD_ORE ? 1u : 0u;
+                    c.high += y > 80 ? 1u : 0u;
+                    // Середина жилы с золотом — не мельче ORE_DEEP, радиус
+                    // не больше двух блоков.
+                    c.goldShallow += b == world::GOLD_ORE && s - y < world::ORE_DEEP - 3 ? 1u : 0u;
+                }
+            }
+        return c;
+    };
+    char m[220];
+    auto share = [](const Count& c) { return c.rock ? (f64)(c.iron + c.gold) / (f64)c.rock : 0.0; };
+
+    glm::ivec2 mt{}, pl{}, sw{};
+    const bool hasMt = findBiome(world::Mountains, mt, 110);
+    const bool hasPl = findBiome(world::Plains, pl) || findBiome(world::Forest, pl);
+    const bool hasSw = findBiome(world::Swamp, sw);
+    check(hasMt && hasPl, "горы выше 110-го блока и равнина (лес) нашлись");
+    if (hasMt) {
+        const Count c = scan(mt);
+        std::snprintf(m, sizeof(m), "горы: руды выше 80-го блока %u, золота %u, железа %u, доля %.2f%%",
+                      c.high, c.gold, c.iron, share(c) * 100.0);
+        check(c.high > 0 && c.gold > 0 && c.iron > 0 && share(c) < 0.04, m);
+    }
+    Count plain{};
+    if (hasPl) {
+        plain = scan(pl);
+        std::snprintf(m, sizeof(m), "равнина: железа %u, золота у поверхности %u, доля %.2f%% (было около 6%%)",
+                      plain.iron, plain.goldShallow, share(plain) * 100.0);
+        check(plain.iron > 0 && plain.goldShallow == 0 && share(plain) < 0.03, m);
+    }
+    if (hasSw && hasPl) {
+        const Count c = scan(sw);
+        std::snprintf(m, sizeof(m), "болото беднее равнины: %.2f%% против %.2f%%", share(c) * 100.0,
+                      share(plain) * 100.0);
+        check(share(c) < share(plain), m);
+    }
+
+    // Задания просят ту руду, что здесь правда лежит: золото — в горах,
+    // пустыне и у вулкана, не на равнине и в болоте.
+    check(world::oreCommonIn(world::Mountains, world::GOLD_ORE) &&
+              world::oreCommonIn(world::Desert, world::GOLD_ORE) &&
+              world::oreCommonIn(world::Plains, world::IRON_ORE) &&
+              !world::oreCommonIn(world::Plains, world::GOLD_ORE) &&
+              !world::oreCommonIn(world::Swamp, world::IRON_ORE),
+          "руда заданий — по таблице генератора");
+}

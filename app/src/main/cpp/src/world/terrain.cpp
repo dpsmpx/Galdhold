@@ -155,9 +155,14 @@ bool TerrainGenerator::isCave(i32 x, i32 y, i32 z) const {
     return isCaveAt(caveDensity((f32)x, (f32)y, (f32)z), y);
 }
 
-bool TerrainGenerator::oreVeinAt(i32 vcx, i32 vcy, i32 vcz, OreVein& out) const {
+bool TerrainGenerator::oreVeinAt(i32 vcx, i32 vcy, i32 vcz, const Column& col, OreVein& out) const {
     constexpr i32 CELL = ORE_CELL;
-    if (vcy * CELL > 80) return false;   // нет руды у поверхности гор
+    // Глубина середины клетки под землёй: жилы — в толще, а не по
+    // высоте мира. Прежде выше 80-го блока руды не было вовсе, и гора
+    // была пустой до самого подножия (аудит связности, §3.1).
+    const i32 depth = col.surface - (vcy * CELL + CELL / 2);
+    if (depth < 4) return false;
+    const OreProfile& prof = oreProfile(col.climate.biome);
 
     // Детерминированный хэш
     u64 h64 = (u64)(u32)vcx * 0x9E3779B97F4A7C15ULL;
@@ -168,32 +173,71 @@ bool TerrainGenerator::oreVeinAt(i32 vcx, i32 vcy, i32 vcz, OreVein& out) const 
     h64 ^= h64 >> 33;
     const u32 h = (u32)h64;
 
-    // 12% ячеек содержат жилу
-    if ((h & 0xFF) > 30) return false;
-    // Тип руды зависит от высоты
-    if (vcy * CELL > 50) out.kind = ((h >> 8) & 3) == 0 ? GOLD_ORE : IRON_ORE;
-    else                 out.kind = ((h >> 8) & 3) < 2 ? IRON_ORE : GOLD_ORE;
-    // Центр жилы внутри ячейки, радиус 1.5..2.5
+    // Жила — в density клетках из 256: реже прежних 31 (решение автора
+    // 22 октября 2026: «одной жилы хватает на всё»).
+    if ((h & 0xFF) >= prof.density) return false;
+    // Золото — восьмыми по биому, глубже — больше.
+    const u32 gold = depth >= ORE_DEEP ? prof.goldDeep : prof.goldShallow;
+    out.kind = ((h >> 8) & 7) < gold ? GOLD_ORE : IRON_ORE;
+    // Центр жилы внутри ячейки, радиус 1.25..2: мельче прежних 1.5..2.5,
+    // жила — горсть руды, а не запас на всю игру.
     out.center = { (f32)(vcx * CELL) + (f32)(h & 0xF) / 16.f * (f32)CELL,
                    (f32)(vcy * CELL) + (f32)((h >> 8) & 0xF) / 16.f * (f32)CELL,
                    (f32)(vcz * CELL) + (f32)((h >> 16) & 0xF) / 16.f * (f32)CELL };
-    out.radius = 1.5f + (f32)((h >> 24) & 0xFF) / 255.f;
+    out.radius = 1.25f + (f32)((h >> 24) & 0xFF) / 255.f * 0.75f;
     return true;
 }
 
 u16 TerrainGenerator::oreAt(i32 x, i32 y, i32 z) const {
     const i32 cx = x >> 2, cy = y >> 2, cz = z >> 2;
     const glm::vec3 p = { (f32)x + 0.5f, (f32)y + 0.5f, (f32)z + 0.5f };
-    // 3x3x3 клетки-соседа: жила может заходить в текущую.
+    // 3x3x3 клетки-соседа: жила может заходить в текущую. Колонка — одна
+    // на столбик клеток.
+    Column cols[3][3];
+    for (i32 ddz = -1; ddz <= 1; ++ddz)
+        for (i32 ddx = -1; ddx <= 1; ++ddx) cols[ddz + 1][ddx + 1] = oreColumn(cx + ddx, cz + ddz);
     for (i32 ddy = -1; ddy <= 1; ++ddy)
         for (i32 ddz = -1; ddz <= 1; ++ddz)
             for (i32 ddx = -1; ddx <= 1; ++ddx) {
                 OreVein v;
-                if (!oreVeinAt(cx + ddx, cy + ddy, cz + ddz, v)) continue;
+                if (!oreVeinAt(cx + ddx, cy + ddy, cz + ddz, cols[ddz + 1][ddx + 1], v)) continue;
                 const glm::vec3 d = p - v.center;
                 if (glm::dot(d, d) < v.radius * v.radius) return v.kind;
             }
     return STONE;
+}
+
+const OreProfile& oreProfile(BiomeId b) {
+    // Горы — богаче всех, железо и золото; пустыня и вулкан — золото;
+    // равнины, леса и холодные края — железо; болото, берег, море и
+    // Чёрный лес — руды мало (решение автора 22 октября 2026).
+    static const OreProfile RICH_MOUNTAIN{ 26, 3, 4 };
+    static const OreProfile GOLD_LAND{ 18, 4, 6 };
+    static const OreProfile IRON_LAND{ 20, 0, 2 };
+    static const OreProfile POOR{ 8, 0, 2 };
+    switch (b) {
+        case Mountains: return RICH_MOUNTAIN;
+        case Desert:
+        case Volcanic:  return GOLD_LAND;
+        case Plains:
+        case Forest:
+        case Taiga:
+        case Tundra:
+        case Savanna:   return IRON_LAND;
+        case Ocean:
+        case Beach:
+        case Swamp:
+        case Blight:
+        case BIOME_COUNT: break;
+    }
+    return POOR;
+}
+
+bool oreCommonIn(BiomeId b, u16 ore) {
+    const OreProfile& p = oreProfile(b);
+    if (p.density < 16) return false;
+    const u32 eighths = ore == GOLD_ORE ? p.goldShallow : ore == IRON_ORE ? 8u - p.goldShallow : 0u;
+    return eighths >= 2;
 }
 
 } // namespace world

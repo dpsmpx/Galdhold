@@ -9,6 +9,7 @@
 #include "tests_common.h"
 
 void testTerrain();
+void testOreByBiomeAndDepth();
 void testLandformHierarchy();
 void testRivers();
 void testGreedyMesh();
@@ -419,6 +420,7 @@ int main(int argc, char** argv) {
     }
     std::printf("hostcheck: проверки логики\n");
     RUN(testTerrain);
+    RUN(testOreByBiomeAndDepth);
     RUN(testLandformHierarchy);
     RUN(testRivers);
     RUN(testGreedyMesh);
