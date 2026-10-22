@@ -244,6 +244,13 @@ enum ItemId : u16 {
     ITEM_DUNGEON_BRICK = 34,
     ITEM_MOSSY_BRICK   = 35,
     ITEM_BASALT        = 36,
+    /// Солома кровли и фонарь деревни (аудит связности, §3.8): прежде
+    /// ломались без следа.
+    ITEM_THATCH        = 37,
+    ITEM_LANTERN       = 38,
+    /// Стекло окон — просвечивает и предметом, как в мире (решение
+    /// 17 октября 2026: «стекло — когда станет предметом»).
+    ITEM_GLASS         = 39,
 
     // --- Инструменты ---
     //
@@ -334,6 +341,23 @@ enum ItemId : u16 {
     ITEM_RECIPE_BOOK = 220,
     /// Записки путника — книга-гайд, она же справка (ROADMAP 3.3.5).
     ITEM_GUIDE_BOOK  = 221,
+
+    // --- Мелкие вещи интерьеров ---
+    //
+    // Свой предмет (решение автора 22 октября 2026): прежде ломались без
+    // следа. Мебель, очаг, решётка и кости дают материал (also_from в
+    // content/items.toml) — у них свой предмет не нужен.
+    ITEM_PROP_SACK = 225,
+    ITEM_PROP_BUCKET = 226,
+    ITEM_PROP_BOOKS = 227,
+    ITEM_PROP_DISHES = 228,
+    ITEM_PROP_CANDLE = 229,
+    ITEM_PROP_HERBS = 230,
+    ITEM_PROP_SHEAF = 231,
+    ITEM_PROP_ORE_BASKET = 232,
+    ITEM_PROP_PELTS = 233,
+    ITEM_PROP_CHAIN = 234,
+    ITEM_PROP_COBWEB = 235,
 
     // --- Валюта ---
     ITEM_GOLD_COIN  = 250,

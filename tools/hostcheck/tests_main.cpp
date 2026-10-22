@@ -281,6 +281,7 @@ void testVillagesDifferFromEachOther();
 void testBlockEconomy();
 void testStartFromNothing();
 void testHarvestRules();
+void testEveryBlockGivesItself();
 void testResourcesReachable();
 void testLeavesAreMaterial();
 void testMiningTakesTime();
@@ -693,6 +694,7 @@ int main(int argc, char** argv) {
     RUN(testBlockEconomy);
     RUN(testStartFromNothing);
     RUN(testHarvestRules);
+    RUN(testEveryBlockGivesItself);
     RUN(testResourcesReachable);
     RUN(testLeavesAreMaterial);
     RUN(testMiningTakesTime);
