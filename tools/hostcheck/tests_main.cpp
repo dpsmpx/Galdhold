@@ -10,6 +10,7 @@
 
 void testTerrain();
 void testOreByBiomeAndDepth();
+void testTundraWaterFreezes();
 void testLandformHierarchy();
 void testRivers();
 void testGreedyMesh();
@@ -422,6 +423,7 @@ int main(int argc, char** argv) {
     std::printf("hostcheck: проверки логики\n");
     RUN(testTerrain);
     RUN(testOreByBiomeAndDepth);
+    RUN(testTundraWaterFreezes);
     RUN(testLandformHierarchy);
     RUN(testRivers);
     RUN(testGreedyMesh);

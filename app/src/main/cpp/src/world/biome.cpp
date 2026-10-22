@@ -43,7 +43,7 @@ static const std::array<BiomeDef, BIOME_COUNT> BIOMES = {{
     // Swamp
     { "Swamp",    GRASS,   DIRT,    STONE, WATER },
     // Volcanic
-    { "Volcanic", STONE,   STONE,   STONE, LAVA },
+    { "Volcanic", STONE,   STONE,   STONE, WATER },
     // Blight — Чёрный лес. Поверхность — голая земля, а не трава: в
     // Чёрном лесу ничего не растёт, кроме самого леса (густой
     // сухостой, см. floraProfile).
@@ -365,6 +365,10 @@ BiomeField::Sample BiomeField::sample(i32 x, i32 z, i32 surfaceY) const {
 
 const BiomeDef& BiomeField::def(BiomeId b) const {
     return BIOMES[b];
+}
+
+bool BiomeField::waterFreezes(BiomeId b) const {
+    return BIOMES[b].waterTop == ICE;
 }
 
 } // namespace world

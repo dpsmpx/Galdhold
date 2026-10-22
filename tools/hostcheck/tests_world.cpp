@@ -9594,6 +9594,61 @@ void testKnownMap() {
 }
 
 // ------------------------------------------------------------
+// Лёд в тундре (решение автора 22 октября 2026; аудит связности, §4):
+// реки и озёра тундры сверху замерзают — по полю таблицы биомов
+// (BiomeDef::waterTop), а не по имени биома в гидросети; у прочих
+// биомов вода открыта, у вулкана тоже. Моря в тундре не бывает: ниже
+// уровня моря биом — океан.
+// ------------------------------------------------------------
+void testTundraWaterFreezes() {
+    group("лёд в тундре: реки и озёра сверху замерзают, у прочих — открыты");
+    world::blocks();
+    constexpr u64 SEED = 0xC0FFEEull;
+    world::TerrainGenerator gen(SEED);
+    slicecheck::Voxels v{ gen, SEED, {}, {} };
+    const auto& hydro = gen.hydrology();
+
+    bool table = gen.field().waterFreezes(world::Tundra);
+    for (u32 b = 0; b < world::BIOME_COUNT; ++b)
+        if (b != world::Tundra && gen.field().waterFreezes((world::BiomeId)b)) table = false;
+    check(table, "замерзает только тундра; у вулкана — вода, а не лава");
+
+    // Вода гидросети: в тундре и вне её — ближайшая к началу по спирали
+    // шагом в 16 блоков, до шести тысяч блоков.
+    glm::ivec3 cold{ 0, -1, 0 }, open{ 0, -1, 0 };
+    for (i32 r = 0; r <= 375 && (cold.y < 0 || open.y < 0); ++r)
+        for (i32 dz = -r; dz <= r; ++dz)
+            for (i32 dx = -r; dx <= r; ++dx) {
+                if (std::max(std::abs(dx), std::abs(dz)) != r) continue;
+                const i32 x = dx * 16, z = dz * 16;
+                const auto col = gen.naturalColumn(x, z);
+                const bool tundra = col.climate.biome == world::Tundra;
+                if (col.surface <= world::TerrainGenerator::SEA_LEVEL || (tundra ? cold.y : open.y) >= 0)
+                    continue;
+                const auto w = hydro.column(x, z, col.surface);
+                if (w.waterTop < 0) continue;
+                (tundra ? cold : open) = { x, w.waterTop, z };
+            }
+    char m[200];
+    std::snprintf(m, sizeof(m), "вода тундры — (%d, %d), открытая — (%d, %d)",
+                  cold.x, cold.z, open.x, open.z);
+    check(cold.y >= 0 && open.y >= 0, m);
+    if (cold.y >= 0) {
+        const auto col = gen.naturalColumn(cold.x, cold.z);
+        const auto w = hydro.column(cold.x, cold.z, col.surface);
+        const u16 top = v.at(cold.x, cold.y, cold.z);
+        std::snprintf(m, sizeof(m), "в тундре вода сверху — лёд (%u), гидросеть: замёрзла — %s",
+                      (unsigned)top, w.frozen ? "да" : "нет");
+        check(w.frozen && top == world::ICE, m);
+    }
+    if (open.y >= 0) {
+        const auto col = gen.naturalColumn(open.x, open.z);
+        const auto w = hydro.column(open.x, open.z, col.surface);
+        check(!w.frozen, "вне тундры река или озеро не замерзает");
+    }
+}
+
+// ------------------------------------------------------------
 // Руда по биому и глубине (решение автора 22 октября 2026; аудит
 // связности, §3.1): жила — по глубине под землёй, а не по высоте мира
 // (в горах руда есть и в склонах выше 80-го блока); вид и густота — по
