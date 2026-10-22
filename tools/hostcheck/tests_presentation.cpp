@@ -5,6 +5,7 @@
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.
 // ============================================================
 #include "tests_common.h"
+#include <map>
 #include "present/director.h"
 
 
@@ -166,6 +167,7 @@ void testPresentationScript() {
 void testPresentationEdits() {
     group("презентация: площадки сцены в мире ролика");
     world::blocks();
+    char m[200];
     world::TerrainGenerator gen(present::SCENE_SEED);
     const present::Edits ed = present::buildEdits();
 
@@ -184,8 +186,9 @@ void testPresentationEdits() {
     };
     const auto rock  = build(0, 0, true);
     // Стол может лечь на два чанка: каждый столбец — из своего.
-    const i32 benchCz = (i32)std::floor((f32)present::BENCH_Z / (f32)world::CHUNK_SIZE);
-    const i32 benchCx0 = (i32)std::floor((f32)present::BENCH_X0 / (f32)world::CHUNK_SIZE);
+    const present::BenchSite& bench = present::benchSite();
+    const i32 benchCz = (i32)std::floor((f32)bench.z / (f32)world::CHUNK_SIZE);
+    const i32 benchCx0 = (i32)std::floor((f32)bench.x0 / (f32)world::CHUNK_SIZE);
     const auto bench0 = build(benchCx0, benchCz, true);
     const auto bench1 = build(benchCx0 + 1, benchCz, true);
     auto benchAt = [&](i32 x, i32 y, i32 z) {
@@ -214,9 +217,41 @@ void testPresentationEdits() {
 
     // Стол предметов: столешница во всю длину.
     bool plank = true;
-    for (i32 x = present::BENCH_X0; x <= present::BENCH_X1; ++x)
-        plank &= benchAt(x, present::BENCH_Y, present::BENCH_Z) == world::PLANK;
+    for (i32 x = bench.x0; x <= bench.x1(); ++x)
+        plank &= benchAt(x, bench.y, bench.z) == world::PLANK;
     check(plank, "стол предметов собран из досок во всю длину");
+    // Место стола нашлось по миру ролика, и над землёй у стола пусто:
+    // ни угла дома, ни забора, ни ствола — на строке стола, на строке,
+    // где герой их выкладывает, и между ними (решение автора 22 октября
+    // 2026; прежде угол дома стоял внутри расчистки, и герой упирался в
+    // него на девятом предмете).
+    {
+        // Чанки вокруг стола — по одному на клетку, сколько их задето.
+        std::map<std::pair<i32, i32>, std::unique_ptr<world::Chunk>> around;
+        auto voxel = [&](i32 x, i32 y, i32 z) {
+            const i32 cx = (i32)std::floor((f32)x / (f32)world::CHUNK_SIZE);
+            const i32 cz = (i32)std::floor((f32)z / (f32)world::CHUNK_SIZE);
+            auto& c = around[{ cx, cz }];
+            if (!c) c = build(cx, cz, true);
+            return at(*c, x, y, z);
+        };
+        u32 solid = 0;
+        char where[64] = "";
+        // Над землёй — над своим столбцом (луг гуляет на блок), до
+        // четырёх блоков над столом: выше стоящий герой не заденет.
+        for (i32 z = bench.z - 1; z <= bench.z + 3; ++z)
+            for (i32 x = bench.x0 - 1; x <= bench.x1() + 1; ++x)
+                for (i32 y = std::max(gen.surfaceHeight(x, z), bench.y) +
+                             (z == bench.z && x >= bench.x0 && x <= bench.x1() ? 1 : 0);
+                     y <= bench.y + 4; ++y) {
+                    if (!reg.isSolid(voxel(x, y, z))) continue;
+                    if (!solid) std::snprintf(where, sizeof(where), "(%d, %d, %d)", x, y, z);
+                    ++solid;
+                }
+        std::snprintf(m, sizeof(m), "место стола нашлось (%d) у (%d, %d), над землёй у стола твёрдого: %u %s",
+                      bench.found, bench.x0, bench.z, solid, where);
+        check(bench.found && solid == 0, m);
+    }
 
     // Расчистка: ни одного ствола на площадке скалы.
     bool clear = true;
@@ -471,19 +506,21 @@ void testPresentationRuns() {
                     // На самой столешнице, а не под ногами у героя: брошенное
                     // о край стола падало вниз, и прежний счёт «в шести
                     // блоках от стола» засчитывал и его.
-                    if (tf && tf->position.x > present::BENCH_X0 - 0.2f &&
-                        tf->position.x < present::BENCH_X1 + 1.2f &&
-                        tf->position.z > present::BENCH_Z - 0.2f && tf->position.z < present::BENCH_Z + 1.2f &&
-                        tf->position.y > present::BENCH_Y + 0.8f)
+                    const present::BenchSite& b = present::benchSite();
+                    if (tf && tf->position.x > (f32)b.x0 - 0.2f &&
+                        tf->position.x < (f32)b.x1() + 1.2f &&
+                        tf->position.z > (f32)b.z - 0.2f && tf->position.z < (f32)b.z + 1.2f &&
+                        tf->position.y > (f32)b.y + 0.8f)
                         ++lying;
                 }
             }
             std::snprintf(m, sizeof(m), "на столе лежит предметов: %u (всего лежит %u; для стола в сумке было %u, стало %u)",
                           lying, anywhere, bagBefore, benchInBag());
-            // У стола ложатся восемь (файл задачи, шаг 2); запас — один
-            // предмет, а не пять: иначе проверка пропустила бы стол, с
-            // которого скатилась половина.
-            check(lying >= 7, m);
+            // У стола на свободном месте ложатся все тринадцать (прежде —
+            // восемь: на девятом герой упирался в угол дома); запас —
+            // один предмет: иначе проверка пропустила бы стол, с которого
+            // скатилась половина.
+            check(lying + 1 >= present::BENCH_COUNT, m);
 
             // ---- Бой: тварь пришла сама, герой бьётся ----
             P.go((u32)present::Beat::Combat);

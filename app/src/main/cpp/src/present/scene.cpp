@@ -6,6 +6,9 @@
 #include "../world/chunk.h"
 #include "../world/chunk_manager.h"
 #include "../world/block_types.h"
+#include "../world/features.h"
+#include "../world/hydrology.h"
+#include "../world/terrain.h"
 #include "../items/item_def.h"
 #include <algorithm>
 #include <vector>
@@ -20,6 +23,65 @@ const u16 BENCH_ITEMS[] = {
     items::ITEM_GOLD_INGOT,
 };
 const u32 BENCH_COUNT = (u32)(sizeof(BENCH_ITEMS) / sizeof(BENCH_ITEMS[0]));
+
+// ============================================================
+// Место стола предметов
+// ============================================================
+
+BenchSite findBenchSite(const world::TerrainGenerator& terrain) {
+    using namespace world;
+    // Свободно ли место стола с левым концом (x0, z): ни постройки, ни
+    // дороги во всём прямоугольнике с запасом (buildingNear — тот же
+    // вопрос, каким растения обходят постройки), земля ровная — в
+    // блоке от высоты у левого конца, — и сухая.
+    auto fits = [&](i32 x0, i32 z, i32& y) {
+        const i32 g = terrain.surfaceHeight(x0, z);
+        if (g < TerrainGenerator::SEA_LEVEL + 2) return false;
+        for (i32 dz = -BENCH_FREE_BACK; dz <= BENCH_FREE_FRONT; ++dz)
+            for (i32 dx = -BENCH_FREE_X; dx < BenchSite::BENCH_LEN + BENCH_FREE_X; ++dx) {
+                const i32 x = x0 + dx, zz = z + dz;
+                if (buildingNear(x, zz, SCENE_SEED, &terrain)) return false;
+                const i32 h = terrain.surfaceHeight(x, zz);
+                if (std::abs(h - g) > 1) return false;
+                if (terrain.hydrology().column(x, zz, terrain.naturalSurfaceHeight(x, zz)).waterTop >= 0)
+                    return false;
+            }
+        y = g;
+        return true;
+    };
+    // Ближе всего к BENCH_PREFER: кольцами, внутри кольца — по порядку.
+    BenchSite site;
+    constexpr i32 REACH = 40;
+    for (i32 r = 0; r <= REACH && !site.found; ++r)
+        for (i32 dz = -r; dz <= r && !site.found; ++dz)
+            for (i32 dx = -r; dx <= r && !site.found; ++dx) {
+                if (std::max(std::abs(dx), std::abs(dz)) != r) continue;
+                i32 y = 0;
+                if (fits(BENCH_PREFER.x + dx, BENCH_PREFER.y + dz, y)) {
+                    site.x0 = BENCH_PREFER.x + dx;
+                    site.z = BENCH_PREFER.y + dz;
+                    // Столешница — на земле: первый воздух над верхним блоком.
+                    site.y = y;
+                    site.found = true;
+                }
+            }
+    if (!site.found) {
+        // Мир ролика переделали так, что места нет: стол — на прежнем
+        // месте, а проверка ролика скажет, что над ним не пусто.
+        site.x0 = BENCH_PREFER.x;
+        site.z = BENCH_PREFER.y;
+        site.y = terrain.surfaceHeight(site.x0, site.z);
+    }
+    return site;
+}
+
+const BenchSite& benchSite() {
+    static const BenchSite site = [] {
+        const world::TerrainGenerator terrain(SCENE_SEED);
+        return findBenchSite(terrain);
+    }();
+    return site;
+}
 
 // ============================================================
 // Правки мира
@@ -67,7 +129,8 @@ Edits buildEdits() {
     // тормозит и в воздухе и летит от силы полтора блока, и столешницу
     // выше груди оно не перелетело бы — билось бы о край и падало под
     // ноги, откуда герой его и подбирал.
-    for (i32 x = BENCH_X0; x <= BENCH_X1; ++x) put(x, BENCH_Y, BENCH_Z, PLANK);
+    const BenchSite& bench = benchSite();
+    for (i32 x = bench.x0; x <= bench.x1(); ++x) put(x, bench.y, bench.z, PLANK);
 
     // ---- Расчистки ----
     //
@@ -76,7 +139,8 @@ Edits buildEdits() {
     // показывают.
     e.clearings.push_back({ -1, -9, 16, 7 });     // скала
     e.clearings.push_back({ 24, -7, 35, 4 });     // ремесло
-    e.clearings.push_back({ 27, -16, 45, -5 });   // стол предметов
+    e.clearings.push_back({ bench.x0 - BENCH_FREE_X, bench.z - BENCH_FREE_BACK,   // стол предметов
+                            bench.x1() + BENCH_FREE_X, bench.z + BENCH_FREE_FRONT });
     e.clearings.push_back({ 54, -16, 82, 6 });    // луг со стадом
     e.clearings.push_back({ 66, 5, 80, 17 });     // поединок
     return e;

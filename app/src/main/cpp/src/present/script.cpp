@@ -3,7 +3,9 @@
  * @brief Презентация: сценарий — кадры, переходы камеры, текст и небо.
  */
 #include "script.h"
+#include "scene.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace present {
@@ -87,9 +89,9 @@ const Shot SHOTS[] = {
       "Crafting" },
 
     // Вдоль стола, из-за него и сверху: герой бросает предметы к
-    // камере, за ним — деревня. Панорама кончается до дома у стола
-    // (x 38…45): дальше взгляд упирался в его стену, и камеру
-    // выталкивало вверх скачком.
+    // камере, за ним — деревня. Числа — для стола с левым концом в
+    // BENCH_PREFER на высоте 49; кадр сдвигается за найденным местом
+    // стола (shots(), benchSite).
     { Beat::Items, 9.f,
       { 31.f, 54.6f, -14.4f }, { 35.f, 54.6f, -14.4f },
       { 32.5f, 51.3f, -9.f }, { 36.5f, 51.3f, -9.f },
@@ -176,25 +178,41 @@ f32 dayForward(f32 a, f32 b, f32 u) {
     return v - std::floor(v);
 }
 
-const Shot* shots() { return SHOTS; }
+const Shot* shots() {
+    // Кадр стола — от его места (scene.h, benchSite): оно ищется по
+    // миру ролика один раз, и кадр едет за ним.
+    static const std::array<Shot, SHOT_COUNT> all = [] {
+        std::array<Shot, SHOT_COUNT> a{};
+        std::copy(std::begin(SHOTS), std::end(SHOTS), a.begin());
+        const BenchSite& b = benchSite();
+        const glm::vec3 shift{ (f32)(b.x0 - BENCH_PREFER.x), (f32)(b.y - 49), (f32)(b.z - BENCH_PREFER.y) };
+        Shot& items = a[(u32)Beat::Items];
+        items.eyeA += shift;
+        items.eyeB += shift;
+        items.lookA += shift;
+        items.lookB += shift;
+        return a;
+    }();
+    return all.data();
+}
 u32 shotCount() { return SHOT_COUNT; }
 
 f32 transitionAfter(u32 i) {
-    const Shot& a = SHOTS[i % SHOT_COUNT];
-    const Shot& b = SHOTS[(i + 1) % SHOT_COUNT];
+    const Shot& a = shots()[i % SHOT_COUNT];
+    const Shot& b = shots()[(i + 1) % SHOT_COUNT];
     const f32 dist = glm::length(b.eyeA - a.eyeB);
     return std::clamp(dist / FLIGHT_SPEED, TRANSITION_S, TRANSITION_MAX_S);
 }
 
 f32 totalDuration() {
     f32 t = 0.f;
-    for (u32 k = 0; k < SHOT_COUNT; ++k) t += SHOTS[k].hold + transitionAfter(k);
+    for (u32 k = 0; k < SHOT_COUNT; ++k) t += shots()[k].hold + transitionAfter(k);
     return t;
 }
 
 f32 shotStart(u32 i) {
     f32 t = 0.f;
-    for (u32 k = 0; k < i && k < SHOT_COUNT; ++k) t += SHOTS[k].hold + transitionAfter(k);
+    for (u32 k = 0; k < i && k < SHOT_COUNT; ++k) t += shots()[k].hold + transitionAfter(k);
     return t;
 }
 
@@ -233,7 +251,7 @@ Sample sample(f32 t) {
     // последнюю тысячную перехода к нему.
     f32 start = 0.f;
     for (u32 i = 0; i < SHOT_COUNT; ++i) {
-        const Shot& s = SHOTS[i];
+        const Shot& s = shots()[i];
         const f32 T = transitionAfter(i);
         const f32 holdEnd = start + s.hold;
         const f32 next = start + (s.hold + T);
@@ -256,7 +274,7 @@ Sample sample(f32 t) {
         if (t < next || i + 1 == SHOT_COUNT) {
             // ---- Переход к следующему ----
             const u32 j = (i + 1) % SHOT_COUNT;
-            const Shot& n = SHOTS[j];
+            const Shot& n = shots()[j];
             const f32 s01 = std::clamp((t - holdEnd) / T, 0.f, 1.f);
             const glm::vec3 v0 = (s.eyeB - s.eyeA) / s.hold;
             const glm::vec3 v1 = (n.eyeB - n.eyeA) / n.hold;

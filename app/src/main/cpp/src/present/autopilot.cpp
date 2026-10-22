@@ -61,7 +61,7 @@ bool placeOf(Beat b, const glm::vec3& well, glm::vec2& out) {
     switch (b) {
         case Beat::Mining:   out = MINE_STAND;  return true;
         case Beat::Crafting: out = CRAFT_STAND; return true;
-        case Beat::Items:    out = ITEMS_STAND; return true;
+        case Beat::Items:    out = itemsStand(); return true;
         case Beat::Combat:   out = DUEL_HERO;   return true;
         // У колодца, у края его площадки: факелы встают вокруг героя.
         case Beat::Night:    out = { well.x - 3.5f, well.z - 2.5f }; return true;
@@ -336,7 +336,7 @@ void Autopilot::lay(player::Player& hero, f32 dt, PilotOutput& out) {
     // приподнят), и вплотную к столу: брошенное тормозит и в воздухе и
     // летит от силы полтора блока.
     const glm::vec3 p = hero.controller.state().position;
-    const f32 mid = (f32)BENCH_Z + 0.5f;
+    const f32 mid = (f32)benchSite().z + 0.5f;
     const f32 side = p.z > mid ? 1.f : -1.f;
     const f32 yaw = std::atan2(0.f, mid - p.z);
     out.cmd.yaw = yaw;
@@ -344,12 +344,12 @@ void Autopilot::lay(player::Player& hero, f32 dt, PilotOutput& out) {
     timer_ += dt;
     // Рядком вдоль стола: с каждым предметом — на шаг дальше, и камера,
     // проезжая вдоль стола, видит их по одному, а не кучей.
-    const glm::vec2 to{ ITEMS_STAND.x + (f32)spots_ * LAY_STEP - p.x, mid + side * LAY_REACH - p.z };
+    const glm::vec2 to{ itemsStand().x + (f32)spots_ * LAY_STEP - p.x, mid + side * LAY_REACH - p.z };
     const f32 off = glm::length(to);
     // Срока «не дольше 2 с к месту» нет: с ним герой, упёршись в угол
-    // дома у стола (TODO.md, «Ролик: дом у стола предметов»), бросал
-    // дальше и обходил угол, взгляд камеры уходил в дом и рывком
-    // поднимался на крышу (полный прогон 16 октября 2026).
+    // дома у стола, бросал дальше и обходил угол, взгляд камеры уходил
+    // в дом и рывком поднимался на крышу (полный прогон 16 октября
+    // 2026). Теперь стол — на месте без построек (benchSite).
     if (off > 0.2f) {
         // Шаг в осях взгляда: вправо (−cos, sin), вперёд (sin, cos).
         const f32 cy = std::cos(yaw), sy = std::sin(yaw);
