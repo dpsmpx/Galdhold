@@ -261,6 +261,118 @@ void testHollowEncounter() {
             check(sp.takeSlainHalls().empty(), "весть уходит один раз");
         }
     }
+
+    // ---- 6. Бой в зале целиком: таран — ходом ИИ, помощники — спавнером ----
+    //
+    // Выше колонна рушится прямым вызовом breakArenaPillar, а помощники
+    // заказываются tickBossEncounter: путь «таран врезался → колонна
+    // рухнула» через updateMobs и подъём помощников Spawner::
+    // raiseBossHelpers так не проверялись (проверяющий #186). Здесь
+    // хозяина ставит спавнер в подземелье Полого Владыки, бой идёт ходом
+    // ИИ и спавнера, как в игре; цель уходит с линии броска — и таран
+    // упирается в колонну за ней.
+    {
+        world::DungeonSite hs;
+        for (i32 r = 0; r < 16 && !hs.exists; ++r)
+            for (i32 a = -r; a <= r && !hs.exists; ++a)
+                for (i32 b = -r; b <= r && !hs.exists; ++b)
+                    if (std::max(std::abs(a), std::abs(b)) == r) {
+                        const world::DungeonSite d = world::dungeonAt(a, b, SEED, mgr.generator());
+                        if (d.exists && mobs::bossForDungeon(d.seed, d.slice) == mobs::MOB_BOSS_HOLLOW) hs = d;
+                    }
+        check(hs.exists, "подземелье Полого Владыки нашлось");
+        const glm::vec3 hmid{ (f32)hs.center.x + 0.5f, (f32)hs.center.y, (f32)hs.center.z + 0.5f };
+        bool built = hs.exists;
+        for (i32 i = 0; hs.exists && i < 900; ++i) {
+            mgr.update(hmid);
+            built = mgr.isReadyAt(hs.center.x, hs.center.z) && mgr.pendingJobs() == 0;
+            if (built) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        const world::DungeonLayout HL = world::dungeonLayout(hs.center.x, hs.center.z, hs.seed);
+        ecs::Registry reg;
+        mobs::Spawner sp;
+        world::DayCycle day;
+        day.reset(0.5f, 0);
+        const sim::ParticipantView near{ ecs::Entity{}, hmid };
+        for (i32 i = 0; built && i < 12; ++i) sp.update(mgr, nextTick(reg), sim::one(near), day, SEED, 0.5f);
+        ecs::Entity boss{};
+        if (auto& pool = reg.pool<mobs::BossFight>(); pool.size() > 0) boss = pool.entityAt(0);
+        i32 pk = -1;
+        for (u32 k = 0; k < HL.pillarCount && pk < 0; ++k)
+            if (world::blocks().get(mgr.getVoxel(HL.pillars[k].x, HL.floorY + 4, HL.pillars[k].y)).isSolid)
+                pk = (i32)k;
+        check(built && boss.valid() && reg.get<mobs::MobTag>(boss)->id == mobs::MOB_BOSS_HOLLOW && pk >= 0,
+              "Владыку поставил спавнер, колонна стоит");
+        if (built && boss.valid() && pk >= 0) {
+            // Колонна — два на два блока от угла pc; линия — от её середины
+            // к середине зала, по диагонали: там до колонны напротив
+            // хватает места на разбег.
+            const glm::ivec2 pc = HL.pillars[pk];
+            const glm::vec3 pillar{ (f32)pc.x + 1.f, (f32)HL.floorY, (f32)pc.y + 1.f };
+            glm::vec3 dir = hmid - pillar;
+            dir.y = 0.f;
+            dir = glm::normalize(dir);
+            // Цель — вплотную перед колонной, хозяин — на той же линии
+            // на дальности броска (charge_min — пять блоков), не задевая
+            // колонну напротив: бросок через цель упирается в колонну.
+            const glm::vec3 tAt = pillar + dir * 2.f;
+            const ecs::Entity t = makeTarget(reg, tAt);
+            auto* f = reg.get<mobs::BossFight>(boss);
+            f->asleep = false;
+            f->prowl = false;
+            f->helpers = 2;
+            f->helperMob = mobs::MOB_SKELETON;
+            reg.get<ecs::Transform>(boss)->position = tAt + dir * (def.style.chargeMin + 0.05f);
+            // Вторая фаза — с неё помощники.
+            auto* hp = reg.get<ecs::Health>(boss);
+            hp->current = hp->max * 0.6f;
+            auto skeletons = [&] {
+                u32 n = 0;
+                auto& pool = reg.pool<mobs::MobTag>();
+                for (usize i = 0; i < pool.size(); ++i) {
+                    const ecs::Entity e = pool.entityAt((u32)i);
+                    const auto* tf = reg.get<ecs::Transform>(e);
+                    n += reg.get<mobs::MobTag>(e)->id == mobs::MOB_SKELETON && tf &&
+                         std::fabs(tf->position.x - hmid.x) <= (f32)world::DUNGEON_HALL_HALF + 1.f &&
+                         std::fabs(tf->position.z - hmid.z) <= (f32)world::DUNGEON_HALL_HALF + 1.f;
+                }
+                return n;
+            };
+            const u32 before = skeletons();
+            const u8 downBefore = f->pillarsDown;
+            bool charged = false, rammed = false, dodged = false;
+            u32 peak = before;
+            auto tick = [&] {
+                const sim::ParticipantView pv{ t, reg.get<ecs::Transform>(t)->position };
+                mobs::updateMobs(mgr, nextTick(reg), sim::one(pv), 1.f / 30.f);
+                sp.update(mgr, reg, sim::one(pv), day, SEED, 1.f / 30.f);
+                // Цель на ногах: бой не о том, сколько она выдержит.
+                if (auto* th = reg.get<ecs::Health>(t)) th->current = th->max;
+                peak = std::max(peak, skeletons());
+            };
+            for (i32 i = 0; i < 30 * 15 && !rammed && reg.alive(boss); ++i) {
+                tick();
+                const bool rushing = reg.get<mobs::MobAI>(boss)->rolePhase == mobs::RolePhase::Charge;
+                charged = charged || rushing;
+                // Бросок пошёл — шаг вбок с линии, как сделал бы игрок.
+                if (rushing && !dodged) {
+                    reg.get<ecs::Transform>(t)->position = tAt + glm::vec3(-dir.z, 0.f, dir.x) * 3.5f;
+                    dodged = true;
+                }
+                rammed = reg.get<mobs::BossFight>(boss)->pillarsDown > downBefore;
+            }
+
+            for (i32 i = 0; i < 30 * 3 && reg.alive(boss); ++i) tick();
+            const bool fallen = mgr.getVoxel(pc.x, HL.floorY + 4, pc.y) == world::AIR;
+            std::snprintf(m, sizeof(m), "ходом ИИ: бросок %d, ушёл с линии %d, колонна рухнула %d (пусто %d)",
+                          charged, dodged, rammed, fallen);
+            check(charged && dodged && rammed && fallen, m);
+            std::snprintf(m, sizeof(m), "со второй фазы спавнер поднял помощников: скелетов было %u, стало %u",
+                          before, peak);
+            check(peak == before + 2, m);
+        }
+    }
     jobs::gJobs.stop();
 }
 
