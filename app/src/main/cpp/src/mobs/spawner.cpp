@@ -22,6 +22,8 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <functional>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
