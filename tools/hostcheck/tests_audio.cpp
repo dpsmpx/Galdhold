@@ -657,6 +657,72 @@ void testInteractionsSoundTheirOwn() {
                           ev.lastSound() == st.sound, m);
             }
 
+            // ---- Руками — то, что делают: тешут, жарят, вяжут ----
+            //
+            // Прежде у всех пятнадцати рецептов без станка звучал стук
+            // кремня и обвязка, а у починки кожи и дерева — брусок по
+            // лезвию (проверяющий #191).
+            struct Hand { const char* recipe; audio::SoundId sound; };
+            const Hand HANDS[] = {
+                { "Flint Hatchet", audio::SOUND_CRAFT_HAND },
+                { "Wooden Shovel", audio::SOUND_CRAFT_HEW },
+                { "Cooked Meat",   audio::SOUND_CRAFT_ROAST },
+                { "Twine",         audio::SOUND_CRAFT_BIND },
+            };
+            for (const Hand& h : HANDS) {
+                const crafting::Recipe* rec = nullptr;
+                for (const crafting::Recipe& r : crafting::recipes().all())
+                    if (r.name && std::strcmp(r.name, h.recipe) == 0) rec = &r;
+                if (!rec) { check(false, h.recipe); continue; }
+                inv->clearAll();
+                for (const auto& in : rec->inputs) inv->addItem(in.itemId, in.count);
+                // Тешут топором: кремнёвый — при себе.
+                if (rec->tool != world::Tool::None) inv->addItem(items::ITEM_FLINT_HATCHET, 1);
+                player::ScreenAction a;
+                a.kind = player::ScreenActionKind::Craft;
+                a.recipe = rec->id;
+                const player::ScreenOutcome o = player::perform({ rig.reg, rig.wd }, rig.pl, a);
+                ev.uiClick();
+                rig.sys.showOutcome(rig.pl, o);
+                std::snprintf(m, sizeof(m), "руками «%s»: сделано %d, звук %u, ждали %u", h.recipe,
+                              (crafting::CraftStatus)o.result == crafting::CraftStatus::Ok,
+                              (unsigned)ev.lastSound(), (unsigned)h.sound);
+                check((crafting::CraftStatus)o.result == crafting::CraftStatus::Ok &&
+                          ev.lastSound() == h.sound, m);
+            }
+            // Починка — по тому, чем латают: кожу шьют, дерево строгают,
+            // кремень оббивают; у верстака — от верстака.
+            struct Mend { u16 item; u16 with; crafting::StationType at; audio::SoundId sound; const char* what; };
+            const Mend MENDS[] = {
+                { items::ITEM_LEATHER_CAP,   items::ITEM_LEATHER, crafting::StationType::Workbench,
+                  audio::SOUND_REPAIR_STITCH, "кожаная шапка — шьют" },
+                { items::ITEM_HUNTING_BOW,   items::ITEM_WOOD,    crafting::StationType::Workbench,
+                  audio::SOUND_REPAIR_PLANE,  "лук — строгают" },
+                { items::ITEM_FLINT_HATCHET, items::ITEM_FLINT,   crafting::StationType::None,
+                  audio::SOUND_CRAFT_HAND,    "кремнёвый топорик — оббивают" },
+            };
+            for (const Mend& md : MENDS) {
+                inv->clearAll();
+                items::ItemStack worn;
+                worn.itemId = md.item;
+                worn.count = 1;
+                worn.wear = 30;
+                inv->putStack(items::INV_MAIN_OFFSET, worn);
+                inv->addItem(md.with, 20);
+                player::ScreenAction fx;
+                fx.kind = player::ScreenActionKind::Repair;
+                fx.dst = (i32)items::INV_MAIN_OFFSET;
+                fx.item = (u16)md.at;
+                const player::ScreenOutcome mo = player::perform({ rig.reg, rig.wd }, rig.pl, fx);
+                ev.uiClick();
+                rig.sys.showOutcome(rig.pl, mo);
+                std::snprintf(m, sizeof(m), "починка: %s — починено %d, звук %u", md.what,
+                              (crafting::CraftStatus)mo.result == crafting::CraftStatus::Ok,
+                              (unsigned)ev.lastSound());
+                check((crafting::CraftStatus)mo.result == crafting::CraftStatus::Ok &&
+                          ev.lastSound() == md.sound, m);
+            }
+
             // ---- Починка у наковальни: свой звук, от наковальни ----
             inv->clearAll();
             items::ItemStack sw;

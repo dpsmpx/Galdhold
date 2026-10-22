@@ -1133,6 +1133,42 @@ void genCraftHand(Sound& s, u32 sr) {
     finishSound(s, 0.75f);
 }
 
+// Тесать дерево руками: три среза ножом вдоль волокна — сухой шорох с
+// нажимом в начале, — и каждый отбрасывает щепу: короткий высокий стук.
+void genCraftHew(Sound& s, u32 sr) {
+    beginSound(s, sr, 0.52f);
+    const f32 at[3] = { 0.00f, 0.16f, 0.33f };
+    const f32 amp[3] = { 1.00f, 0.80f, 0.90f };
+    for (int k = 0; k < 3; ++k) {
+        addNoise(s, at[k], { 0.10f, 0.48f, 0.10f, 0.012f, 16.f, 0.45f }, amp[k], 0x3805u + (u32)k);
+        addStrike(s, at[k] + 0.09f, WOOD, 640.f + 70.f * (f32)k, 0.35f * amp[k], 0x3808u + (u32)k);
+    }
+    finishSound(s, 0.70f);
+}
+
+// Жарить на огне: ровное шипение мяса над углями и треск — капли жира
+// лопаются в огне, редко и вразнобой.
+void genCraftRoast(Sound& s, u32 sr) {
+    beginSound(s, sr, 0.56f);
+    addNoise(s, 0.00f, { 0.56f, 0.92f, 0.50f, 0.05f, 2.2f, 0.20f }, 0.55f, 0x3891u);
+    Rng r(0x3892u);
+    for (int k = 0; k < 7; ++k)
+        addNoise(s, 0.03f + 0.07f * (f32)k + jitter(r, 0.f, 0.03f),
+                 { 0.012f, 0.85f, 0.30f, 0.0008f, 260.f, 0.9f }, jitter(r, 0.6f, 1.f), 0x3893u + (u32)k);
+    finishSound(s, 0.60f);
+}
+
+// Вязать руками: два витка волокна — шорох в горсти, ниже и грубее
+// бумаги, — и затянутый узел: мягкий рывок.
+void genCraftBind(Sound& s, u32 sr) {
+    beginSound(s, sr, 0.46f);
+    addNoise(s, 0.00f, { 0.16f, 0.34f, 0.07f, 0.03f, 7.f, 0.80f }, 0.85f, 0x38A1u);
+    addNoise(s, 0.18f, { 0.15f, 0.30f, 0.07f, 0.03f, 7.f, 0.80f }, 0.75f, 0x38A2u);
+    addThump(s, 0.36f, 190.f, 32.f, 0.45f);
+    addNoise(s, 0.36f, { 0.05f, 0.45f, 0.10f, 0.004f, 40.f, 0.6f }, 0.6f, 0x38A3u);
+    finishSound(s, 0.55f);
+}
+
 // Верстак: два хода пилы — от себя с нажимом, на себя легче, — горсть
 // опилок и два удара киянкой, сажающие деталь.
 void genCraftWorkbench(Sound& s, u32 sr) {
@@ -1180,6 +1216,29 @@ void genRepair(Sound& s, u32 sr) {
     addHoneStroke(s, 0.42f, 0.18f, 0.95f, 0x3843u);
     addStrike(s, 0.70f, BLADE, 1750.f, 0.70f, 0x3844u);
     finishSound(s, 0.70f);
+}
+
+// Починка кожи: шило трижды прокалывает кожу — глухой щелчок, — и за
+// каждым проколом протягивают нить: тонкий шорох.
+void genRepairStitch(Sound& s, u32 sr) {
+    beginSound(s, sr, 0.56f);
+    for (int k = 0; k < 3; ++k) {
+        const f32 t = 0.17f * (f32)k;
+        addThump(s, t, 300.f, 70.f, 0.45f);
+        addNoise(s, t, { 0.008f, 0.80f, 0.35f, 0.0005f, 300.f, 0.f }, 0.7f, 0x38B1u + (u32)k);
+        addNoise(s, t + 0.04f, { 0.10f, 0.62f, 0.28f, 0.05f, 6.f, 0.f }, 0.45f, 0x38B4u + (u32)k);
+    }
+    finishSound(s, 0.60f);
+}
+
+// Починка дерева: два хода рубанка — долгий шелест стружки с нажимом
+// посередине, — и стук костяшкой: села ли деталь.
+void genRepairPlane(Sound& s, u32 sr) {
+    beginSound(s, sr, 0.62f);
+    addSawStroke(s, 0.00f, 0.20f, 46.f, 0.85f, 0x38C1u);
+    addSawStroke(s, 0.23f, 0.20f, 52.f, 0.75f, 0x38C2u);
+    addStrike(s, 0.48f, WOOD, 240.f, 0.80f, 0x38C3u);
+    finishSound(s, 0.65f);
 }
 
 // Еда: хрусткий укус и три жевка — глуше и тише с каждым.
@@ -1382,10 +1441,15 @@ bool synthInteraction(SoundId id, u32 sampleRate, Sound& out, u64* work) {
     bool made = true;
     switch (id) {
         case SOUND_CRAFT_HAND:      genCraftHand(out, sampleRate);      break;
+        case SOUND_CRAFT_HEW:       genCraftHew(out, sampleRate);       break;
+        case SOUND_CRAFT_ROAST:     genCraftRoast(out, sampleRate);     break;
+        case SOUND_CRAFT_BIND:      genCraftBind(out, sampleRate);      break;
         case SOUND_CRAFT_WORKBENCH: genCraftWorkbench(out, sampleRate); break;
         case SOUND_CRAFT_ANVIL:     genCraftAnvil(out, sampleRate);     break;
         case SOUND_CRAFT_ALCHEMY:   genCraftAlchemy(out, sampleRate);   break;
         case SOUND_REPAIR:          genRepair(out, sampleRate);         break;
+        case SOUND_REPAIR_STITCH:   genRepairStitch(out, sampleRate);   break;
+        case SOUND_REPAIR_PLANE:    genRepairPlane(out, sampleRate);    break;
         case SOUND_EAT:             genEat(out, sampleRate);            break;
         case SOUND_DRINK:           genDrink(out, sampleRate);          break;
         case SOUND_GATHER:          genGather(out, sampleRate);         break;

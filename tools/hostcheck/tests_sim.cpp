@@ -1961,6 +1961,20 @@ void testContentFiles() {
             if (e.find("это один вход") != std::string::npos) one = true;
         check(one, "назван вход, что идёт за другой вход того же рецепта");
 
+        // Работа руками (work) — только у рецепта без станка: у станка
+        // слышен станок; незнакомая работа — ошибка.
+        mem.text = "[[recipe]]\nname = \"Z\"\nstation = \"workbench\"\nwork = \"hew\"\n"
+                   "inputs = { wood = 1 }\noutput = \"stick\"\n"
+                   "[[recipe]]\nname = \"W\"\nwork = \"juggle\"\ninputs = { wood = 1 }\noutput = \"stick\"\n";
+        data::Errors werr;
+        check(!crafting::RecipeRegistry::load(mem, werr), "рецепт с чужой работой не проходит");
+        bool wStation = false, wName = false;
+        for (const std::string& e : werr.list()) {
+            if (e.find("[recipe 1] work") != std::string::npos) wStation = true;
+            if (e.find("[recipe 2] work") != std::string::npos) wName = true;
+        }
+        check(wStation && wName, "названы работа руками у станка и незнакомая работа");
+
         // Починка — записями [[repair]] того же файла: чужой предмет,
         // предмет без износа, пустая цена, вторая запись на тот же
         // предмет и чужая станция названы каждая.

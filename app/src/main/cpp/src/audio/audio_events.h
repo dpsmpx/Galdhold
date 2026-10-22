@@ -8,6 +8,8 @@
 #include "audio_types.h"
 #include <glm/glm.hpp>
 
+namespace crafting { enum class Work : u8; }
+
 namespace audio {
 
 /// Центральный диспетчер игровых событий → звуки.
@@ -82,8 +84,11 @@ public:
     ///
     /// Работа — по станку, который её делает: WORKBENCH, ANVIL,
     /// ALCHEMY_TABLE; любой другой блок (AIR) — руками, без станка.
-    void craft(u16 stationBlock, const glm::vec3& worldPos);
-    void repair(const glm::vec3& worldPos);
+    /// Без станка — по работе руками (crafting::Work: оббить, тесать,
+    /// жарить, вязать); починка — по тому, как латают (точить, шить,
+    /// строгать, оббить).
+    void craft(u16 stationBlock, crafting::Work work, const glm::vec3& worldPos);
+    void repair(crafting::Work work, const glm::vec3& worldPos);
     void enchant(const glm::vec3& worldPos);
     void eat();
     void drink();

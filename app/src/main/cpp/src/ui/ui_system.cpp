@@ -493,10 +493,10 @@ void UiSystem::showOutcome(player::Player& actor, const player::ScreenOutcome& o
             // Работа звучит своим станком и оттуда, где он стоит
             // (ROADMAP 3.3.8).
             if (o.kind == K::Craft) {
-                audio::events().craft(o.station, o.at);
+                audio::events().craft(o.station, (crafting::Work)o.work, o.at);
                 notify(T(StrKey::Notif_Crafted), theme::NoticeKind::Good);
             } else {
-                audio::events().repair(o.at);
+                audio::events().repair((crafting::Work)o.work, o.at);
                 notify(cfg::tr("Repaired"), theme::NoticeKind::Good);
             }
         } else {

@@ -164,12 +164,14 @@ ScreenOutcome perform(ActionScene s, Player& actor, const ScreenAction& a) {
         crafting::StationType need;
         if (a.kind == ScreenActionKind::Craft) {
             need = crafting::recipes().get((u16)a.recipe).station;
+            o.work = (u8)crafting::recipes().get((u16)a.recipe).work;
         } else {
             const u16 item = a.dst == crafting::REPAIR_HAND
                 ? (ctx.hand ? items::items().itemForWeapon(ctx.hand->weaponId)
                             : (u16)items::ITEM_NONE)
                 : itemIn((u32)a.dst);
             need = crafting::repairRuleFor(item).station;
+            o.work = (u8)crafting::repairRuleFor(item).work;
         }
         const crafting::CraftStatus st = a.kind == ScreenActionKind::Craft
             ? crafting::craft(ctx, crafting::recipes().get((u16)a.recipe))

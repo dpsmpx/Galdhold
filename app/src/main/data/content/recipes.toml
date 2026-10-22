@@ -18,6 +18,10 @@
 #                  тратится, а изнашивается на единицу за изделие
 #   tool_tier      ступень инструмента не ниже этой: 1 кремень,
 #                  2 камень, 3 железо
+#   work           что делают руками — так и звучит (только без
+#                  станка; у станка слышен станок): knap — оббить
+#                  кремень или камень (по умолчанию) | hew — тесать
+#                  дерево | roast — жарить | bind — вязать
 #
 # Каждый [[repair]] — чем чинят изнашивающийся предмет (в конце файла):
 #   item*          что чинят: ключ предмета с износом
@@ -26,6 +30,9 @@
 #                  частичный износ — доля, с округлением вверх
 #   station        где: none | workbench | anvil | alchemy (по
 #                  умолчанию none)
+#   work           как латают — так и звучит: whet — точить сталь (по
+#                  умолчанию) | stitch — шить кожу | plane — строгать
+#                  дерево | knap — оббить кремень или камень
 #   Без записи предмет не чинится.
 
 # ============ None (крафт на ходу) ============
@@ -47,6 +54,7 @@
 # мастерской нужен ровный запас.
 [[recipe]]
 name = "Sticks"
+work = "hew"
 inputs = { wood = 1 }
 output = "stick"
 count = 4
@@ -56,6 +64,7 @@ tool_tier = 1
 # Доски тешут топором: из полена — две.
 [[recipe]]
 name = "Planks"
+work = "hew"
 inputs = { wood = 1 }
 output = "plank"
 count = 2
@@ -77,6 +86,7 @@ output = "flint_pickaxe"
 # Лопату вытёсывают из доски.
 [[recipe]]
 name = "Wooden Shovel"
+work = "hew"
 inputs = { plank = 1, stick = 1 }
 output = "wooden_shovel"
 tool = "axe"
@@ -104,6 +114,7 @@ output = "stone_shovel"
 # в деревне.
 [[recipe]]
 name = "Torches"
+work = "hew"
 inputs = { wood = 1 }
 output = "torch"
 count = 4
@@ -115,6 +126,7 @@ tool_tier = 1
 # алхимия собираются уже на нём (раздел Workbench ниже).
 [[recipe]]
 name = "Workbench"
+work = "hew"
 inputs = { plank = 6, stick = 2 }
 output = "workbench"
 tool = "axe"
@@ -124,6 +136,7 @@ tool_tier = 1
 # Мясо на костре. Полено — дрова.
 [[recipe]]
 name = "Cooked Meat"
+work = "roast"
 inputs = { meat_raw = 1, wood = 1 }
 output = "meat_cooked"
 
@@ -131,6 +144,7 @@ output = "meat_cooked"
 # и не оттуда, откуда кожа.
 [[recipe]]
 name = "Cloth Strips"
+work = "bind"
 inputs = { leather = 1 }
 output = "cloth"
 count = 2
@@ -466,6 +480,7 @@ output = "elixir_oblivion"
 # Бечёвку вьют на ходу — из волокна с травы и папоротника.
 [[recipe]]
 name = "Twine"
+work = "bind"
 inputs = { fiber = 3 }
 output = "twine"
 
@@ -479,6 +494,7 @@ output = "cloth"
 # Повязка — на ходу: варить её не нужно.
 [[recipe]]
 name = "Bandage"
+work = "bind"
 inputs = { twine = 1, flower_white = 1 }
 output = "bandage"
 count = 2
@@ -515,31 +531,37 @@ output = "potion_stamina"
 # ---- Первые инструменты: в поле ----
 [[repair]]
 item = "flint_hatchet"
+work = "knap"
 with = "flint"
 cost = 1
 
 [[repair]]
 item = "flint_pickaxe"
+work = "knap"
 with = "flint"
 cost = 1
 
 [[repair]]
 item = "wooden_shovel"
+work = "plane"
 with = "plank"
 cost = 1
 
 [[repair]]
 item = "stone_pickaxe"
+work = "knap"
 with = "stone"
 cost = 2
 
 [[repair]]
 item = "stone_axe"
+work = "knap"
 with = "stone"
 cost = 2
 
 [[repair]]
 item = "stone_shovel"
+work = "knap"
 with = "stone"
 cost = 1
 
@@ -597,6 +619,7 @@ station = "anvil"
 # ---- Стрелковое — на верстаке ----
 [[repair]]
 item = "hunting_bow"
+work = "plane"
 with = "wood"
 cost = 1
 station = "workbench"
@@ -629,24 +652,28 @@ station = "anvil"
 # ---- Броня: кожу латают кожей на верстаке, железо — у наковальни ----
 [[repair]]
 item = "leather_cap"
+work = "stitch"
 with = "leather"
 cost = 1
 station = "workbench"
 
 [[repair]]
 item = "leather_tunic"
+work = "stitch"
 with = "leather"
 cost = 3
 station = "workbench"
 
 [[repair]]
 item = "leather_pants"
+work = "stitch"
 with = "leather"
 cost = 2
 station = "workbench"
 
 [[repair]]
 item = "leather_boots"
+work = "stitch"
 with = "leather"
 cost = 1
 station = "workbench"
