@@ -174,7 +174,7 @@ int main(int argc, char** argv) {
                         // Подземелье под землёй (ROADMAP 3.2.10): середина
                         // снимка — между залом и колодцем входа, разрез —
                         // по пояс над полом.
-                        const world::DungeonSite d = world::dungeonAt(a, b, seed);
+                        const world::DungeonSite d = world::dungeonAt(a, b, seed, gen);
                         found = d.exists;
                         if (found) {
                             const world::DungeonLayout L =

@@ -202,44 +202,7 @@ void gatherAvailable(const CraftContext& ctx,
 // Починка
 // ============================================================
 
-RepairRule repairRuleFor(u16 itemId) {
-    // Таблица рядом с рецептами, а не в реестре предметов: чем чинить,
-    // решает то же ремесло, что решает, из чего делать.
-    //                                           чем               полная  где
-    switch (itemId) {
-        case ITEM_FLINT_HATCHET:   return { ITEM_FLINT,       1, StationType::None };
-        case ITEM_FLINT_PICKAXE:   return { ITEM_FLINT,       1, StationType::None };
-        case ITEM_WOODEN_SHOVEL:   return { ITEM_PLANK,       1, StationType::None };
-        case ITEM_STONE_PICKAXE:   return { ITEM_STONE,       2, StationType::None };
-        case ITEM_STONE_AXE:       return { ITEM_STONE,       2, StationType::None };
-        case ITEM_STONE_SHOVEL:    return { ITEM_STONE,       1, StationType::None };
-        case ITEM_IRON_PICKAXE:    return { ITEM_IRON_INGOT,  2, StationType::Anvil };
-        case ITEM_IRON_SHOVEL:     return { ITEM_IRON_INGOT,  1, StationType::Anvil };
-        case ITEM_IRON_SWORD:      return { ITEM_IRON_INGOT,  2, StationType::Anvil };
-        case ITEM_IRON_AXE:        return { ITEM_IRON_INGOT,  2, StationType::Anvil };
-        case ITEM_IRON_SPEAR:      return { ITEM_IRON_INGOT,  1, StationType::Anvil };
-        case ITEM_IRON_DAGGER:     return { ITEM_IRON_INGOT,  1, StationType::Anvil };
-        case ITEM_THROWING_KNIFE:  return { ITEM_IRON_INGOT,  1, StationType::Anvil };
-        // Нож охотника — один на мир (3.2.11): сломанный без починки
-        // пропал бы вместе с засадой.
-        case ITEM_HUNTER_KNIFE:    return { ITEM_IRON_INGOT,  1, StationType::Anvil };
-        case ITEM_HUNTING_BOW:     return { ITEM_WOOD,        1, StationType::Workbench };
-        case ITEM_HEAVY_CROSSBOW:  return { ITEM_IRON_INGOT,  2, StationType::Workbench };
-        case ITEM_FIRE_STAFF:      return { ITEM_GOLD_INGOT,  2, StationType::Anvil };
-        case ITEM_FROST_WAND:      return { ITEM_GOLD_INGOT,  2, StationType::Anvil };
-        case ITEM_ARCANE_BRACER:   return { ITEM_GOLD_INGOT,  3, StationType::Anvil };
-        // Броня: кожу латают кожей на верстаке, железо — у наковальни.
-        case ITEM_LEATHER_CAP:     return { ITEM_LEATHER,     1, StationType::Workbench };
-        case ITEM_LEATHER_TUNIC:   return { ITEM_LEATHER,     3, StationType::Workbench };
-        case ITEM_LEATHER_PANTS:   return { ITEM_LEATHER,     2, StationType::Workbench };
-        case ITEM_LEATHER_BOOTS:   return { ITEM_LEATHER,     1, StationType::Workbench };
-        case ITEM_IRON_HELMET:     return { ITEM_IRON_INGOT,  1, StationType::Anvil };
-        case ITEM_IRON_CHESTPLATE: return { ITEM_IRON_INGOT,  3, StationType::Anvil };
-        case ITEM_IRON_GREAVES:    return { ITEM_IRON_INGOT,  2, StationType::Anvil };
-        case ITEM_IRON_BOOTS:      return { ITEM_IRON_INGOT,  1, StationType::Anvil };
-        default:                   return {};
-    }
-}
+RepairRule repairRuleFor(u16 itemId) { return recipes().repairFor(itemId); }
 
 u16 repairCost(u16 itemId, u16 wear) {
     const RepairRule rule = repairRuleFor(itemId);

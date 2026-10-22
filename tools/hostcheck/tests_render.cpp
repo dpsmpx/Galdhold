@@ -4040,7 +4040,13 @@ void testItemVoxelModels() {
             const items::ItemDef& d = items::items().get(id);
             const bool station = d.category == items::ItemCategory::Block &&
                                  world::isModelBlock(d.payload.blockId);
-            if (station) {
+            // Вещь интерьера — предмет той модели и того размера, каким
+            // стоит в мире (свой предмет, решение автора 22 октября 2026):
+            // свеча мала, мешок — с полблока.
+            const bool prop = station && world::isPropBlock(d.payload.blockId);
+            if (prop) {
+                if (longest > 32 || world > 1.f || world < 0.1f) ++tooBig;
+            } else if (station) {
                 if (longest > 32 || world > 1.f || world < 0.7f) ++tooBig;
             } else if (longest > 16 || world > 0.6f || world < 0.1f) ++tooBig;
         }
@@ -4049,7 +4055,7 @@ void testItemVoxelModels() {
         check(missing == 0, m);
         check(empty == 0, "и ни одна не пуста");
         check(tooBig == 0, "размером с ладонь: до шестнадцати вокселей, 0.1..0.6 блока; "
-                           "станок и алтарь — с блок");
+                           "станок и алтарь — с блок, вещь интерьера — как стоит в мире");
     }
 
     // ---- 2. Меш: только видимые грани, слитые, наружу ----
@@ -4279,8 +4285,9 @@ void testModelsAreVoxelsEverywhere() {
     // Блок, что в мире рисуется гранями, в сумке — тот же блок: куб
     // одного цвета (ROADMAP 3.5.8; что цвет — ровно цвет блока, сверяет
     // проверка миниатюр). Всё остальное — и блоки, что стоят в мире
-    // моделью (факел, станки), — из мелких вокселей с оттенками и не
-    // коробка вовсе.
+    // моделью (факел, станки, мелкие вещи убранства — у них свой
+    // предмет с моделью самой вещи, DECISIONS.md, 22 октября 2026), — из
+    // мелких вокселей с оттенками и не коробка вовсе.
     {
         std::string boxes, plain;
         for (u16 id : ids) {
@@ -4303,13 +4310,18 @@ void testModelsAreVoxelsEverywhere() {
             const bool solidBox = n == (usize)ext.x * ext.y * ext.z;
             const items::ItemDef& d = items::items().get(id);
             const bool cube = d.category == items::ItemCategory::Block &&
-                              items::placedModelItem(d.payload.blockId) == items::ITEM_NONE;
+                              items::placedModelItem(d.payload.blockId) == items::ITEM_NONE &&
+                              !world::isPropBlock(d.payload.blockId);
             const char* name = d.name;
             if (solidBox != cube) { boxes += " "; boxes += name; }
             if (cube && (std::min({ ext.x, ext.y, ext.z }) < 8 || colors.size() != 1)) {
                 plain += " "; plain += name;
             }
-            if (!cube && (n < 12 || colors.size() < 4)) { plain += " "; plain += name; }
+            // У вещи убранства в сумке — модель, что стоит в мире, а там
+            // оттенков нарочно мало: ровная ткань и дерево сливают грани.
+            const usize shades = d.category == items::ItemCategory::Block &&
+                                 world::isPropBlock(d.payload.blockId) ? 2 : 4;
+            if (!cube && (n < 12 || colors.size() < shades)) { plain += " "; plain += name; }
         }
         std::snprintf(m, sizeof(m), "коробка — только блок, и блок — коробка; не так у:%s",
                       boxes.empty() ? " никого" : boxes.c_str());

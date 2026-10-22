@@ -74,9 +74,7 @@ constexpr u64 SITUATION_RECENT_DAYS = 10;
 Situation situationOf(const Settlement& s, const world::TerrainGenerator* terrain);
 
 /// Имя для журнала отладки и проверок.
-const char* livelihoodName(Livelihood v);
 const char* needName(Need v);
 const char* threatName(Threat v);
-const char* trendName(Trend v);
 
 } // namespace settlement

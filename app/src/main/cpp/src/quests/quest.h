@@ -6,6 +6,8 @@
 #include "../core/types.h"
 #include "../ecs/registry.h"
 #include "quest_def.h"
+
+namespace items { struct Inventory; }
 #include <vector>
 
 namespace quests {
@@ -74,8 +76,15 @@ bool syncCarriedProgress(ecs::Registry& reg, u32 playerEntity);
 /// сдаётся. «Принеси» — это обмен, а обмен без передачи предмета
 /// обменом не является.
 bool consumeCarried(ecs::Registry& reg, u32 playerEntity, const Quest& q);
-/// Какой предмет просит «принеси»; у прочих заданий — ITEM_NONE.
+/// Какой предмет просит «принеси» и несёт «доставь»; у прочих заданий —
+/// ITEM_NONE.
 u16 carriedItemOf(const Quest& q);
+
+/// Сдаётся ли задание тому, с кем говорят (`speaker` — его устойчивый
+/// номер), с этой сумкой. Обычное — раздатчику, когда выполнено;
+/// «доставь» — получателю, пока взято и вещь при себе: выполненным оно
+/// не становится, чтобы строка цели и карта вели к его дому.
+bool turnsInWith(const Quest& q, u64 speaker, const items::Inventory* inv);
 
 bool notifyItemCollected(ecs::Registry& reg, u32 playerEntity,
                          u16 blockId, i32 amount = 1);

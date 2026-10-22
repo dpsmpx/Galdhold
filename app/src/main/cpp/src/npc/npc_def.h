@@ -209,6 +209,10 @@ struct NpcAI {
     WorkPhase workPhase = ToSite;
     glm::vec3 workSpot{0};
     f32   workTimer = 0.f;
+    /// На работника вышла стая, его прикрывают («защити», quests/
+    /// errands.h): с места он не уходит, пока бой не кончится. Ставит
+    /// ход задания каждый такт; не хранится.
+    bool  holdAtWork = false;
     /// Когда в последний раз спрашивали приказ.
     f32   workCheck = 0.f;
 

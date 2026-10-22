@@ -990,7 +990,7 @@ std::shared_ptr<Tile> Hydrology::build(i32 tx, i32 tz) const {
                 const i32 xi = (i32)std::floor(pts[(usize)s].x);
                 const i32 zi = (i32)std::floor(pts[(usize)s].z);
                 const TerrainGenerator::Column col = terrain_.naturalColumn(xi, zi);
-                frozenAt[(usize)s] = col.climate.biome == Tundra ? 1 : 0;
+                frozenAt[(usize)s] = terrain_.field().waterFreezes(col.climate.biome) ? 1 : 0;
                 if (s == 0) continue;
                 if (inLake) { lev[(usize)s] = (i16)Ln; continue; }
                 const i32 want = col.surface - 2 - (i32)inc;
@@ -1082,7 +1082,7 @@ std::shared_ptr<Tile> Hydrology::build(i32 tx, i32 tz) const {
                     if (s > 0) levCur = std::max(SEA, std::min(levCur, col.surface - 2));
                     pts.push_back(q);
                     lev.push_back((i16)levCur);
-                    frozenAt.push_back(col.climate.biome == Tundra ? 1 : 0);
+                    frozenAt.push_back(terrain_.field().waterFreezes(col.climate.biome) ? 1 : 0);
                     if (col.surface <= SEA && afterSea < 0) afterSea = s;
                     if (afterSea >= 0 && s >= afterSea + 2) break;
                 }

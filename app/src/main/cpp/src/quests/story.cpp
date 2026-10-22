@@ -527,16 +527,14 @@ ecs::Entity offerStoryChapter(ecs::Registry& reg,
             for (i32 dz = -5; dz <= 5 && best >= 0; ++dz)
                 for (i32 dx = -5; dx <= 5; ++dx) {
                     const i32 sx = sc0x + dx, sz = sc0z + dz;
-                    const auto d = world::dungeonAt(sx, sz, seed);
+                    const auto d = world::dungeonAt(sx, sz, seed, gen);
                     if (!d.exists || !bossAlive(reg, sx, sz)) continue;
-                    const glm::ivec2 door = world::dungeonEntrance(d.center, d.seed);
-                    if (!world::dungeonEntranceFits(gen, door.x, door.y)) continue;
                     const i64 ddx = d.center.x - around.x, ddz = d.center.z - around.z;
                     const i64 d2 = ddx * ddx + ddz * ddz;
                     if (d2 < best) { best = d2; cell = { sx, sz }; targeted = true; }
                 }
             if (!targeted) break;
-            const auto d = world::dungeonAt(cell.x, cell.y, seed);
+            const auto d = world::dungeonAt(cell.x, cell.y, seed, gen);
             q.tmpl.targetLocation = d.center;
             q.tmpl.targetMobId = mobs::bossForDungeon(d.seed, d.slice);
             q.tmpl.requiredCount = 1;

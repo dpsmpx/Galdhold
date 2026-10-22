@@ -155,11 +155,20 @@ void printStats(const Opts& o, const TerrainGenerator& gen, const GenLayerGrid& 
     auto rnd = [&]() { state ^= state << 13; state ^= state >> 7; state ^= state << 17; return state; };
     const i32 half = n * o.scale / 2 / CHUNK_SIZE;
     // Прогрев: плитки гидросети считаются один раз на 2000 блоков, и в
-    // стоимость первого чанка они войти не должны.
+    // стоимость чанка они войти не должны. Греются те же плитки, что
+    // игра строит заранее в фоне (TerrainSource::prefetch): вокруг чанка
+    // с запасом MAX_REACH + PREFETCH_MARGIN. Одной своей плитки мало:
+    // место подземелья или деревни в соседней ячейке судится по воде
+    // своей плитки, и её постройка — сотня миллисекунд — ложилась в
+    // чанк, которого игра так не ждёт.
+    constexpr i32 WARM = hydro::MAX_REACH + hydro::PREFETCH_MARGIN;
     for (i32 k = 0; k < o.chunks; ++k) {
         const i32 ccx = o.cx / CHUNK_SIZE + (i32)(rnd() % (u64)(2 * half + 1)) - half;
         const i32 ccz = o.cz / CHUNK_SIZE + (i32)(rnd() % (u64)(2 * half + 1)) - half;
-        gen.hydrology().tile(hydro::tileOfBlock(ccx * CHUNK_SIZE), hydro::tileOfBlock(ccz * CHUNK_SIZE));
+        const i32 bx = ccx * CHUNK_SIZE, bz = ccz * CHUNK_SIZE;
+        for (i32 tz = hydro::tileOfBlock(bz - WARM); tz <= hydro::tileOfBlock(bz + CHUNK_SIZE - 1 + WARM); ++tz)
+            for (i32 tx = hydro::tileOfBlock(bx - WARM); tx <= hydro::tileOfBlock(bx + CHUNK_SIZE - 1 + WARM); ++tx)
+                gen.hydrology().tile(tx, tz);
     }
     state = o.seed * 0x9E3779B97F4A7C15ull + 7;
     for (i32 k = 0; k < o.chunks; ++k) {

@@ -97,6 +97,14 @@ f32 flatDist2(const glm::ivec3& a, f32 x, f32 z) {
     return dx * dx + dz * dz;
 }
 
+/// Дело к жителю — точка, а не место карты: дом получателя, место
+/// работы у деревни. Ближайшим местом была бы сама деревня: цель
+/// говорила бы «где-то здесь» тому, кто в ней стоит, а деревня горела бы
+/// целью задания.
+bool errandPoint(const quests::Quest& q) {
+    return q.tmpl.type == quests::QuestType::Deliver || q.tmpl.type == quests::QuestType::Defend;
+}
+
 /// Цель задания — место в мире: дойти, отстоять, откопать под руиной;
 /// и «перебить» там, где у задания есть место, — главы сюжета (логово,
 /// подземелье, звери у деревни, quests/story.cpp). У обычного
@@ -105,7 +113,7 @@ f32 flatDist2(const glm::ivec3& a, f32 x, f32 z) {
 /// То же у взятого задания: подсветка и «узнал из задания» — только у
 /// своих, а не у предложенных.
 bool placeGoal(const quests::Quest& q) {
-    return q.state == quests::QuestState::Active && questHasPlace(q);
+    return q.state == quests::QuestState::Active && questHasPlace(q) && !errandPoint(q);
 }
 
 bool samePlace(const Place& a, const Place& b) {
@@ -118,7 +126,7 @@ bool questHasPlace(const quests::Quest& q) {
     const auto t = q.tmpl.type;
     if (t == quests::QuestType::Kill) return q.tmpl.targetLocation != glm::ivec3(0);
     return t == quests::QuestType::Explore || t == quests::QuestType::Defend ||
-           t == quests::QuestType::Treasure;
+           t == quests::QuestType::Deliver || t == quests::QuestType::Treasure;
 }
 
 const std::vector<Place>& placesIn(i32 sx, i32 sz, u64 seed,
@@ -139,12 +147,11 @@ const std::vector<Place>& placesIn(i32 sx, i32 sz, u64 seed,
     auto surface = [&](i32 x, i32 z) { return glm::ivec3{ x, terrain.surfaceHeight(x, z), z }; };
     if (const auto v = world::villageAt(sx, sz, seed, &terrain); v.exists)
         out.push_back({ PlaceKind::Village, (u8)v.style, v.center });
-    // У подземелья наверху — только вход; без входа оно запечатано и
-    // с поверхности его не видно — места нет.
-    if (const auto d = world::dungeonAt(sx, sz, seed); d.exists) {
+    // У подземелья наверху — только вход (подземелье без входа на суше
+    // не строится вовсе, dungeonAt).
+    if (const auto d = world::dungeonAt(sx, sz, seed, terrain); d.exists) {
         const glm::ivec2 door = world::dungeonEntrance(d.center, d.seed);
-        if (world::dungeonEntranceFits(terrain, door.x, door.y))
-            out.push_back({ PlaceKind::Dungeon, 0, surface(door.x, door.y) });
+        out.push_back({ PlaceKind::Dungeon, 0, surface(door.x, door.y) });
     }
     if (const auto t = world::treeDungeonAt(sx, sz, seed, &terrain); t.exists)
         out.push_back({ PlaceKind::TreeDungeon, 0, surface(t.center.x, t.center.z) });
@@ -315,7 +322,7 @@ bool isQuestTarget(ecs::Registry& reg, ecs::Entity pe, const Place& p) {
 
 bool questPlace(const quests::Quest& q, u64 seed, const world::TerrainGenerator& terrain,
                 Place& out) {
-    if (!questHasPlace(q)) return false;
+    if (!questHasPlace(q) || errandPoint(q)) return false;
     const glm::ivec3 t = q.tmpl.targetLocation;
     const f32 x = (f32)t.x + 0.5f, z = (f32)t.z + 0.5f;
     f32 best = (f32)(QUEST_MATCH_RADIUS * QUEST_MATCH_RADIUS);

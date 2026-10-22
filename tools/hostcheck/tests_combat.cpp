@@ -79,7 +79,7 @@ void testHollowEncounter() {
     for (i32 r = 0; r < 12 && !site.exists; ++r)
         for (i32 a = -r; a <= r && !site.exists; ++a)
             for (i32 b = -r; b <= r && !site.exists; ++b)
-                if (std::max(std::abs(a), std::abs(b)) == r) site = world::dungeonAt(a, b, SEED);
+                if (std::max(std::abs(a), std::abs(b)) == r) site = world::dungeonAt(a, b, SEED, mgr.generator());
     check(site.exists, "подземелье для встречи нашлось");
     if (!site.exists) { jobs::gJobs.stop(); return; }
     const glm::vec3 mid{ (f32)site.center.x + 0.5f, (f32)site.center.y, (f32)site.center.z + 0.5f };
@@ -285,7 +285,7 @@ void testDungeonGarrison() {
     for (i32 r = 0; r < 12 && !site.exists; ++r)
         for (i32 a = -r; a <= r && !site.exists; ++a)
             for (i32 b = -r; b <= r && !site.exists; ++b)
-                if (std::max(std::abs(a), std::abs(b)) == r) site = world::dungeonAt(a, b, SEED);
+                if (std::max(std::abs(a), std::abs(b)) == r) site = world::dungeonAt(a, b, SEED, mgr.generator());
     check(site.exists, "подземелье нашлось");
     if (!site.exists) { jobs::gJobs.stop(); return; }
     const world::DungeonLayout L = world::dungeonLayout(site.center.x, site.center.z, site.seed);
@@ -1206,7 +1206,7 @@ void testLairHoldsOneBeast() {
             // деревенской площади означала бы, что деревня перестала
             // быть местом, куда возвращаются.
             if (world::villageAt(sx, sz, SEED, &gen).exists ||
-                world::dungeonAt(sx, sz, SEED).exists ||
+                world::dungeonAt(sx, sz, SEED, gen).exists ||
                 world::treeDungeonAt(sx, sz, SEED, &gen).exists)
                 ++onStructures;
             if (!found.exists) found = l;

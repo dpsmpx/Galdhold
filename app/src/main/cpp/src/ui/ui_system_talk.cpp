@@ -361,7 +361,6 @@ void UiSystem::drawReputationScreen(player::Player& player) {
     using factions::FactionId;
     FactionId facs[] = {
         FactionId::Villagers, FactionId::Traders, FactionId::Mages,
-        FactionId::Bandits,   FactionId::Wildlings,
     };
 
     // Ряды фракций — в области меню, а не от постоянных 80 и 150
@@ -371,8 +370,8 @@ void UiSystem::drawReputationScreen(player::Player& player) {
     // И не шире REP_ROW_MAX_W_DP, по центру: во всю ширину имя
     // фракции стояло у левого края, полоса — у правого, а между ними
     // пустело полэкрана. Не влезают в высоту — встают в два столбца:
-    // на телефоне видно было три фракции из пяти, на мониторе —
-    // четыре, и прокрутки не было. Окно — по рядам.
+    // когда фракций было пять, на телефоне видно было три, на мониторе
+    // — четыре, и прокрутки не было. Окно — по рядам.
     constexpr u32 FACS = (u32)(sizeof(facs) / sizeof(facs[0]));
     const Rect full = layout_.menuArea();
     const u32 fit1 = layout_.cardGrid(full, 1, REP_ROW_H_DP).rowsVisible();

@@ -56,7 +56,7 @@ DialogueNode readNode(data::Table& t, data::Errors& err) {
         ch.action = (DialogueAction)c.choice(
             "action",
             { "none", "accept_quest", "complete_quest", "open_trade", "open_craft",
-              "heal", "end", "reputation_check", "gift_weapon", "teach_parry",
+              "heal", "end", "gift_weapon", "teach_parry",
               "learn_resonance", "ask_around" },
             (u32)DialogueAction::None, err);
         ch.nextNodeId = (u32)c.integer("next", 0, err);
@@ -173,59 +173,6 @@ void translateNodes(std::vector<DialogueNode>& nodes) {
 
 } // namespace
 
-// ============================================================
-// Условия вариантов
-// ============================================================
-bool choiceIsAvailable(ecs::Registry& reg,
-                       u32 playerEntity,
-                       const DialogueChoice& choice,
-                       u32 offeredQuestEntity)
-{
-    if (choice.requireFaction != FactionId::None) {
-        auto* rep = reg.get<Reputation>(playerEntity);
-        if (!rep) return false;
-        ReputationTier t = rep->tier(choice.requireFaction);
-        if ((i8)t < (i8)choice.requireMinTier) return false;
-    }
-
-    if (choice.requireQuestId != 0) {
-        auto* log = reg.get<quests::QuestLog>(playerEntity);
-        if (!log) return false;
-        // Проверяем наличие квеста в активных с этим id
-        for (auto qe : log->activeQuests) {
-            auto* q = reg.get<quests::Quest>(qe);
-            if (q && q->id == choice.requireQuestId) return true;
-        }
-        return false;
-    }
-
-    // AcceptQuest — доступно только если у NPC есть предложенный квест
-    if (choice.action == DialogueAction::AcceptQuest) {
-        if (offeredQuestEntity == 0) return false;
-        auto* q = reg.get<quests::Quest>(offeredQuestEntity);
-        if (!q) return false;
-        if (q->state != quests::QuestState::Available) return false;
-    }
-
-    // CompleteQuest — доступно только если есть активный Completed квест
-    if (choice.action == DialogueAction::CompleteQuest) {
-        auto* log = reg.get<quests::QuestLog>(playerEntity);
-        if (!log) return false;
-        bool anyReady = false;
-        for (auto qe : log->activeQuests) {
-            auto* q = reg.get<quests::Quest>(qe);
-            if (q && q->giverId == 0) continue;
-            if (q && q->state == quests::QuestState::Completed) {
-                anyReady = true;
-                break;
-            }
-        }
-        if (!anyReady) return false;
-    }
-
-    return true;
-}
-
 u32 memoryNode(const settlement::Memory& m) {
     using settlement::Bond;
     using settlement::MemoryKind;
@@ -322,6 +269,33 @@ ecs::Entity offerNextChapter(ecs::Registry& reg, world::ChunkManager& world,
     const auto* tag = reg.get<NpcTag>(npcEntity);
     return quests::offerStoryChapter(reg, world, player, npcPos,
                                      tag ? tag->home : settlement::NO_SETTLEMENT);
+}
+
+/// Поселение жителя (NpcTag::home): его склад и казна. Посыльный — ничей.
+settlement::Settlement* npcHome(ecs::Registry& reg, u32 npcEntity) {
+    const auto* tag = reg.get<NpcTag>(npcEntity);
+    auto* all = reg.service<settlement::Settlements>();
+    return tag && hasHome(*tag) && all ? all->find(tag->home) : nullptr;
+}
+
+/// Сутки поселений, которые закроет полночь (settlement::dayOf + 1).
+u64 settlementDay(ecs::Registry& reg) {
+    const auto* all = reg.service<settlement::Settlements>();
+    return all ? settlement::dayOf(all->time()) + 1 : 0;
+}
+
+/// Можно ли взять «доставь» у этой деревни: одно за раз — вещь со склада
+/// уже в сумке, второе взятие тянуло бы склад без дела; и одно на
+/// деревню в сутки — иначе дело без труда, взятое раз в пять секунд,
+/// кормило бы наградой из казны (Settlement::errandDay).
+bool canTakeDelivery(ecs::Registry& reg, u32 playerEntity, const settlement::Settlement& home) {
+    if (home.errandDay == settlementDay(reg)) return false;
+    if (const auto* log = reg.get<quests::QuestLog>(playerEntity))
+        for (auto qe : log->activeQuests)
+            if (const auto* q = reg.get<quests::Quest>(qe);
+                q && q->tmpl.type == quests::QuestType::Deliver && q->isActive())
+                return false;
+    return true;
 }
 
 /// Узел предложения: описание задания `offered`, где его место —
@@ -554,6 +528,15 @@ bool startDialogue(ecs::Registry& reg,
             opts.seed         = opts.giverId * 0xABCDEFULL + playerLevel;
             // Разведка — к месту, которого игрок не знает (3.3.4, 6.2).
             opts.known        = reg.get<map::KnownMap>(playerEntity);
+            // Дело к жителю своей деревни — «доставь» и «защити»
+            // (решение автора 22 октября 2026). «Доставь» — одно за
+            // раз и одно на деревню в сутки (canTakeDelivery).
+            if (settlement::Settlement* home = npcHome(reg, npcEntity)) {
+                opts.village      = home;
+                opts.giverKey     = npcTag->persistKey;
+                opts.allowDefend  = true;
+                opts.allowDeliver = canTakeDelivery(reg, playerEntity, *home);
+            }
 
             // Репутация
             if (auto* rep = reg.get<Reputation>(playerEntity)) {
@@ -588,11 +571,10 @@ bool startDialogue(ecs::Registry& reg,
         if (log) {
             bool anyReady = false;
             const u64 speaker = reg.stableId(reg.fromId(npcEntity));
+            const auto* inv = reg.get<items::Inventory>(playerEntity);
             for (auto qe : log->activeQuests) {
                 auto* q = reg.get<quests::Quest>(qe);
-                if (!q || q->state != quests::QuestState::Completed) continue;
-                const bool sameGiver = q->giverId == 0 || q->giverId == speaker;
-                if (sameGiver) { anyReady = true; break; }
+                if (q && quests::turnsInWith(*q, speaker, inv)) { anyReady = true; break; }
             }
             if (anyReady) {
                 // Добавляем к корневому узлу вариант «сдать квест»
@@ -614,17 +596,6 @@ bool startDialogue(ecs::Registry& reg,
 // ============================================================
 // applyChoice
 // ============================================================
-namespace {
-
-/// Поселение жителя (NpcTag::home): его склад и казна. Посыльный — ничей.
-settlement::Settlement* npcHome(ecs::Registry& reg, u32 npcEntity) {
-    const auto* tag = reg.get<NpcTag>(npcEntity);
-    auto* all = reg.service<settlement::Settlements>();
-    return tag && hasHome(*tag) && all ? all->find(tag->home) : nullptr;
-}
-
-} // namespace
-
 bool applyChoice(ecs::Registry& reg,
                  world::ChunkManager& world,
                  ActiveDialogue& dlg,
@@ -702,6 +673,34 @@ bool applyChoice(ecs::Registry& reg,
             dlg.active = false; return false;
         }
 
+        // «Доставь»: вещь — со склада деревни в сумку (решение автора
+        // 22 октября 2026). Склад с тех пор, как задание предложили,
+        // убыл — нести, сколько есть; нечего — задание не берётся.
+        if (q->tmpl.type == quests::QuestType::Deliver) {
+            settlement::Settlement* home = npcHome(reg, dlg.npcEntity);
+            auto* inv = reg.get<items::Inventory>(dlg.playerEntity);
+            const u16 item = q->tmpl.targetItemId;
+            // Предложено раньше — правило то же, что при выдаче: одно за
+            // раз и одно на деревню в сутки.
+            const bool may = home && inv && canTakeDelivery(reg, dlg.playerEntity, *home);
+            const u32 got = may && q->tmpl.requiredCount > 0
+                          ? home->take(item, (u32)q->tmpl.requiredCount) : 0u;
+            if (got == 0) { dlg.active = false; return false; }
+            home->errandDay = settlementDay(reg);
+            home->touched = true;
+            q->tmpl.requiredCount = (i32)got;
+            const items::AddResult res = inv->addItem(item, (u16)got);
+            // Не влезло в сумку — к ногам, как всякая выданная вещь.
+            if (res.leftover > 0)
+                if (const auto* tf = reg.get<ecs::Transform>(dlg.playerEntity)) {
+                    items::ItemStack drop{};
+                    drop.itemId = item;
+                    drop.count  = res.leftover;
+                    items::spawnPickup(reg, tf->position + glm::vec3(0.f, 0.6f, 0.f),
+                                       drop, glm::vec3(0.f, 2.5f, 0.f));
+                }
+        }
+
         // Переводим квест в Active
         q->state = quests::QuestState::Active;
         q->ownerId     = reg.stableId(reg.fromId(dlg.playerEntity));
@@ -731,13 +730,11 @@ bool applyChoice(ecs::Registry& reg,
         // же и после загрузки, и после того, как житель ушёл из памяти
         // и вернулся.
         const u64 speaker = reg.stableId(reg.fromId(dlg.npcEntity));
+        const auto* inv = reg.get<items::Inventory>(dlg.playerEntity);
         const char* storyReply = nullptr;
         for (auto qe : log->activeQuests) {
             auto* q = reg.get<quests::Quest>(qe);
-            if (!q) continue;
-            if (q->state != quests::QuestState::Completed) continue;
-            const bool sameGiver = q->giverId == 0 || q->giverId == speaker;
-            if (!sameGiver) continue;
+            if (!q || !quests::turnsInWith(*q, speaker, inv)) continue;
 
             // «Принеси» — это обмен: сперва отдать, потом получить.
             // Не хватило принесённого — квест не сдаётся, и игрок
@@ -756,7 +753,13 @@ bool applyChoice(ecs::Registry& reg,
             // золото бралось из ниоткуда). Пустая казна — как прежде:
             // обещанное игроку не урезается.
             if (settlement::Settlement* home = npcHome(reg, dlg.npcEntity)) {
-                if (carried != items::ITEM_NONE && q->tmpl.requiredCount > 0)
+                // Доставленное — получателю в руки, в его личный запас:
+                // склад отдал его при взятии задания.
+                settlement::Resident* to = q->tmpl.type == quests::QuestType::Deliver
+                                         ? home->resident(q->partnerKey) : nullptr;
+                if (to && carried != items::ITEM_NONE && q->tmpl.requiredCount > 0)
+                    settlement::addStock(to->own, carried, (u32)q->tmpl.requiredCount);
+                else if (carried != items::ITEM_NONE && q->tmpl.requiredCount > 0)
                     home->put(carried, (u32)q->tmpl.requiredCount);
                 if (got.gold > 0)
                     home->take(items::ITEM_GOLD_COIN, (u32)std::min<u64>(got.gold, 0xFFFFFFFFull));

@@ -44,7 +44,6 @@
 #                       gust_seal | dart
 #   bound               привязан к навыку: не выбросить и не продать
 #   forgets_attributes  выпитый возвращает вложенные очки атрибутов
-#   craft_level         уровень, с которого предмет можно сделать
 
 # ============ Материалы: блоки ============
 #
@@ -183,6 +182,29 @@ kind = "block"
 stack = 64
 value = 3
 block = "brick"
+
+# Солома кровли и фонарь деревни — свой предмет, как у прочих блоков
+# (аудит связности, §3.8; решение 17 октября 2026).
+[thatch]
+name = "Thatch"
+kind = "block"
+stack = 64
+value = 1
+block = "thatch"
+
+[lantern]
+name = "Lantern"
+kind = "block"
+stack = 64
+value = 3
+block = "lantern"
+
+[glass]
+name = "Glass"
+kind = "block"
+stack = 64
+value = 2
+block = "glass"
 
 # Факел. Стопка большая: в пещеру их берут пачками.
 [torch]
@@ -859,3 +881,79 @@ name = "Gold"
 kind = "currency"
 stack = 9999
 value = 1
+
+# Мелкие вещи интерьеров — свой предмет (решение автора 22 октября 2026):
+# прежде ломались без следа; разбил — получил её, поставил — стоит,
+# повёрнутая по соседям. Мебель, очаг, решётка и кости дают материал
+# (also_from у древесины, камня, слитка и кости).
+
+[prop_sack]
+name = "Sack"
+kind = "block"
+stack = 64
+value = 1
+block = "prop_sack"
+
+[prop_bucket]
+name = "Bucket"
+kind = "block"
+stack = 64
+value = 2
+block = "prop_bucket"
+
+[prop_books]
+name = "Books"
+kind = "block"
+stack = 64
+value = 3
+block = "prop_books"
+
+[prop_dishes]
+name = "Dishes"
+kind = "block"
+stack = 64
+value = 2
+block = "prop_dishes"
+
+[prop_candle]
+name = "Candle"
+kind = "block"
+stack = 64
+value = 1
+block = "prop_candle"
+
+[prop_herbs]
+name = "Drying Herbs"
+kind = "block"
+stack = 64
+value = 1
+block = "prop_herbs"
+
+[prop_sheaf]
+name = "Wheat Sheaf"
+kind = "block"
+stack = 64
+value = 1
+block = "prop_sheaf"
+
+[prop_ore_basket]
+name = "Ore Basket"
+kind = "block"
+stack = 16
+value = 3
+block = "prop_ore_basket"
+
+[prop_pelts]
+name = "Stretched Hide"
+kind = "block"
+stack = 16
+value = 3
+block = "prop_pelts"
+
+[prop_chain]
+name = "Chains"
+kind = "block"
+stack = 64
+value = 2
+block = "prop_chain"
+

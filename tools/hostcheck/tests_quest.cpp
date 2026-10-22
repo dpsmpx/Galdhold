@@ -464,25 +464,30 @@ void testQuestTemplatesHaveOneShape() {
 
     mobs::mobRegistry();
 
-    auto count = [](const char* s, const char* what) {
-        int n = 0;
+    // Подстановки шаблона по порядку: «%s» — s, «%d» — d.
+    auto shape = [](const char* s) {
+        std::string out;
         for (const char* p = s; *p; ++p)
-            if (p[0] == '%' && p[1] == what[0]) ++n;
-        return n;
+            if (p[0] == '%' && (p[1] == 's' || p[1] == 'd')) out += p[1];
+        return out;
     };
 
     // Какие подстановки ждёт шаблон — определяет ТИП задания, а не
-    // вкус: questTitle() и questDescription() передают имя цели
-    // только «убить» и «принести», число — им же и «защитить», а
-    // остальным не передают ничего. Шаблон, просящий больше, читает
-    // аргумент, которого нет.
+    // вкус: questTitle() и questDescription() передают их в этом
+    // порядке. «Убить» и «принести» — имя цели и число; «защитить» —
+    // кто, где и сколько секунд; «отнести» — что, сколько и кому (дело
+    // к жителю, решение автора 22 октября 2026); остальным — ничего.
+    // Шаблон, просящий больше или в другом порядке, читает не тот
+    // аргумент.
     //
     // Так уже было: два шаблона «дойти» просили «%s», и игрок видел
     // в журнале проценты с эс — подстановки для них не делали вовсе.
-    auto wants = [](quests::QuestType ty, bool& name, bool& num) {
-        name = (ty == quests::QuestType::Kill ||
-                ty == quests::QuestType::Collect);
-        num  = name || (ty == quests::QuestType::Defend);
+    auto wants = [](quests::QuestType ty, std::string& title, std::string& desc) {
+        const bool named = ty == quests::QuestType::Kill || ty == quests::QuestType::Collect;
+        title = named ? "s" : "";
+        desc  = named ? "sd"
+              : ty == quests::QuestType::Defend  ? "ssd"
+              : ty == quests::QuestType::Deliver ? "sds" : "";
     };
 
     int titlesBad = 0, descsBad = 0, checked = 0;
@@ -493,27 +498,10 @@ void testQuestTemplatesHaveOneShape() {
                 ty, (quests::QuestDifficulty)d);
             if (!def.titlePattern || !def.descPattern) continue;
             ++checked;
-
-            bool wantName = false, wantNum = false;
-            wants(ty, wantName, wantNum);
-
-            // Заголовок: имя — если тип его даёт, и никогда число.
-            if (count(def.titlePattern, "s") != (wantName ? 1 : 0) ||
-                count(def.titlePattern, "d") != 0) ++titlesBad;
-
-            // Описание: ровно то, что тип передаёт, и ничего сверх.
-            const int ds = count(def.descPattern, "s");
-            const int dd = count(def.descPattern, "d");
-            if (ds != (wantName ? 1 : 0) || dd != (wantNum ? 1 : 0)) {
-                ++descsBad;
-                continue;
-            }
-            // Порядок: сперва имя, потом число — как их и передают.
-            if (ds == 1 && dd == 1) {
-                const char* ps = std::strstr(def.descPattern, "%s");
-                const char* pd = std::strstr(def.descPattern, "%d");
-                if (ps > pd) ++descsBad;
-            }
+            std::string wantTitle, wantDesc;
+            wants(ty, wantTitle, wantDesc);
+            if (shape(def.titlePattern) != wantTitle) ++titlesBad;
+            if (shape(def.descPattern) != wantDesc) ++descsBad;
         }
     {
         char m[140];
@@ -524,7 +512,7 @@ void testQuestTemplatesHaveOneShape() {
     }
     check(checked >= 20, "шаблоны есть, и их много");
     check(titlesBad == 0, "заголовок просит ровно то, что ему дают");
-    check(descsBad == 0, "и описание тоже: сперва имя, потом число");
+    check(descsBad == 0, "и описание тоже: те подстановки и в том порядке, что ему дают");
 
     // И у всякого моба есть имя: его подставляют в текст, а нулевой
     // указатель там валит игру в printf, далеко от места ошибки.
@@ -765,7 +753,7 @@ void testSecretTreasureAndItsQuest() {
             // Под руинами, а не где попало: деревня, подземелье и
             // замок — чужие места.
             if (world::villageAt(sx, sz, SEED, &gen).exists ||
-                world::dungeonAt(sx, sz, SEED).exists ||
+                world::dungeonAt(sx, sz, SEED, gen).exists ||
                 world::treeDungeonAt(sx, sz, SEED, &gen).exists)
                 ++notRuin;
             if (!site.exists) site = t;

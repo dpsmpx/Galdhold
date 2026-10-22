@@ -290,11 +290,10 @@ SliceSite siteIn(SliceRole r, glm::ivec2 cell, const Axes& x, const SlicePlan& p
         case SliceRole::Ruin: {
             auto v = gridIn(cell, x.alongX, 24, 216, 24, 216, 16);
             orderByHash(v, seed, 0x51C4);
+            // Правило руины — то же, что у руины вне среза (ruinGroundFits),
+            // и под ней обязан встать клад.
             return firstFit(v, cell, gen, [&](i32 cx, i32 cz) {
-                constexpr i32 DRY = TerrainGenerator::SEA_LEVEL + 2;
-                return treasureGroundFits(gen.naturalSurfaceHeight(cx, cz)) &&
-                       gen.naturalSurfaceHeight(cx + 7, cz) >= DRY && gen.naturalSurfaceHeight(cx - 7, cz) >= DRY &&
-                       gen.naturalSurfaceHeight(cx, cz + 7) >= DRY && gen.naturalSurfaceHeight(cx, cz - 7) >= DRY;
+                return treasureGroundFits(gen.naturalSurfaceHeight(cx, cz)) && ruinGroundFits(gen, cx, cz);
             });
         }
 

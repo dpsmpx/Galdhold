@@ -9,6 +9,9 @@
 #include "tests_common.h"
 
 void testTerrain();
+void testOreByBiomeAndDepth();
+void testTundraWaterFreezes();
+void testPlacesStandOnLand();
 void testLandformHierarchy();
 void testRivers();
 void testGreedyMesh();
@@ -257,6 +260,7 @@ void testSettlementSituation();
 void testResidentMemory();
 void testQuestGoodsReachTheVillage();
 void testStoryChapterFromVillage();
+void testErrandsToVillagers();
 void testVisibleCircumstances();
 void testPropCatalog();
 void testDungeonBlocks();
@@ -280,6 +284,7 @@ void testVillagesDifferFromEachOther();
 void testBlockEconomy();
 void testStartFromNothing();
 void testHarvestRules();
+void testEveryBlockGivesItself();
 void testResourcesReachable();
 void testLeavesAreMaterial();
 void testMiningTakesTime();
@@ -419,6 +424,9 @@ int main(int argc, char** argv) {
     }
     std::printf("hostcheck: проверки логики\n");
     RUN(testTerrain);
+    RUN(testOreByBiomeAndDepth);
+    RUN(testTundraWaterFreezes);
+    RUN(testPlacesStandOnLand);
     RUN(testLandformHierarchy);
     RUN(testRivers);
     RUN(testGreedyMesh);
@@ -593,6 +601,7 @@ int main(int argc, char** argv) {
     RUN(testResidentMemory);
     RUN(testQuestGoodsReachTheVillage);
     RUN(testStoryChapterFromVillage);
+    RUN(testErrandsToVillagers);
     RUN(testVisibleCircumstances);
     RUN(testPropCatalog);
     RUN(testDungeonBlocks);
@@ -691,6 +700,7 @@ int main(int argc, char** argv) {
     RUN(testBlockEconomy);
     RUN(testStartFromNothing);
     RUN(testHarvestRules);
+    RUN(testEveryBlockGivesItself);
     RUN(testResourcesReachable);
     RUN(testLeavesAreMaterial);
     RUN(testMiningTakesTime);

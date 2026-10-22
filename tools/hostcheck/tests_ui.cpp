@@ -5296,7 +5296,7 @@ void testMenuFocusNavigation() {
 // Пауза, атрибуты и репутация — несколько строк. Лист во всю область
 // вокруг них на планшете пустовал на три четверти; теперь подложка
 // обжимает содержимое. Репутация вдобавок встаёт в два столбца, когда
-// пять фракций не влезают в высоту: на телефоне было видно три.
+// фракции не влезают в высоту: при пяти на телефоне было видно три.
 // ------------------------------------------------------------
 void testCompactMenuWindows() {
     group("окна по содержимому: пауза, атрибуты, репутация");
@@ -5331,7 +5331,7 @@ void testCompactMenuWindows() {
                           sz.w, sz.h, sz.pc ? " ПК" : "", NAMES[k], (double)off);
             check(off <= rig.sys.layout().dp(1.f) * 2.f, m);
         }
-        // Пять фракций видно всегда, а не три.
+        // Все фракции видно всегда, а не первые три.
         UiRig rig(sz.w, sz.h, sz.dpi, sz.pc);
         rig.sys.screen = ui::Screen::Reputation;
         std::vector<std::string> drawn;
@@ -5340,14 +5340,13 @@ void testCompactMenuWindows() {
         rig.sys.setTextSink(nullptr);
         u32 seen = 0;
         for (factions::FactionId f : { factions::FactionId::Villagers, factions::FactionId::Traders,
-                                       factions::FactionId::Mages, factions::FactionId::Bandits,
-                                       factions::FactionId::Wildlings }) {
+                                       factions::FactionId::Mages }) {
             for (const std::string& t : drawn)
                 if (t == factions::factionName(f)) { ++seen; break; }
         }
-        std::snprintf(m, sizeof(m), "%dx%d%s: видно фракций %u из 5", sz.w, sz.h,
+        std::snprintf(m, sizeof(m), "%dx%d%s: видно фракций %u из 3", sz.w, sz.h,
                       sz.pc ? " ПК" : "", seen);
-        check(seen == 5, m);
+        check(seen == 3, m);
 
         // Настройки: колонка не шире потолка — где места много,
         // колонок больше, а не строки длиннее.

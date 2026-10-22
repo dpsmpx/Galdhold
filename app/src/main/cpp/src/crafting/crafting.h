@@ -100,12 +100,7 @@ void gatherAvailable(const CraftContext& ctx,
 // железо — слитком у наковальни. Дешевле нового: полная починка
 // стоит примерно половину металла изделия.
 
-/// Как чинят предмет.
-struct RepairRule {
-    u16         material = 0;     ///< чем; ITEM_NONE — не чинится
-    u16         fullCost = 0;     ///< сколько на починку совсем сломанного
-    StationType station  = StationType::None;
-};
+/// Как чинят предмет — по записям [[repair]] из content/recipes.toml.
 RepairRule repairRuleFor(u16 itemId);
 
 /// Сколько материала уйдёт на вещь с износом `wear`: доля износа от

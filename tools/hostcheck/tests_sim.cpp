@@ -1849,11 +1849,25 @@ void testContentFiles() {
     {
         const auto& R = crafting::recipes();
         const auto& sticks = R.get(1);
-        check(R.count() == 56 && sticks.id == 1 && std::string(sticks.name) == "Sticks" &&
+        check(R.count() == 57 && sticks.id == 1 && std::string(sticks.name) == "Sticks" &&
               sticks.output.itemId == items::ITEM_STICK && sticks.output.count == 4 &&
               sticks.tool == world::Tool::Axe && sticks.toolTier == 1 &&
               sticks.inputs.size() == 1 && sticks.inputs[0].itemId == items::ITEM_WOOD,
               "первый рецепт в файле — палки из полена топором");
+        // Горн — и из камня, и из кирпича (решение автора 22 октября
+        // 2026): кирпичу и кладке подземелья есть во что идти, дорога к
+        // железу без покупок — через камень — остаётся.
+        bool fromStone = false, fromBrick = false;
+        for (const crafting::Recipe* r : R.findByOutput(items::ITEM_ANVIL))
+            for (const crafting::RecipeIngredient& in : r->inputs) {
+                if (in.itemId == items::ITEM_STONE && in.count == 12) fromStone = true;
+                if (in.itemId == items::ITEM_BRICK && in.count == 8) fromBrick = true;
+            }
+        items::Inventory masonry;
+        masonry.addItem(items::ITEM_DUNGEON_BRICK, 5);
+        masonry.addItem(items::ITEM_BRICK, 3);
+        check(fromStone && fromBrick && crafting::ingredientCount(masonry, items::ITEM_BRICK) == 8,
+              "наковальня с горном — из камня или из кирпича; тёмная кладка идёт за кирпич");
         const crafting::Recipe* hatchet = nullptr;
         const crafting::Recipe* staff = nullptr;
         for (const auto& r : R.all()) {
@@ -1887,6 +1901,35 @@ void testContentFiles() {
         check(witch.size() == 4 && witch[0].itemId == items::ITEM_CLOTH,
               "добыча с ведьмы прочитана из content/loot.toml");
     }
+    // ---- Починка: из content/recipes.toml, не из кода (Р8; аудит связности §3.9) ----
+    {
+        struct Want { u16 item, with, cost; crafting::StationType at; };
+        using crafting::StationType;
+        const Want want[] = {
+            { items::ITEM_FLINT_HATCHET,   items::ITEM_FLINT,      1, StationType::None },
+            { items::ITEM_WOODEN_SHOVEL,   items::ITEM_PLANK,      1, StationType::None },
+            { items::ITEM_STONE_PICKAXE,   items::ITEM_STONE,      2, StationType::None },
+            { items::ITEM_IRON_SWORD,      items::ITEM_IRON_INGOT, 2, StationType::Anvil },
+            { items::ITEM_HUNTER_KNIFE,    items::ITEM_IRON_INGOT, 1, StationType::Anvil },
+            { items::ITEM_HUNTING_BOW,     items::ITEM_WOOD,       1, StationType::Workbench },
+            { items::ITEM_HEAVY_CROSSBOW,  items::ITEM_IRON_INGOT, 2, StationType::Workbench },
+            { items::ITEM_ARCANE_BRACER,   items::ITEM_GOLD_INGOT, 3, StationType::Anvil },
+            { items::ITEM_LEATHER_TUNIC,   items::ITEM_LEATHER,    3, StationType::Workbench },
+            { items::ITEM_IRON_CHESTPLATE, items::ITEM_IRON_INGOT, 3, StationType::Anvil },
+        };
+        bool same = true;
+        for (const Want& w : want) {
+            const crafting::RepairRule r = crafting::repairRuleFor(w.item);
+            if (r.material != w.with || r.fullCost != w.cost || r.station != w.at) same = false;
+        }
+        u32 rules = 0;
+        for (u16 id = 1; id < items::ITEM_MAX_DEFS; ++id)
+            rules += crafting::repairRuleFor(id).material != items::ITEM_NONE;
+        char m[160];
+        std::snprintf(m, sizeof(m), "починка прочитана из content/recipes.toml: %u записей, "
+                      "образцы сходятся с прежней таблицей", rules);
+        check(same && rules == 27, m);
+    }
     {
         struct Mem : platform::Assets {
             std::string text;
@@ -1917,6 +1960,33 @@ void testContentFiles() {
         for (const std::string& e : same.list())
             if (e.find("это один вход") != std::string::npos) one = true;
         check(one, "назван вход, что идёт за другой вход того же рецепта");
+
+        // Починка — записями [[repair]] того же файла: чужой предмет,
+        // предмет без износа, пустая цена, вторая запись на тот же
+        // предмет и чужая станция названы каждая.
+        mem.text = "[[repair]]\nitem = \"mithril_sword\"\nwith = \"flint\"\ncost = 1\n"
+                   "[[repair]]\nitem = \"stick\"\nwith = \"flint\"\ncost = 1\n"
+                   "[[repair]]\nitem = \"iron_sword\"\nwith = \"iron_ingot\"\ncost = 0\n"
+                   "[[repair]]\nitem = \"flint_hatchet\"\nwith = \"flint\"\ncost = 1\n"
+                   "[[repair]]\nitem = \"flint_hatchet\"\nwith = \"stone\"\ncost = 1\n"
+                   "[[repair]]\nitem = \"iron_axe\"\nwith = \"iron_ingot\"\ncost = 2\nstation = \"forge\"\n";
+        data::Errors rerr;
+        check(!crafting::RecipeRegistry::load(mem, rerr), "починка с ошибками не проходит");
+        bool rItem = false, rWear = false, rCost = false, rTwice = false, rStation = false;
+        for (const std::string& e : rerr.list()) {
+            if (e.find("[repair 1] item") != std::string::npos) rItem = true;
+            if (e.find("[repair 2] item") != std::string::npos && e.find("не изнашивается") != std::string::npos) rWear = true;
+            if (e.find("[repair 3] cost") != std::string::npos) rCost = true;
+            if (e.find("[repair 5] item") != std::string::npos && e.find("уже чинится") != std::string::npos) rTwice = true;
+            if (e.find("[repair 6] station") != std::string::npos) rStation = true;
+        }
+        check(rItem && rWear && rCost && rTwice && rStation,
+              "названы чужой предмет, предмет без износа, пустая цена, вторая запись и чужая станция");
+        check(crafting::repairRuleFor(items::ITEM_FLINT_HATCHET).material == items::ITEM_FLINT &&
+              crafting::repairRuleFor(items::ITEM_IRON_SWORD).material == items::ITEM_NONE &&
+              crafting::repairRuleFor(items::ITEM_STICK).material == items::ITEM_NONE &&
+              crafting::repairRuleFor(items::ITEM_IRON_AXE).material == items::ITEM_NONE,
+              "чинится только по верной записи, первая из двух — в силе");
 
         mem.text = "[dragon]\ndrops = [ { item = \"bone\" } ]\n"
                    "[wolf]\ndrops = [ { item = \"bone\", chance = 1.5 } ]\n";

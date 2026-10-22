@@ -6004,3 +6004,57 @@ void testSkillPointsFromLevel() {
     check(gained == 1 && tree->unspentPoints == after + progression::SKILL_POINTS_PER_LEVEL,
           "новый уровень — новое очко");
 }
+
+// ------------------------------------------------------------
+// Ничто не ломается без следа (аудит связности, §3.8): что добыл, то
+// и поставишь (решение 17 октября 2026) — солома, фонарь, стекло и
+// мелкие вещи интерьеров (решение автора 22 октября 2026) отдают себя.
+// Прежде они ломались без следа. Материал вместо блока — по задумке:
+// с кроны — листья и ветки, ствол и мебель — древесина, очаг — камень,
+// решётка — железо, кости — кость, щебень — кремень (also_from).
+// ------------------------------------------------------------
+void testEveryBlockGivesItself() {
+    group("ничто не ломается без следа; предмет-блок ставит тот же блок");
+    world::blocks();
+    items::items();
+    std::string nothing, other;
+    u32 checked = 0;
+    for (u16 b = 1; b < world::BLOCK_COUNT; ++b) {
+        if (b == world::WATER || b == world::LAVA) continue;
+        // Ломается ли хоть чем-нибудь: руками или лучшим инструментом.
+        bool breaks = items::harvestSeconds(b, items::ITEM_NONE) >= 0.f;
+        for (u16 t = 1; t < items::ITEM_MAX_DEFS && !breaks; ++t)
+            if (items::items().get(t).name && items::items().isTool(t))
+                breaks = items::harvestSeconds(b, t) >= 0.f;
+        if (!breaks) continue;
+        // Паутина — сторожевая нить: рвётся и ничего не даёт (своё
+        // выражение, не нить соседних игр; ROADMAP/Защита проекта).
+        if (b == world::PROP_COBWEB) continue;
+        ++checked;
+        std::vector<items::ItemStack> out;
+        items::harvestDrops(b, 1, out, 0x51DEull + b);
+        const char* name = world::blocks().get(b).name;
+        if (out.empty() || out[0].itemId == items::ITEM_NONE) {
+            nothing += nothing.empty() ? name : std::string(", ") + name;
+            continue;
+        }
+        const items::ItemDef& d = items::items().get(out[0].itemId);
+        if (d.category == items::ItemCategory::Block && d.payload.blockId != b &&
+            b != world::TRUNK && b != world::CACTUS_CORE && !world::isPropBlock(b))
+            other += other.empty() ? name : std::string(", ") + name;
+    }
+    char m[400];
+    std::snprintf(m, sizeof(m), "ломаемых блоков %u; без следа: %.300s", checked,
+                  nothing.empty() ? "нет" : nothing.c_str());
+    check(checked > 40 && nothing.empty(), m);
+    std::snprintf(m, sizeof(m), "ставят чужой блок: %.300s", other.empty() ? "нет" : other.c_str());
+    check(other.empty(), m);
+    const auto& r = items::items();
+    check(r.blockToItem(world::THATCH) == items::ITEM_THATCH &&
+              r.blockToItem(world::LANTERN) == items::ITEM_LANTERN &&
+              r.blockToItem(world::GLASS) == items::ITEM_GLASS &&
+              r.blockToItem(world::PROP_CANDLE) == items::ITEM_PROP_CANDLE &&
+              r.blockToItem(world::PROP_COBWEB) == items::ITEM_NONE &&
+              r.blockToItem(world::PROP_TABLE) == items::ITEM_WOOD,
+          "солома, фонарь, стекло и мелкие вещи — свои предметы; стол — древесина; паутина — ничего");
+}

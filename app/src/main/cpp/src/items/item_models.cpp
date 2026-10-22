@@ -1328,7 +1328,11 @@ bool buildModel(u16 id, VoxelModel& out) {
             case world::ANVIL:         out = anvil();        break;
             case world::ALCHEMY_TABLE: out = alchemyTable(); break;
             case world::ENCHANT_ALTAR: out = altar();        break;
-            default:                   out = miniBlock(def.payload.blockId); break;
+            default:
+                // Вещь интерьера — та же модель, что у неё в мире.
+                out = world::isPropBlock(def.payload.blockId) ? propModel(def.payload.blockId)
+                                                              : miniBlock(def.payload.blockId);
+                break;
         }
         return true;
     }

@@ -61,6 +61,7 @@
 #include "quests/quest_generator.h"
 #include "quests/story.h"
 #include "quests/quest_def.h"
+#include "quests/errands.h"
 #include "combat/status_effects.h"
 #include "combat/focus.h"
 #include "combat/hurt_marks.h"

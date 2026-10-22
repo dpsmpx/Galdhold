@@ -14,6 +14,7 @@ STRICT_FP_BEGIN
 #include "../debug/game_metrics.h"
 #include "flora.h"
 #include "slice.h"
+#include "../sim/keyed_random.h"
 #include <array>
 #include <memory>
 #include "../core/log.h"
@@ -35,7 +36,7 @@ namespace {
 ///
 /// Определение ниже, рядом с раскладкой структур: она объявлена
 /// дальше по тексту, а нужна здесь.
-bool structureBlocks(i32 wx, i32 wz, u64 seed);
+bool structureBlocks(i32 wx, i32 wz, u64 seed, const TerrainGenerator* terrain);
 bool roadBlocks(i32 wx, i32 wz, u64 seed, const TerrainGenerator* terrain);
 bool castleBlocks(i32 wx, i32 wz, u64 seed, const TerrainGenerator* terrain);
 } // namespace
@@ -120,8 +121,8 @@ void applyOres(Chunk& chunk, const FeatureContext& ctx) {
     Chunk::Draft& vox = chunk.draft();
     // Обходятся жилы, а не воксели. Прежде каждый воксель камня
     // спрашивал 27 соседних клеток (TerrainGenerator::oreAt): в горном
-    // чанке это миллионы хэшей — ради жил, которых выше 84-го блока нет
-    // вовсе, и такой чанк генерировался втрое дольше обычного.
+    // чанке это миллионы хэшей, и такой чанк генерировался втрое дольше
+    // обычного.
     //
     // Ответ тот же, что у oreAt, до вокселя: там из перекрывшихся жил
     // побеждает клетка, меньшая по (y, z, x), — здесь жилы кладутся от
@@ -140,11 +141,22 @@ void applyOres(Chunk& chunk, const FeatureContext& ctx) {
     const i32 cz0 = (baseZ >> 2) - 1, cz1 = ((baseZ + CHUNK_SIZE - 1) >> 2) + 1;
     const i32 cy1 = std::min(top, CHUNK_SIZE_Y - 1) / C + 1;
 
+    // Колонка столбика клеток (oreColumn) — по разу на столбик: биом и
+    // глубина жилы — по ней. Своя колонка чанка — из готовой карты,
+    // чужая — тем же запросом, что у соседа.
+    constexpr i32 SPAN = CHUNK_SIZE / C + 2;
+    static thread_local TerrainGenerator::Column cols[SPAN][SPAN];
+    for (i32 vcz = cz0; vcz <= cz1; ++vcz)
+        for (i32 vcx = cx0; vcx <= cx1; ++vcx) {
+            const i32 wx = vcx * C + C / 2, wz = vcz * C + C / 2;
+            cols[vcz - cz0][vcx - cx0] = ctx.columnAt(wx - baseX, wz - baseZ, wx, wz);
+        }
+
     for (i32 vcy = cy1; vcy >= -1; --vcy)
         for (i32 vcz = cz1; vcz >= cz0; --vcz)
             for (i32 vcx = cx1; vcx >= cx0; --vcx) {
                 Vein v;
-                if (!terrain.oreVeinAt(vcx, vcy, vcz, v)) continue;
+                if (!terrain.oreVeinAt(vcx, vcy, vcz, cols[vcz - cz0][vcx - cx0], v)) continue;
                 const f32 r2 = v.radius * v.radius;
                 const i32 x0 = std::max(0, (i32)std::floor(v.center.x - v.radius) - baseX);
                 const i32 x1 = std::min(CHUNK_SIZE - 1, (i32)std::ceil(v.center.x + v.radius) - baseX);
@@ -570,7 +582,11 @@ namespace {
 ///
 /// Запас в четыре блока: крона шире ствола, и дерево вплотную к стене
 /// накрывает крышу.
-bool structureBlocks(i32 wx, i32 wz, u64 seed) {
+///
+/// С рельефом — то, что встало: подземелье — по его входу (dungeonAt
+/// берёт одну из раскладок), руина и алтарь, которым не нашлось земли,
+/// места не занимают. Без рельефа — по сетке, как прежде.
+bool structureBlocks(i32 wx, i32 wz, u64 seed, const TerrainGenerator* terrain) {
     constexpr i32 MARGIN = 4;
     const i32 sx = (i32)std::floor((f32)wx / (f32)structs::SUPER_BLOCKS);
     const i32 sz = (i32)std::floor((f32)wz / (f32)structs::SUPER_BLOCKS);
@@ -584,7 +600,12 @@ bool structureBlocks(i32 wx, i32 wz, u64 seed) {
             if (L.kind == structs::Dungeon) {
                 const glm::ivec3 hall{ (L.minBlock.x + L.maxBlock.x) / 2, 0,
                                        (L.minBlock.z + L.maxBlock.z) / 2 };
-                const glm::ivec2 door = dungeonEntrance(hall, L.seed);
+                glm::ivec2 door = dungeonEntrance(hall, L.seed);
+                if (terrain) {
+                    const DungeonSite d = dungeonAt(sx + dx, sz + dz, seed, *terrain);
+                    if (!d.exists) continue;
+                    door = dungeonEntrance(d.center, d.seed);
+                }
                 // Сторожка (±WALL_R) с крыльцом до +7 по X.
                 if (wx >= door.x - 4 - MARGIN && wx <= door.x + 7 + MARGIN &&
                     std::abs(wz - door.y) <= 4 + MARGIN)
@@ -593,6 +614,12 @@ bool structureBlocks(i32 wx, i32 wz, u64 seed) {
             }
             if (wx < L.minBlock.x - MARGIN || wx > L.maxBlock.x + MARGIN) continue;
             if (wz < L.minBlock.z - MARGIN || wz > L.maxBlock.z + MARGIN) continue;
+            // Земля решается после рамки: точка в рамке — редкость.
+            if (terrain && L.kind == structs::Ruin && !ruinAt(sx + dx, sz + dz, seed, terrain).exists)
+                continue;
+            if (terrain && L.kind == structs::Altar &&
+                !altarGroundFits(*terrain, (L.minBlock.x + L.maxBlock.x) / 2, (L.minBlock.z + L.maxBlock.z) / 2))
+                continue;
             return true;
         }
     return false;
@@ -629,7 +656,7 @@ bool castleBlocks(i32 wx, i32 wz, u64 seed, const TerrainGenerator* terrain) {
 } // namespace
 
 bool buildingNear(i32 wx, i32 wz, u64 worldSeed, const TerrainGenerator* terrain) {
-    return structureBlocks(wx, wz, worldSeed) || roadBlocks(wx, wz, worldSeed, terrain) ||
+    return structureBlocks(wx, wz, worldSeed, terrain) || roadBlocks(wx, wz, worldSeed, terrain) ||
            castleBlocks(wx, wz, worldSeed, terrain);
 }
 
@@ -1150,7 +1177,7 @@ void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
     VillageSite site;
     site.exists = true;
     site.seed = h;
-    site.style = villageStyleOf(h);
+    site.style = villageStyleOf(h, *ctx.terrain, cx, cz);
     site.center = { cx, wy, cz };
     VillagePlot plots[VILLAGE_PLOTS_MAX];
     const i32 plotCount = (i32)villagePlots(site, *ctx.terrain, ctx.seed, plots);
@@ -1250,6 +1277,10 @@ void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L)
         for (u32 k = 0; k < yard.count; ++k) {
             const YardPiece& y = yard.pieces[k];
             const i32 wx = back.x + y.u, wz = back.y + y.v;
+            // Утварь не ложится на дорожку от двери — ни свою, ни
+            // соседскую: задний угол двора бывает у чужого крыльца, и
+            // поленница перегораживала соседу путь к колодцу.
+            if (yardOnWalk(y, wx, wz, walk)) continue;
             switch (y.item) {
                 case YardItem::Garden:       stampGarden(c, ctx, wx, wz, rng >> 5); break;
                 case YardItem::Haystack:     stampHaystack(c, ctx, wx, wz); break;
@@ -1861,17 +1892,49 @@ static bool approachFits(const TerrainGenerator& terrain, i32 x, i32 z, i32 g) {
     return true;
 }
 
+namespace {
+/// Суша: выше моря и не в озере и не в русле гидросети — та же вода,
+/// что не пускает деревню (villagePadFit). Только по уровню моря озёра
+/// и реки выше него проходили бы за сушу.
+bool dryGround(const TerrainGenerator& terrain, i32 x, i32 z, i32 g) {
+    return g >= TerrainGenerator::SEA_LEVEL + 2 && terrain.hydrology().column(x, z, g).waterTop < 0;
+}
+} // namespace
+
 bool dungeonEntranceFits(const TerrainGenerator& terrain, i32 x, i32 z) {
+    // Суша — и не в реке (dryGround): вход, пришедшийся в русло выше
+    // моря, прорезал бы его сухой канавой подхода.
     const i32 g = terrain.naturalSurfaceHeight(x, z);
-    if (g < TerrainGenerator::SEA_LEVEL + 2) return false;
+    if (!dryGround(terrain, x, z, g)) return false;
     using dungeon::WALL_R;
     static const i32 C[4][2] = { { WALL_R, WALL_R }, { WALL_R, -WALL_R },
                                  { -WALL_R, WALL_R }, { -WALL_R, -WALL_R } };
     for (const auto& q : C) {
         const i32 h = terrain.naturalSurfaceHeight(x + q[0], z + q[1]);
-        if (h < TerrainGenerator::SEA_LEVEL + 2 || std::abs(h - g) > 3) return false;
+        if (std::abs(h - g) > 3 || !dryGround(terrain, x + q[0], z + q[1], h)) return false;
     }
     return approachFits(terrain, x, z, g) && sitePadGroundFits(terrain, x, z, g);
+}
+
+bool ruinGroundFits(const TerrainGenerator& terrain, i32 x, i32 z) {
+    constexpr i32 REACH = 7, SLOPE = 4;
+    const i32 g = terrain.naturalSurfaceHeight(x, z);
+    if (!dryGround(terrain, x, z, g)) return false;
+    static const i32 C[4][2] = { { REACH, 0 }, { -REACH, 0 }, { 0, REACH }, { 0, -REACH } };
+    for (const auto& q : C) {
+        const i32 h = terrain.naturalSurfaceHeight(x + q[0], z + q[1]);
+        if (std::abs(h - g) > SLOPE || !dryGround(terrain, x + q[0], z + q[1], h)) return false;
+    }
+    return true;
+}
+
+bool altarGroundFits(const TerrainGenerator& terrain, i32 x, i32 z) {
+    const i32 g = terrain.naturalSurfaceHeight(x, z);
+    if (!dryGround(terrain, x, z, g)) return false;
+    static const i32 C[4][2] = { { 1, 1 }, { 1, -1 }, { -1, 1 }, { -1, -1 } };
+    for (const auto& q : C)
+        if (std::abs(terrain.naturalSurfaceHeight(x + q[0], z + q[1]) - g) > 1) return false;
+    return true;
 }
 
 bool watchtowerGroundFits(const TerrainGenerator& terrain, i32 x, i32 z) {
@@ -1900,10 +1963,9 @@ WatchtowerSite watchtowerAt(i32 superX, i32 superZ, u64 worldSeed,
 
 namespace {
 
-void stampDungeon(Chunk& c, const FeatureContext& ctx, const structs::Layout& L) {
-    const i32 cx = (L.minBlock.x + L.maxBlock.x) / 2;
-    const i32 cz = (L.minBlock.z + L.maxBlock.z) / 2;
-    stampPlan(c, ctx, dungeonPlan(*ctx.terrain, cx, cz, L.seed));
+void stampDungeon(Chunk& c, const FeatureContext& ctx, const DungeonSite& d) {
+    // Вариант раскладки — тот, чей вход встаёт (dungeonAt).
+    stampPlan(c, ctx, dungeonPlan(*ctx.terrain, d.center.x, d.center.z, d.seed));
 }
 
 // ============================================================
@@ -2802,23 +2864,60 @@ DungeonSite treeDungeonAt(i32 superX, i32 superZ, u64 worldSeed,
     return site;
 }
 
-DungeonSite dungeonAt(i32 superX, i32 superZ, u64 worldSeed) {
+namespace {
+
+/// Зерно k-го варианта раскладки подземелья: нулевой — зерно ячейки,
+/// прочие — от него по ключу (Р7: без общего генератора).
+u32 dungeonVariantSeed(u32 seed, u32 k) {
+    return k == 0 ? seed : (u32)sim::mix64(((u64)seed << 8) ^ (u64)k ^ 0xD06E0ull);
+}
+
+DungeonSite dungeonAtUncached(i32 superX, i32 superZ, u64 worldSeed, const TerrainGenerator& terrain) {
     DungeonSite site;
     const structs::Layout L = structs::layoutFor(superX, superZ, worldSeed);
     if (L.kind != structs::Dungeon) return site;
-
-    site.exists = true;
-    site.seed   = L.seed;
-    site.slice  = inSliceArea(superX, superZ)
-               && slicePlan(worldSeed).roleOf(superX, superZ) == SliceRole::Dungeon;
-    // Зал босса — пол раскладки подземелья (dungeonLayout).
-    const i32 y0 = dungeonFloorY(L.seed);
-    site.center = {
-        (L.minBlock.x + L.maxBlock.x) / 2,
-        y0,
-        (L.minBlock.z + L.maxBlock.z) / 2,
-    };
+    const i32 cx = (L.minBlock.x + L.maxBlock.x) / 2;
+    const i32 cz = (L.minBlock.z + L.maxBlock.z) / 2;
+    for (u32 k = 0; k < DUNGEON_VARIANTS; ++k) {
+        const u32 seed = dungeonVariantSeed(L.seed, k);
+        // Зал босса — пол раскладки подземелья (dungeonLayout).
+        const glm::ivec3 hall{ cx, dungeonFloorY(seed), cz };
+        const glm::ivec2 door = dungeonEntrance(hall, seed);
+        if (!dungeonEntranceFits(terrain, door.x, door.y)) continue;
+        site.exists = true;
+        site.seed   = seed;
+        site.slice  = inSliceArea(superX, superZ)
+                   && slicePlan(worldSeed).roleOf(superX, superZ) == SliceRole::Dungeon;
+        site.center = hall;
+        return site;
+    }
     return site;
+}
+
+} // namespace
+
+DungeonSite dungeonAt(i32 superX, i32 superZ, u64 worldSeed, const TerrainGenerator& terrain) {
+    // Память на поток, как у villageAt: подземелье спрашивают спавнер,
+    // ловушки и сюжет каждый такт, а вход — десяток выборок рельефа на
+    // вариант.
+    struct Memo {
+        u64 worldSeed = 0, terrainSeed = 0;
+        i32 sx = 0, sz = 0;
+        bool valid = false;
+        DungeonSite site;
+    };
+    static thread_local Memo memo[256];
+    Memo& m = memo[hashXZ(superX, superZ, 0xD06E1ull) & 255u];
+    if (m.valid && m.sx == superX && m.sz == superZ && m.worldSeed == worldSeed &&
+        m.terrainSeed == terrain.seed())
+        return m.site;
+    m.site = dungeonAtUncached(superX, superZ, worldSeed, terrain);
+    m.worldSeed = worldSeed;
+    m.terrainSeed = terrain.seed();
+    m.sx = superX;
+    m.sz = superZ;
+    m.valid = true;
+    return m.site;
 }
 
 const char* villageStyleName(VillageStyle s) {
@@ -2844,11 +2943,39 @@ VillageMaterials villageMaterialsOf(VillageStyle s) {
     }
 }
 
-VillageStyle villageStyleOf(u32 villageSeed) {
+namespace {
+
+/// Уклад по одному зерну — четвёртая деревня из четырёх и деревня,
+/// которую спросили без генератора.
+VillageStyle villageStyleBySeed(u32 villageSeed) {
     // Сдвиг на шестнадцать: младшие биты того же хэша уже разобраны
     // раскладкой (размер, смещение, число домов). Взять их ещё раз
     // значило бы связать уклад с размером деревни намертво.
     return (VillageStyle)((villageSeed >> 16) % (u32)VillageStyle::Count);
+}
+
+} // namespace
+
+VillageStyle villageStyleOf(u32 villageSeed, const TerrainGenerator& terrain, i32 cx, i32 cz) {
+    // Старшие биты — свой уклад или любой: младшие у раскладки, 16–17 —
+    // у уклада по зерну.
+    if (((villageSeed >> 28) & 3u) == 0u) return villageStyleBySeed(villageSeed);
+    auto biome = [&](i32 x, i32 z) { return terrain.naturalColumn(x, z).climate.biome; };
+    constexpr i32 NEAR = 128;
+    for (const glm::ivec2 o : { glm::ivec2(0), glm::ivec2(NEAR, 0), glm::ivec2(-NEAR, 0),
+                                glm::ivec2(0, NEAR), glm::ivec2(0, -NEAR) }) {
+        const BiomeId b = biome(cx + o.x, cz + o.y);
+        if (b == Blight || b == Volcanic) return VillageStyle::Garrison;
+    }
+    switch (biome(cx, cz)) {
+        case Forest:
+        case Taiga:
+        case Swamp:     return VillageStyle::Woodland;
+        case Mountains:
+        case Desert:
+        case Tundra:    return VillageStyle::Stonemason;
+        default:        return VillageStyle::Farmstead;
+    }
 }
 
 namespace {
@@ -2920,7 +3047,7 @@ VillageSite villageAtUncached(i32 superX, i32 superZ, u64 worldSeed,
 
     site.exists = true;
     site.seed   = L.seed;
-    site.style  = villageStyleOf(L.seed);
+    site.style  = terrain ? villageStyleOf(L.seed, *terrain, cx, cz) : villageStyleBySeed(L.seed);
     // Колодец ставится ровно в середину раскладки — там же, где его
     // рисует stampVillage, на высоту площадки: внутри следа деревни
     // земля ровно на ней.
@@ -3029,6 +3156,8 @@ TreasureSite treasureAt(i32 superX, i32 superZ, u64 worldSeed,
 
     const i32 cx = (L.minBlock.x + L.maxBlock.x) / 2;
     const i32 cz = (L.minBlock.z + L.maxBlock.z) / 2;
+    // Только под стоящей руиной: без неё клад лежал бы в чистом поле.
+    if (!ruinGroundFits(*terrain, cx, cz)) return site;
     const i32 top = terrain->surfaceHeight(cx, cz);
     if (!treasureGroundFits(top)) return site;
 
@@ -3048,6 +3177,7 @@ RuinSite ruinAt(i32 superX, i32 superZ, u64 worldSeed,
     // Та же середина, что у stampRuin и treasureAt.
     const i32 cx = (L.minBlock.x + L.maxBlock.x) / 2;
     const i32 cz = (L.minBlock.z + L.maxBlock.z) / 2;
+    if (!ruinGroundFits(*terrain, cx, cz)) return site;
     site.exists = true;
     site.center = { cx, terrain->surfaceHeight(cx, cz), cz };
     return site;
@@ -3472,6 +3602,24 @@ LairSite lairAt(i32 superX, i32 superZ, u64 worldSeed,
     lair.exists = true;
     lair.center = { cx, wy, cz };
     lair.radius = radius;
+    // Вид — свой по месту в трёх случаях из четырёх (решение автора
+    // 22 октября 2026; аудит связности, §3.2): волки — лес, тайга,
+    // равнина, тундра; слизни — болото и берег; кости — пустыня, вулкан,
+    // Чёрный лес; гоблины — горы и саванна. Четвёртое — любое, по
+    // хэшу. Свой бросок, не из h: его биты уже у места и радиуса.
+    if ((hashXZ(superX, superZ, worldSeed ^ 0x1A13) & 3u) != 0u) {
+        switch (terrain->naturalColumn(cx, cz).climate.biome) {
+            case Forest: case Taiga: case Plains: case Tundra:
+                lair.kind = LairKind::Wolves;    break;
+            case Swamp: case Beach: case Ocean:
+                lair.kind = LairKind::Slimes;    break;
+            case Desert: case Volcanic: case Blight:
+                lair.kind = LairKind::Skeletons; break;
+            default:
+                lair.kind = LairKind::Goblins;   break;
+        }
+        return lair;
+    }
     switch ((h >> 27) & 0x3) {
         case 0:  lair.kind = LairKind::Wolves;    break;
         case 1:  lair.kind = LairKind::Skeletons; break;
@@ -3551,7 +3699,7 @@ void applyLairSigns(Chunk& chunk, const FeatureContext& ctx) {
 bool structureCovers(i32 wx, i32 wz, u64 worldSeed,
                      const TerrainGenerator* terrain)
 {
-    if (structureBlocks(wx, wz, worldSeed)) return true;
+    if (structureBlocks(wx, wz, worldSeed, terrain)) return true;
     return castleBlocks(wx, wz, worldSeed, terrain);
 }
 
@@ -3984,12 +4132,25 @@ void applyStructures(Chunk& chunk, const FeatureContext& ctx) {
                     if (villageAt(sx, sz, ctx.seed, ctx.terrain).exists)
                         stampVillage(chunk, ctx, L);
                     break;
-                case structs::Dungeon: stampDungeon(chunk, ctx, L); break;
+                case structs::Dungeon:
+                    // Только с входом на суше (dungeonAt): замурованного
+                    // подземелья больше нет.
+                    if (const DungeonSite d = dungeonAt(sx, sz, ctx.seed, *ctx.terrain); d.exists)
+                        stampDungeon(chunk, ctx, d);
+                    break;
                 case structs::TreeDungeon:
                     stampTreeDungeon(chunk, ctx, L); break;
-                case structs::Ruin:    stampRuin(chunk, ctx, L);    break;
+                case structs::Ruin:
+                    // Суша и пологий склон (ruinGroundFits) — тем же
+                    // правилом, что ruinAt, клад и карта.
+                    if (ruinAt(sx, sz, ctx.seed, ctx.terrain).exists) stampRuin(chunk, ctx, L);
+                    break;
                 case structs::Watchtower: stampWatchtower(chunk, ctx, L); break;
-                case structs::Altar:   stampAltar(chunk, ctx, L);   break;
+                case structs::Altar:
+                    if (altarGroundFits(*ctx.terrain, (L.minBlock.x + L.maxBlock.x) / 2,
+                                        (L.minBlock.z + L.maxBlock.z) / 2))
+                        stampAltar(chunk, ctx, L);
+                    break;
                 default: break;
             }
         }

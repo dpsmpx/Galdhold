@@ -531,8 +531,10 @@ void updateNpcs(world::ChunkManager& world,
         // ---- Безоружные разбегаются ----
         //
         // Пекарь и торговец стояли посреди боя как столбы и умирали
-        // молча. Драться им нечем, но убежать они могут.
-        if (!def.defender && def.attackDamage <= 0.f &&
+        // молча. Драться им нечем, но убежать они могут. Кого прикрывают
+        // («защити», holdAtWork), — не бежит: его держат на месте, и
+        // бегство увело бы стаю в деревню.
+        if (!def.defender && def.attackDamage <= 0.f && !ai->holdAtWork &&
             ai->state != NpcAI::Flee && ai->state != NpcAI::Travel)
         {
             if (threatNear(reg, pos, 10.f).valid()) {
@@ -824,8 +826,11 @@ void updateNpcs(world::ChunkManager& world,
             if (ai->workPhase == NpcAI::AtWork) {
                 vel->linear.x *= std::exp(-6.f * dt);
                 vel->linear.z *= std::exp(-6.f * dt);
+                // Прикрывают — работает, пока бой не кончится: уйти домой
+                // посреди боя значило бы увести стаю в деревню.
+                if (ai->holdAtWork) ai->stateTime = 0.f;
                 ai->workTimer -= dt;
-                if (ai->workTimer <= 0.f) {
+                if (ai->workTimer <= 0.f && !ai->holdAtWork) {
                     // Сделанное — в руки: домой он несёт настоящие
                     // предметы, и по дороге их можно отнять.
                     settlements->pickUp(tag->home, tag->persistKey);

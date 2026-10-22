@@ -18,11 +18,16 @@
 #include "../items/gathering.h"
 #include "../world/terrain.h"
 #include "../map/known_map.h"
+#include "../mobs/spawner.h"
+#include "../settlement/settlement.h"
+#include "../settlement/profession.h"
+#include "../world/features.h"
 #include "../core/log.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <vector>
 
 namespace quests {
 
@@ -212,6 +217,10 @@ u16 pickBlockId(world::ChunkManager& world,
         if (n < 6) pool[n++] = id;
     };
 
+    // Что лежит на поверхности — по биому; руда — та, что здесь правда
+    // лежит в жилах (world::oreCommonIn — та же таблица, что у
+    // генератора; аудит связности, §3.1): золото просят в горах,
+    // пустыне и у вулкана, железо — где его жилы.
     switch (biome) {
         case world::Ocean:
         case world::Beach:
@@ -220,41 +229,26 @@ u16 pickBlockId(world::ChunkManager& world,
             break;
         case world::Plains:
         case world::Forest:
+        case world::Savanna:
             addPool(WOOD);
             addPool(DIRT);
             addPool(STONE);
-            addPool(IRON_ORE);
             break;
         case world::Taiga:
         case world::Tundra:
             addPool(SNOW);
             addPool(WOOD);
             addPool(STONE);
-            addPool(IRON_ORE);
             break;
         case world::Desert:
             addPool(SAND);
             addPool(STONE);
-            addPool(GOLD_ORE);
-            break;
-        case world::Savanna:
-            addPool(WOOD);
-            addPool(STONE);
-            addPool(IRON_ORE);
             break;
         case world::Mountains:
-            addPool(STONE);
-            addPool(IRON_ORE);
-            addPool(GOLD_ORE);
-            break;
-        case world::Swamp:
-            addPool(DIRT);
-            addPool(WOOD);
-            break;
         case world::Volcanic:
             addPool(STONE);
-            addPool(GOLD_ORE);
             break;
+        case world::Swamp:
         case world::Blight:
             addPool(WOOD);
             addPool(DIRT);
@@ -262,6 +256,8 @@ u16 pickBlockId(world::ChunkManager& world,
         default:
             addPool(STONE);
     }
+    for (const u16 ore : { IRON_ORE, GOLD_ORE })
+        if (world::oreCommonIn(biome, ore)) addPool(ore);
 
     if (n == 0) return STONE;
 
@@ -366,6 +362,82 @@ bool pickExplorePlace(world::ChunkManager& world, const glm::ivec3& giverPos,
 
 } // namespace
 
+bool pickDelivery(const settlement::Settlement& v, u64 giverKey, u64 seed, Errand& out) {
+    // Соседу без ремесла со склада — еда, которой на складе больше всего.
+    u16 food = items::ITEM_NONE;
+    u32 foodHave = 0;
+    for (const settlement::Stock& s : v.stock)
+        if (items::items().isFood(s.itemId) && s.count > foodHave) { food = s.itemId; foodHave = s.count; }
+    constexpr u32 FOOD_COUNT = 2;
+    std::vector<Errand> cand;
+    for (const settlement::Resident& r : v.residents) {
+        if (!r.alive || r.key == giverKey) continue;
+        Errand e;
+        e.partnerKey = r.key;
+        e.partnerJob = (u8)r.job;
+        e.at = glm::ivec3(glm::floor(r.home));
+        for (const settlement::Stock& in : settlement::professions().get(r.job).inputs) {
+            const u32 n = std::clamp<u32>(in.count, 1u, 8u);
+            if (in.itemId != items::ITEM_NONE && v.stockOf(in.itemId) >= n) {
+                e.itemId = in.itemId;
+                e.count  = n;
+                break;
+            }
+        }
+        if (e.itemId == items::ITEM_NONE && food != items::ITEM_NONE && foodHave >= FOOD_COUNT) {
+            e.itemId = food;
+            e.count  = FOOD_COUNT;
+        }
+        if (e.itemId != items::ITEM_NONE) cand.push_back(e);
+    }
+    if (cand.empty()) return false;
+    GenRng rng(seed ^ 0xDE11Eull);
+    out = cand[rng.next() % (u32)cand.size()];
+    return true;
+}
+
+bool pickGuardedWorker(const settlement::Settlement& v, u64 giverKey, u64 seed, Errand& out) {
+    std::vector<Errand> cand;
+    for (const settlement::Resident& r : v.residents) {
+        if (!r.alive || r.key == giverKey) continue;
+        const settlement::ProfessionDef& d = settlement::professions().get(r.job);
+        if (d.site == settlement::SiteKind::None || d.outputs.empty()) continue;
+        const settlement::Site* site = v.siteOf(d.site);
+        if (!site) continue;
+        Errand e;
+        e.partnerKey = r.key;
+        e.partnerJob = (u8)r.job;
+        e.at = glm::ivec3(glm::floor(site->at));
+        cand.push_back(e);
+    }
+    if (cand.empty()) return false;
+    GenRng rng(seed ^ 0xDEFE4Dull);
+    out = cand[rng.next() % (u32)cand.size()];
+    return true;
+}
+
+u16 pickDefendMob(world::ChunkManager& world, const glm::ivec3& at, u64 seed) {
+    const auto& gen = world.generator();
+    const i32 scx = (i32)std::floor((f32)at.x / (f32)world::SUPER_CHUNK_BLOCKS);
+    const i32 scz = (i32)std::floor((f32)at.z / (f32)world::SUPER_CHUNK_BLOCKS);
+    i64 best = 640LL * 640LL;
+    world::LairKind kind = world::LairKind::None;
+    for (i32 dz = -2; dz <= 2; ++dz)
+        for (i32 dx = -2; dx <= 2; ++dx) {
+            const world::LairSite l = world::lairAt(scx + dx, scz + dz, world.seed(), &gen);
+            if (!l.exists) continue;
+            const i64 ex = l.center.x - at.x, ez = l.center.z - at.z;
+            const i64 d2 = ex * ex + ez * ez;
+            if (d2 < best) { best = d2; kind = l.kind; }
+        }
+    if (kind != world::LairKind::None) {
+        const u16 id = mobs::Spawner::lairMobId(kind);
+        if (id != mobs::MOB_NONE) return id;
+    }
+    GenRng rng(seed ^ 0x9ACCull);
+    return mobs::mobIdForBiome(gen.biomeAt(at.x, at.z), true, rng.next());
+}
+
 void finalizeQuest(Quest& q,
                    const QuestGenOptions& options,
                    world::ChunkManager& world)
@@ -379,12 +451,10 @@ void finalizeQuest(Quest& q,
     q.tmpl.requiredCount = count;
 
     // --- Время ---
-    // У «убей» и «собери» срока нет (решение автора 18 октября 2026):
-    // срок нигде не был виден, таймер не заводился, и задание
-    // проваливалось сразу после взятия. Ждут, как и главы сюжета.
-    if (q.tmpl.type == QuestType::Defend) {
-        q.tmpl.timeLimit = (f32)count;
-    }
+    // Срока нет ни у одного (решение автора 18 октября 2026): срок
+    // нигде не был виден и проваливал задание сразу после взятия. У
+    // «защити» count — сколько держаться, когда стая уже вышла
+    // (Quest::defendTimer), а не срок от взятия: до места ещё дойти.
 
     // --- Награды ---
     u32 diffVal = questDifficultyValue(q.tmpl.difficulty);
@@ -423,6 +493,7 @@ ecs::Entity generateQuest(ecs::Registry& reg,
 
     q.tmpl.difficulty = pickDifficulty(options.playerLevel, rng.next());
     q.tmpl.type       = pickType(options, rng.next());
+    u32 deliverCount  = 0;
 
     // --- Заполняем специфичные поля шаблона ---
     switch (q.tmpl.type) {
@@ -478,19 +549,48 @@ ecs::Entity generateQuest(ecs::Registry& reg,
             }
             break;
         }
+        // Дело к жителю своей деревни (решение автора 22 октября 2026).
+        // Некому или нечего — обычное «принеси».
         case QuestType::Defend: {
-            q.tmpl.targetLocation = options.giverPos;
+            Errand e;
+            u16 mob = mobs::MOB_NONE;
+            if (options.village && pickGuardedWorker(*options.village, options.giverKey, rng.next(), e))
+                mob = pickDefendMob(world, e.at, rng.next());
+            if (mob != mobs::MOB_NONE) {
+                q.villageId  = options.village->id;
+                q.partnerKey = e.partnerKey;
+                q.partnerJob = e.partnerJob;
+                q.tmpl.targetLocation = e.at;
+                q.tmpl.targetRadius   = DEFEND_RADIUS;
+                q.tmpl.targetMobId    = mob;
+            } else {
+                q.tmpl.type = QuestType::Collect;
+                q.tmpl.targetBlockId = pickBlockId(world, options.giverPos, rng.next());
+            }
             break;
         }
         case QuestType::Deliver: {
-            q.tmpl.targetLocation = pickExploreLocation(
-                world, options.giverPos, q.tmpl.difficulty, rng.next());
+            Errand e;
+            if (options.village && pickDelivery(*options.village, options.giverKey, rng.next(), e)) {
+                q.villageId  = options.village->id;
+                q.partnerKey = e.partnerKey;
+                q.partnerJob = e.partnerJob;
+                q.tmpl.targetItemId   = e.itemId;
+                q.tmpl.targetLocation = e.at;
+                q.tmpl.targetRadius   = DELIVER_RADIUS;
+                deliverCount = e.count;
+            } else {
+                q.tmpl.type = QuestType::Collect;
+                q.tmpl.targetBlockId = pickBlockId(world, options.giverPos, rng.next());
+            }
             break;
         }
         default: break;
     }
 
     finalizeQuest(q, options, world);
+    // Нести — сколько взято со склада, а не число шаблона.
+    if (q.tmpl.type == QuestType::Deliver) q.tmpl.requiredCount = (i32)deliverCount;
 
     // --- Создаём ECS-сущность ---
     ecs::Entity e = reg.create();

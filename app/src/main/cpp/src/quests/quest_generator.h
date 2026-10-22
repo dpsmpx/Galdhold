@@ -11,6 +11,7 @@
 #include "quest_def.h"
 
 namespace map { struct KnownMap; }
+namespace settlement { struct Settlement; }
 
 namespace quests {
 
@@ -31,6 +32,8 @@ struct QuestGenOptions {
     bool                allowKill     = true;
     bool                allowCollect  = true;
     bool                allowExplore  = true;
+    /// «Защити» и «доставь» — дело к жителю деревни раздатчика: нужны
+    /// `village` и `giverKey`, без них — не выдаются.
     bool                allowDefend   = false;
     bool                allowDeliver  = false;
     /// Подсказка к тайнику. Её даёт не всякий: клад помнят старики,
@@ -46,6 +49,11 @@ struct QuestGenOptions {
     /// Что знает тот, кому задание: разведка зовёт к месту, которого он
     /// не знает (3.3.4, шаг 6.2). nullptr — не знает ничего.
     const map::KnownMap* known        = nullptr;
+
+    /// Деревня раздатчика и он сам — ключом особи: «доставь» берёт
+    /// отсюда вещь со склада и получателя, «защити» — работника.
+    const settlement::Settlement* village = nullptr;
+    u64                 giverKey      = 0;
 };
 
 /// Сгенерировать квест. Создаёт ECS-сущность с компонентом Quest
@@ -75,6 +83,28 @@ u16             pickGatherItem(world::ChunkManager& world,
 glm::ivec3      pickExploreLocation(world::ChunkManager& world,
                                     const glm::ivec3& giverPos,
                                     QuestDifficulty diff, u64 seed);
+
+/// Дело к жителю своей деревни — «доставь» и «защити» (решение автора
+/// 22 октября 2026).
+struct Errand {
+    u64        partnerKey = 0;   ///< settlement::Resident::key
+    u8         partnerJob = 0;   ///< settlement::Profession
+    u16        itemId     = 0;   ///< «доставь»: что нести
+    u32        count      = 0;   ///< «доставь»: сколько
+    glm::ivec3 at{ 0 };          ///< дом получателя или место работы
+};
+/// «Доставь»: вещь со склада деревни — живому жителю той же деревни, не
+/// раздатчику. Мастеру — то, что его ремесло берёт со склада за рабочий
+/// день; кому такого нет — еду, которой на складе больше всего. Склад
+/// должен держать всё: вещь берут с него при взятии задания. false —
+/// некому или нечего.
+bool pickDelivery(const settlement::Settlement& v, u64 giverKey, u64 seed, Errand& out);
+/// «Защити»: живой работник с местом добычи (поле, лес, рудник,
+/// угодья), не раздатчик; место — его место работы. false — нет такого.
+bool pickGuardedWorker(const settlement::Settlement& v, u64 giverKey, u64 seed, Errand& out);
+/// Кто выйдет на работника: вид ближайшего логова (их твари и бродят
+/// у деревни), без логова поблизости — ночная тварь биома места.
+u16 pickDefendMob(world::ChunkManager& world, const glm::ivec3& at, u64 seed);
 
 /// Заполнить награды и имя/описание у свежего Quest.
 void finalizeQuest(Quest& q,

@@ -38,7 +38,7 @@ NpcDef readNpc(data::Table& t, std::string& name, std::string& dialogue, data::E
         "role", { "villager", "quest_giver", "trader", "blacksmith", "guard", "healer", "courier" },
         0, err);
     d.faction = (factions::FactionId)t.choice(
-        "faction", { "none", "villagers", "traders", "mages", "bandits", "wildlings" }, 0, err);
+        "faction", { "none", "villagers", "traders", "mages" }, 0, err);
 
     d.maxHealth    = t.number("max_health", err);
     d.moveSpeed    = t.number("move_speed", err);

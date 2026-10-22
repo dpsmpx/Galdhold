@@ -578,6 +578,24 @@ YardKit yardOf(Household role, VillageStyle style, u32 rng) {
     return k;
 }
 
+bool yardOnWalk(const YardPiece& y, i32 wx, i32 wz, const std::vector<glm::ivec2>& walk) {
+    auto hits = [&](i32 x0, i32 z0, i32 w, i32 d) {
+        for (const glm::ivec2& c : walk)
+            if (c.x >= x0 && c.x < x0 + w && c.y >= z0 && c.y < z0 + d) return true;
+        return false;
+    };
+    auto line = [&](i32 n) { return y.alongX ? hits(wx, wz, n, 1) : hits(wx, wz, 1, n); };
+    switch (y.item) {
+        case YardItem::Garden:       return hits(wx, wz, 3, 3);
+        case YardItem::Haystack:     return hits(wx, wz, 2, 2);
+        case YardItem::Woodpile:
+        case YardItem::DryingRack:   return line(3);
+        case YardItem::HitchingRail: return line(4);
+        case YardItem::Fence:        return hits(wx, wz, 5, 1) || hits(wx, wz, 1, 5);
+    }
+    return false;
+}
+
 VillageHouse villageHouse(const FeatureContext& ctx, const VillageSite& v, i32 sx, i32 sz,
                           const VillagePlot& plot, u32 index,
                           const std::vector<Household>& roster, const i32 owner[]) {

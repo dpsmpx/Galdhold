@@ -22,6 +22,8 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <functional>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -284,7 +286,7 @@ void Spawner::updateGarrison(world::ChunkManager& world, ecs::Registry& reg,
         // (world::dungeonLayout, ROADMAP 3.2.10): кто в комнате живёт,
         // решает её назначение. Ключ — ячейка и номер комнаты: комната,
         // чей чанк ещё не готов, ждёт своей очереди, а не пропадает.
-        if (const world::DungeonSite ds = world::dungeonAt(cx, cz, worldSeed); ds.exists) {
+        if (const world::DungeonSite ds = world::dungeonAt(cx, cz, worldSeed, world.generator()); ds.exists) {
             const world::DungeonLayout L = world::dungeonLayout(ds.center.x, ds.center.z, ds.seed);
             for (u32 i = 0; i < L.roomCount; ++i) {
                 const world::DungeonRoom& r = L.rooms[i];
@@ -427,7 +429,7 @@ void Spawner::updateBosses(world::ChunkManager& world, ecs::Registry& reg,
         // семьдесят блоков по стороне стоял пустым, и самое
         // заметное строение в мире было единственным, где никого
         // не было.
-        world::DungeonSite site = world::dungeonAt(cx, cz, worldSeed);
+        world::DungeonSite site = world::dungeonAt(cx, cz, worldSeed, world.generator());
         // Зал подземелья под землёй — из раскладки (world::dungeonLayout):
         // босс знает свои колонны.
         const bool laidOut = site.exists;
@@ -757,11 +759,13 @@ u32 spawnGroup(world::ChunkManager& world,
                u32 room,
                sim::Participants who,
                f32 minDist,
-               std::vector<ecs::Entity>* placedOut)
+               std::vector<ecs::Entity>* placedOut,
+               const std::function<bool(const glm::vec3&)>& admit)
 {
     count = std::min({ count, (u32)GROUP_MAX, room });
     if (count == 0) return 0;
     if (count == 1) {
+        if (admit && !admit(pos)) return 0;
         const ecs::Entity e = spawnMob(world, reg, mobId, pos, groupIdentity);
         if (e.valid() && placedOut) placedOut->push_back(e);
         return e.valid() ? 1u : 0u;
@@ -781,6 +785,7 @@ u32 spawnGroup(world::ChunkManager& world,
         if (i > 0 && minDist > 0.f &&
             sim::nearestParticipantDist2(who, glm::vec3(at.x, 0.f, at.z)) < minDist * minDist)
             continue;
+        if (admit && !admit(at)) continue;
         const u64 identity = i == 0 ? groupIdentity
                                     : content::identityKey(groupIdentity, content::ID_CREATURE, i);
         const ecs::Entity e = spawnMob(world, reg, mobId, at, identity);
@@ -937,8 +942,20 @@ void Spawner::update(world::ChunkManager& world,
                 : 1u;
             const u32 room = std::min(cap - perChunk_[ck], maxMobsTotal() - mobCount_);
             std::vector<ecs::Entity> placed;
+            // Член стаи у края встаёт в соседнем чанке — и в счёт его
+            // предела: прежде место считалось только у чанка первой
+            // особи, и полный соседний чанк получал сверх предела.
+            std::unordered_map<world::ChunkCoord, u32, world::ChunkCoordHash> mine;
+            auto admit = [&](const glm::vec3& at) {
+                const world::ChunkCoord c{ (i32)std::floor(at.x / world::CHUNK_SIZE),
+                                           (i32)std::floor(at.z / world::CHUNK_SIZE) };
+                u32& n = mine[c];
+                if (perChunk_[c] + n >= cap) return false;
+                ++n;
+                return true;
+            };
             if (const u32 n = spawnGroup(world, reg, id, pos, groupId, size, room,
-                                         who, SPAWN_RADIUS_MIN, &placed); n > 0) {
+                                         who, SPAWN_RADIUS_MIN, &placed, admit); n > 0) {
                 // Каждый — в счёт своего чанка: член стаи у края стоит
                 // уже в соседнем.
                 for (const ecs::Entity m : placed)

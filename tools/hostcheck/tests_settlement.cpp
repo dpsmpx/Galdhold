@@ -1076,11 +1076,19 @@ void testSettlementTime() {
             const u16 ORE = items::itemByKey("iron_ore");
             const u16 INGOT = items::itemByKey("iron_ingot");
 
-            // Кузнец без руды не куёт.
+            // Кузнец без руды не куёт. Руда — и на складе, и в его личном
+            // запасе (3.2.9): своё ремесло берёт раньше склада (3.2.8).
             settlement::Settlement a = s;
             killAll(a, Profession::Miner);
             setStock(a, ORE, 0);
             setStock(a, INGOT, 0);
+            settlement::Resident* smith = nullptr;
+            for (settlement::Resident& rr : a.residents)
+                if (rr.job == Profession::Smith && rr.alive) smith = &rr;
+            u32 smithOre = 0;
+            if (smith)
+                for (const settlement::Stock& st : smith->own) if (st.itemId == ORE) smithOre = st.count;
+            if (smith) settlement::takeStock(smith->own, ORE, smithOre);
             settlement::Report r = settlement::advance(a, DAY + 1.0);
             check(a.stockOf(INGOT) == 0 && (!r.flow(INGOT) || r.flow(INGOT)->produced == 0),
                   "кузнец без руды слитков не куёт");
@@ -1091,10 +1099,23 @@ void testSettlementTime() {
             check(a.stockOf(INGOT) == 1 && a.stockOf(ORE) == 0,
                   "с рудой — куёт: две руды ушли, слиток пришёл");
 
+            // Своя руда — в дело раньше складской: склад пуст, в запасе
+            // кузнеца две — куёт из своей.
+            if (smith) {
+                setStock(a, ORE, 0);
+                settlement::addStock(smith->own, ORE, 2);
+                const u32 ingots = a.stockOf(INGOT);
+                settlement::advance(a, 3.0 * DAY + 1.0);
+                u32 left = 0;
+                for (const settlement::Stock& st : smith->own) if (st.itemId == ORE) left = st.count;
+                check(left == 0 && a.stockOf(INGOT) == ingots + 1,
+                      "своя руда кузнеца — в дело раньше склада: две ушли из запаса, слиток пришёл");
+            }
+
             // Склад по слиткам полон — не куёт, руда цела.
             setStock(a, ORE, 10);
             setStock(a, INGOT, a.capacityOf(INGOT));
-            r = settlement::advance(a, 3.0 * DAY + 1.0);
+            r = settlement::advance(a, 4.0 * DAY + 1.0);
             check(a.stockOf(ORE) == 10, "склад слитков полон — руду не тратит");
 
             // Рудник пуст — рудокопы стоят; почти пуст — берут остаток,
@@ -5385,5 +5406,417 @@ void testStoryChapterFromVillage() {
               "освобождённая деревня после загрузки — та же: угрозы нет");
     }
     reg.setService<settlement::Settlements>(nullptr);
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+// Дело к жителю своей деревни — «доставь» и «защити» (решение автора
+// 22 октября 2026; аудит связности, §4: были без выдачи и без сдачи).
+// «Доставь»: вещь со склада в сумку при взятии, сдача — получателю, пока
+// вещь при себе, вещь — в его личный запас; получатель умер — провал.
+// «Защити»: стая выходит, когда участник у места работы и работник за
+// делом; работник стоит на месте, пока бой; время вышло — выполнено,
+// работник погиб — провал. Поля дела переживают сохранение.
+// ------------------------------------------------------------
+void testErrandsToVillagers() {
+    group("поручения у жителей: «доставь» и «защити» — выдача, ход, сдача, провал");
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+    mobs::mobRegistry();
+    char m[240];
+
+    u64 SEED = 0;
+    glm::ivec2 cell{ 0 };
+    for (u64 k = 0; k < 40 && SEED == 0; ++k) {
+        const u64 s = 0xE44Dull + k * 104729ull;
+        const world::SliceSite& v = world::slicePlan(s).at(world::SliceRole::StartVillage);
+        if (v.exists) { SEED = s; cell = v.cell; }
+    }
+    check(SEED != 0, "мир со стартовой деревней нашёлся");
+    if (SEED == 0) return;
+
+    // Стартовая деревня — с кузнецом и лекарем при любом укладе (решение
+    // автора 22 октября 2026): лесная по месту их не держит.
+    {
+        u32 worlds = 0, withSmith = 0, woodland = 0;
+        std::vector<world::Household> roster;
+        for (u64 k = 0; k < 24; ++k) {
+            const u64 s2 = 0x57A7ull + k * 7919ull;
+            const world::SliceSite& v = world::slicePlan(s2).at(world::SliceRole::StartVillage);
+            if (!v.exists) continue;
+            world::TerrainGenerator g2(s2);
+            const world::VillageSite site = world::villageAt(v.cell.x, v.cell.y, s2, &g2);
+            if (!site.exists) continue;
+            ++worlds;
+            woodland += site.style == world::VillageStyle::Woodland ? 1u : 0u;
+            world::villageRoster(site, v.cell.x, v.cell.y, s2, roster);
+            bool smith = false, healer = false;
+            for (const world::Household hh : roster) {
+                smith = smith || hh == world::Household::Smith;
+                healer = healer || hh == world::Household::Healer;
+            }
+            withSmith += smith && healer ? 1u : 0u;
+        }
+        std::snprintf(m, sizeof(m), "стартовых деревень %u (лесных %u) — с кузнецом и лекарем %u",
+                      worlds, woodland, withSmith);
+        check(worlds >= 12 && woodland > 0 && withSmith == worlds, m);
+    }
+
+    jobs::gJobs.start(2);
+    world::ChunkManager wd(SEED, 2);
+    const world::TerrainGenerator& gen = wd.generator();
+    settlement::Settlements store;
+    settlement::Settlement* live = store.at(gen, cell.x, cell.y, SEED);
+    check(live != nullptr, "деревня построена");
+    if (!live || !loadAroundWell(wd, live->site)) { jobs::gJobs.stop(); return; }
+
+    ecs::Registry reg;
+    reg.setService(&store);
+    const glm::vec3 well{ (f32)live->site.center.x + 0.5f, (f32)live->site.center.y + 1.f,
+                          (f32)live->site.center.z + 0.5f };
+    player::Player pl;
+    pl.init(reg, well);
+    const ecs::Entity p = pl.entity();
+
+    // Раздатчик — староста деревни, жители — по ключу особи.
+    u64 giverKey = 0;
+    for (const settlement::Resident& r : live->residents)
+        if (r.alive && r.job == settlement::Profession::Elder && giverKey == 0) giverKey = r.key;
+    if (giverKey == 0) giverKey = live->residents.front().key;
+    auto villager = [&](u16 type, u64 key, const glm::vec3& at) {
+        const ecs::Entity e = reg.create();
+        reg.add(e, ecs::Transform{ at });
+        npc::NpcTag tag;
+        tag.id = type;
+        tag.persistKey = key;
+        tag.home = live->id;
+        reg.add(e, tag);
+        reg.add(e, npc::NpcAI{});
+        reg.add(e, ecs::Health{ 20.f, 20.f, 0.f, 0.f });
+        reg.add(e, ecs::Velocity{});
+        reg.add(e, ecs::NPCTag{});
+        reg.setStableId(e, ecs::keyedStableId(content::STABLE_NPC, key));
+        return e;
+    };
+    const ecs::Entity giver = villager(npc::NPC_QUEST_GIVER, giverKey, well + glm::vec3(2.f, 0.f, 0.f));
+    auto choose = [&](ecs::Entity who, npc::DialogueAction want) {
+        const char* root = npc::npcRegistry().get(reg.get<npc::NpcTag>(who)->id).dialogueRoot;
+        if (!npc::startDialogue(reg, wd, (u32)p, (u32)who, root)) return false;
+        auto* d = reg.get<npc::ActiveDialogue>(p);
+        for (int step = 0; d && d->active && step < 6; ++step) {
+            const npc::DialogueNode* n = d->findNode(d->currentNodeId);
+            if (!n) break;
+            const npc::DialogueChoice* pick = nullptr;
+            for (const npc::DialogueChoice& c : n->choices)
+                if (c.action == want) pick = &c;
+            if (pick) {
+                const npc::DialogueChoice c = *pick;
+                npc::applyChoice(reg, wd, *d, c);
+                npc::endDialogue(reg, (u32)p);
+                return true;
+            }
+            const npc::DialogueChoice* next = nullptr;
+            for (const npc::DialogueChoice& c : n->choices)
+                if (c.action == npc::DialogueAction::None && c.nextNodeId != 0) { next = &c; break; }
+            if (!next) break;
+            const npc::DialogueChoice c = *next;
+            npc::applyChoice(reg, wd, *d, c);
+        }
+        npc::endDialogue(reg, (u32)p);
+        return false;
+    };
+    auto offer = [&](bool deliver, u64 seed) {
+        quests::QuestGenOptions o{};
+        o.giverId      = reg.stableId(giver);
+        o.ownerId      = reg.stableId(p);
+        o.giverPos     = glm::ivec3(glm::floor(well));
+        o.allowKill    = o.allowCollect = o.allowExplore = false;
+        o.allowDeliver = deliver;
+        o.allowDefend  = !deliver;
+        o.village      = live;
+        o.giverKey     = giverKey;
+        o.seed         = seed;
+        const ecs::Entity qe = quests::generateQuest(reg, wd, o);
+        if (auto* ai = reg.get<npc::NpcAI>(giver)) { ai->offeredQuest = (u32)qe; ai->offerCooldown = 0.f; }
+        return qe;
+    };
+    auto* inv = reg.get<items::Inventory>(p);
+    auto* log = reg.get<quests::QuestLog>(p);
+    check(inv && log, "у игрока сумка и журнал");
+    if (!inv || !log) { jobs::gJobs.stop(); return; }
+
+    // ---- «Доставь»: кому и что ----
+    quests::Errand e{};
+    const bool picked = quests::pickDelivery(*live, giverKey, 7, e);
+    const settlement::Resident* to = picked ? live->resident(e.partnerKey) : nullptr;
+    bool fromCraft = false;
+    if (to)
+        for (const settlement::Stock& in : settlement::professions().get(to->job).inputs)
+            fromCraft = fromCraft || in.itemId == e.itemId;
+    std::snprintf(m, sizeof(m), "«доставь»: %s, %u — %s со склада (%u), получатель жив и не раздатчик",
+                  e.itemId ? items::itemKey(e.itemId) : "-", e.count,
+                  fromCraft ? "вход его ремесла" : "еда", picked ? live->stockOf(e.itemId) : 0u);
+    check(picked && to && to->alive && e.partnerKey != giverKey && live->stockOf(e.itemId) >= e.count &&
+          (fromCraft || items::items().isFood(e.itemId)), m);
+
+    ecs::Entity dq = offer(true, 11);
+    quests::Quest* q = reg.get<quests::Quest>(dq);
+    check(q && q->tmpl.type == quests::QuestType::Deliver && q->partnerKey != 0 &&
+          q->tmpl.requiredCount > 0 && q->villageId == live->id,
+          "староста предлагает «доставь»: вещь, сколько и кому");
+    if (!q || q->tmpl.type != quests::QuestType::Deliver) { jobs::gJobs.stop(); return; }
+    const u16 item = q->tmpl.targetItemId;
+    const u32 need = (u32)q->tmpl.requiredCount;
+    const u64 toKey = q->partnerKey;
+    const u32 stockBefore = live->stockOf(item);
+    const u32 bagBefore = inv->countOf(item);
+    check(choose(giver, npc::DialogueAction::AcceptQuest) && q->state == quests::QuestState::Active &&
+          live->stockOf(item) == stockBefore - need && inv->countOf(item) == bagBefore + need,
+          "взял — вещь со склада деревни в сумке, склад убыл ровно на неё");
+    quests::syncCarriedProgress(reg, (u32)p);
+    check(q->state == quests::QuestState::Active && q->progress == (i32)need,
+          "с вещью в сумке задание не «выполнено»: его сдают получателю, строка цели ведёт к его дому");
+
+    const settlement::Resident* recv = live->resident(toKey);
+    const ecs::Entity rcv = villager(recv->npcType, toKey, recv->home + glm::vec3(0.f, 1.f, 0.f));
+    check(!choose(giver, npc::DialogueAction::CompleteQuest), "старосте «доставь» не сдаётся");
+    inv->removeItem(item, (u16)need);
+    check(!choose(rcv, npc::DialogueAction::CompleteQuest), "получателю без вещи — тоже");
+    inv->addItem(item, (u16)need);
+    auto ownOf = [&](u64 key, u16 id) {
+        u32 n = 0;
+        if (const settlement::Resident* r = live->resident(key))
+            for (const settlement::Stock& s : r->own) if (s.itemId == id) n += s.count;
+        return n;
+    };
+    const u32 ownBefore = ownOf(toKey, item);
+    const u64 goldBefore = reg.get<items::Wallet>(p) ? reg.get<items::Wallet>(p)->gold : 0;
+    const bool handed = choose(rcv, npc::DialogueAction::CompleteQuest);
+    bool stillActive = false;
+    for (const ecs::Entity qe : log->activeQuests) stillActive = stillActive || qe == dq;
+    const u64 goldAfter = reg.get<items::Wallet>(p) ? reg.get<items::Wallet>(p)->gold : 0;
+    std::snprintf(m, sizeof(m), "сдал получателю: вещь у него (%u → %u), в сумке %u, золото %llu → %llu",
+                  ownBefore, ownOf(toKey, item), inv->countOf(item),
+                  (unsigned long long)goldBefore, (unsigned long long)goldAfter);
+    check(handed && !stillActive && ownOf(toKey, item) == ownBefore + need &&
+          inv->countOf(item) == bagBefore && goldAfter > goldBefore, m);
+
+    // ---- Доставленное мастеру идёт в дело: ремесло берёт своё раньше склада ----
+    if (fromCraft) {
+        settlement::Settlement copy = *live;
+        settlement::Resident* cr = copy.resident(toKey);
+        const settlement::ProfessionDef& d = settlement::professions().get(cr->job);
+        u32 ownIn = 0;
+        for (const settlement::Stock& in : d.inputs) {
+            settlement::takeStock(copy.stock, in.itemId, copy.stockOf(in.itemId));
+            if (in.itemId == item) ownIn = ownOf(toKey, item);
+        }
+        auto ownCopy = [&](u16 id) {
+            u32 n = 0;
+            for (const settlement::Stock& st : cr->own) if (st.itemId == id) n += st.count;
+            return n;
+        };
+        const bool onlyThis = d.inputs.size() == 1;
+        const f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+        settlement::advance(copy, std::floor(copy.simulatedTo / DAY) * DAY + DAY + 1.0);
+        std::snprintf(m, sizeof(m), "ремесло получателя без склада — из своего: %s было %u, стало %u",
+                      items::itemKey(item), ownIn, ownCopy(item));
+        check(!onlyThis || ownCopy(item) + (u32)need <= ownIn, m);
+    }
+
+    // ---- Одно «доставь» на деревню в сутки; получатель умер — провал ----
+    {
+        dq = offer(true, 23);
+        q = reg.get<quests::Quest>(dq);
+        if (q) choose(giver, npc::DialogueAction::AcceptQuest);
+        const bool sameDay = q && q->tmpl.type == quests::QuestType::Deliver &&
+                             q->state == quests::QuestState::Available;
+        const f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+        store.setTime(store.time() + DAY);
+        if (q) choose(giver, npc::DialogueAction::AcceptQuest);
+        const bool took = q && q->tmpl.type == quests::QuestType::Deliver &&
+                          q->state == quests::QuestState::Active;
+        check(sameDay && took, "одно «доставь» на деревню в сутки: второе в тот же день не берётся, назавтра — да");
+        settlement::Resident* r = took ? live->resident(q->partnerKey) : nullptr;
+        if (r) r->alive = false;
+        const sim::ParticipantView me{ p, well, {} };
+        quests::tickErrands(reg, wd, me, sim::one(me), 0.1f);
+        check(r && q->state == quests::QuestState::Failed, "получатель умер — «доставь» провалено");
+        if (r) r->alive = true;
+        log->clear();
+    }
+
+    // ---- «Защити»: работник, место, стая ----
+    quests::Errand w{};
+    const bool hasWorker = quests::pickGuardedWorker(*live, giverKey, 5, w);
+    const settlement::Resident* wr = hasWorker ? live->resident(w.partnerKey) : nullptr;
+    check(hasWorker && wr && wr->alive &&
+          settlement::professions().get(wr->job).site != settlement::SiteKind::None,
+          "«защити»: работник с местом добычи");
+    ecs::Entity fq = offer(false, 31);
+    q = reg.get<quests::Quest>(fq);
+    const bool isDefend = q && q->tmpl.type == quests::QuestType::Defend && q->tmpl.targetMobId != 0 &&
+                          mobs::mobRegistry().get(q->tmpl.targetMobId).hostile;
+    check(isDefend, "староста предлагает «защити»: работник, место и стая из враждебных тварей");
+    if (!isDefend || !choose(giver, npc::DialogueAction::AcceptQuest)) { jobs::gJobs.stop(); return; }
+    {
+        config::Language was = config::settingsConst().language;
+        config::L().setLanguage(config::Language::Russian);
+        const std::string desc = quests::questDescription(*q);
+        const std::string job = config::lowercase(config::tr(
+            settlement::professions().get((settlement::Profession)q->partnerJob).name));
+        std::snprintf(m, sizeof(m), "в описании — кто и где: «%s»", desc.c_str());
+        check(desc.find(job) != std::string::npos && desc.find("днём") != std::string::npos, m);
+        config::L().setLanguage(was);
+    }
+
+    const glm::ivec3 site = q->tmpl.targetLocation;
+    const glm::vec3 siteAt{ (f32)site.x + 0.5f, (f32)gen.surfaceHeight(site.x, site.z) + 1.f,
+                            (f32)site.z + 0.5f };
+    if (!loadUntilReady(wd, siteAt, site.x, site.z)) {
+        check(false, "место работы так и не построилось");
+        jobs::gJobs.stop();
+        return;
+    }
+    const settlement::Resident* guarded = live->resident(q->partnerKey);
+    const ecs::Entity worker = villager(guarded->npcType, q->partnerKey, siteAt + glm::vec3(12.f, 0.f, 0.f));
+    auto* wai = reg.get<npc::NpcAI>(worker);
+    const sim::ParticipantView near{ p, siteAt + glm::vec3(5.f, 0.f, 0.f), {} };
+    // Защитник пришёл ночью — работник дома; днём — выходит на место,
+    // даже если сегодня уже работал.
+    {
+        const f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+        store.setTime(DAY * 10.0 + DAY * 0.9);
+        quests::tickErrands(reg, wd, near, sim::one(near), 0.1f);
+        const bool nightStays = wai->state != npc::NpcAI::Work;
+        store.setTime(DAY * 10.0 + DAY * 0.5);
+        quests::tickErrands(reg, wd, near, sim::one(near), 0.1f);
+        const glm::vec3 to = wai->workSpot - siteAt;
+        check(nightStays && wai->state == npc::NpcAI::Work && wai->workPhase == npc::NpcAI::ToSite &&
+              std::sqrt(to.x * to.x + to.z * to.z) < 2.f && q->defendStage == quests::DEFEND_WAITING,
+              "ночью работник не выходит; днём защитник у места — работник идёт туда, стаи ещё нет");
+    }
+    // Дошёл: на месте и за делом.
+    reg.get<ecs::Transform>(worker)->position = siteAt;
+    wai->workPhase = npc::NpcAI::AtWork;
+    wai->workSpot = siteAt;
+    wai->workTimer = 5.f;
+    auto packAround = [&]() {
+        u32 n = 0;
+        auto& mp = reg.pool<mobs::MobTag>();
+        for (usize i = 0; i < mp.size(); ++i) {
+            const ecs::Entity me = mp.entityAt((u32)i);
+            const auto* tf = reg.get<ecs::Transform>(me);
+            if (mp.at((u32)i).id == q->tmpl.targetMobId && tf && glm::length(tf->position - siteAt) < 24.f) ++n;
+        }
+        return n;
+    };
+    const sim::ParticipantView far{ p, siteAt + glm::vec3(60.f, 0.f, 0.f), {} };
+    quests::tickErrands(reg, wd, far, sim::one(far), 0.1f);
+    check(q->defendStage == quests::DEFEND_WAITING && packAround() == 0, "участник далеко — стая не выходит");
+    quests::tickErrands(reg, wd, near, sim::one(near), 0.1f);
+    const u32 pack = packAround();
+    std::snprintf(m, sizeof(m), "участник у места — стая из %u (по сложности мира — %u), работник держится места",
+                  pack, quests::defendPackSize());
+    check(q->defendStage == quests::DEFEND_UNDER_ATTACK && pack >= 1 &&
+          pack <= quests::defendPackSize() && wai->holdAtWork, m);
+
+    // Работник с места не уходит, пока бой (npc::NpcAI::holdAtWork); тот
+    // же без защиты в то же время уходит домой.
+    {
+        world::DayCycle day;
+        const ecs::Entity free = villager(guarded->npcType, q->partnerKey ^ 0x5A5Aull,
+                                          siteAt + glm::vec3(0.f, 0.f, 3.f));
+        auto* fai = reg.get<npc::NpcAI>(free);
+        *fai = *wai;
+        fai->holdAtWork = false;
+        fai->workSpot = siteAt + glm::vec3(0.f, 0.f, 3.f);
+        for (int i = 0; i < 6 * 60; ++i) {
+            wai->holdAtWork = true;   // так держит его ход задания каждый такт
+            npc::updateNpcs(wd, reg, sim::one(near), day, 1.f / 60.f);
+        }
+        std::snprintf(m, sizeof(m), "прикрывают — работник на месте шесть секунд при работе на пять, "
+                      "стая рядом (%d/%d), без защиты — бежит или ушёл (%d/%d)", (int)wai->state,
+                      (int)wai->workPhase, (int)fai->state, (int)fai->workPhase);
+        check(wai->state == npc::NpcAI::Work && wai->workPhase == npc::NpcAI::AtWork &&
+              (fai->state != npc::NpcAI::Work || fai->workPhase != npc::NpcAI::AtWork), m);
+        reg.destroy(free);
+    }
+
+    // Сохранение посреди боя: дело и его ход — те же.
+    {
+        q->defendTimer = 12.5f;
+        save::ByteWriter wr2;
+        save::serializePlayer(wr2, reg, p);
+        ecs::Registry reg2;
+        const ecs::Entity p2 = reg2.create();
+        save::ByteReader rd(wr2.data());
+        const bool read = save::deserializePlayer(rd, reg2, p2);
+        const quests::Quest* back = nullptr;
+        if (const auto* l2 = reg2.get<quests::QuestLog>(p2))
+            for (const ecs::Entity qe : l2->activeQuests)
+                if (const auto* qq = reg2.get<quests::Quest>(qe); qq && qq->id == q->id) back = qq;
+        check(read && back && back->villageId == q->villageId && back->partnerKey == q->partnerKey &&
+              back->partnerJob == q->partnerJob && back->defendStage == quests::DEFEND_UNDER_ATTACK &&
+              back->defendTimer == 12.5f, "сохранение: деревня, житель, ремесло и ход боя — те же");
+    }
+
+    // Стаю перебили (или её нет после загрузки: твари не сохраняются) —
+    // выходит следующая волна, время идёт дальше.
+    {
+        auto& mp = reg.pool<mobs::MobTag>();
+        for (usize i = 0; i < mp.size(); ++i)
+            if (auto* hp = reg.get<ecs::Health>(mp.entityAt((u32)i))) hp->current = 0.f;
+        const f32 before = q->defendTimer;
+        quests::tickErrands(reg, wd, near, sim::one(near), 0.1f);
+        u32 alive = 0;
+        for (usize i = 0; i < mp.size(); ++i) {
+            const auto* hp = reg.get<ecs::Health>(mp.entityAt((u32)i));
+            const auto* tf = reg.get<ecs::Transform>(mp.entityAt((u32)i));
+            if (hp && tf && hp->current > 0.f && mp.at((u32)i).id == q->tmpl.targetMobId &&
+                glm::length(tf->position - siteAt) < 24.f) ++alive;
+        }
+        check(alive >= 1 && q->defendStage == quests::DEFEND_UNDER_ATTACK && q->defendTimer < before,
+              "стаю перебили — выходит следующая волна, время идёт");
+    }
+
+    // Защитник ушёл — бой не досчитывается сам: начнётся заново.
+    {
+        const f32 keep = q->defendTimer;
+        const sim::ParticipantView gone{ p, siteAt + glm::vec3(80.f, 0.f, 0.f), {} };
+        quests::tickErrands(reg, wd, gone, sim::one(gone), 0.1f);
+        check(q->state == quests::QuestState::Active && q->defendStage == quests::DEFEND_WAITING &&
+              q->progress == 0 && !wai->holdAtWork,
+              "ушёл от места посреди боя — задание не выполнено, бой начнётся заново");
+        quests::tickErrands(reg, wd, near, sim::one(near), 0.1f);
+        check(q->defendStage == quests::DEFEND_UNDER_ATTACK && wai->holdAtWork,
+              "вернулся — стая выходит снова");
+        (void)keep;
+    }
+
+    // Время вышло — выполнено, работник отпущен.
+    for (int i = 0; i < 4000 && q->state == quests::QuestState::Active; ++i)
+        quests::tickErrands(reg, wd, near, sim::one(near), 0.1f);
+    check(q->state == quests::QuestState::Completed && q->progress == q->tmpl.requiredCount &&
+          !wai->holdAtWork, "продержался — «защити» выполнено, работник отпущен");
+
+    // Работник погиб — провал.
+    {
+        fq = offer(false, 47);
+        quests::Quest* q2 = reg.get<quests::Quest>(fq);
+        const bool took = q2 && q2->tmpl.type == quests::QuestType::Defend &&
+                          choose(giver, npc::DialogueAction::AcceptQuest);
+        if (took) {
+            q2->defendStage = quests::DEFEND_UNDER_ATTACK;
+            q2->defendTimer = 30.f;
+            const ecs::Entity w2 = q2->partnerKey == q->partnerKey ? worker
+                : villager(live->resident(q2->partnerKey)->npcType, q2->partnerKey, siteAt);
+            reg.get<ecs::Health>(w2)->current = 0.f;
+            quests::tickErrands(reg, wd, near, sim::one(near), 0.1f);
+        }
+        check(took && q2->state == quests::QuestState::Failed, "работник погиб — «защити» провалено");
+    }
+    (void)rcv;
     jobs::gJobs.stop();
 }

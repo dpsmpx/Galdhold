@@ -61,8 +61,17 @@ struct Recipe {
     u8          toolTier = 0;
 };
 
+/// Как чинят предмет — запись [[repair]] из content/recipes.toml.
+struct RepairRule {
+    u16         material = 0;     ///< чем; ITEM_NONE — не чинится
+    u16         fullCost = 0;     ///< сколько на починку совсем сломанного
+    StationType station  = StationType::None;
+};
+
 /// Реестр рецептов. Рецепты — из файла content/recipes.toml
 /// (DECISIONS Р8); номер рецепта — его место в файле, с единицы.
+/// Там же — чем чинят: то же ремесло решает, из чего делать и чем
+/// латать.
 class RecipeRegistry {
 public:
     static const RecipeRegistry& instance();
@@ -85,6 +94,9 @@ public:
     /// ---- Поиск по станции ----
     std::vector<const Recipe*> findByStation(StationType s) const;
 
+    /// Как чинят предмет; не чинится — material == ITEM_NONE.
+    const RepairRule& repairFor(u16 itemId) const;
+
 private:
     RecipeRegistry() = default;
     static RecipeRegistry& mutableInstance();
@@ -94,7 +106,10 @@ private:
 
     std::vector<Recipe> recipes_;
     std::vector<std::string> names_;
+    /// По номеру предмета; пусто — ни одной записи [[repair]].
+    std::vector<RepairRule> repairs_;
     Recipe dummy_{};
+    RepairRule noRepair_{};
 };
 
 inline const RecipeRegistry& recipes() { return RecipeRegistry::instance(); }

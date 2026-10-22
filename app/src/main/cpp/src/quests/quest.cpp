@@ -8,6 +8,8 @@
 #include "../progression/progression.h"
 #include "../progression/resource_regen.h"
 #include "../ecs/components.h"
+#include "../ecs/stable_id.h"
+#include "../content/stable_kinds.h"
 #include "../core/log.h"
 #include <atomic>
 #include <cmath>
@@ -93,9 +95,20 @@ bool notifyMobKilled(ecs::Registry& reg, u32 playerEntity,
 }
 
 u16 carriedItemOf(const Quest& q) {
+    if (q.tmpl.type == QuestType::Deliver) return q.tmpl.targetItemId;
     if (q.tmpl.type != QuestType::Collect) return items::ITEM_NONE;
     if (q.tmpl.targetItemId != items::ITEM_NONE) return q.tmpl.targetItemId;
     return items::items().blockToItem(q.tmpl.targetBlockId);
+}
+
+bool turnsInWith(const Quest& q, u64 speaker, const items::Inventory* inv) {
+    if (q.tmpl.type == QuestType::Deliver) {
+        if (q.state != QuestState::Active || q.partnerKey == 0 || !inv) return false;
+        if (speaker != ecs::keyedStableId(content::STABLE_NPC, q.partnerKey)) return false;
+        const u16 item = carriedItemOf(q);
+        return item != items::ITEM_NONE && (i32)inv->countOf(item) >= q.tmpl.requiredCount;
+    }
+    return q.state == QuestState::Completed && (q.giverId == 0 || q.giverId == speaker);
 }
 
 bool syncCarriedProgress(ecs::Registry& reg, u32 playerEntity) {
@@ -108,7 +121,8 @@ bool syncCarriedProgress(ecs::Registry& reg, u32 playerEntity) {
     for (ecs::Entity qe : log->activeQuests) {
         auto* q = reg.get<Quest>(qe);
         if (!q) continue;
-        if (q->tmpl.type != QuestType::Collect) continue;
+        const bool deliver = q->tmpl.type == QuestType::Deliver;
+        if (q->tmpl.type != QuestType::Collect && !deliver) continue;
         if (q->state != QuestState::Active &&
             q->state != QuestState::Completed) continue;
 
@@ -121,6 +135,9 @@ bool syncCarriedProgress(ecs::Registry& reg, u32 playerEntity) {
 
         q->progress = have;
         changed = true;
+        // «Доставь» выполненным не становится: его сдают получателю, пока
+        // оно взято (turnsInWith), — счёт только для журнала.
+        if (deliver) continue;
 
         // Состояние ходит в ОБЕ стороны. Потратил принесённое — цель
         // снова не выполнена, и журнал обязан это сказать, а не
@@ -135,7 +152,7 @@ bool syncCarriedProgress(ecs::Registry& reg, u32 playerEntity) {
 }
 
 bool consumeCarried(ecs::Registry& reg, u32 playerEntity, const Quest& q) {
-    if (q.tmpl.type != QuestType::Collect) return true;
+    if (q.tmpl.type != QuestType::Collect && q.tmpl.type != QuestType::Deliver) return true;
 
     auto* inv = reg.get<items::Inventory>(playerEntity);
     if (!inv) return false;

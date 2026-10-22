@@ -46,6 +46,19 @@ constexpr ItemKey KEYS[] = {
     { ITEM_DUNGEON_BRICK, "dungeon_brick" },
     { ITEM_MOSSY_BRICK, "mossy_brick" },
     { ITEM_BASALT, "basalt" },
+    { ITEM_THATCH, "thatch" },
+    { ITEM_LANTERN, "lantern" },
+    { ITEM_GLASS, "glass" },
+    { ITEM_PROP_SACK, "prop_sack" },
+    { ITEM_PROP_BUCKET, "prop_bucket" },
+    { ITEM_PROP_BOOKS, "prop_books" },
+    { ITEM_PROP_DISHES, "prop_dishes" },
+    { ITEM_PROP_CANDLE, "prop_candle" },
+    { ITEM_PROP_HERBS, "prop_herbs" },
+    { ITEM_PROP_SHEAF, "prop_sheaf" },
+    { ITEM_PROP_ORE_BASKET, "prop_ore_basket" },
+    { ITEM_PROP_PELTS, "prop_pelts" },
+    { ITEM_PROP_CHAIN, "prop_chain" },
     { ITEM_TORCH, "torch" },
     { ITEM_PLANK, "plank" },
     { ITEM_WORKBENCH, "workbench" },
@@ -201,7 +214,6 @@ ItemDef readItem(data::Table& t, std::string& name, data::Errors& err) {
 
     d.bound             = t.boolean("bound", false, err);
     d.forgetsAttributes = t.boolean("forgets_attributes", false, err);
-    d.requiredCraftLevel = (u16)t.integer("craft_level", 0, err);
 
     if (d.maxStack < 1) t.fail(err, "stack", "в ячейке хотя бы одна штука");
     if (d.maxDurability > 0 && d.maxStack != 1)
