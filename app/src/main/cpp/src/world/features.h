@@ -191,6 +191,15 @@ struct TreeDungeonLayout {
     f32 rampAngleFrom = 0.f, rampAngleTo = 0.f;
 };
 TreeDungeonLayout treeDungeonLayout(u32 seed);
+/// Наружный радиус ствола дерева-подземелья с зерном `seed` на высоте
+/// dy над землёй у оси, в сторону ang (atan2(dz, dx)): шахта, стена, кора
+/// лопастями и раздача к корням — тот, по которому ствол и ставится.
+f32 treeTrunkRadius(u32 seed, i32 dy, f32 ang);
+/// Внутри ли ствола: точка (dx, dz) от оси на высоте dy над землёй — в
+/// наружном радиусе ствола на этой высоте и не выше его вершины. Ветвь-
+/// пандус, балкон и крона снаружи ствола — не внутри (музыка подземелья,
+/// ChunkManager::insideHallBuilding).
+bool insideTreeTrunk(u32 seed, i32 dy, i32 dx, i32 dz);
 
 /// Деревня в супер-чанке (sx, sz), если она там сгенерирована.
 ///

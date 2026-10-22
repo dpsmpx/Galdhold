@@ -2834,6 +2834,19 @@ TreeDungeonLayout treeDungeonLayout(u32 seed) {
     return l;
 }
 
+f32 treeTrunkRadius(u32 seed, i32 dy, f32 ang) {
+    return treedung::outerR(treedung::shapeOf(seed), dy, ang);
+}
+
+bool insideTreeTrunk(u32 seed, i32 dy, i32 dx, i32 dz) {
+    const treedung::Shape sh = treedung::shapeOf(seed);
+    // Ниже земли у оси — корни и подвал: подземелье и так (underground);
+    // выше вершины ствола — крона, не зал.
+    if (dy < -1 || dy > sh.height) return false;
+    const f32 r = treedung::outerR(sh, dy, treedung::angleOf(dx, dz));
+    return (f32)(dx * dx + dz * dz) <= r * r;
+}
+
 DungeonSite treeDungeonAt(i32 superX, i32 superZ, u64 worldSeed,
                           const TerrainGenerator* terrain)
 {

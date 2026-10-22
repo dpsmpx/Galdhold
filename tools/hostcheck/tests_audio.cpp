@@ -1282,7 +1282,7 @@ void testMusicPlaceFromWorld() {
         world::ChunkManager wd(0x7AEE, 1);
         const auto& gen = wd.generator();
         bool tree = false, castle = false, outside = true, edges = true;
-        u32 trees = 0, castles = 0, across = 0;
+        u32 trees = 0, castles = 0, across = 0, branch = 0;
         auto at = [](const glm::ivec3& c, i32 dx, i32 dz) {
             return glm::vec3(c) + glm::vec3((f32)dx + 0.5f, 0.f, (f32)dz + 0.5f);
         };
@@ -1302,10 +1302,31 @@ void testMusicPlaceFromWorld() {
         for (i32 sz = -12; sz <= 12; ++sz)
             for (i32 sx = -12; sx <= 12; ++sx) {
                 if (const world::DungeonSite t = world::treeDungeonAt(sx, sz, wd.seed(), &gen); t.exists) {
+                    // Дерево — по кругу ствола на высоте ног: у стены
+                    // изнутри — зал, шаг за кору — нет. Под ветвью-пандусом
+                    // снаружи ствола квадрат 12 от оси давал зал (проверяющий
+                    // PR #198), круг — нет: `branch` — сколько таких точек.
                     ++trees;
+                    const world::TreeDungeonLayout lay = world::treeDungeonLayout(t.seed);
                     tree = tree || wd.insideHallBuilding(at(t.center, 0, 0));
-                    rim(t.center, world::ChunkManager::TREE_HALL_REACH);
-                    outside = outside && !wd.insideHallBuilding(at(t.center, world::ChunkManager::TREE_HALL_REACH + 1, 0));
+                    for (const glm::ivec2 d : { glm::ivec2(1, 0), glm::ivec2(-1, 0), glm::ivec2(0, 1), glm::ivec2(0, -1) }) {
+                        const f32 ang = std::atan2((f32)d.y, (f32)d.x);
+                        const i32 r = (i32)std::floor(world::treeTrunkRadius(t.seed, lay.hallDy, ang));
+                        edges = edges && wd.insideHallBuilding(at(t.center, d.x * (r - 1), d.y * (r - 1)));
+                        outside = outside && !wd.insideHallBuilding(at(t.center, d.x * (r + 2), d.y * (r + 2)));
+                    }
+                    if (lay.rampFrom != lay.rampTo) {
+                        const i32 dy = (lay.rampFrom + lay.rampTo) / 2;
+                        const f32 ang = (lay.rampAngleFrom + lay.rampAngleTo) * 0.5f;
+                        const f32 rr = world::treeTrunkRadius(t.seed, dy, ang) + 2.f;
+                        const i32 dx = (i32)std::lround(std::cos(ang) * rr), dz = (i32)std::lround(std::sin(ang) * rr);
+                        glm::vec3 p = at(t.center, dx, dz);
+                        p.y += (f32)(dy - lay.hallDy);
+                        const bool square = std::abs(dx) <= 12 && std::abs(dz) <= 12;
+                        const bool in = wd.insideHallBuilding(p);
+                        outside = outside && !in;
+                        branch += square && !in;
+                    }
                 }
                 if (const world::CastleSite c = world::castleAt(sx, sz, wd.seed(), &gen); c.exists) {
                     ++castles;
@@ -1314,10 +1335,11 @@ void testMusicPlaceFromWorld() {
                     outside = outside && !wd.insideHallBuilding(at(c.center, world::CASTLE_HALF + 1, 0));
                 }
             }
-        char m[256];
+        char m[320];
         std::snprintf(m, sizeof(m), "внутри дерева-подземелья (%u) и замка (%u) — «зал», у края изнутри — "
-                      "тоже (точек края в соседней ячейке: %u), за краем — нет", trees, castles, across);
-        check(tree && castle && edges && outside, m);
+                      "тоже (точек края в соседней ячейке: %u), за краем и под ветвью снаружи ствола "
+                      "— нет (под ветвью в квадрате 12 от оси: %u)", trees, castles, across, branch);
+        check(tree && castle && edges && outside && branch > 0, m);
     }
     check(src.find("musicCtx.inCombat = cachedAttacking_ > 0;") != std::string::npos,
           "бой для музыки — когда бьют, погоня — ступенчатое «враги рядом»");
