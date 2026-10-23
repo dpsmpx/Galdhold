@@ -89,6 +89,7 @@ void testAttributeDraftCannotBeUndone();
 void testOblivionElixirIsEarned();
 void testSaveKeepsPointsHonest();
 void testButtonLayoutEditor();
+void testLayoutEditorTextReadable();
 void testButtonLayoutShowsButtons();
 void testInterfaceLayoutHudItems();
 void testMinimapAndMap();
@@ -514,6 +515,7 @@ int main(int argc, char** argv) {
     RUN(testOblivionElixirIsEarned);
     RUN(testSaveKeepsPointsHonest);
     RUN(testButtonLayoutEditor);
+    RUN(testLayoutEditorTextReadable);
     RUN(testButtonLayoutShowsButtons);
     RUN(testInterfaceLayoutHudItems);
     RUN(testMinimapAndMap);

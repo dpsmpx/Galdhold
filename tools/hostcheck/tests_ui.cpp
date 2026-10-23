@@ -12344,6 +12344,93 @@ void testMinimapAndMap() {
     config::settings() = savedCfg;
 }
 
+// ------------------------------------------------------------
+// В редакторе раскладки ни одной строки мельче Label
+// (docs/audits/UI_UX_AUDIT_NEW_SCREENS.md, Н3).
+//
+// Подсказка снаружи панели ужималась fitScale до пикселя шрифта и
+// писалась прямо по кадру игры: на тесном телефоне и ноутбуке её было
+// не прочесть. Теперь она переносится по словам на своей подложке.
+// Устройства — те же, что в аудите.
+// ------------------------------------------------------------
+void testLayoutEditorTextReadable() {
+    group("раскладка интерфейса: подсказка и подписи — не мельче Label");
+
+    const config::Settings saved = config::settingsConst();
+    const config::Language savedLang = config::L().language();
+    struct Dev { i32 w, h, dpi; bool pc; };
+    const Dev devs[] = {
+        { 2400, 1080, 420, false }, { 2306, 1080, 440, false }, { 1600, 720, 270, false },
+        { 1280, 720, 320, false },  { 2000, 1200, 240, false }, { 1920, 1080, 160, true },
+        { 1366, 768, 160, true },   { 2560, 1440, 240, true },
+    };
+    int cases = 0, outside = 0, reported = 0;
+    std::string bad;
+    for (int lang = 0; lang < 2; ++lang) {
+        for (const Dev& d : devs) {
+            config::settings() = config::Settings{};
+            config::settings().language = lang ? config::Language::Russian
+                                               : config::Language::English;
+            config::L().setLanguage(config::settings().language);
+            UiRig rig(d.w, d.h, d.dpi, d.pc);
+            input::TouchInput t;
+            t.setViewport(d.w, d.h);
+            t.setJoystickLeftHanded(config::settingsConst().joystickLeftHanded);
+            for (u32 slot = 0; slot < input::DEFAULT_BUTTON_COUNT; ++slot)
+                t.addButton(input::buttonCenterNdc(rig.sys.layout(), slot),
+                            input::buttonRadiusPx(rig.sys.layout(), slot));
+            if (!d.pc) rig.sys.attachTouch(&t);
+            rig.sys.screen = ui::Screen::Settings;
+            rig.sys.openButtonLayout();
+            std::vector<ui::UiContext::TextRun> runs;
+            rig.sys.setTextRunSink(&runs);
+            rig.frame();
+            rig.sys.setTextRunSink(nullptr);
+            ++cases;
+
+            const ui::ButtonLayoutUi L = rig.sys.buttonLayoutUi();
+            if (!L.hintInside) {
+                ++outside;
+                if (L.hint.y < -0.5f || L.hint.y + L.hint.h > (f32)d.h + 0.5f) {
+                    char where[96];
+                    std::snprintf(where, sizeof(where), " %s %dx%d: подсказка за краем;",
+                                  lang ? "ru" : "en", d.w, d.h);
+                    bad += where;
+                }
+            }
+            // Строки самого редактора — в панели и в подсказке; HUD под
+            // ним (номера ячеек пояса — Caption) проверен аудитом V1.
+            auto mine = [&](const ui::UiContext::TextRun& a) {
+                for (const ui::Rect& r : { L.panel, L.hint })
+                    if (r.w > 0.f && a.x < r.x + r.w && a.x + a.w > r.x &&
+                        a.y < r.y + r.h && a.y + a.h > r.y)
+                        return true;
+                return false;
+            };
+            const f32 minG = rig.sys.glyphPx(ui::theme::TEXT_LABEL);
+            for (const auto& a : runs) {
+                if (a.w <= 0.f || !mine(a) || a.g + 0.01f >= minG) continue;
+                if (reported++ >= 8) continue;
+                char where[192];
+                std::snprintf(where, sizeof(where), " %s %dx%d: «%s» пиксель %.0f < %.0f;",
+                              lang ? "ru" : "en", d.w, d.h, a.s.c_str(), (double)a.g,
+                              (double)minG);
+                bad += where;
+            }
+        }
+    }
+    config::settings() = saved;
+    config::L().setLanguage(savedLang);
+
+    // Снаружи подсказка стоит хотя бы где-то — иначе проверка о ней
+    // ничего не сказала бы.
+    std::string m = "редактор открыт " + std::to_string(cases) + " раз, подсказка снаружи — " +
+                    std::to_string(outside);
+    check(cases == (int)std::size(devs) * 2 && outside > 0, m.c_str());
+    m = "ни одной строки мельче Label, подсказка в экране:" + (bad.empty() ? " везде" : bad);
+    check(bad.empty(), m.c_str());
+}
+
 void testButtonLayoutEditor() {
     group("раскладка кнопок: редактор поверх игры, черновик до «Применить»");
 
