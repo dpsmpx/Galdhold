@@ -4452,8 +4452,10 @@ void testHeavyLoadButton() {
 
 // ------------------------------------------------------------
 // Квадраты цены настроек графики (ROADMAP 3.5.1): у каждого пункта,
-// влияющего на производительность, — квадрат слева от строки, в
-// отступе панели; пункты «Максимума» — свои, и каждый включается сам.
+// влияющего на производительность, — квадратики слева от строки, в
+// отступе панели, по одному на ступень цены (аудит новых экранов, Н5:
+// одним цветом красный и зелёный при дальтонизме не различить);
+// пункты «Максимума» — свои, и каждый включается сам.
 // ------------------------------------------------------------
 void testGraphicsCostSquares() {
     group("графика: квадраты цены и пункты «Максимума»");
@@ -4488,8 +4490,9 @@ void testGraphicsCostSquares() {
               ui::gfxRowCost(R::Sky) == ui::GfxCost::Low,
           "сглаживание, тени, разрешение и дальность — красные, небо — зелёное");
 
-    // Где квадрат: слева от своей строки, в отступе панели, по её
-    // середине, ни на одну строку не налезает.
+    // Где квадратики: столбиком слева от своей строки, в отступе
+    // панели, по её середине; их столько, сколько ступеней цены; ни на
+    // одну строку не налезают.
     const ui::GraphicsTabLayout G = rig.sys.graphicsTabLayout();
     const ui::SettingsLayout L = rig.sys.settingsLayout();
     bool placed = true, clear = true;
@@ -4503,7 +4506,10 @@ void testGraphicsCostSquares() {
         }
         ++squares;
         const f32 gap = row.x - (c.x + c.w);
-        placed = placed && c.w > 0.f && c.w == c.h && gap > 0.f && gap < L.pad * 0.5f &&
+        const f32 n = (f32)ui::gfxRowCost((R)r);
+        placed = placed && c.w > 0.f && c.w == G.pip &&
+                 std::fabs(c.h - (n * G.pip + (n - 1.f) * G.pipGap)) < 0.01f &&
+                 gap > 0.f && gap < L.pad * 0.5f &&
                  c.x >= L.panel.x &&
                  std::fabs((c.y + c.h * 0.5f) - (row.y + row.h * 0.5f)) <= 1.f;
         for (u32 o = 0; o < (u32)R::Count; ++o)
@@ -4549,6 +4555,70 @@ void testGraphicsCostSquares() {
 
     config::settings() = savedCfg;
     config::L().setLanguage(savedCfg.language);
+}
+
+// ------------------------------------------------------------
+// Легенда цены под плашкой оценки (аудит новых экранов, Н5): что
+// значат квадратики, на экране нигде не было сказано. Легенда —
+// «Нагрузка: ▪ слабая ▪▪ заметная ▪▪▪ сильная» — видна на всех
+// устройствах аудита, целиком и не мельче Label.
+// ------------------------------------------------------------
+void testGraphicsCostLegend() {
+    group("графика: легенда квадратиков цены — на экране, подписью");
+
+    const config::Settings saved = config::settingsConst();
+    const config::Language savedLang = config::L().language();
+    struct Dev { i32 w, h, dpi; bool pc; };
+    const Dev devs[] = {
+        { 2400, 1080, 420, false }, { 2306, 1080, 440, false }, { 1600, 720, 270, false },
+        { 1280, 720, 320, false },  { 2000, 1200, 240, false }, { 1920, 1080, 160, true },
+        { 1366, 768, 160, true },   { 2560, 1440, 240, true },
+    };
+    using K = config::StrKey;
+    int cases = 0, titled = 0;
+    std::string bad;
+    for (int lang = 0; lang < 2; ++lang)
+    for (const Dev& d : devs) {
+        config::settings() = config::Settings{};
+        config::settings().language = lang ? config::Language::Russian : config::Language::English;
+        config::L().setLanguage(config::settings().language);
+        UiRig rig(d.w, d.h, d.dpi, d.pc);
+        rig.sys.openScreen(ui::Screen::Settings);
+        rig.sys.settingsTab = ui::SettingsTab::Render;
+        rig.frame();
+        std::vector<ui::UiContext::TextRun> runs;
+        rig.sys.setTextRunSink(&runs);
+        rig.frame();
+        rig.sys.setTextRunSink(nullptr);
+        ++cases;
+
+        const ui::GraphicsTabLayout G = rig.sys.graphicsTabLayout();
+        const f32 label = rig.sys.glyphPx(ui::theme::TEXT_LABEL);
+        char where[96];
+        std::snprintf(where, sizeof(where), " %s %dx%d@%d:", lang ? "ru" : "en", d.w, d.h, d.dpi);
+        const ui::Rect& lg = G.legend;
+        if (lg.w <= 0.f || lg.y < G.score.y + G.score.h || lg.y + lg.h > G.view.y + 0.5f)
+            bad += std::string(where) + " легенда не между плашкой и строками;";
+        auto seen = [&](K k) {
+            for (const auto& r : runs)
+                if (r.s == config::T(k) && r.g + 0.01f >= label && r.x >= lg.x - 0.5f &&
+                    r.x + r.w <= lg.x + lg.w + 0.5f && r.y >= lg.y - 0.5f &&
+                    r.y + r.h <= lg.y + lg.h + 0.5f && r.x + r.w <= (f32)d.w)
+                    return true;
+            return false;
+        };
+        for (K k : { K::Gfx_CostLow, K::Gfx_CostNoticeable, K::Gfx_CostHigh })
+            if (!seen(k)) bad += std::string(where) + " нет «" + config::T(k) + "»;";
+        if (seen(K::Gfx_CostTitle)) ++titled;
+    }
+    config::settings() = saved;
+    config::L().setLanguage(savedLang);
+
+    std::string m = "случаев " + std::to_string(cases) + ", со словом «Нагрузка:» — " +
+                    std::to_string(titled);
+    check(cases == (int)std::size(devs) * 2 && titled > 0, m.c_str());
+    m = "легенда целиком, ступенью Label, между плашкой и строками:" + (bad.empty() ? " везде" : bad);
+    check(bad.empty(), m.c_str());
 }
 
 void testDebugWindow() {

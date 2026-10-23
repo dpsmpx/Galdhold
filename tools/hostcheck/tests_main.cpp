@@ -57,6 +57,7 @@ void testGraphicsScorePlaque();
 void testFrameFloorWiring();
 void testHeavyLoadButton();
 void testGraphicsCostSquares();
+void testGraphicsCostLegend();
 void testAutoTuneNotice();
 void testResumeLeavesNoGhosts();
 void testWaterSortedByWaterCenter();
@@ -485,6 +486,7 @@ int main(int argc, char** argv) {
     RUN(testFrameFloorWiring);
     RUN(testHeavyLoadButton);
     RUN(testGraphicsCostSquares);
+    RUN(testGraphicsCostLegend);
     RUN(testAutoTuneNotice);
     RUN(testResumeLeavesNoGhosts);
     RUN(testWaterSortedByWaterCenter);

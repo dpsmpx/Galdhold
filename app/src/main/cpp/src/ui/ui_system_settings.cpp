@@ -212,7 +212,10 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
     const Rect view = gfx ? GL.view : L.view;
     settingsScroll.setContentHeight(
         gfx ? GL.contentH : L.contentHeight(settingsRowCount(settingsTab, desktop_)), view.h);
-    if (gfx) drawGraphicsScore(GL.score);
+    if (gfx) {
+        drawGraphicsScore(GL.score);
+        drawGraphicsCostLegend(GL);
+    }
     std::vector<Rect> sliderRows;
 
     // Строка видна — рисуется; нет — пропускается, но место за ней
