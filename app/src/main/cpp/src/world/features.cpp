@@ -704,12 +704,26 @@ bool roadBlocks(i32 wx, i32 wz, u64 seed, const TerrainGenerator* terrain) {
 // ============================================================
 namespace {
 
+/// Цоколь колодца — не глубже этого, блоков: дальше под ним уже не
+/// ямка, а обрыв, и такого места деревня не берёт (VILLAGE_CORE).
+constexpr i32 WELL_FOOTING_MAX = 12;
+
 void stampWell(Chunk& c, i32 wx, i32 wz, i32 wy) {
     for (i32 dx = -2; dx <= 2; ++dx)
         for (i32 dz = -2; dz <= 2; ++dz) {
             bool ring = (std::abs(dx) == 2 || std::abs(dz) == 2);
             for (i32 dy = -1; dy <= 2; ++dy)
                 putWorld(c, wx + dx, wy + dy, wz + dz, ring ? STONE : AIR, true);
+            // Цоколь: под колодцем — камень до земли. Площадку ровняет
+            // колонка рельефа, но край пещеры или уступа оставлял под
+            // ним пустоту, и колодец висел (замечание автора 23 октября
+            // 2026). Своя колонка — своему чанку: соседний кладёт свою.
+            const i32 lx = wx + dx - c.coord.x * CHUNK_SIZE, lz = wz + dz - c.coord.z * CHUNK_SIZE;
+            if (lx < 0 || lx >= CHUNK_SIZE || lz < 0 || lz >= CHUNK_SIZE) continue;
+            for (i32 y = wy - 2; y >= std::max(0, wy - 1 - WELL_FOOTING_MAX); --y) {
+                if (blocks().get(getWorld(c, wx + dx, y, wz + dz)).isSolid) break;
+                putWorld(c, wx + dx, y, wz + dz, STONE, true);
+            }
         }
     putWorld(c, wx, wy, wz, WATER, true);
     for (i32 k = 0; k < 4; ++k) {

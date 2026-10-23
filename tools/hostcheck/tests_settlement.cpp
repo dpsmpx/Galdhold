@@ -401,6 +401,13 @@ void testMigrantWalksTheRoad() {
     check(r && r->alive && r->newcomer && !settlements.migrantOnRoad(from->id, second),
           "в полночь прихода он — в жителях соседа, пришлым");
     check(killedFirst, "убитый в пути к соседу не пришёл");
+    // Пришёл — уходит с дороги, и вселяет его сосед у себя: смотреть
+    // туда, где он теперь живёт. Сосед бывает дальше дальности мира от
+    // середины дороги (дорога длиннее двух дальностей).
+    viewer = { (f32)B.x + 0.5f, (f32)B.y, (f32)B.z + 0.5f };
+    check(loadUntilReady(world, viewer, B.x, B.z), "деревня соседа построена");
+    tick(60 * 2);
+    found = withKey(second);
     const auto* tag = found.size() == 1 ? reg.get<npc::NpcTag>(found.front()) : nullptr;
     check(found.size() == 1 && tag && tag->home == to->id,
           "и в мире он один — уже житель соседа");

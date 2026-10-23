@@ -8858,7 +8858,9 @@ void testVillageStreetsFollowTerrain() {
             }
             if (left > 0 && right > 0) ++bothSides;
 
-            if ((villages - 1) % 10 != 0) continue;
+            // Каждая девятая: деревень над рекой больше нет (VILLAGE_CORE),
+            // и выборка — не меньше восьми.
+            if ((villages - 1) % 9 != 0) continue;
             // ---- Воксели деревни ----
             ++sampled;
             std::unordered_map<u64, std::unique_ptr<Chunk>> chunks;
@@ -9967,7 +9969,10 @@ void testOreByBiomeAndDepth() {
 void testStreamedMeshesMatchFresh() {
     group("подгрузка: меш чанка со всеми соседями — как построенный заново");
     world::blocks();
-    if (!jobs::gJobs.running()) jobs::gJobs.start(4);
+    // Свой планировщик — свой и останов, после мира: проверка задач,
+    // переживших мир, ждёт его остановленным.
+    const bool ownJobs = !jobs::gJobs.running();
+    if (ownJobs) jobs::gJobs.start(4);
     const bool wasDepth = world::meshWaterDepth();
     world::setMeshWaterDepth(true);
     {
@@ -10027,4 +10032,61 @@ void testStreamedMeshesMatchFresh() {
         check(full >= 40 && same == full, m);
     }
     world::setMeshWaterDepth(wasDepth);
+    if (ownJobs) jobs::gJobs.stop();
+}
+// ------------------------------------------------------------
+// Колодец деревни стоит на земле (замечание автора 23 октября 2026)
+// ------------------------------------------------------------
+//
+// Площадку деревни ровняет колонка рельефа, а река режет землю после
+// неё: русло в нескольких блоках от колодца срезало долиной площадь, и
+// колодец повис над обрывом (мир 20260920, стартовая деревня). Теперь
+// ядро деревни (VILLAGE_CORE) не встаёт ни на воду, ни в долину.
+// Проверка — по вокселям: у колодца каждой деревни, и стартовой среза
+// тоже, земля площади на уровне площадки, под стенками колодца — не
+// пустота.
+void testVillageWellOnGround() {
+    group("колодец деревни стоит на земле: площадь у колодца на уровне площадки");
+    world::blocks();
+    u32 villages = 0, flat = 0, held = 0, starts = 0, startOk = 0;
+    i32 worstDrop = 0;
+    for (u64 seed : { 20260920ull, 0x71A6Eull, 12648430ull, 4242ull }) {
+        world::TerrainGenerator gen(seed);
+        slicecheck::Voxels vx{ gen, seed, {}, {} };
+        auto groundTop = [&](i32 x, i32 z, i32 from) {
+            for (i32 y = from + 12; y >= from - 16; --y)
+                if (vx.solid(x, y, z)) return y;
+            return from - 17;
+        };
+        for (i32 sz = -2; sz <= 2; ++sz)
+            for (i32 sx = -2; sx <= 2; ++sx) {
+                const world::VillageSite v = world::villageAt(sx, sz, seed, &gen);
+                if (!v.exists) continue;
+                ++villages;
+                const bool start = sx == 0 && sz == 0;
+                starts += start ? 1u : 0u;
+                // Площадь: кольцо в 4–6 блоках от колодца.
+                i32 drop = 0;
+                for (const glm::ivec2 d : { glm::ivec2(5, 0), glm::ivec2(-5, 0), glm::ivec2(0, 5), glm::ivec2(0, -5),
+                                            glm::ivec2(4, 4), glm::ivec2(-4, 4), glm::ivec2(4, -4), glm::ivec2(-4, -4) })
+                    drop = std::max(drop, std::abs(groundTop(v.center.x + d.x, v.center.z + d.y, v.center.y) -
+                                                   (v.center.y - 1)));
+                worstDrop = std::max(worstDrop, drop);
+                if (drop <= 2) ++flat;
+                // Под колодцем — земля или его цоколь: весь след сплошной
+                // от уровня площадки на три блока вниз.
+                bool solidBelow = true;
+                for (i32 dz = -2; dz <= 2; ++dz)
+                    for (i32 dx = -2; dx <= 2; ++dx) {
+                        for (i32 y = v.center.y - 3; y <= v.center.y - 2 + (std::abs(dx) == 2 || std::abs(dz) == 2); ++y)
+                            solidBelow = solidBelow && vx.solid(v.center.x + dx, y, v.center.z + dz);
+                    }
+                if (solidBelow) ++held;
+                if (start && drop <= 2 && solidBelow) ++startOk;
+            }
+    }
+    char m[240];
+    std::snprintf(m, sizeof(m), "деревень %u: площадь у колодца ровная у %u (худший отход %d), под стенками "
+                  "колодца земля у %u; стартовых %u, в порядке %u", villages, flat, worstDrop, held, starts, startOk);
+    check(villages >= 8 && flat == villages && held == villages && startOk == starts, m);
 }

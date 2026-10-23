@@ -186,6 +186,7 @@ void testSettlementsForgetFar();
 void testRegionsLiveTogether();
 void testRegionRoads();
 void testRoadsAroundWideWater();
+void testVillageWellOnGround();
 void testCaravans();
 void testBossSlainNews();
 void testPricesFollowStock();
@@ -628,6 +629,7 @@ int main(int argc, char** argv) {
     RUN(testRegionsLiveTogether);
     RUN(testRegionRoads);
     RUN(testRoadsAroundWideWater);
+    RUN(testVillageWellOnGround);
     RUN(testCaravans);
     RUN(testBossSlainNews);
     RUN(testPricesFollowStock);
