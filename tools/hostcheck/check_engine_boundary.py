@@ -54,6 +54,7 @@ ENGINE = [
     "render/flora_catalog.*",
     "render/flora_pipeline.h", "render/flora_renderer.*",
     "render/frame_budget.*", "render/graphics_ubo.h", "render/instance_ring.h",
+    "render/live_water.h",
     "render/iso_*", "render/lights.*", "render/mesh_builder.*",
     "render/mesh_table.*", "render/outline_mesh.*", "render/pass_sweep.*",
     "render/ladder_sweep.*",
