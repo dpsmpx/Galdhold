@@ -5255,6 +5255,7 @@ void testMenuFocusNavigation() {
         { ui::Screen::GenLayers, -1, "слои" },        { ui::Screen::Legal, -1, "правовая" },
         { ui::Screen::InputBinds, -1, "клавиши" },
         { ui::Screen::Bookshelf, -1, "полка книг" },
+        { ui::Screen::Book, -1, "книга" },
         { ui::Screen::Map, -1, "карта" },
         { ui::Screen::Settings, 0, "настройки: управление" }, { ui::Screen::Settings, 1, "настройки: интерфейс" },
         { ui::Screen::Settings, 2, "настройки: аудио" },      { ui::Screen::Settings, 3, "настройки: игра" },
@@ -5275,6 +5276,7 @@ void testMenuFocusNavigation() {
                 }
             if (sc.s == ui::Screen::MainMenu) rig.sys.enterMainMenu();
             else rig.sys.screen = sc.s;
+            if (sc.s == ui::Screen::Book) rig.sys.openBook(books::BOOK_GUIDE);
             if (sc.tab >= 0) rig.sys.settingsTab = (ui::SettingsTab)sc.tab;
             rig.frame();
             rig.sys.navigate(ND::Down);
@@ -6639,6 +6641,7 @@ void testMenuWidthLimit() {
         { ui::Screen::Legal, -1, "правовая информация" },
         { ui::Screen::InputBinds, -1, "клавиши и кнопки" },
         { ui::Screen::Bookshelf, -1, "полка книг" },
+        { ui::Screen::Book, -1, "книга" },
         { ui::Screen::Map, -1, "карта" },
     };
     struct Sz { i32 w, h, dpi; bool pc; const char* name; };
@@ -6654,6 +6657,7 @@ void testMenuWidthLimit() {
             UiRig rig(sz.w, sz.h, sz.dpi, sz.pc);
             if (auto* inv = rig.pl.inventory()) inv->addItem(items::ITEM_IRON_SWORD, 1);
             rig.sys.screen = sc.s;
+            if (sc.s == ui::Screen::Book) rig.sys.openBook(books::BOOK_GUIDE);
             if (sc.s == ui::Screen::Inventory && sc.tab == 100) rig.sys.selectedInvSlot = 0;
             else if (sc.tab >= 0) rig.sys.settingsTab = (ui::SettingsTab)sc.tab;
             rig.frame();
@@ -6731,6 +6735,7 @@ void testOneLayoutOnEveryScreen() {
         { ui::Screen::Legal, -1, "правовая информация" },
         { ui::Screen::InputBinds, -1, "клавиши и кнопки" }, { ui::Screen::Debug, -1, "окно отладки" },
         { ui::Screen::Bookshelf, -1, "полка книг" },
+        { ui::Screen::Book, -1, "книга" },
         { ui::Screen::Map, -1, "карта" },
     };
     struct Sz { i32 w, h, dpi; bool pc; const char* name; };
@@ -6762,6 +6767,7 @@ void testOneLayoutOnEveryScreen() {
             UiRig rig(sz.w, sz.h, sz.dpi, sz.pc);
             if (auto* inv = rig.pl.inventory()) inv->addItem(items::ITEM_IRON_SWORD, 1);
             rig.sys.screen = sc.s;
+            if (sc.s == ui::Screen::Book) rig.sys.openBook(books::BOOK_GUIDE);
             if (sc.s == ui::Screen::Inventory && sc.tab == 100) rig.sys.selectedInvSlot = 0;
             else if (sc.tab >= 0) rig.sys.settingsTab = (ui::SettingsTab)sc.tab;
             rig.frame();
@@ -8132,6 +8138,7 @@ void testEveryTouchTargetIsBigEnough() {
         { ui::Screen::Legal, -1, "правовая информация" }, { ui::Screen::MainMenu, -1, "главное меню" },
         { ui::Screen::InputBinds, -1, "клавиши и кнопки" },
         { ui::Screen::Bookshelf, -1, "полка книг" },
+        { ui::Screen::Book, -1, "книга" },
         { ui::Screen::Map, -1, "карта" },
     };
 
@@ -8154,6 +8161,7 @@ void testEveryTouchTargetIsBigEnough() {
                     std::snprintf(m.worldName, sizeof(m.worldName), "World %u", p * 3 + s);
                 }
             rig.sys.screen = sc.s;
+            if (sc.s == ui::Screen::Book) rig.sys.openBook(books::BOOK_GUIDE);
             if (sc.s == ui::Screen::Inventory && sc.tab == 100) rig.sys.selectedInvSlot = 0;
             else if (sc.tab >= 0) rig.sys.settingsTab = (ui::SettingsTab)sc.tab;
             rig.frame();
