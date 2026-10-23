@@ -73,6 +73,11 @@ constexpr u64 SITUATION_RECENT_DAYS = 10;
 /// по соседству; nullptr — логово не учитывается.
 Situation situationOf(const Settlement& s, const world::TerrainGenerator* terrain);
 
+/// Ответили ли на беду с ключом `key` (EventType::Answered, ROADMAP
+/// 3.2.1, шаг 9) не раньше суток `fromDay`: убийство и пропажа
+/// каравана — номером события, звери — ячейкой логова.
+bool answered(const Settlement& s, u64 key, u64 fromDay = 0);
+
 /// Имя для журнала отладки и проверок.
 const char* needName(Need v);
 const char* threatName(Threat v);

@@ -92,6 +92,9 @@ void writeQuest(ByteWriter& w, const quests::Quest& q) {
     w.writeU8(q.partnerJob);
     w.writeU8(q.defendStage);
     w.writeF32(q.defendTimer);
+    // Причина поручения (3.2.1, шаг 9): рассказ и ответ при сдаче.
+    w.writeU8((u8)q.cause);
+    w.writeU64(q.causeKey);
 }
 
 bool readQuest(ByteReader& r, quests::Quest& q) {
@@ -149,6 +152,10 @@ bool readQuest(ByteReader& r, quests::Quest& q) {
     if (!r.u8v(q.partnerJob) || q.partnerJob >= (u8)settlement::Profession::Count) return false;
     if (!r.u8v(q.defendStage) || q.defendStage > quests::DEFEND_UNDER_ATTACK) return false;
     if (!r.f32v(q.defendTimer) || !(q.defendTimer >= 0.f && q.defendTimer < 1.0e6f)) return false;
+    u8 causeU = 0;
+    if (!r.u8v(causeU) || causeU >= (u8)quests::QuestCause::Count) return false;
+    q.cause = (quests::QuestCause)causeU;
+    if (!r.u64v(q.causeKey)) return false;
     return true;
 }
 

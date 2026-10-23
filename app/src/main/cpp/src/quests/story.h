@@ -99,6 +99,12 @@ u8 storyChapterCount();
 /// Глава по номеру. Номер за пределами цепочки — последняя.
 const StoryChapter& storyChapter(u8 index);
 
+/// Глава «нужда» (StoryGoal::Need); nullptr — её в цепочке нет. Что
+/// раздатчик вправе попросить принести (needItems), сколько (needBase,
+/// needPerLevel) и сколько зверей перебить (needBeasts) — общее у неё и
+/// у побочных поручений о нужде (quests::generateQuest): одно правило.
+const StoryChapter* storyNeedChapter();
+
 /// Создать задание очередной главы.
 ///
 /// Цель берётся ИЗ МИРА: деревня, Чёрный лес, замок, тайник и логово

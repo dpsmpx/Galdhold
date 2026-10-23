@@ -132,6 +132,13 @@ bool loadStory(const platform::Assets& assets, data::Errors& err) {
 
 u8 storyChapterCount() { return story().count; }
 
+const StoryChapter* storyNeedChapter() {
+    const Story& st = story();
+    for (u8 i = 0; i < st.count; ++i)
+        if (st.chapters[i].goal == StoryGoal::Need) return &st.chapters[i];
+    return nullptr;
+}
+
 const StoryChapter& storyChapter(u8 index) {
     const Story& st = story();
     if (st.count == 0) {

@@ -768,6 +768,16 @@ bool applyChoice(ecs::Registry& reg,
                 home->touched = true;
             }
 
+            // Поручение о беде — ответ в журнал деревни (3.2.1, шаг 9):
+            // за убитого ответили, дорогу очистили, звери притихли — угрозой
+            // это больше не считается (settlement::situationOf), и стража
+            // уходит с околицы. Нужда уходит сама: принесённое — на складе.
+            if (q->cause == quests::QuestCause::Beasts || q->cause == quests::QuestCause::Violence ||
+                q->cause == quests::QuestCause::Roads)
+                if (auto* all = reg.service<settlement::Settlements>())
+                    all->answer(q->villageId, q->ownerId, q->causeKey,
+                                q->cause == quests::QuestCause::Beasts ? 0 : q->causeKey);
+
             // Сюжет двигается ТОЛЬКО сдачей: дойти до места мало,
             // надо вернуться и рассказать. Иначе следующая глава
             // выдавалась бы игроку прямо посреди леса.

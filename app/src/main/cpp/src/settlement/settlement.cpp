@@ -440,6 +440,7 @@ const char* eventName(EventType type) {
         case EventType::Left:           return "житель ушёл к соседям";
         case EventType::Arrived:        return "житель пришёл от соседей";
         case EventType::BossSlain:      return "хозяин подземелья пал";
+        case EventType::Answered:       return "на беду ответили";
         case EventType::Count:          break;
     }
     return "?";
@@ -1470,6 +1471,21 @@ bool Settlements::bossSlain(SettlementId where, u64 source, u64 siteKey) {
     record(s, EventType::BossSlain, dayOf(now_), source, siteKey, 0, events);
     s.touched = true;
     LOGI("Поселение (%d, %d): весть — хозяин подземелья пал", s.sx, s.sz);
+    return true;
+}
+
+bool Settlements::answer(SettlementId where, u64 source, u64 causeKey, EventId cause) {
+    auto it = built_.find(where);
+    if (it == built_.end() || causeKey == 0) return false;
+    Settlement& s = it->second;
+    // Ответ один: второй раз номер того же ответа в тот же день уже в
+    // журнале, а отвеченное раньше не отвечают снова.
+    for (const Event& e : s.journal)
+        if (e.type == EventType::Answered && e.target == causeKey) return false;
+    std::vector<Event> events;
+    record(s, EventType::Answered, dayOf(now_), source, causeKey, cause, events);
+    s.touched = true;
+    LOGI("Поселение (%d, %d): на беду ответили", s.sx, s.sz);
     return true;
 }
 

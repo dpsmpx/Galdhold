@@ -61,6 +61,29 @@ const char* workPlaceWords(const Quest& q) {
     }
 }
 
+/// Причина поручения — первой фразой рассказа (ROADMAP 3.2.1, шаг 9):
+/// что случилось в деревне, а потом — что сделать. Пусто — причины нет.
+std::string causeWords(const Quest& q) {
+    switch (q.cause) {
+        case QuestCause::Need:
+            return items::items().isFood(q.tmpl.targetItemId)
+                 ? std::string(config::tr("The storehouse is short of food."))
+                 : config::trf("The village is running out of %s.",
+                               items::items().name(q.tmpl.targetItemId));
+        case QuestCause::Beasts:
+            return config::tr("Beasts from a den nearby come to the fence at night.");
+        case QuestCause::Violence:
+            return config::tr("One of the villagers was killed, and people are afraid to go out to work alone.");
+        case QuestCause::Roads:
+            return config::tr("A caravan to the neighbours never arrived: the road is not safe.");
+        default:
+            return {};
+    }
+}
+
+/// Описание обычного поручения по шаблону.
+std::string generatedDescription(const Quest& q);
+
 } // namespace
 
 const char* blockTargetName(u16 blockId) {
@@ -125,6 +148,14 @@ std::string questDescription(const Quest& q) {
         default: break;
     }
 
+    // Причина — первой фразой, потом что сделать.
+    const std::string why = causeWords(q);
+    return why.empty() ? generatedDescription(q) : why + ' ' + generatedDescription(q);
+}
+
+namespace {
+
+std::string generatedDescription(const Quest& q) {
     const auto& def = questTemplates().get(q.tmpl.type, q.tmpl.difficulty);
     const i32 count = q.tmpl.requiredCount;
 
@@ -159,5 +190,7 @@ std::string questDescription(const Quest& q) {
             return config::tr(def.descPattern);
     }
 }
+
+} // namespace
 
 } // namespace quests

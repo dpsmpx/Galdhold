@@ -266,6 +266,7 @@ void testSettlementSituation();
 void testResidentMemory();
 void testQuestGoodsReachTheVillage();
 void testStoryChapterFromVillage();
+void testQuestsFromCircumstances();
 void testErrandsToVillagers();
 void testVisibleCircumstances();
 void testPropCatalog();
@@ -610,6 +611,7 @@ int main(int argc, char** argv) {
     RUN(testResidentMemory);
     RUN(testQuestGoodsReachTheVillage);
     RUN(testStoryChapterFromVillage);
+    RUN(testQuestsFromCircumstances);
     RUN(testErrandsToVillagers);
     RUN(testVisibleCircumstances);
     RUN(testPropCatalog);

@@ -5022,6 +5022,298 @@ void testQuestGoodsReachTheVillage() {
 }
 
 // ------------------------------------------------------------
+// Поручения из обстоятельств (ROADMAP 3.2.1, шаг 9; решение автора
+// 23 октября 2026): генератор побочных поручений читает нужду, угрозу и
+// события деревни раздатчика. Без беды — нет поручения о ней; одна
+// причина — одно поручение; сданное поручение об угрозе — ответ в
+// журнале деревни, и угрозой это больше не считается.
+// ------------------------------------------------------------
+void testQuestsFromCircumstances() {
+    group("3.2.1: поручения из обстоятельств деревни — нужда, звери, убийство, дорога");
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+    mobs::mobRegistry();
+    char m[260];
+
+    // ---- Мир: стартовая деревня среза, логово по соседству, сосед ----
+    u64 SEED = 0;
+    glm::ivec2 cell{ 0 }, nextCell{ 0 };
+    for (u64 k = 0; k < 60 && SEED == 0; ++k) {
+        const u64 s = 0x5C3ull + k * 104729ull;
+        const world::SlicePlan& p = world::slicePlan(s);
+        const world::SliceSite& v = p.at(world::SliceRole::StartVillage);
+        const world::SliceSite& l = p.at(world::SliceRole::Lair);
+        const world::SliceSite& n = p.at(world::SliceRole::NextVillage);
+        if (v.exists && l.exists && n.exists &&
+            std::max(std::abs(l.cell.x - v.cell.x), std::abs(l.cell.y - v.cell.y)) == 1) {
+            SEED = s;
+            cell = v.cell;
+            nextCell = n.cell;
+        }
+    }
+    check(SEED != 0, "мир со стартовой деревней, логовом по соседству и соседом нашёлся");
+    if (SEED == 0) return;
+    world::ChunkManager wd(SEED, 1);
+    const world::TerrainGenerator& gen = wd.generator();
+    settlement::Settlements store;
+    settlement::Settlement* live = store.at(gen, cell.x, cell.y, SEED);
+    check(live != nullptr, "деревня построена");
+    if (!live) return;
+
+    ecs::Registry reg;
+    reg.setService(&store);
+    player::Player pl;
+    pl.init(reg, glm::vec3((f32)live->site.center.x, (f32)live->site.center.y + 1.f,
+                           (f32)live->site.center.z));
+    const ecs::Entity p = pl.entity();
+    const u64 owner = reg.stableId(p);
+    u64 elder = 0;
+    for (const settlement::Resident& r : live->residents)
+        if (r.job == settlement::Profession::Elder) elder = r.key;
+    const quests::StoryChapter* need = quests::storyNeedChapter();
+    check(need != nullptr && !need->needItems.empty(), "глава «нужда» и её список — есть");
+    if (!need) return;
+
+    auto opts = [&](u64 seed) {
+        quests::QuestGenOptions o;
+        o.giverId   = 77;
+        o.ownerId   = owner;
+        o.giverPos  = live->site.center;
+        o.village   = live;
+        o.giverKey  = elder;
+        o.allowDefend = true;
+        o.seed      = seed;
+        return o;
+    };
+    // Поручение о беде, если раздатчик о ней заговорит.
+    auto caused = [&](u64 seed, quests::Quest& q) {
+        q = quests::Quest{};
+        return quests::causeErrand(reg, wd, opts(seed), q);
+    };
+    // Первое из сорока зёрен, на котором раздатчик говорит о беде.
+    auto firstCaused = [&](quests::Quest& q) {
+        for (u64 seed = 1; seed <= 40; ++seed) if (caused(seed, q)) return true;
+        return false;
+    };
+    auto stockUp = [&]() {
+        for (const settlement::Stock& c : live->capacity) {
+            const u32 want = std::max(live->reserveOf(c.itemId), 4u) * 2;
+            if (live->stockOf(c.itemId) < want) live->put(c.itemId, want - live->stockOf(c.itemId));
+        }
+    };
+    auto situation = [&]() { return settlement::situationOf(*live, &gen); };
+    auto takeOffer = [&](const quests::Quest& q) {
+        const ecs::Entity e = reg.create();
+        reg.add(e, q);
+        return e;
+    };
+    // Сдать задание раздатчику — тем же разговором, что в игре.
+    auto turnIn = [&](quests::Quest q) {
+        const ecs::Entity giver = reg.create();
+        reg.add(giver, ecs::Transform{ glm::vec3(live->site.center) + glm::vec3(2.f, 1.f, 0.f) });
+        npc::NpcTag tag;
+        tag.id = npc::NPC_QUEST_GIVER;
+        tag.home = live->id;
+        reg.add(giver, tag);
+        reg.add(giver, npc::NpcAI{});
+        q.id = quests::nextQuestId();
+        q.state = quests::QuestState::Completed;
+        q.giverId = 0;
+        q.ownerId = owner;
+        const ecs::Entity qe = takeOffer(q);
+        reg.get<quests::QuestLog>(p)->addActive(qe);
+        if (q.tmpl.type == quests::QuestType::Collect)
+            reg.get<items::Inventory>(p)->addItem(q.tmpl.targetItemId, (u16)q.tmpl.requiredCount);
+        npc::ActiveDialogue d;
+        d.active = true;
+        d.npcEntity = (u32)giver;
+        d.playerEntity = (u32)p;
+        npc::DialogueChoice c;
+        c.action = npc::DialogueAction::CompleteQuest;
+        npc::applyChoice(reg, wd, d, c);
+        reg.destroy(giver);
+    };
+
+    // ---- 1. Звери логова по соседству ----
+    stockUp();
+    settlement::Situation sit = situation();
+    quests::Quest q;
+    bool got = firstCaused(q);
+    std::snprintf(m, sizeof(m), "нужды нет (%s), угроза — %s: поручение %d — вид %d, тварь %u ×%d, у логова %d",
+                  settlement::needName(sit.need), settlement::threatName(sit.threat), got ? 1 : 0,
+                  (int)q.tmpl.type, q.tmpl.targetMobId, q.tmpl.requiredCount,
+                  (int)glm::length(glm::vec2(q.tmpl.targetLocation.x - live->site.center.x,
+                                             q.tmpl.targetLocation.z - live->site.center.z)));
+    check(sit.need == settlement::Need::None && sit.threat == settlement::Threat::Beasts && got &&
+              q.cause == quests::QuestCause::Beasts && q.tmpl.type == quests::QuestType::Kill &&
+              q.tmpl.targetMobId != mobs::MOB_NONE && q.tmpl.requiredCount == need->needBeasts &&
+              q.villageId == live->id, m);
+    const std::string beastsText = quests::questDescription(q);
+    check(beastsText.rfind("Beasts from a den nearby", 0) == 0 || beastsText.rfind("Звери", 0) == 0,
+          "рассказ поручения начинается с причины");
+    {
+        // Одна причина — одно поручение: пока оно предложено или взято,
+        // о тех же зверях второго нет.
+        const ecs::Entity e = takeOffer(q);
+        quests::Quest again;
+        u32 same = 0;
+        for (u64 seed = 1; seed <= 40; ++seed)
+            same += caused(seed, again) && again.cause == q.cause && again.causeKey == q.causeKey ? 1u : 0u;
+        check(same == 0, "о тех же зверях второго поручения нет, пока первое у участника");
+        reg.destroy(e);
+    }
+    // Сдано — звери притихли: угрозы от этого логова нет.
+    turnIn(q);
+    sit = situation();
+    std::snprintf(m, sizeof(m), "сдано — в журнале ответ, угроза — %s (сила %u)",
+                  settlement::threatName(sit.threat), sit.threatLevel);
+    check(settlement::answered(*live, q.causeKey) && sit.threat != settlement::Threat::Beasts, m);
+
+    // ---- 2. Без беды — нет поручения о ней ----
+    {
+        u32 any = 0;
+        for (u64 seed = 1; seed <= 40; ++seed) {
+            quests::Quest none;
+            any += caused(seed, none) ? 1u : 0u;
+            const ecs::Entity e = quests::generateQuest(reg, wd, opts(seed));
+            const quests::Quest* gq = reg.get<quests::Quest>(e);
+            any += gq && gq->cause != quests::QuestCause::None ? 1u : 0u;
+            reg.destroy(e);
+        }
+        std::snprintf(m, sizeof(m), "ни нужды, ни угрозы (%s, %s): поручений о беде %u из 40",
+                      settlement::needName(situation().need), settlement::threatName(situation().threat), any);
+        check(situation().need == settlement::Need::None && situation().threat == settlement::Threat::None &&
+                  any == 0, m);
+    }
+
+    // ---- 3. Не хватает еды — принести то, что участник добудет ----
+    for (const settlement::Stock& c : live->capacity)
+        if (items::items().isFood(c.itemId)) live->take(c.itemId, live->stockOf(c.itemId));
+    sit = situation();
+    got = firstCaused(q);
+    std::snprintf(m, sizeof(m), "еды нет (%s, сила %u): принести %s ×%d",
+                  settlement::needName(sit.need), sit.needLevel,
+                  got ? items::itemKey(q.tmpl.targetItemId) : "-", q.tmpl.requiredCount);
+    check(sit.need == settlement::Need::Food && got && q.cause == quests::QuestCause::Need &&
+              q.tmpl.type == quests::QuestType::Collect && items::items().isFood(q.tmpl.targetItemId) &&
+              std::find(need->needItems.begin(), need->needItems.end(), q.tmpl.targetItemId) !=
+                  need->needItems.end() &&
+              q.tmpl.requiredCount == need->needBase + need->needPerLevel * std::max<i32>(1, sit.needLevel),
+          m);
+    {
+        // Беда — «беда» (сила 3) или нет, раздатчик о ней заговаривает тем
+        // вернее, чем она сильнее: у сильной — почти всегда.
+        u32 spoke = 0;
+        for (u64 seed = 1; seed <= 40; ++seed) {
+            const ecs::Entity e = quests::generateQuest(reg, wd, opts(seed));
+            const quests::Quest* gq = reg.get<quests::Quest>(e);
+            spoke += gq && gq->cause == quests::QuestCause::Need ? 1u : 0u;
+            if (gq && gq->cause == quests::QuestCause::Need && gq->tmpl.requiredCount != q.tmpl.requiredCount)
+                spoke = 1000;
+            reg.destroy(e);
+        }
+        std::snprintf(m, sizeof(m), "сила нужды %u: о ней — %u из 40 поручений", sit.needLevel, spoke);
+        check(spoke > 0 && spoke <= 40 && (sit.needLevel < 3 || spoke == 40), m);
+    }
+    // Принесённое — на склад: нужда уходит сама.
+    const u32 before = live->stockOf(q.tmpl.targetItemId);
+    turnIn(q);
+    check(live->stockOf(q.tmpl.targetItemId) == before + (u32)q.tmpl.requiredCount,
+          "сдано — принесённое на складе деревни");
+    stockUp();
+
+    // ---- 4. Убили жителя — «защити» работника ----
+    u64 victim = 0;
+    for (const settlement::Resident& r : live->residents)
+        if (r.alive && r.job != settlement::Profession::Elder &&
+            settlement::professions().get(r.job).site == settlement::SiteKind::None) victim = r.key;
+    if (victim == 0)
+        for (const settlement::Resident& r : live->residents)
+            if (r.alive && r.job != settlement::Profession::Elder) victim = r.key;
+    check(victim != 0 && store.markDead(live->id, victim, 5), "жителя убили — событие в журнале");
+    sit = situation();
+    got = firstCaused(q);
+    u64 killedEvent = 0;
+    for (const settlement::Event& e : live->journal)
+        if (e.type == settlement::EventType::ResidentKilled && e.target == victim) killedEvent = e.id;
+    std::snprintf(m, sizeof(m), "угроза — %s: поручение %d — вид %d, причина %d, работник %u",
+                  settlement::threatName(sit.threat), got ? 1 : 0, (int)q.tmpl.type, (int)q.cause,
+                  (unsigned)q.partnerJob);
+    check(sit.threat == settlement::Threat::Violence && got && q.cause == quests::QuestCause::Violence &&
+              q.tmpl.type == quests::QuestType::Defend && q.causeKey == killedEvent && q.partnerKey != 0, m);
+    turnIn(q);
+    sit = situation();
+    bool answeredKill = false;
+    for (const settlement::Event& e : live->journal)
+        answeredKill |= e.type == settlement::EventType::Answered && e.target == killedEvent &&
+                        e.cause == killedEvent && e.source == owner;
+    std::snprintf(m, sizeof(m), "сдано — за убитого ответили (кто — участник), угроза — %s",
+                  settlement::threatName(sit.threat));
+    check(answeredKill && sit.threat != settlement::Threat::Violence, m);
+    {
+        // Одно событие — одно поручение: отвеченное второго не даёт.
+        quests::Quest again;
+        u32 same = 0;
+        for (u64 seed = 1; seed <= 40; ++seed)
+            same += caused(seed, again) && again.causeKey == killedEvent ? 1u : 0u;
+        check(same == 0 && !store.answer(live->id, owner, killedEvent, killedEvent),
+              "отвеченное убийство второго поручения не даёт и второго ответа тоже");
+    }
+
+    // ---- 5. Пропал караван к соседу — очистить дорогу ----
+    {
+        settlement::Event ev;
+        ev.type   = settlement::EventType::CaravanLost;
+        ev.day    = settlement::dayOf(live->simulatedTo);
+        ev.where  = live->id;
+        ev.source = 9;
+        ev.target = settlement::settlementId(nextCell.x, nextCell.y);
+        ev.id     = settlement::eventId(SEED, live->id, ev.type, ev.day, ev.target);
+        live->journal.push_back(ev);
+        sit = situation();
+        got = firstCaused(q);
+        const world::VillageSite a = world::villageAt(cell.x, cell.y, SEED, &gen);
+        const world::VillageSite b = world::villageAt(nextCell.x, nextCell.y, SEED, &gen);
+        const glm::ivec2 mid = (glm::ivec2(a.center.x, a.center.z) + glm::ivec2(b.center.x, b.center.z)) / 2;
+        std::snprintf(m, sizeof(m), "угроза — %s: поручение %d — вид %d, тварь %u ×%d, от середины дороги %d",
+                      settlement::threatName(sit.threat), got ? 1 : 0, (int)q.tmpl.type, q.tmpl.targetMobId,
+                      q.tmpl.requiredCount,
+                      (int)glm::length(glm::vec2(q.tmpl.targetLocation.x - mid.x, q.tmpl.targetLocation.z - mid.y)));
+        check(sit.threat == settlement::Threat::Roads && got && q.cause == quests::QuestCause::Roads &&
+                  q.causeKey == ev.id && q.tmpl.type == quests::QuestType::Kill &&
+                  q.tmpl.targetMobId != mobs::MOB_NONE && q.tmpl.targetLocation.x == mid.x &&
+                  q.tmpl.targetLocation.z == mid.y, m);
+        turnIn(q);
+        check(settlement::answered(*live, ev.id) && situation().threat != settlement::Threat::Roads,
+              "сдано — дорогу очистили, угрозы дорог нет");
+    }
+
+    // ---- 6. Причина переживает сохранение ----
+    {
+        quests::Quest w = q;
+        w.id = quests::nextQuestId();
+        w.state = quests::QuestState::Active;
+        reg.get<quests::QuestLog>(p)->addActive(takeOffer(w));
+        save::ByteWriter bw;
+        save::serializePlayer(bw, reg, p);
+        ecs::Registry reg2;
+        player::Player pl2;
+        pl2.init(reg2, glm::vec3(0.f, 64.f, 0.f));
+        save::ByteReader br(bw.data());
+        bool same = save::deserializePlayer(br, reg2, pl2.entity());
+        bool found = false;
+        if (const auto* log2 = reg2.get<quests::QuestLog>(pl2.entity()))
+            for (const ecs::Entity qe : log2->activeQuests)
+                if (const quests::Quest* r = reg2.get<quests::Quest>(qe); r && r->id == w.id) {
+                    found = true;
+                    same = same && r->cause == w.cause && r->causeKey == w.causeKey;
+                }
+        check(found && same, "причина и её ключ — в сохранении задания");
+    }
+}
+
+// ------------------------------------------------------------
 // С3: цепочка среза с последствием (решение автора 18 октября 2026).
 // Первая глава — по нужде деревни раздатчика: принести еду или товар,
 // иначе — зверей из логова по соседству; просить не о чем — дальше.

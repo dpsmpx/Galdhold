@@ -572,6 +572,13 @@ public:
     /// false — поселение не построено: весть не дошла.
     bool bossSlain(SettlementId where, u64 source, u64 siteKey);
 
+    /// На беду деревни ответили (ROADMAP 3.2.1, шаг 9): сдано поручение
+    /// с причиной `causeKey` (quests::Quest::causeKey) — событие Answered
+    /// в журнале `where`, cause — событие беды (0 — у зверей его нет).
+    /// Отвеченное угрозой больше не считается (situationOf). Отвечают
+    /// один раз: повтор — false; false и когда поселение не построено.
+    bool answer(SettlementId where, u64 source, u64 causeKey, EventId cause);
+
     /// Деревню освободили (С3): сдана глава цепочки, что её освобождает
     /// (quests::StoryChapter::freesVillage). С этих суток угроз у неё
     /// нет (Settlement::freed), и поселение сохраняется. Освобождают

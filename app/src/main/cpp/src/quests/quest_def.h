@@ -52,6 +52,18 @@ enum class QuestTextSource : u8 {
     FirstStepWood,
 };
 
+/// Причина поручения — что в деревне раздатчика случилось
+/// (settlement::situationOf; ROADMAP 3.2.1, шаг 9). None — обычное
+/// поручение: у него причины в мире нет, и рассказ о ней не врёт.
+enum class QuestCause : u8 {
+    None = 0,
+    Need,       ///< нехватка еды или товара: принести
+    Beasts,     ///< звери из логова по соседству: перебить
+    Violence,   ///< убили жителя: «защити» работника
+    Roads,      ///< пропал караван: очистить дорогу к соседу
+    Count
+};
+
 /// Состояние квеста.
 enum class QuestState : u8 {
     Available = 0,  // доступен у NPC, ещё не взят
@@ -135,6 +147,14 @@ struct Quest {
     /// секунд.
     u8             defendStage   = 0;
     f32            defendTimer   = 0.f;
+
+    /// Причина поручения и её ключ (ROADMAP 3.2.1, шаг 9): у насилия и
+    /// дорог — номер события журнала деревни (settlement::Event::id), у
+    /// зверей — ячейка логова (settlement::settlementId её сетки), у
+    /// нужды — предмет нужды. По ключу одна причина не даёт двух
+    /// поручений, и на него же отвечает сдача (EventType::Answered).
+    QuestCause     cause         = QuestCause::None;
+    u64            causeKey      = 0;
 
     /// Награда (уже скалькулирована при генерации)
     QuestRewards   rewards{};

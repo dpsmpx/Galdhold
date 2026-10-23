@@ -489,6 +489,12 @@
 
 "Need %d." = "Нужно %d."
 "Bring: %s, %d." = "Принести: %s, %d шт."
+# Причина поручения — первой фразой (3.2.1, шаг 9).
+"The storehouse is short of food." = "На складе не хватает еды."
+"The village is running out of %s." = "В деревне кончается: %s."
+"Beasts from a den nearby come to the fence at night." = "Звери из логова поблизости по ночам подходят к самой околице."
+"One of the villagers was killed, and people are afraid to go out to work alone." = "Убили одного из жителей, и люди боятся выходить на работу поодиночке."
+"A caravan to the neighbours never arrived: the road is not safe." = "Караван к соседям так и не дошёл: на дороге неспокойно."
 "What next?" = "Что дальше?"
 
 # ---- Первая цель ----
