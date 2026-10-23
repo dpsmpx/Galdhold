@@ -714,6 +714,13 @@ constexpr GpuStep GPU_STEPS[] = {
 };
 constexpr u32 GPU_STEP_COUNT = sizeof(GPU_STEPS) / sizeof(GPU_STEPS[0]);
 
+/// Цель кадра на шаге с динамическим разрешением. Оно меряет кадр против
+/// цели, а с тёплым кэшем шейдеров Mesa кадр lavapipe укладывался в 60:
+/// масштаб не падал, и второй прогон в том же контейнере краснел (пилот
+/// DP Verify, 11 октября 2026). Тысяча кадров — 1 мс: кадр заведомо
+/// дольше на любой машине, и проверка судит сведение, а не скорость.
+constexpr f32 DYN_TARGET_FPS = 1000.f;
+
 /// Заливка картинки цепочки до кадра: цвет, которого в сцене нет.
 constexpr u8 FILL[4] = { 255, 0, 255, 255 };
 
@@ -763,6 +770,9 @@ void AutoScript::before(PolygonApp& app, u32) {
             g.antiAliasing = s.aa;
             g.dynamicRes   = s.dyn;
         }
+        if (app.render())
+            app.render()->setTargetFps(s.dyn != config::DynamicResolution::Off ? DYN_TARGET_FPS
+                                                                               : app.pacing().targetFps);
         // Сравнение — на той же сцене: мир, камера и тела опорного
         // кадра остаются, меняются только настройки.
         if (s.shot != Shot::Compare) {
