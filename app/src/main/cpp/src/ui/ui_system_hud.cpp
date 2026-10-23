@@ -107,6 +107,7 @@ void UiSystem::drawHud(player::Player& player,
     // нужна полоса цели, при подгрузке — плашка.
     const bool bandBusy = layout_.questOnTop() &&
                           (loading() || ((target.dead || target.fill > 0.f) && target.alpha > 0.f));
+    questTrackerW_ = 0.f;
     if (!layout_.hudCompact() && !bandBusy && screen != Screen::ButtonLayout) drawQuestTracker(player);
     // Подсказка «Использовать: наковальня» — тоже только на чистом HUD.
     // Под открытым ремеслом она звала открыть то, что уже открыто, и
@@ -407,6 +408,7 @@ Rect UiSystem::drawHudBubble(const Rect& box, bool round, const std::string& nam
     busy.push_back(layout_.hotbar());
     busy.push_back(layout_.pickupRow());
     busy.push_back(layout_.hudLeftColumn());
+    busy.push_back(questTrackerRect());
     const f32 cx = box.x + box.w * 0.5f, cy = box.y + box.h * 0.5f;
     const f32 midX = (layout_.safeLeft() + layout_.safeRight()) * 0.5f;
     const bool inLeft = cx > midX;
@@ -1114,6 +1116,7 @@ void UiSystem::drawQuestTracker(player::Player& player) {
     // Блок текущего задания — он же вход в журнал: касание открывает
     // журнал. Отдельной большой кнопки у журнала нет: цель задания и
     // так на экране, и ткнуть в неё — самый короткий путь к деталям.
+    questTrackerW_ = 0.f;
     const Rect r = questTrackerRect();
     const f32 pad = layout_.dp(theme::SPACE_S_DP);
 
@@ -1125,17 +1128,47 @@ void UiSystem::drawQuestTracker(player::Player& player) {
             if (auto* c = reg->get<quests::Quest>(e)) { q = c; break; }
         }
     }
-    const std::string title = q ? quests::questTitle(*q) : std::string();
+    std::string title = q ? quests::questTitle(*q) : std::string();
+    const std::string rest = q ? questTrackerLine(player, *q) : std::string();
+    auto lineOf = [&](const std::string& t) { return rest.empty() ? t : t + " — " + rest; };
+    std::string line = lineOf(title);
 
     // Заданий нет — остаётся короткая подпись «журнал»: журнал хранит
     // и сданные задания, и без неё он был бы недостижим до первого
     // нового. Ширина — по подписи, а не по столбцу: пустое место не
     // должно ловить касания, предназначенные джойстику.
+    //
+    // Есть задание — по строке цели, шире столбца, если ей там тесно:
+    // до questTrackerReach и не на экранные кнопки (Н4). Строку читают
+    // на ходу — сокращать её, когда рядом пусто, незачем. Не встаёт и
+    // там — сперва уходит слово-тип: «Дерево — 5/8» вместо «Поставка:
+    // Дерево — 5/8» (решение автора 23 октября 2026); полное название —
+    // в журнале, куда ведёт касание.
     Rect hit = r;
     if (title.empty()) {
         const char* lbl = T(StrKey::Menu_Quests);
         hit.w = std::min(r.w, std::max(ui_.textWidth(lbl, theme::TEXT_LABEL) + pad * 2.f,
                                        layout_.dp(theme::TOUCH_REGULAR_DP) * 1.5f));
+    } else {
+        Rect reach = layout_.questTrackerReach();
+        reach.h = r.h;
+        const Rect free = clearOfTouchButtons(reach, pad);
+        const f32 room = std::max(r.w, layout_.mirrored()
+                                           ? (r.x + r.w) - std::min(r.x, free.x)
+                                           : std::max(r.x + r.w, free.x + free.w) - r.x);
+        // Пиксель запаса: ширина текста и поля складываются в дробях, и
+        // впритык строка ужималась на ступень.
+        auto need = [&](const std::string& l) {
+            return ui_.textWidth(l, theme::TEXT_LABEL) + pad * 2.f + 1.f;
+        };
+        if (need(line) > room) {
+            const std::string brief = quests::questShortTitle(*q);
+            if (brief != title) { title = brief; line = lineOf(title); }
+        }
+        const f32 w = std::clamp(need(line), r.w, room);
+        if (layout_.mirrored()) hit.x = r.x + r.w - w;
+        hit.w = w;
+        questTrackerW_ = w;
     }
 
     const int idx = ui_.pushInteractiveRect(hit, [this]() {
@@ -1170,8 +1203,6 @@ void UiSystem::drawQuestTracker(player::Player& player) {
     // вдвое, строка читалась бы с трудом. Не встаёт и так — ужимается
     // название: счёт и сторона нужнее на ходу, а полное название — в
     // журнале, куда ведёт касание.
-    const std::string rest = questTrackerLine(player, *q);
-    const std::string line = rest.empty() ? title : title + " — " + rest;
     const f32 textW = hit.x + hit.w - pad - tx;
     const f32 maxH = hit.h - pad * 2.f;
     const UiColor main = hudTint(pressed ? theme::Ink

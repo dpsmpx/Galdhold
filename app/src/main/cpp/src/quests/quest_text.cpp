@@ -123,6 +123,15 @@ std::string questTitle(const Quest& q) {
     }
 }
 
+std::string questShortTitle(const Quest& q) {
+    if (q.textSource != QuestTextSource::Generated) return questTitle(q);
+    switch (q.tmpl.type) {
+        case QuestType::Kill:    return mobs::mobRegistry().name(q.tmpl.targetMobId);
+        case QuestType::Collect: return collectTargetName(q);
+        default:                 return questTitle(q);
+    }
+}
+
 std::string questDescription(const Quest& q) {
     switch (q.textSource) {
         case QuestTextSource::Story: {

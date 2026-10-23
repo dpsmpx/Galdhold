@@ -1000,11 +1000,16 @@ public:
     /// Прокрутка паузы — проверке, чтобы докрутить до ряда, как палец.
     Scroll& pauseScrolling() { return pauseScroll; }
     /// Блок текущего задания на HUD — он же вход в журнал. Не ниже
-    /// цели касания: блок стал кнопкой.
+    /// цели касания: блок стал кнопкой. Шире столбца — по строке цели
+    /// последнего кадра (drawQuestTracker, аудит новых экранов, Н4).
     Rect questTrackerRect() const {
         Rect r = layout_.questTracker();
         const f32 minH = layout_.dp(theme::TOUCH_MIN_DP);
         if (r.h < minH) r.h = minH;
+        if (questTrackerW_ > r.w) {
+            if (layout_.mirrored()) r.x -= questTrackerW_ - r.w;
+            r.w = questTrackerW_;
+        }
         return r;
     }
 
@@ -2330,6 +2335,8 @@ private:
     PressSource pressSource_ = PressSource::Touch;
     Rect   navHintsRect_{};
     Rect pickupFeedRect_{};
+    /// Ширина блока цели в последнем кадре; 0 — в ширину столбца.
+    f32 questTrackerW_ = 0.f;
     u32  pickupFeedShown_ = 0;
 
     /// Кэш для HUD (чтобы не дёргать ECS каждый кадр)

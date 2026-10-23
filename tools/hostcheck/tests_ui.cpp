@@ -13044,3 +13044,133 @@ void testQuestTrackerGoalLine() {
         check(inTracker == 1 && whole, m);
     }
 }
+
+// ------------------------------------------------------------
+// Строка цели обычного задания — ступенью Label, без сокращения
+// (docs/audits/UI_UX_AUDIT_NEW_SCREENS.md, Н4).
+//
+// Блок был шириной в столбец ресурсов: «Сбор: дерево — 5/8» на
+// телефоне 1280x720 читалось «Сбор: де.. — 5/8», а справа до середины
+// экрана было пусто. Теперь блок растёт по строке — до полутора ширин
+// столбца, не заходя в свободный центр (UI_DESIGN_SYSTEM.md, «Центр
+// свободен от постоянного») и на экранные кнопки. Где полная строка
+// встаёт в этот предел — она целиком и ступенью Label; не встаёт —
+// без слова-типа, «Дерево — 5/8», и тоже ступенью Label (решение
+// автора 23 октября 2026). Не встаёт и так — только у длинных
+// английских имён; их длина — дело вычитки текстов (ROADMAP 4.4).
+// Устройства — те же, что в аудите; обе руки, оба языка.
+// ------------------------------------------------------------
+void testQuestTrackerWidensForLine() {
+    group("HUD: строка цели — по своей ширине, ступенью Label");
+
+    const config::Settings saved = config::settingsConst();
+    const config::Language savedLang = config::L().language();
+    struct Dev { i32 w, h, dpi; bool pc; };
+    const Dev devs[] = {
+        { 2400, 1080, 420, false }, { 2306, 1080, 440, false }, { 1600, 720, 270, false },
+        { 1280, 720, 320, false },  { 2000, 1200, 240, false }, { 1920, 1080, 160, true },
+        { 1366, 768, 160, true },   { 2560, 1440, 240, true },
+    };
+    const quests::QuestType types[] = { quests::QuestType::Collect, quests::QuestType::Kill };
+    int cases = 0, wider = 0, reported = 0, longEn = 0, briefs = 0;
+    std::string bad;
+    for (int lang = 0; lang < 2; ++lang)
+    for (const Dev& d : devs)
+    for (int lefty = 0; lefty < 2; ++lefty)
+    for (const quests::QuestType type : types) {
+        config::settings() = config::Settings{};
+        config::settings().language = lang ? config::Language::Russian : config::Language::English;
+        config::settings().joystickLeftHanded = lefty == 0;
+        config::L().setLanguage(config::settings().language);
+        UiRig rig(d.w, d.h, d.dpi, d.pc);
+        input::TouchInput t;
+        t.setViewport(d.w, d.h);
+        t.setJoystickLeftHanded(config::settingsConst().joystickLeftHanded);
+        for (u32 slot = 0; slot < input::DEFAULT_BUTTON_COUNT; ++slot)
+            t.addButton(input::buttonCenterNdc(rig.sys.layout(), slot),
+                        input::buttonRadiusPx(rig.sys.layout(), slot));
+        if (!d.pc) rig.sys.attachTouch(&t);
+        rig.sys.enterGame();
+        const ecs::Entity pe = rig.pl.entity();
+        if (!rig.reg.get<quests::QuestLog>(pe)) rig.reg.add(pe, quests::QuestLog{});
+        quests::Quest q{};
+        q.tmpl.type = type;
+        q.tmpl.difficulty = quests::QuestDifficulty::Easy;
+        q.tmpl.targetBlockId = world::WOOD;
+        q.tmpl.targetMobId = mobs::MOB_WOLF;
+        q.tmpl.requiredCount = 8;
+        q.progress = 5;
+        q.state = quests::QuestState::Active;
+        const ecs::Entity qe = rig.reg.create();
+        rig.reg.add(qe, q);
+        rig.reg.get<quests::QuestLog>(pe)->addActive(qe);
+
+        std::vector<ui::UiContext::TextRun> runs;
+        rig.sys.setTextRunSink(&runs);
+        rig.frame();
+        rig.sys.setTextRunSink(nullptr);
+        if (rig.sys.layout().questOnTop()) continue;   // своя полоса наверху
+        ++cases;
+
+        const ui::Rect tr = rig.sys.questTrackerRect();
+        const ui::Rect col = rig.sys.layout().questTracker();
+        if (tr.w > col.w + 0.5f) ++wider;
+        const std::string title = quests::questTitle(q);
+        const f32 label = rig.sys.glyphPx(ui::theme::TEXT_LABEL);
+        const f32 pad = rig.sys.layout().dp(ui::theme::SPACE_S_DP);
+        const f32 reach = rig.sys.layout().questTrackerReach().w;
+        auto fits = [&](const std::string& t) {
+            return rig.sys.textWidth(t + " — 5/8", ui::theme::TEXT_LABEL) + pad * 2.f + 1.f <=
+                   reach + 0.5f;
+        };
+        const std::string brief = quests::questShortTitle(q);
+        const std::string want = fits(title) ? title : brief;
+        char where[96];
+        std::snprintf(where, sizeof(where), " %s %dx%d@%d%s:", lang ? "ru" : "en", d.w, d.h,
+                      d.dpi, lefty ? " левша" : "");
+        const bool any = fits(want);
+        if (!any) {
+            if (lang) bad += std::string(where) + " «" + brief + "» не встаёт в предел;";
+            else ++longEn;
+        }
+        if (want != title) ++briefs;
+        u32 inTracker = 0;
+        for (const auto& r : runs) {
+            if (!tr.contains(r.x + r.w * 0.5f, r.y + r.h * 0.5f)) continue;
+            ++inTracker;
+            const bool whole = r.s == want + " — 5/8" && r.g + 0.01f >= label &&
+                               r.x + r.w <= tr.x + tr.w + 0.5f;
+            if (any && !whole && reported++ < 6)
+                bad += std::string(where) + " «" + r.s + "» пиксель " +
+                       std::to_string((int)r.g) + ";";
+        }
+        if (inTracker != 1) bad += std::string(where) + " строк в блоке " + std::to_string(inTracker) + ";";
+        const ui::Rect c = rig.sys.layout().clearCenter();
+        if (tr.x < c.x + c.w && tr.x + tr.w > c.x && tr.y < c.y + c.h && tr.y + tr.h > c.y)
+            bad += std::string(where) + " блок в свободном центре;";
+        if (!d.pc) {
+            for (const auto& b : t.buttons()) {
+                if (!b.visible) continue;
+                const glm::vec2 bc = t.buttonCenterPx(b.id);
+                const f32 br = t.buttonRadiusPx(b.id);
+                const f32 nx = std::clamp(bc.x, tr.x, tr.x + tr.w);
+                const f32 ny = std::clamp(bc.y, tr.y, tr.y + tr.h);
+                const f32 dx = bc.x - nx, dy = bc.y - ny;
+                // На кнопку не залезает то, что блок добавил к столбцу.
+                if (dx * dx + dy * dy < br * br && (bc.x < col.x || bc.x > col.x + col.w))
+                    bad += std::string(where) + " блок на кнопке;";
+            }
+        }
+    }
+    config::settings() = saved;
+    config::L().setLanguage(savedLang);
+
+    std::string m = "случаев " + std::to_string(cases) + ", блок шире столбца в " +
+                    std::to_string(wider) + ", без слова-типа — " + std::to_string(briefs) +
+                    "; длинных английских, что не встают и так, — " + std::to_string(longEn) +
+                    " (вычитка, 4.4)";
+    check(cases > 0 && wider > 0 && briefs > 0, m.c_str());
+    m = "строка цели целиком, ступенью Label, блок не в центре и не на кнопках:" +
+        (bad.empty() ? " везде" : bad);
+    check(bad.empty(), m.c_str());
+}

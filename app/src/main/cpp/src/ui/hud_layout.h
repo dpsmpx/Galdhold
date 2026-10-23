@@ -1239,7 +1239,24 @@ public:
                  air.w, dp(TRACKER_H_DP) };
     }
 
+    /// Самый широкий блок цели (аудит новых экранов, Н4). В ширину
+    /// столбца строка «Сбор: дерево — 5/8» на тесном телефоне
+    /// сокращалась до «Сбор: де..», хотя до середины экрана было пусто:
+    /// блок растёт по строке в сторону экрана — до полутора ширин
+    /// столбца, не заходя в свободный центр. Наверху (questOnTop) он
+    /// делит полосу с целью и подгрузкой — там своей ширины.
+    Rect questTrackerReach() const {
+        const Rect q = questTracker();
+        if (questOnTop()) return q;
+        const Rect c = clearCenter();
+        const f32 gap = dp(theme::SPACE_S_DP);
+        const f32 room = mirror_ ? (q.x + q.w) - (c.x + c.w) - gap : c.x - gap - q.x;
+        const f32 w = std::clamp(room, q.w, q.w * TRACKER_REACH);
+        return { mirror_ ? q.x + q.w - w : q.x, q.y, w, q.h };
+    }
+
     static constexpr f32 QUEST_DETAILS_FRAC = 0.40f;
+    static constexpr f32 TRACKER_REACH = 1.5f;
     static constexpr f32 TRACKER_W_DP = 220.f;
     static constexpr f32 TRACKER_H_DP =  40.f;
 
