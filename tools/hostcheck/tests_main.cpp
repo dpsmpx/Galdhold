@@ -300,6 +300,7 @@ void testMiningTakesTime();
 void testBranchesByHand();
 void testDurabilityAndRepair();
 void testPickupReadability();
+void testInteractPromptClearsPickups();
 void testBlockOutline();
 void testTorchesLightTheDark();
 void testGuardsDefendTheVillage();
@@ -726,6 +727,7 @@ int main(int argc, char** argv) {
     RUN(testBranchesByHand);
     RUN(testDurabilityAndRepair);
     RUN(testPickupReadability);
+    RUN(testInteractPromptClearsPickups);
     RUN(testBlockOutline);
     RUN(testTorchesLightTheDark);
     RUN(testGuardsDefendTheVillage);

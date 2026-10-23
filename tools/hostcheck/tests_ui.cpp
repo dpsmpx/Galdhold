@@ -12741,6 +12741,69 @@ void testPickupReadability() {
 }
 
 // ------------------------------------------------------------
+// Подсказка действия не закрывает строку подобранного
+// (docs/audits/UI_UX_AUDIT_NEW_SCREENS.md, Н1).
+//
+// Подсказка стояла над самым поясом, строка подобранного — тоже: на
+// 12 dp они перекрывались, и «Говорить» закрывало середину «+2 палки».
+// Устройства — те же, что в аудите; у телефонов — с экранными
+// кнопками, в обе руки.
+// ------------------------------------------------------------
+void testInteractPromptClearsPickups() {
+    group("подсказка действия — над строкой подобранного, а не на ней");
+
+    const config::Settings saved = config::settingsConst();
+    struct Dev { i32 w, h, dpi; bool pc; };
+    const Dev devs[] = {
+        { 2400, 1080, 420, false }, { 2306, 1080, 440, false }, { 1600, 720, 270, false },
+        { 1280, 720, 320, false },  { 2000, 1200, 240, false }, { 1920, 1080, 160, true },
+        { 1366, 768, 160, true },   { 2560, 1440, 240, true },
+    };
+    int cases = 0, shown = 0;
+    std::string bad;
+    for (const Dev& d : devs) {
+        for (int lefty = 0; lefty < 2; ++lefty) {
+            config::settings() = config::Settings{};
+            config::settings().joystickLeftHanded = lefty == 0;
+            UiRig rig(d.w, d.h, d.dpi, d.pc);
+            input::TouchInput t;
+            t.setViewport(d.w, d.h);
+            t.setJoystickLeftHanded(config::settingsConst().joystickLeftHanded);
+            for (u32 slot = 0; slot < input::DEFAULT_BUTTON_COUNT; ++slot)
+                t.addButton(input::buttonCenterNdc(rig.sys.layout(), slot),
+                            input::buttonRadiusPx(rig.sys.layout(), slot));
+            if (!d.pc) rig.sys.attachTouch(&t);
+            rig.sys.notePickup(items::ITEM_STICK, 2);
+            rig.sys.notePickup(items::ITEM_LEAVES, 4);
+            rig.sys.lookTalk = "Elder";
+            rig.frame();
+            ++cases;
+
+            const ui::Rect p = rig.sys.layout().interactPrompt();
+            const ui::Rect row = rig.sys.layout().pickupRow();
+            const ui::Rect feed = rig.sys.pickupFeedRect();
+            if (feed.w > 0.f) ++shown;
+            auto cross = [](const ui::Rect& a, const ui::Rect& b) {
+                return b.w > 0.f && a.x < b.x + b.w && a.x + a.w > b.x &&
+                       a.y < b.y + b.h && a.y + a.h > b.y;
+            };
+            char where[128];
+            std::snprintf(where, sizeof(where), " %dx%d@%d%s:", d.w, d.h, d.dpi,
+                          lefty ? " левша" : "");
+            if (cross(p, row) || cross(p, feed)) bad += std::string(where) + " наезжает;";
+            if (p.y < -0.5f) bad += std::string(where) + " за верхним краем;";
+        }
+    }
+    config::settings() = saved;
+
+    std::string m = "строка подобранного видна: " + std::to_string(shown) + " из " +
+                    std::to_string(cases);
+    check(shown == cases, m.c_str());
+    m = "подсказка и строка подобранного не пересекаются:" + (bad.empty() ? " везде" : bad);
+    check(bad.empty(), m.c_str());
+}
+
+// ------------------------------------------------------------
 // Рамка блока под прицелом.
 //
 // Рамки не было: конвейер собирает треугольники, а в буфере лежали
