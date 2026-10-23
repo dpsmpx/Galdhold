@@ -589,9 +589,11 @@ void testNeighborArrivalTriggersRemesh() {
     group("мир: появление соседа перестраивает границу");
 
     // Механизм: задача генерации ставит в очередь меширование не
-    // только своего чанка, но и четырёх соседей. Без этого чанк,
-    // смешированный без соседа, навсегда остался бы с дырой на стыке —
-    // ровно то, ради чего UNKNOWN и вводился.
+    // только своего чанка, но и четырёх соседей по сторонам, а соседей
+    // по диагонали — когда их угол больше некому перестроить
+    // (testStreamedMeshesMatchFresh). Без этого чанк, смешированный без
+    // соседа, навсегда остался бы с дырой на стыке — ровно то, ради
+    // чего UNKNOWN и вводился.
     const std::string cm = readSource("app/src/main/cpp/src/world/voxel_world.cpp");
     if (cm.empty()) { check(true, "исходник не найден, проверка пропущена"); return; }
 
@@ -603,9 +605,12 @@ void testNeighborArrivalTriggersRemesh() {
     check(after.find("enqueueMesh(ctx->coord)") != std::string::npos,
           "свой чанк ставится на меширование");
     usize n = 0;
-    for (const char* d : { "coord.x - 1", "coord.x + 1", "coord.z - 1", "coord.z + 1" })
+    for (const char* d : { "enqueueMesh({ cx - 1, cz })", "enqueueMesh({ cx + 1, cz })",
+                           "enqueueMesh({ cx, cz - 1 })", "enqueueMesh({ cx, cz + 1 })" })
         if (after.find(d) != std::string::npos) ++n;
-    check(n == 4, "и все четыре соседа — тоже");
+    check(n == 4, "и все четыре соседа по сторонам — тоже");
+    check(after.find("enqueueMesh({ cx + dx, cz + dz })") != std::string::npos,
+          "и соседи по диагонали — их угол");
 
     // Поведение: тот же чанк, смешированный без соседа и с соседом,
     // обязан дать разное число граней на стыке.
@@ -9948,4 +9953,78 @@ void testOreByBiomeAndDepth() {
               !world::oreCommonIn(world::Plains, world::GOLD_ORE) &&
               !world::oreCommonIn(world::Swamp, world::IRON_ORE),
           "руда заданий — по таблице генератора");
+}
+// ------------------------------------------------------------
+// Подгрузка: меш чанка — как построенный заново со всеми соседями
+// ------------------------------------------------------------
+//
+// Угол чанка читает соседа по диагонали (ChunkNeighbors::nxnz): там
+// затенение углов, небо на стыке и толща воды. Задача генерации
+// перестраивает соседа по диагонали, только когда оба общих соседа по
+// сторонам уже есть, — иначе угол перестроит появление недостающего.
+// Проверка: после подгрузки меш каждого чанка с полным окружением
+// совпадает с мешем, построенным заново, — ни один угол не устарел.
+void testStreamedMeshesMatchFresh() {
+    group("подгрузка: меш чанка со всеми соседями — как построенный заново");
+    world::blocks();
+    if (!jobs::gJobs.running()) jobs::gJobs.start(4);
+    const bool wasDepth = world::meshWaterDepth();
+    world::setMeshWaterDepth(true);
+    {
+        world::ChunkManager mgr(0x9E3779B9ULL, 6);
+        u64 taken = 0;
+        int idle = 0;
+        for (int spin = 0; spin < 60000 && idle < (taken == 0 ? 5000 : 400); ++spin) {
+            mgr.update({ 0.f, 70.f, 0.f });
+            const auto batch = mgr.pollMeshesReady();
+            if (batch.empty()) {
+                ++idle;
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                continue;
+            }
+            idle = 0;
+            taken += batch.size();
+        }
+        for (int w = 0; w < 20000 && mgr.pendingJobs() > 0; ++w) {
+            mgr.pollMeshesReady();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        mgr.pollMeshesReady();
+
+        u32 full = 0, same = 0;
+        for (i32 cz = -8; cz <= 8; ++cz)
+            for (i32 cx = -8; cx <= 8; ++cx) {
+                const auto c = mgr.findChunk(cx, cz);
+                if (!c || !c->generated.load() || !c->mesh.built) continue;
+                std::shared_ptr<world::Chunk> n[3][3];
+                bool all = true;
+                for (i32 dz = -1; dz <= 1; ++dz)
+                    for (i32 dx = -1; dx <= 1; ++dx) {
+                        n[dz + 1][dx + 1] = mgr.findChunk(cx + dx, cz + dz);
+                        all = all && n[dz + 1][dx + 1] && n[dz + 1][dx + 1]->generated.load();
+                    }
+                if (!all) continue;
+                ++full;
+                world::ChunkNeighbors nb;
+                nb.nx = n[1][0].get(); nb.px = n[1][2].get(); nb.nz = n[0][1].get(); nb.pz = n[2][1].get();
+                nb.nxnz = n[0][0].get(); nb.pxnz = n[0][2].get(); nb.nxpz = n[2][0].get(); nb.pxpz = n[2][2].get();
+                std::vector<world::Quad> q;
+                world::buildGreedyMesh(*c, nb, q);
+                // По полям: байты выравнивания у квада не заданы.
+                bool eq = q.size() == c->mesh.quads.size();
+                for (usize i = 0; eq && i < q.size(); ++i) {
+                    const world::Quad &a = q[i], &b = c->mesh.quads[i];
+                    eq = a.v0.pos == b.v0.pos && a.v0.block == b.v0.block && a.v0.face == b.v0.face &&
+                         a.du == b.du && a.dv == b.dv && a.waterFlow == b.waterFlow &&
+                         std::memcmp(a.sky, b.sky, 4) == 0 && std::memcmp(a.ao, b.ao, 4) == 0 &&
+                         std::memcmp(a.waterDepth, b.waterDepth, 4) == 0;
+                }
+                same += eq ? 1u : 0u;
+            }
+        char m[200];
+        std::snprintf(m, sizeof(m), "чанков с полным окружением %u, меш как заново у %u (мешей за подгрузку "
+                      "%llu на %zu чанков)", full, same, (unsigned long long)taken, (size_t)mgr.loadedChunks());
+        check(full >= 40 && same == full, m);
+    }
+    world::setMeshWaterDepth(wasDepth);
 }

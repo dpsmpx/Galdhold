@@ -1367,6 +1367,8 @@ struct Engine final : platform::App {
             world::ChunkNeighbors nb;
             nb.nx = p.at(x - 1, z); nb.px = p.at(x + 1, z);
             nb.nz = p.at(x, z - 1); nb.pz = p.at(x, z + 1);
+            nb.nxnz = p.at(x - 1, z - 1); nb.pxnz = p.at(x + 1, z - 1);
+            nb.nxpz = p.at(x - 1, z + 1); nb.pxpz = p.at(x + 1, z + 1);
             p.quads.clear();
             const f64 t0 = dbg::now();
             world::buildGreedyMesh(*p.at(x, z), nb, p.quads);

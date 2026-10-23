@@ -614,6 +614,11 @@ bool IsoSnapshot::buildOneMesh(world::VoxelWorld& world, usize index) {
     auto px = world.findChunk(c.x + 1, c.z);
     auto nz = world.findChunk(c.x, c.z - 1);
     auto pz = world.findChunk(c.x, c.z + 1);
+    // По диагонали — для угла чанка, как у задачи меширования.
+    auto nxnz = world.findChunk(c.x - 1, c.z - 1);
+    auto pxnz = world.findChunk(c.x + 1, c.z - 1);
+    auto nxpz = world.findChunk(c.x - 1, c.z + 1);
+    auto pxpz = world.findChunk(c.x + 1, c.z + 1);
 
     // Согласованное чтение.
     //
@@ -627,10 +632,11 @@ bool IsoSnapshot::buildOneMesh(world::VoxelWorld& world, usize index) {
     // на стыке строится по одному и тому же состоянию с обеих
     // сторон — ровно то, что требуется от снимка.
     {
-        std::array<const world::Chunk*, 5> locked{
-            self.get(), nx.get(), px.get(), nz.get(), pz.get() };
+        std::array<const world::Chunk*, 9> locked{
+            self.get(), nx.get(), px.get(), nz.get(), pz.get(),
+            nxnz.get(), pxnz.get(), nxpz.get(), pxpz.get() };
         std::sort(locked.begin(), locked.end());
-        std::array<std::shared_lock<std::shared_mutex>, 5> guards;
+        std::array<std::shared_lock<std::shared_mutex>, 9> guards;
         for (usize i = 0; i < locked.size(); ++i) {
             if (!locked[i]) continue;
             if (i > 0 && locked[i] == locked[i - 1]) continue;
@@ -642,6 +648,11 @@ bool IsoSnapshot::buildOneMesh(world::VoxelWorld& world, usize index) {
         nb.px = px && px->generated.load(std::memory_order_acquire) ? px.get() : nullptr;
         nb.nz = nz && nz->generated.load(std::memory_order_acquire) ? nz.get() : nullptr;
         nb.pz = pz && pz->generated.load(std::memory_order_acquire) ? pz.get() : nullptr;
+        auto ready = [](const std::shared_ptr<world::Chunk>& d) {
+            return d && d->generated.load(std::memory_order_acquire) ? d.get() : nullptr;
+        };
+        nb.nxnz = ready(nxnz); nb.pxnz = ready(pxnz);
+        nb.nxpz = ready(nxpz); nb.pxpz = ready(pxpz);
 
         world::buildGreedyMesh(*self, nb, scratchQuads_);
         clipQuadsToBox(req_.area, yMin_, c, scratchQuads_);

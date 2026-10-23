@@ -25,6 +25,7 @@ void testDebugCameraPinned();
 void testReleaseKeepsNanChecks();
 void testUnknownNeighborIsNotAir();
 void testNeighborArrivalTriggersRemesh();
+void testStreamedMeshesMatchFresh();
 void testVoxelColorIsPlaceIndependent();
 void testBlockColorJitter();
 void testHomeIsLivable();
@@ -445,6 +446,7 @@ int main(int argc, char** argv) {
     RUN(testReleaseKeepsNanChecks);
     RUN(testUnknownNeighborIsNotAir);
     RUN(testNeighborArrivalTriggersRemesh);
+    RUN(testStreamedMeshesMatchFresh);
     RUN(testVoxelColorIsPlaceIndependent);
     RUN(testBlockColorJitter);
     RUN(testHomeIsLivable);

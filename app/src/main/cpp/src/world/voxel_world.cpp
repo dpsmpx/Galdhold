@@ -216,11 +216,24 @@ void VoxelWorld::jobGenerate(void* data) {
         dbg::metrics().add(dbg::ChunkGenLatencyMs, (f32)((dbg::now() - c->requestedAt) * 1000.0));
 
     // Соседи рисуют свои граничные грани по нашим вокселям — перестроим их.
+    const i32 cx = ctx->coord.x, cz = ctx->coord.z;
     mgr->enqueueMesh(ctx->coord);
-    mgr->enqueueMesh({ ctx->coord.x - 1, ctx->coord.z });
-    mgr->enqueueMesh({ ctx->coord.x + 1, ctx->coord.z });
-    mgr->enqueueMesh({ ctx->coord.x, ctx->coord.z - 1 });
-    mgr->enqueueMesh({ ctx->coord.x, ctx->coord.z + 1 });
+    mgr->enqueueMesh({ cx - 1, cz });
+    mgr->enqueueMesh({ cx + 1, cz });
+    mgr->enqueueMesh({ cx, cz - 1 });
+    mgr->enqueueMesh({ cx, cz + 1 });
+    // Сосед по диагонали читает наш угол (затенение, небо, толща воды).
+    // Перестраиваем его, только если оба общих соседа по сторонам уже
+    // есть: иначе угол перестроит появление того, кого ещё нет, — он
+    // сосед по стороне и нам, и ему. Так подгрузка не мешит лишнего.
+    auto generated = [&](i32 x, i32 z) {
+        const std::shared_ptr<Chunk> n = mgr->findChunk(x, z);
+        return n && n->generated.load(std::memory_order_acquire);
+    };
+    for (const i32 dz : { -1, 1 })
+        for (const i32 dx : { -1, 1 })
+            if (generated(cx + dx, cz) && generated(cx, cz + dz))
+                mgr->enqueueMesh({ cx + dx, cz + dz });
 }
 
 // ============================================================
@@ -269,12 +282,13 @@ void VoxelWorld::jobMesh(void* data) {
     // Захват строго в порядке возрастания адреса, иначе две задачи
     // на соседних чанках могут встать в клинч.
     {
-        std::array<const Chunk*, 5> locked{
-            c, lease.nx.get(), lease.px.get(), lease.nz.get(), lease.pz.get()
+        std::array<const Chunk*, 9> locked{
+            c, lease.nx.get(), lease.px.get(), lease.nz.get(), lease.pz.get(),
+            lease.nxnz.get(), lease.pxnz.get(), lease.nxpz.get(), lease.pxpz.get()
         };
         std::sort(locked.begin(), locked.end());
 
-        std::array<std::shared_lock<std::shared_mutex>, 5> guards;
+        std::array<std::shared_lock<std::shared_mutex>, 9> guards;
         for (usize i = 0; i < locked.size(); ++i) {
             if (!locked[i]) continue;
             if (i > 0 && locked[i] == locked[i - 1]) continue;   // дублей нет, но на всякий случай
@@ -355,6 +369,10 @@ NeighborLease VoxelWorld::gatherNeighbors(i32 cx, i32 cz) const {
     lease.px = find(cx + 1, cz);
     lease.nz = find(cx, cz - 1);
     lease.pz = find(cx, cz + 1);
+    lease.nxnz = find(cx - 1, cz - 1);
+    lease.pxnz = find(cx + 1, cz - 1);
+    lease.nxpz = find(cx - 1, cz + 1);
+    lease.pxpz = find(cx + 1, cz + 1);
     return lease;
 }
 
@@ -764,6 +782,9 @@ u16 VoxelWorld::setOneVoxel(i32 wx, i32 wy, i32 wz, u16 block) {
     if (lx == CHUNK_SIZE - 1) enqueueMesh({cx + 1, cz});
     if (lz == 0)              enqueueMesh({cx, cz - 1});
     if (lz == CHUNK_SIZE - 1) enqueueMesh({cx, cz + 1});
+    // Угловая колонка — и у соседа по диагонали.
+    if ((lx == 0 || lx == CHUNK_SIZE - 1) && (lz == 0 || lz == CHUNK_SIZE - 1))
+        enqueueMesh({ lx == 0 ? cx - 1 : cx + 1, lz == 0 ? cz - 1 : cz + 1 });
     return old;
 }
 

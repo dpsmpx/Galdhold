@@ -312,8 +312,8 @@ void testVoxelShading() {
     check(flagged && othersPlain, "бит верхней грани воды — у неё и только у неё");
     check(depthInRed, "толща — в красном байте, блоков × WATER_DEPTH_STEP");
 
-    // Глубокое озеро с соседями по сторонам: соседа по диагонали у
-    // чанка нет, и угол чанка не должен мельчать — иначе сверху сеткой
+    // Глубокое озеро с соседями по сторонам: сосед по диагонали не
+    // загружен, и угол чанка не должен мельчать — иначе сверху сеткой
     // через чанк видны бледные пятна.
     {
         auto deep = std::make_unique<world::Chunk>();
@@ -334,6 +334,70 @@ void testVoxelShading() {
             for (u8 d : q.waterDepth) full = full && d == world::WATER_DEPTH_MAX;
         }
         check(tops > 0 && full, "глубокое озеро: углы чанка — во всю толщу, без пятен");
+    }
+
+    // Общий угол четырёх чанков на наклонном дне (проверяющий #183):
+    // каждый из четырёх читает все четыре колонки вокруг угла — свою и
+    // соседей, по диагонали тоже (ChunkNeighbors::nxnz), — и толща в
+    // углу у всех одна. Прежде угловой сосед не читался, и каждый чанк
+    // усреднял свои три колонки из четырёх — шов в доле блока мутности.
+    {
+        constexpr i32 S = world::CHUNK_SIZE;
+        // Толща колонки (wx, wz): дно наклонено по обеим осям.
+        auto depthOf = [](i32 wx, i32 wz) { return std::clamp(1 + (wx - 30) + 2 * (wz - 30), 1, 10); };
+        std::unique_ptr<world::Chunk> grid[2][2];
+        for (i32 cz = 0; cz < 2; ++cz)
+            for (i32 cx = 0; cx < 2; ++cx) {
+                auto c = std::make_unique<world::Chunk>();
+                c->coord = { cx, 0, cz };
+                for (i32 x = 0; x < S; ++x)
+                    for (i32 z = 0; z < S; ++z) {
+                        const i32 floorY = LEVEL - depthOf(cx * S + x, cz * S + z);
+                        for (i32 y = 0; y <= floorY; ++y) c->draft()[world::chunkIndex(x, y, z)] = world::STONE;
+                        for (i32 y = floorY + 1; y <= LEVEL; ++y) c->draft()[world::chunkIndex(x, y, z)] = world::WATER;
+                        c->waterFlowY[(usize)x * S + (usize)z] = (u8)(LEVEL + 1);
+                        c->waterFlow[(usize)x * S + (usize)z] = 0;
+                    }
+                grid[cz][cx] = std::move(c);
+            }
+        auto at = [&](i32 cx, i32 cz) -> const world::Chunk* {
+            return cx >= 0 && cx < 2 && cz >= 0 && cz < 2 ? grid[cz][cx].get() : nullptr;
+        };
+        // Толща в мировом углу (S, S) у чанка (cx, cz); -1 — угла нет.
+        auto cornerOf = [&](i32 cx, i32 cz, bool diagonal) {
+            world::ChunkNeighbors n;
+            n.nx = at(cx - 1, cz); n.px = at(cx + 1, cz);
+            n.nz = at(cx, cz - 1); n.pz = at(cx, cz + 1);
+            if (diagonal) {
+                n.nxnz = at(cx - 1, cz - 1); n.pxnz = at(cx + 1, cz - 1);
+                n.nxpz = at(cx - 1, cz + 1); n.pxpz = at(cx + 1, cz + 1);
+            }
+            std::vector<world::Quad> qs;
+            world::buildGreedyMesh(*at(cx, cz), n, qs);
+            const i32 gxW = S - cx * S, gzW = S - cz * S;   // угол в своих координатах
+            for (const auto& q : waterTops(qs)) {
+                const i32 x0 = (i32)q.v0.pos.x, x1 = x0 + (i32)q.du.x;
+                const i32 z0 = (i32)q.v0.pos.z, z1 = z0 + (i32)q.dv.z;
+                for (i32 i = 0; i < 4; ++i) {
+                    const i32 gx = (i == 0 || i == 3) ? x0 : x1, gz = (i == 0 || i == 1) ? z0 : z1;
+                    if (gx == gxW && gz == gzW) return (i32)q.waterDepth[i];
+                }
+            }
+            return -1;
+        };
+        const i32 sum = depthOf(S - 1, S - 1) + depthOf(S, S - 1) + depthOf(S - 1, S) + depthOf(S, S);
+        const i32 want = (sum + 2) / 4;
+        i32 got[4], gotOld[4];
+        for (i32 k = 0; k < 4; ++k) {
+            got[k] = cornerOf(k & 1, k >> 1, true);
+            gotOld[k] = cornerOf(k & 1, k >> 1, false);
+        }
+        char m[200];
+        std::snprintf(m, sizeof(m), "угол четырёх чанков на наклонном дне: толща %d, %d, %d, %d при среднем "
+                      "%d (без угловых соседей было %d, %d, %d, %d)", got[0], got[1], got[2], got[3], want,
+                      gotOld[0], gotOld[1], gotOld[2], gotOld[3]);
+        check(got[0] == want && got[1] == want && got[2] == want && got[3] == want &&
+                  !(gotOld[0] == gotOld[1] && gotOld[1] == gotOld[2] && gotOld[2] == gotOld[3]), m);
     }
     world::setMeshWaterDepth(wasDepth);
 

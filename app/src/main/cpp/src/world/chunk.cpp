@@ -96,6 +96,13 @@ u16 sampleVoxel(const Chunk& c, const ChunkNeighbors& nb,
 {
     if (c.inBounds(x, y, z)) return c.atIndex(chunkIndex(x, y, z));
 
+    // По диагонали — угловой сосед: колонку в общем углу четырёх чанков
+    // все четыре читают одну и ту же.
+    if ((x < 0 || x >= CHUNK_SIZE) && (z < 0 || z >= CHUNK_SIZE)) {
+        const Chunk* d = x < 0 ? (z < 0 ? nb.nxnz : nb.nxpz) : (z < 0 ? nb.pxnz : nb.pxpz);
+        if (!d) return UNKNOWN;
+        return d->at(x < 0 ? x + CHUNK_SIZE : x - CHUNK_SIZE, y, z < 0 ? z + CHUNK_SIZE : z - CHUNK_SIZE);
+    }
     if (x < 0)             return nb.nx ? nb.nx->at(x + CHUNK_SIZE, y, z) : UNKNOWN;
     if (x >= CHUNK_SIZE)   return nb.px ? nb.px->at(x - CHUNK_SIZE, y, z) : UNKNOWN;
     if (z < 0)             return nb.nz ? nb.nz->at(x, y, z + CHUNK_SIZE) : UNKNOWN;
@@ -472,8 +479,8 @@ u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
     static thread_local std::vector<u16> depthMask;
     // Толща воды по колонкам слоя верхних граней, с рамкой в клетку:
     // угол грани делит её с соседними колонками. -1 — ещё не считали,
-    // DEPTH_UNREAD — колонку не прочесть (сосед не загружен или он по
-    // диагонали): в среднее угла она не идёт.
+    // DEPTH_UNREAD — колонку не прочесть (сосед не загружен): в среднее
+    // угла она не идёт.
     static thread_local std::vector<i8>  colDepth;
     constexpr i32 DEPTH_DIM = CHUNK_SIZE + 2;
     constexpr i32 DEPTH_UNREAD = 127;
@@ -514,11 +521,9 @@ u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
                 }
                 i8& d = colDepth[(usize)(z + 1) * DEPTH_DIM + (usize)(x + 1)];
                 if (d < 0) {
-                    // Соседа по диагонали у чанка нет: читался бы
-                    // воздух, и угол чанка в глубокой воде мельчал —
-                    // бледные пятна сеткой через чанк.
-                    const bool diag = (x < 0 || x >= CHUNK_SIZE) && (z < 0 || z >= CHUNK_SIZE);
-                    const u16 top = diag ? UNKNOWN : vol.at(x, y, z);
+                    // Угловой сосед читается сам (sampleVoxel): общий
+                    // угол четырёх чанков у всех четырёх одной толщи.
+                    const u16 top = vol.at(x, y, z);
                     i32 n = 0;
                     if (top == UNKNOWN) n = DEPTH_UNREAD;
                     else while (n < WATER_DEPTH_MAX && y - n >= 0) {

@@ -760,6 +760,10 @@ int main(int argc, char** argv) {
         nb.px = findChunk(c.coord.x + 1, c.coord.z);
         nb.nz = findChunk(c.coord.x, c.coord.z - 1);
         nb.pz = findChunk(c.coord.x, c.coord.z + 1);
+        nb.nxnz = findChunk(c.coord.x - 1, c.coord.z - 1);
+        nb.pxnz = findChunk(c.coord.x + 1, c.coord.z - 1);
+        nb.nxpz = findChunk(c.coord.x - 1, c.coord.z + 1);
+        nb.pxpz = findChunk(c.coord.x + 1, c.coord.z + 1);
         return nb;
     };
 
@@ -793,6 +797,10 @@ int main(int argc, char** argv) {
         nb.px = findChunk(c->coord.x + 1, c->coord.z);
         nb.nz = findChunk(c->coord.x, c->coord.z - 1);
         nb.pz = findChunk(c->coord.x, c->coord.z + 1);
+        nb.nxnz = findChunk(c->coord.x - 1, c->coord.z - 1);
+        nb.pxnz = findChunk(c->coord.x + 1, c->coord.z - 1);
+        nb.nxpz = findChunk(c->coord.x - 1, c->coord.z + 1);
+        nb.pxpz = findChunk(c->coord.x + 1, c->coord.z + 1);
         world::buildGreedyMesh(*c, nb, quads);
         u32 opaque = 0;
         render::buildChunkVertices(*c, quads, verts, idx, opaque);
@@ -1360,6 +1368,10 @@ int main(int argc, char** argv) {
             nb.px = findChunk(c->coord.x + 1, c->coord.z);
             nb.nz = findChunk(c->coord.x, c->coord.z - 1);
             nb.pz = findChunk(c->coord.x, c->coord.z + 1);
+            nb.nxnz = findChunk(c->coord.x - 1, c->coord.z - 1);
+            nb.pxnz = findChunk(c->coord.x + 1, c->coord.z - 1);
+            nb.nxpz = findChunk(c->coord.x - 1, c->coord.z + 1);
+            nb.pxpz = findChunk(c->coord.x + 1, c->coord.z + 1);
             world::buildGreedyMesh(*c, nb, q2);
             render::buildChunkVertices(*c, q2, v2, i2, op2);
             const glm::vec3 org{ (float)c->coord.x * world::CHUNK_SIZE, 0.f,
@@ -1399,6 +1411,10 @@ int main(int argc, char** argv) {
                 nb0.px = findChunk(c->coord.x + 1, c->coord.z);
                 nb0.nz = findChunk(c->coord.x, c->coord.z - 1);
                 nb0.pz = findChunk(c->coord.x, c->coord.z + 1);
+                nb0.nxnz = findChunk(c->coord.x - 1, c->coord.z - 1);
+                nb0.pxnz = findChunk(c->coord.x + 1, c->coord.z - 1);
+                nb0.nxpz = findChunk(c->coord.x - 1, c->coord.z + 1);
+                nb0.pxpz = findChunk(c->coord.x + 1, c->coord.z + 1);
                 world::buildGreedyMesh(*c, nb0, q2);
                 render::buildChunkVertices(*c, q2, v2, i2, op2);
                 if (i2.empty()) continue;

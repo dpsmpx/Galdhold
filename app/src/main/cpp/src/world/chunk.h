@@ -294,6 +294,14 @@ struct ChunkNeighbors {
     const Chunk* py = nullptr;
     const Chunk* nz = nullptr;
     const Chunk* pz = nullptr;
+    /// Соседи по диагонали. Угол чанка смотрит в их колонку: затенение
+    /// углов, небо на стыке и толща воды в общем углу четырёх чанков.
+    /// Без них угловая колонка читалась воздухом, и четыре чанка видели
+    /// общий угол каждый по-своему — шов.
+    const Chunk* nxnz = nullptr;
+    const Chunk* pxnz = nullptr;
+    const Chunk* nxpz = nullptr;
+    const Chunk* pxpz = nullptr;
 };
 
 /// Строит слитый меш чанка в полной детализации.

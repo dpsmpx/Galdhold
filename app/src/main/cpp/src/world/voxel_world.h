@@ -66,10 +66,14 @@ using ChunkDeltaSource = std::function<void(ChunkCoord coord, Chunk& chunk)>;
 /// ни один из чанков не может быть выгружен из-под задачи меширования.
 struct NeighborLease {
     std::shared_ptr<Chunk> nx, px, nz, pz;
+    /// По диагонали — для угла чанка (ChunkNeighbors::nxnz).
+    std::shared_ptr<Chunk> nxnz, pxnz, nxpz, pxpz;
     ChunkNeighbors view() const {
         ChunkNeighbors n;
         n.nx = nx.get(); n.px = px.get();
         n.nz = nz.get(); n.pz = pz.get();
+        n.nxnz = nxnz.get(); n.pxnz = pxnz.get();
+        n.nxpz = nxpz.get(); n.pxpz = pxpz.get();
         return n;
     }
 };
