@@ -8,6 +8,8 @@
 #include "content/identity.h"
 #include "content/random_streams.h"
 #include "settlement/situation.h"
+#include "mobs/boss_profile.h"
+#include "world/dungeon.h"
 #include "settlement/stocks.h"
 #include <unordered_set>
 
@@ -5311,6 +5313,128 @@ void testQuestsFromCircumstances() {
                 }
         check(found && same, "причина и её ключ — в сохранении задания");
     }
+}
+
+// ------------------------------------------------------------
+// Уникальность на живых мирах (ROADMAP 3.2.1, шаг 11): две деревни
+// одного уклада, прожившие сорок суток, отличаются тем, что видит
+// игрок, — чем живут, чего им не хватает, что говорят жители, где
+// стража, о чём просит староста; два подземелья одного мира — ходами и
+// боем хозяина. Отличает то, что наблюдается, а не номер в записи.
+// ------------------------------------------------------------
+void testIdentityOnLiveWorlds() {
+    group("3.2.1: живые миры — деревни одного уклада и подземелья различимы");
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+    mobs::mobRegistry();
+    char m[260];
+
+    u32 pairs = 0, apart = 0, villages = 0, asked = 0;
+    u32 dPairs = 0, dLayout = 0, dBoss = 0;
+    u32 rPairs = 0, rApart = 0;
+    std::set<u8> greetings, causes;
+    for (u64 seed : { 0x51707ull, 20260920ull, 0x71A6Eull }) {
+        world::ChunkManager wd(seed, 1);
+        const world::TerrainGenerator& gen = wd.generator();
+        settlement::Settlements store;
+        store.setTime(40.0 * world::DayCycle::DAY_LENGTH_SEC);
+        ecs::Registry reg;
+        reg.setService(&store);
+
+        // Что видно в деревне: опора и нужда, слова жителя об обстоятельствах,
+        // где стоит стража (ступень угрозы — npc::guardPost) и о чём просит
+        // староста (причина, вид и цель поручения о беде).
+        struct Look { std::vector<u64> seen; world::VillageStyle style; };
+        std::vector<Look> looks;
+        for (i32 sz = -5; sz <= 5; ++sz)
+            for (i32 sx = -5; sx <= 5; ++sx) {
+                settlement::Settlement* v = store.at(gen, sx, sz, seed);
+                if (!v) continue;
+                const settlement::Situation sit = settlement::situationOf(*v, &gen);
+                // Жители одного ремесла в одной деревне: облик (вариант
+                // оснастки — от ключа особи, как у npc::rigFor), дом и друг.
+                for (usize a = 0; a < v->residents.size(); ++a)
+                    for (usize b = a + 1; b < v->residents.size(); ++b) {
+                        const settlement::Resident& ra = v->residents[a];
+                        const settlement::Resident& rb = v->residents[b];
+                        if (!ra.alive || !rb.alive || ra.job != rb.job) continue;
+                        auto variant = [](u64 key) { return (u32)(key ^ (key >> 32)) % npc::NPC_VARIANTS; };
+                        ++rPairs;
+                        rApart += variant(ra.key) != variant(rb.key) || ra.home != rb.home ||
+                                  settlement::friendOf(*v, ra.key) != settlement::friendOf(*v, rb.key) ? 1u : 0u;
+                    }
+                u64 elder = 0;
+                for (const settlement::Resident& r : v->residents)
+                    if (r.job == settlement::Profession::Elder) elder = r.key;
+                quests::QuestGenOptions o;
+                o.village = v;
+                o.giverKey = elder;
+                o.giverPos = v->site.center;
+                o.allowDefend = true;
+                quests::Quest q{};
+                bool errand = false;
+                for (u64 k = 1; k <= 8 && !errand; ++k) {
+                    o.seed = k;
+                    q = quests::Quest{};
+                    errand = quests::causeErrand(reg, wd, o, q);
+                }
+                asked += errand ? 1u : 0u;
+                causes.insert((u8)q.cause);
+                const u32 greet = npc::situationNode(sit, false);
+                greetings.insert((u8)greet);
+                looks.push_back({ { (u64)sit.livelihood, (u64)sit.need, sit.needItem, (u64)sit.threat,
+                                    (u64)sit.trend, greet, sit.threatLevel, (u64)q.cause,
+                                    (u64)q.tmpl.type, q.tmpl.targetItemId, q.tmpl.targetMobId,
+                                    (u64)npc::situationNode(sit, true) },
+                                  v->site.style });
+            }
+        villages += (u32)looks.size();
+        for (usize a = 0; a < looks.size(); ++a)
+            for (usize b = a + 1; b < looks.size(); ++b) {
+                if (looks[a].style != looks[b].style) continue;
+                ++pairs;
+                apart += looks[a].seen != looks[b].seen ? 1u : 0u;
+            }
+
+        // Подземелья мира: ходы (dungeonLayout) и профиль хозяина по ключу
+        // встречи — тем же, что у спавнера.
+        struct Dun { std::vector<i32> rooms; i32 profile; };
+        std::vector<Dun> duns;
+        for (i32 sz = -8; sz <= 8; ++sz)
+            for (i32 sx = -8; sx <= 8; ++sx) {
+                const world::DungeonSite d = world::dungeonAt(sx, sz, seed, gen);
+                if (!d.exists) continue;
+                const world::DungeonLayout L = world::dungeonLayout(d.center.x, d.center.z, d.seed);
+                Dun x;
+                x.rooms.push_back(L.gateAlongX ? 1 : 0);
+                x.rooms.push_back(L.gateSide);
+                for (u32 r = 0; r < L.roomCount; ++r) {
+                    x.rooms.push_back((i32)L.rooms[r].use);
+                    x.rooms.push_back(L.rooms[r].c.x - L.hall.x);
+                    x.rooms.push_back(L.rooms[r].c.y - L.hall.y);
+                }
+                x.profile = mobs::pickBossProfile(content::encounterIdentity(seed, mobs::Spawner::siteKey(sx, sz)));
+                duns.push_back(std::move(x));
+            }
+        for (usize a = 0; a < duns.size(); ++a)
+            for (usize b = a + 1; b < duns.size(); ++b) {
+                ++dPairs;
+                dLayout += duns[a].rooms != duns[b].rooms ? 1u : 0u;
+                dBoss += duns[a].profile != duns[b].profile ? 1u : 0u;
+            }
+        reg.setService<settlement::Settlements>(nullptr);
+    }
+    std::snprintf(m, sizeof(m), "деревень %u в трёх мирах за 40 суток; пар одного уклада %u, различимы %u; "
+                  "староста просит о беде в %u; слов об обстоятельствах %zu, причин поручений %zu",
+                  villages, pairs, apart, asked, greetings.size(), causes.size());
+    check(villages >= 20 && pairs >= 10 && apart * 10 >= pairs * 9 && asked > 0 && greetings.size() >= 3 &&
+              causes.size() >= 2, m);
+    std::snprintf(m, sizeof(m), "пар жителей одного ремесла в одной деревне %u: различимы обликом, домом или "
+                  "другом %u", rPairs, rApart);
+    check(rPairs >= 20 && rApart * 20 >= rPairs * 19, m);
+    std::snprintf(m, sizeof(m), "пар подземелий %u: ходы различны у %u, бой хозяина — у %u", dPairs, dLayout, dBoss);
+    check(dPairs >= 3 && dLayout == dPairs && dBoss > 0, m);
 }
 
 // ------------------------------------------------------------

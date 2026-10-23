@@ -2167,6 +2167,12 @@ private:
     /// ступеней, а помещается пять-шесть.
     Scroll enchantScroll;
     Scroll questScroll;
+    /// Подробности задания: рассказ с причиной (3.2.1, шаг 9), путь
+    /// словами и награда не всегда встают в панель — на телефоне
+    /// стоймя награда уходила под её край. Выбрано другое задание —
+    /// с начала (questDetailOf_).
+    Scroll questDetailScroll;
+    i32    questDetailOf_ = -1;
     Scroll settingsScroll;
     Scroll tradeScroll;
     /// Правовая информация: уведомления лицензий — сотни строк.

@@ -284,8 +284,18 @@ void UiSystem::drawQuestDetails(player::Player& player) {
     auto* q = reg->get<quests::Quest>(log->activeQuests[(usize)selectedQuest]);
     if (!q) return;
 
+    // Прокручивается, если не встаёт (рассказ с причиной, путь словами,
+    // награда): обрезано по панели, листается пальцем, как список слева.
+    if (questDetailOf_ != selectedQuest) {
+        questDetailScroll = Scroll{};
+        questDetailOf_ = selectedQuest;
+    }
+    const f32 inset = layout_.dp(theme::STROKE_DP);
+    const Rect view{ d.x + inset, d.y + inset, d.w - inset * 2.f, d.h - inset * 2.f };
+    ui_.setClip(view);
     const f32 tw = d.w - pad * 2.f;
-    f32 y = d.y + pad;
+    const f32 top = d.y + pad - questDetailScroll.offset;
+    f32 y = top;
 
     const std::string title = quests::questTitle(*q);
     if (!title.empty()) {
@@ -350,8 +360,12 @@ void UiSystem::drawQuestDetails(player::Player& player) {
                           items::items().name(itemId),
                           (unsigned)q->rewards.itemCount);
             ui_.text(rew, d.x + pad, y, theme::TEXT_LABEL, theme::TextSecondary);
+            y += ui_.textHeight(theme::TEXT_LABEL);
         }
     }
+    ui_.clearClip();
+    questDetailScroll.setContentHeight(y - top + pad * 2.f, d.h);
+    feedScrollDrag(questDetailScroll, d);
 }
 
 // ============================================================

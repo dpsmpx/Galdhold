@@ -357,6 +357,7 @@ void UiSystem::tickUi(f32 dt) {
     skillScroll.tick(dt);
     pauseScroll.tick(dt);
     questScroll.tick(dt);
+    questDetailScroll.tick(dt);
     settingsScroll.tick(dt);
     tradeScroll.tick(dt);
     legalScroll.tick(dt);

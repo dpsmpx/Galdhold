@@ -510,8 +510,11 @@ bool threatErrand(ecs::Registry& reg, world::ChunkManager& world, const QuestGen
     const settlement::Settlement& v = *o.village;
     const StoryChapter* need = storyNeedChapter();
     const auto& gen = world.generator();
+    // Вид поручения — из тех, что раздатчику разрешены (QuestGenOptions):
+    // кто не даёт «перебей», тот не зовёт ни на зверей, ни на дорогу.
     switch (sit.threat) {
         case settlement::Threat::Violence: {
+            if (!o.allowDefend) return false;
             const settlement::Event* ev =
                 openTrouble(reg, v, settlement::EventType::ResidentKilled, QuestCause::Violence);
             Errand e;
@@ -529,6 +532,7 @@ bool threatErrand(ecs::Registry& reg, world::ChunkManager& world, const QuestGen
             return true;
         }
         case settlement::Threat::Roads: {
+            if (!o.allowKill) return false;
             const settlement::Event* ev =
                 openTrouble(reg, v, settlement::EventType::CaravanLost, QuestCause::Roads);
             if (!ev) return false;
@@ -551,6 +555,7 @@ bool threatErrand(ecs::Registry& reg, world::ChunkManager& world, const QuestGen
             return true;
         }
         case settlement::Threat::Beasts: {
+            if (!o.allowKill) return false;
             // Логово по соседству, на зверей которого ещё не отвечали, —
             // ближайшее к колодцу. Ключ — его ячейка.
             const u64 today = settlement::dayOf(v.simulatedTo);
@@ -590,7 +595,7 @@ bool needErrand(ecs::Registry& reg, const QuestGenOptions& o, const settlement::
                 Quest& q) {
     const settlement::Settlement& v = *o.village;
     const StoryChapter* need = storyNeedChapter();
-    if (!need) return false;
+    if (!need || !o.allowCollect) return false;
     u16 ask = items::ITEM_NONE;
     if (sit.need == settlement::Need::Food) {
         // Еда — любая: жители едят то, чего больше. Просят ту, которой
