@@ -153,15 +153,25 @@ void VoxelModelRenderer::upload(vk::Context& ctx) {
     // Обводка — в том же буфере, за обычными экземплярами.
     for (Draw& d : outlineDraws_) d.firstInstance += instanceCount_;
     sorted_.insert(sorted_.end(), outlineSorted_.begin(), outlineSorted_.end());
-    const u32 total = instanceCount_ + outlineCount_;
+    // Только тень — за обводкой.
+    shadowPending_.erase(std::remove_if(shadowPending_.begin(), shadowPending_.end(),
+                                        [&](const auto& p) { return meshes_.empty(p.first); }),
+                         shadowPending_.end());
+    batch(shadowPending_, shadowSorted_, shadowDraws_);
+    shadowOnlyCount_ = (u32)shadowSorted_.size();
+    for (Draw& d : shadowDraws_) d.firstInstance += instanceCount_ + outlineCount_;
+    sorted_.insert(sorted_.end(), shadowSorted_.begin(), shadowSorted_.end());
+    const u32 total = instanceCount_ + outlineCount_ + shadowOnlyCount_;
     if (total == 0) return;
     if (!instances_.write(sorted_.data(), (u64)total * sizeof(VoxelModelInstance))) {
         instanceCount_ = 0;
         outlineCount_ = 0;
+        shadowOnlyCount_ = 0;
         draws_.clear();
         blendDraws_.clear();
         blendInstanceCount_ = 0;
         outlineDraws_.clear();
+        shadowDraws_.clear();
     }
 }
 
@@ -211,7 +221,8 @@ void VoxelModelRenderer::renderShadow(VkCommandBuffer cmd, VkPipeline pipe,
                                       VkPipelineLayout layout, VkDescriptorSet set,
                                       u32 cascade) const
 {
-    if (instanceCount_ == 0 || !instances_.handle() || !pipe || !meshes_.valid()) return;
+    if (instanceCount_ + shadowOnlyCount_ == 0 || !instances_.handle() || !pipe || !meshes_.valid())
+        return;
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &set,
                             0, nullptr);
@@ -219,6 +230,7 @@ void VoxelModelRenderer::renderShadow(VkCommandBuffer cmd, VkPipeline pipe,
     vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push), &push);
     meshes_.bind(cmd, instances_.handle());
     for (const Draw& d : draws_) meshes_.draw(cmd, d.model, d.count, d.firstInstance);
+    for (const Draw& d : shadowDraws_) meshes_.draw(cmd, d.model, d.count, d.firstInstance);
 }
 
 void VoxelModelRenderer::destroy() {

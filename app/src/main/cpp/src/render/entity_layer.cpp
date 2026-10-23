@@ -56,10 +56,12 @@ void EntityLayer::prepare(vk::Context& ctx, const SceneLayerFrame& f) {
     // Модель игрока идёт в тот же поток экземпляров, что и NPC: один
     // конвейер и один буфер на всех двуногих.
     //
-    // Видна она, когда камера не в глазах, — по камере, а не по
-    // режиму игрока: в главном меню камера облетает игрока снаружи,
-    // в каком бы виде он ни играл.
-    npc_.rebuild(*f.registry, f.timeSec, showPlayer_ && !f.cameraInEyes, f.alpha);
+    // Вид от первого лица — по камере, а не по режиму игрока: в главном
+    // меню камера облетает игрока снаружи, в каком бы виде он ни играл.
+    // Камера в глазах — тело с ними без головы, вещь в кадре
+    // (EyeView, npc_renderer.h).
+    npc_.setEyes({ f.cameraInEyes, f.cameraInEyes ? eyes_ : ecs::Entity{}, f.eyeYaw, f.eyePitch });
+    npc_.rebuild(*f.registry, f.timeSec, showPlayer_, f.alpha);
     npc_.upload(ctx);
 
     proj_.rebuild(*f.registry, f.alpha);

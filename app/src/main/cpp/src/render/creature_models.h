@@ -55,9 +55,14 @@ private:
 /// экземпляр опускается на полвысоты вдоль оси самой части, и модель
 /// встаёт ровно туда, где была коробка. `flash` — доля вспышки урона,
 /// 0..1: шейдер ведёт цвет к красному ровно так, как вела коробка.
+///
+/// `headTo` — куда положить голову и всё, что на ней (уши, рога):
+/// nullptr — вместе с телом. От первого лица голову своего тела в кадре
+/// не рисуют — камера в ней, — а тень у героя с головой
+/// (VoxelModelRenderer::shadowOnly).
 void placeCreature(const CreatureModels& models, const entity::Rig& rig,
                    const entity::Pose& pose, const glm::vec3& root, f32 yaw,
-                   f32 flash, ModelInstances& out);
+                   f32 flash, ModelInstances& out, ModelInstances* headTo = nullptr);
 
 /// Как держат предмет: из осей модели в оси предплечья.
 ///
@@ -78,6 +83,12 @@ glm::quat holdRotation();
 void placeHeld(u32 mesh, const VoxelModel& model, const entity::Grip& grip,
                f32 flash, ModelInstances& out, bool upright = false,
                f32 scale = 1.f);
+
+/// Предмет хватом в точке `at`, повёрнутый `rot` целиком — из осей
+/// модели в мир, без правила кисти. От первого лица факел держат
+/// стоймя, а не вдоль предплечья.
+void placeHeldAt(u32 mesh, const VoxelModel& model, const glm::vec3& at, const glm::quat& rot,
+                 f32 flash, ModelInstances& out, bool upright = false, f32 scale = 1.f);
 
 /// Где у модели хват, в её собственных координатах меша.
 glm::vec3 gripPoint(const VoxelModel& model, bool upright = false);

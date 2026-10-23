@@ -107,6 +107,8 @@ void RenderSystem::prepareFrame(vk::Context& ctx,
         lf.range.eye     = camera_.position();
         lf.range.maxDist = config::entityDrawDistance(g.entityDistance);
         lf.cameraInEyes  = camera_.firstPerson();
+        lf.eyeYaw        = camera_.yaw();
+        lf.eyePitch      = camera_.pitch();
         layer_->prepare(ctx, lf);
     }
 

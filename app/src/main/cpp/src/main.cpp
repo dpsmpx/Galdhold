@@ -4129,6 +4129,9 @@ struct Engine final : platform::App {
                      : registry.get<ecs::EnemyTag>(look.entity) ? render::OutlineKind::Enemy
                      : render::OutlineKind::Neutral;
             entityLayer_.setOutline(look.entity, kind);
+            // Камера в глазах — в глазах этого участника; прибитая
+            // отладочная — ничьих (EntityLayer::setEyes).
+            entityLayer_.setEyes(render->camera().debugCamera() ? ecs::Entity{} : player->entity());
             render->setOutline(render::aimOutline(*world, beingFirst ? physics::RayHit{} : hit,
                                                   player.get(), aimFrame));
             // Свет в руке и на поясе — у каждого участника с телом (Р3).

@@ -228,6 +228,7 @@ void testSoftLandings();
 void testItemVoxelModels();
 void testSeeThroughBlockItems();
 void testModelsAreVoxelsEverywhere();
+void testFirstPersonBody();
 void testSecretTreasureAndItsQuest();
 void testExploreLeadsToARealPlace();
 void testQuestOfferPerParticipant();
@@ -671,6 +672,7 @@ int main(int argc, char** argv) {
     RUN(testItemVoxelModels);
     RUN(testSeeThroughBlockItems);
     RUN(testModelsAreVoxelsEverywhere);
+    RUN(testFirstPersonBody);
     RUN(testSecretTreasureAndItsQuest);
     RUN(testExploreLeadsToARealPlace);
     RUN(testQuestOfferPerParticipant);

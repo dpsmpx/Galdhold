@@ -50,6 +50,11 @@ public:
     /// Рисовать ли игрока: в игре и в меню — да, в ролике и стенде его
     /// нет. Его модель идёт в поток двуногих вместе с жителями.
     void setShowPlayer(bool show) { showPlayer_ = show; }
+    /// Чьими глазами смотрит камера, когда она в глазах
+    /// (SceneLayerFrame::cameraInEyes): это тело рисуется от первого
+    /// лица — без головы, вещь в кадре. Невалидна — ничьими (прибитая
+    /// отладочная камера), и игроков тогда не видно.
+    void setEyes(ecs::Entity body) { eyes_ = body; }
     /// Существо под прицелом игрока — обвести по силуэту цветом того,
     /// кто он (outlineColor); None — никого (решение автора 13 октября
     /// 2026).
@@ -80,6 +85,7 @@ private:
     ItemRenderer       item_;
     ProjectileRenderer proj_;
     bool               showPlayer_ = true;
+    ecs::Entity        eyes_{};
 };
 
 /// Рамка под прицелом: у ствола — весь столб (VoxelWorld::fellRange,

@@ -58,10 +58,58 @@ bool NpcRenderer::init(vk::Context& ctx, const platform::Assets* mgr, VkDescript
     return true;
 }
 
-void NpcRenderer::appendHeld(ecs::Registry& reg, ecs::Entity e, const entity::Rig& rig,
-                             const entity::Pose& pose, const glm::vec3& root, f32 yaw,
-                             f32 flash)
-{
+namespace {
+
+/// Дуги удара от первого лица: кисть в замахе и в ударе, в осях взгляда
+/// (вправо, вверх, вперёд), блоков. Подобраны так, что кисть не ближе
+/// 0,17 блока к камере, а удар проходит через кадр.
+struct FirstPersonArc { glm::vec3 wind, strike; };
+FirstPersonArc firstPersonArc(anim::AttackShape s) {
+    switch (s) {
+        // Меч: из-за правого плеча поперёк кадра вниз влево.
+        case anim::AttackShape::Slash:  return { {  0.30f,  0.15f, 0.35f }, { -0.35f, -0.15f, 0.40f } };
+        // Топор: над головой и вниз, под кадр.
+        case anim::AttackShape::Chop:   return { {  0.10f,  0.35f, 0.25f }, { -0.05f, -0.30f, 0.45f } };
+        // Копьё: к себе и выпад вперёд.
+        case anim::AttackShape::Thrust: return { {  0.10f, -0.15f, 0.28f }, { -0.05f, -0.05f, 0.54f } };
+        // Кинжал и кулак: коротко от бедра к прицелу.
+        case anim::AttackShape::Stab:   return { {  0.08f, -0.15f, 0.30f }, { -0.20f,  0.05f, 0.50f } };
+        // Лук: оттянуть к себе и отпустить.
+        case anim::AttackShape::Draw:   return { {  0.10f, -0.02f, 0.28f }, {  0.05f, -0.05f, 0.50f } };
+        // Посох: поднять и толкнуть к прицелу.
+        case anim::AttackShape::Cast:   return { {  0.25f,  0.25f, 0.30f }, { -0.10f,  0.00f, 0.54f } };
+        default: break;
+    }
+    const glm::vec3 rest{ FP_REACH_RIGHT, FP_REACH_UP, FP_REACH_FORWARD };
+    return { rest, rest };
+}
+
+/// Защита — кисть перед лицом; жест сбора — к прицелу.
+const glm::vec3 FP_GUARD_HAND{ -0.10f, 0.05f, 0.38f };
+const glm::vec3 FP_GATHER_HAND{ -0.20f, 0.15f, 0.45f };
+
+} // namespace
+
+glm::vec3 firstPersonReach(f32 pitch, anim::AttackShape shape, f32 attack, f32 guard, f32 gather) {
+    const glm::vec3 rest{ FP_REACH_RIGHT, FP_REACH_UP, FP_REACH_FORWARD };
+    const FirstPersonArc arc = firstPersonArc(shape);
+    const f32 a = std::clamp(attack, -1.f, 1.f);
+    glm::vec3 v = a < 0.f ? glm::mix(rest, arc.wind, -a) : glm::mix(rest, arc.strike, a);
+    v = glm::mix(v, FP_GUARD_HAND, std::clamp(guard, 0.f, 1.f));
+    v = glm::mix(v, FP_GATHER_HAND, std::clamp(gather, 0.f, 1.f));
+    // Оси взгляда в оси модели: правая сторона модели — −X; наклон —
+    // поворот вокруг X, вверх — к +Y.
+    v.x = -v.x;
+    const f32 c = std::cos(pitch), s = std::sin(pitch);
+    return { v.x, v.y * c + v.z * s, -v.y * s + v.z * c };
+}
+
+f32 firstPersonBack(f32 pitch) {
+    const f32 s = std::sin(pitch);
+    return FP_BODY_BACK_DOWN * std::max(0.f, -s) - FP_BODY_AHEAD_UP * std::max(0.f, s);
+}
+
+u16 NpcRenderer::heldItem(const ecs::Registry& reg, ecs::Entity e) const {
     const auto* eq = reg.get<combat::EquippedWeapon>(e);
     u16 item = eq ? items::items().itemForWeapon(eq->weaponId) : 0;
     // Кулак: в руке то, что выбрано на поясе, если это держат в руке —
@@ -74,10 +122,31 @@ void NpcRenderer::appendHeld(ecs::Registry& reg, ecs::Entity e, const entity::Ri
             if (!s.empty() && heldMesh(s.itemId) != CreatureModels::NONE) item = s.itemId;
         }
     }
+    return heldMesh(item) != CreatureModels::NONE ? item : 0;
+}
+
+void NpcRenderer::appendHeld(ecs::Registry& reg, ecs::Entity e, const entity::Rig& rig,
+                             const entity::Pose& pose, const glm::vec3& root, f32 yaw,
+                             f32 flash, bool firstPerson)
+{
+    const u16 item = heldItem(reg, e);
     const u32 mesh = heldMesh(item);
     if (mesh == CreatureModels::NONE) return;
-    placeHeld(mesh, items::itemModel(item), entity::resolveGrip(rig, pose, root, yaw),
-              flash, models_.pending(), items::heldUpright(item));
+    const entity::Grip grip = entity::resolveGrip(rig, pose, root, yaw);
+    const bool upright = items::heldUpright(item);
+    if (firstPerson && upright && grip.valid) {
+        // Стоймя: верх модели (+Y) — вверх, с наклоном вперёд и к
+        // середине кадра (правая рука на −X, середина — к +X). Глядя
+        // вверх, факел клонится за взглядом наполовину: стоящий отвесно,
+        // он ушёл бы под кадр.
+        const f32 lean = FP_UPRIGHT_LEAN - FP_UPRIGHT_FOLLOW * std::max(0.f, eyes_.pitch);
+        const glm::quat rot = glm::angleAxis(yaw + rig.modelYawOffset, glm::vec3(0.f, 1.f, 0.f)) *
+                              glm::angleAxis(-FP_UPRIGHT_IN, glm::vec3(0.f, 0.f, 1.f)) *
+                              glm::angleAxis(lean, glm::vec3(1.f, 0.f, 0.f));
+        placeHeldAt(mesh, items::itemModel(item), grip.pos, rot, flash, models_.pending(), true);
+        return;
+    }
+    placeHeld(mesh, items::itemModel(item), grip, flash, models_.pending(), upright);
 }
 
 void NpcRenderer::rebuild(ecs::Registry& reg, f32 timeSec, bool showPlayer, f32 alpha) {
@@ -185,14 +254,22 @@ void NpcRenderer::appendPlayer(ecs::Registry& reg, f32 timeSec, f32 alpha) {
         const auto* tf = reg.get<ecs::Transform>(e);
         const auto* vel = reg.get<ecs::Velocity>(e);
         if (!tf || !vel) continue;
-        const glm::vec3 at = ecs::drawPosition(reg, e, *tf, alpha);
+        // Камера в глазах: тело с этими глазами — от первого лица, прочие
+        // участники — как обычно (Р3). Глаза ничьи — игроков не видно.
+        const bool mine = eyes_.inEyes && e == eyes_.body;
+        if (eyes_.inEyes && !eyes_.body.valid()) continue;
+        glm::vec3 at = ecs::drawPosition(reg, e, *tf, alpha);
 
         const auto* fc = reg.get<ecs::Facing>(e);
         const auto* gt = reg.get<ecs::Gait>(e);
         const auto* ws = reg.get<combat::WeaponState>(e);
 
         const glm::vec2 velXZ { vel->linear.x, vel->linear.z };
-        const f32 yaw = fc ? ecs::drawYaw(reg, e, *fc, alpha) : orient::yawFromDirection(velXZ.x, velXZ.y);
+        // От первого лица тело смотрит туда же, куда камера: иначе рука
+        // с вещью уходила бы из кадра, стоило пойти боком.
+        const f32 yaw = mine ? eyes_.yaw
+                      : fc ? ecs::drawYaw(reg, e, *fc, alpha) : orient::yawFromDirection(velXZ.x, velXZ.y);
+        if (mine) at -= firstPersonBack(eyes_.pitch) * glm::vec3(std::sin(yaw), 0.f, std::cos(yaw));
 
         // Нормируем по скорости бега: на спринте шаг обязан быть
         // шире, чем на шаге, — иначе обе скорости выглядят одинаково.
@@ -223,10 +300,15 @@ void NpcRenderer::appendPlayer(ecs::Registry& reg, f32 timeSec, f32 alpha) {
             st.attackShape = combat::weapons().get(eq->weaponId).shape;
         // Сорвал рукой — рука тянется вперёд и назад, тем же движением,
         // что укол кинжалом, но без замаха (player::Gesture). Удар,
-        // если идёт, важнее.
+        // если идёт, важнее. От первого лица — к прицелу (gather).
+        f32 gather = 0.f;
         if (const auto* g = reg.get<player::Gesture>(e); g && g->reach > 0.f && st.attack == 0.f) {
-            st.attack      = player::gestureArm(g->reach) * 0.8f;
-            st.attackShape = anim::AttackShape::Stab;
+            if (mine) {
+                gather = player::gestureArm(g->reach);
+            } else {
+                st.attack      = player::gestureArm(g->reach) * 0.8f;
+                st.attackShape = anim::AttackShape::Stab;
+            }
         }
         // Поза финишера (ROADMAP 3.4.1, раздел 8) важнее обычного удара:
         // замах и высвобождение — движением своей формы. Всплеск у
@@ -247,14 +329,27 @@ void NpcRenderer::appendPlayer(ecs::Registry& reg, f32 timeSec, f32 alpha) {
         // поднята, — и единственное, по чему это видит тварь.
         if (const auto* g = reg.get<combat::GuardState>(e))
             st.guard = g->pose;
+        // От первого лица вещь — перед собой, в кадре; пустая рука
+        // поднимается туда же на удар, защиту и жест, чтобы и они были
+        // видны. Удар и защита ведут кисть (firstPersonReach), а не
+        // повороты суставов третьего лица.
+        if (mine) {
+            st.hold = heldItem(reg, e) ? 1.f
+                    : std::max({ std::min(1.f, 2.f * std::fabs(st.attack)), std::min(1.f, st.guard), gather });
+            st.holdAt = firstPersonReach(eyes_.pitch, st.attackShape, st.attack, st.guard, gather);
+            st.attack = 0.f;
+            st.guard  = 0.f;
+        }
 
         entity::Pose pose;
         anim::poseFor(rg, pose, st);
 
-        placeCreature(set_, rg, pose, at, yaw, 0.f, models_.pending());
+        // Голова своего тела — только в тень: камера в ней.
+        placeCreature(set_, rg, pose, at, yaw, 0.f, models_.pending(),
+                      mine ? &models_.shadowOnly() : nullptr);
         // В руке — то, что надето: игрок видит свой меч так же, как
         // меч стражника. Раньше в руке игрока не было ничего.
-        appendHeld(reg, e, rg, pose, at, yaw, 0.f);
+        appendHeld(reg, e, rg, pose, at, yaw, 0.f, mine);
     }
 }
 

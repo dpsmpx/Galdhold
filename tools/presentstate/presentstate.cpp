@@ -20,7 +20,9 @@
  *
  * Ключи: --shot <кадр> (0..11), --at <доля показа 0..1>, --go, --warm <с>
  * (с --go: сколько мир живёт до выбора кадра, по умолчанию 20),
- * --view <чанков> (дальность, по умолчанию 5), --out <файл>.
+ * --view <чанков> (дальность, по умолчанию 5), --out <файл>,
+ * --eyes <наклон, рад> — камера в глазах героя: вид от первого лица
+ * (render::EyeView) туда, куда он повёрнут.
  */
 #include "present_state.h"
 #include "content/content.h"
@@ -66,7 +68,8 @@ void append(present_state::State& s, const std::vector<render::VoxelMesh>& meshe
 int main(int argc, char** argv) {
     u32 shot = 2;
     f32 at = 0.5f, warm = 20.f;
-    bool jump = false;
+    bool jump = false, eyes = false;
+    f32 eyesPitch = 0.f;
     i32 view = 5;
     std::string out = "build/present/state.bin";
     for (int i = 1; i < argc; ++i) {
@@ -78,6 +81,7 @@ int main(int argc, char** argv) {
         else if (a == "--go")   jump = true;
         else if (a == "--view") view = std::max(1, std::atoi(next()));
         else if (a == "--out")  out = next();
+        else if (a == "--eyes") { eyes = true; eyesPitch = (f32)std::atof(next()); }
         else { std::printf("presentstate: неизвестный ключ %s\n", a.c_str()); return 2; }
     }
     shot %= present::shotCount();
@@ -169,6 +173,17 @@ int main(int argc, char** argv) {
             append(st, mobs.models().meshes(), mobs.frame());
             render::NpcRenderer npcs;
             npcs.buildModels();
+            if (eyes) {
+                // Камера — в глазах героя, туда, куда повёрнута его модель.
+                const ecs::Entity hero = P.hero().entity();
+                const auto* fc = P.registry().get<ecs::Facing>(hero);
+                const glm::vec3 eye = P.hero().controller.state().position +
+                                      glm::vec3(0.f, P.hero().firstPersonEye, 0.f);
+                st.yaw = fc ? fc->yaw : st.yaw;
+                st.pitch = eyesPitch;
+                st.eye[0] = eye.x; st.eye[1] = eye.y; st.eye[2] = eye.z;
+                npcs.setEyes({ true, hero, st.yaw, st.pitch });
+            }
             npcs.rebuild(P.registry(), t, true);
             append(st, npcs.models().meshes(), npcs.frame());
             render::ItemRenderer lying;

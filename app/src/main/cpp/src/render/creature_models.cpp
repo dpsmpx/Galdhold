@@ -60,11 +60,23 @@ u32 CreatureModels::partMesh(const entity::Rig& rig, u8 visibleIndex) const {
 
 void placeCreature(const CreatureModels& models, const entity::Rig& rig,
                    const entity::Pose& pose, const glm::vec3& root, f32 yaw,
-                   f32 flash, ModelInstances& out)
+                   f32 flash, ModelInstances& out, ModelInstances* headTo)
 {
     entity::ResolvedPart parts[entity::MAX_PARTS];
     const u8 n = entity::resolve(rig, pose, root, yaw, parts, entity::MAX_PARTS);
     const f32 fl = std::clamp(flash, 0.f, 1.f);
+    // Голова и её дети — по номеру ВИДИМОЙ части, как их выдаёт resolve.
+    bool onHead[entity::MAX_PARTS]{};
+    if (headTo) {
+        bool under[entity::MAX_PARTS]{};
+        u8 k = 0;
+        for (u8 i = 0; i < rig.count && i < entity::MAX_PARTS; ++i) {
+            const entity::Part& p = rig.parts[i];
+            under[i] = p.role == entity::PartRole::Head ||
+                       (p.parent >= 0 && p.parent < (i8)i && under[p.parent]);
+            if (p.visible && k < entity::MAX_PARTS) onHead[k++] = under[i];
+        }
+    }
     for (u8 k = 0; k < n; ++k) {
         const u32 mesh = models.partMesh(rig, k);
         if (mesh == CreatureModels::NONE) continue;
@@ -75,7 +87,7 @@ void placeCreature(const CreatureModels& models, const entity::Rig& rig,
         inst.rot   = toVec4(parts[k].rot);
         inst.tintGpu = packInstanceColor(0xFFFFFFFFu);
         inst.flash = fl;
-        out.push_back({ mesh, inst });
+        (onHead[k] ? *headTo : out).push_back({ mesh, inst });
     }
 }
 
@@ -113,11 +125,17 @@ void placeHeld(u32 mesh, const VoxelModel& model, const entity::Grip& grip,
         ? glm::angleAxis(-UPRIGHT_LIFT, glm::vec3(0.f, 1.f, 0.f)) *
           glm::angleAxis(1.5707963f, glm::vec3(1.f, 0.f, 0.f))
         : glm::quat(1.f, 0.f, 0.f, 0.f);
-    const glm::quat rot = grip.rot * holdRotation() * lay;
+    placeHeldAt(mesh, model, grip.pos, grip.rot * holdRotation() * lay, flash, out, upright, scale);
+}
+
+void placeHeldAt(u32 mesh, const VoxelModel& model, const glm::vec3& at, const glm::quat& rot,
+                 f32 flash, ModelInstances& out, bool upright, f32 scale)
+{
+    if (mesh == CreatureModels::NONE) return;
     VoxelModelInstance inst{};
     // Великан держит оружие под свою руку: модель та же, крупнее, и
     // хват — в той же точке кисти.
-    inst.pos   = grip.pos - rot * (gripPoint(model, upright) * scale);
+    inst.pos   = at - rot * (gripPoint(model, upright) * scale);
     inst.scale = scale;
     inst.rot   = toVec4(rot);
     inst.tintGpu = packInstanceColor(0xFFFFFFFFu);

@@ -169,7 +169,7 @@ public:
     u32  modelCount() const { return meshes_.count(); }
 
     /// Экземпляры кадра.
-    void begin() { pending_.clear(); outlinePending_.clear(); }
+    void begin() { pending_.clear(); outlinePending_.clear(); shadowPending_.clear(); }
     /// Обвести экземпляры кадра с `from` до конца: копии уходят в
     /// обводку цветом `rgba` (R в старшем байте, как у add).
     void markOutline(usize from, u32 rgba);
@@ -180,6 +180,11 @@ public:
     /// проверки: «из чего нарисовано существо» иначе видно только на
     /// устройстве.
     const std::vector<std::pair<u32, VoxelModelInstance>>& pending() const { return pending_; }
+    /// Экземпляры кадра, что бросают тень, но в кадре не видны: голова
+    /// тела, чьими глазами смотрит камера, — её не видно, а тень у героя
+    /// с головой.
+    std::vector<std::pair<u32, VoxelModelInstance>>& shadowOnly() { return shadowPending_; }
+    const std::vector<std::pair<u32, VoxelModelInstance>>& modelShadowOnly() const { return shadowPending_; }
 
     void upload(vk::Context& ctx);
     /// Непрозрачные модели — после ландшафта, до неба.
@@ -202,8 +207,9 @@ public:
                       VkDescriptorSet set, u32 cascade) const;
 
     u32 instanceCount() const { return instanceCount_; }
-    /// Экземпляры, что бросают тень: прозрачные — нет (renderShadow).
-    u32 shadowInstanceCount() const { return instanceCount_ - blendInstanceCount_; }
+    /// Экземпляры, что бросают тень: прозрачные — нет, «только тень» —
+    /// да (renderShadow).
+    u32 shadowInstanceCount() const { return instanceCount_ - blendInstanceCount_ + shadowOnlyCount_; }
     u32 drawCount() const { return (u32)draws_.size(); }
 
     /// Разложить экземпляры по моделям: одна запись — один вызов
@@ -241,6 +247,12 @@ private:
     std::vector<VoxelModelInstance> outlineSorted_;
     std::vector<Draw> outlineDraws_;
     u32 outlineCount_ = 0;
+    /// Только тень (shadowOnly): свои экземпляры и вызовы — в том же
+    /// буфере, за обводкой; в проход сцены не идут.
+    std::vector<std::pair<u32, VoxelModelInstance>> shadowPending_;
+    std::vector<VoxelModelInstance> shadowSorted_;
+    std::vector<Draw> shadowDraws_;
+    u32 shadowOnlyCount_ = 0;
 };
 
 } // namespace render

@@ -84,6 +84,11 @@ Rig humanoidRig(const HumanoidSpec& spec) {
     rig.add(head);
 
     // Руки: плечи у верха торса, чуть внутрь от его края.
+    //
+    // Правая — на −X. Модель смотрит в +Z, и правая сторона тела
+    // (вперёд × вверх) — это −X. Прежде правая стояла на +X: двуногий
+    // был зеркальным и держал вещь в левой руке, от третьего лица —
+    // слева на экране (решение автора 23 октября 2026: вещь — в правой).
     const f32 armX = shoulderW * 0.5f + limb * 0.5f;
     const f32 armY = torsoLen - limb * 0.5f;
     // Звено руки в половину торса: вся рука выходит длиной с торс и
@@ -93,17 +98,20 @@ Rig humanoidRig(const HumanoidSpec& spec) {
     // уходит, а клинок остаётся висеть.
     rig.hand =
         addLimb(rig, iTorso, PartRole::UpperArmR, PartRole::LowerArmR,
-                glm::vec3( armX, armY, 0.f), armHalf, armHalf, limb, spec.accentColor);
+                glm::vec3(-armX, armY, 0.f), armHalf, armHalf, limb, spec.accentColor);
     addLimb(rig, iTorso, PartRole::UpperArmL, PartRole::LowerArmL,
-            glm::vec3(-armX, armY, 0.f), armHalf, armHalf, limb, spec.accentColor);
+            glm::vec3( armX, armY, 0.f), armHalf, armHalf, limb, spec.accentColor);
 
-    // Ноги: бёдра у низа торса, то есть в его собственном нуле.
+    // Ноги: бёдра у низа торса, то есть в его собственном нуле. Правая
+    // — тоже на −X: в шаге рука идёт с противоположной ногой
+    // (anim::limbPhaseSign), и сторона у них обязана быть одна на всё
+    // тело, иначе выйдет иноходь.
     const f32 legX = shoulderW * 0.25f;
     const f32 legHalf = legLen * 0.5f;
     addLimb(rig, iTorso, PartRole::UpperLegFR, PartRole::LowerLegFR,
-            glm::vec3( legX, 0.f, 0.f), legHalf, legHalf, limb, spec.accentColor);
-    addLimb(rig, iTorso, PartRole::UpperLegFL, PartRole::LowerLegFL,
             glm::vec3(-legX, 0.f, 0.f), legHalf, legHalf, limb, spec.accentColor);
+    addLimb(rig, iTorso, PartRole::UpperLegFL, PartRole::LowerLegFL,
+            glm::vec3( legX, 0.f, 0.f), legHalf, legHalf, limb, spec.accentColor);
 
     // Облик. Кисти — цвета головы, если не сказано иного: рука, до
     // конца уходящая в рукав, читается культёй.
