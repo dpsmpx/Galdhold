@@ -88,6 +88,11 @@ FirstPersonArc firstPersonArc(anim::AttackShape s) {
 const glm::vec3 FP_GUARD_HAND{ -0.10f, 0.05f, 0.38f };
 const glm::vec3 FP_GATHER_HAND{ -0.20f, 0.15f, 0.45f };
 
+/// Наклон взгляда в осях модели: «вперёд» (+Z) уходит к +Y на `pitch`.
+glm::quat lookTilt(f32 pitch) {
+    return glm::angleAxis(-pitch, glm::vec3(1.f, 0.f, 0.f));
+}
+
 } // namespace
 
 glm::vec3 firstPersonReach(f32 pitch, anim::AttackShape shape, f32 attack, f32 guard, f32 gather) {
@@ -100,13 +105,13 @@ glm::vec3 firstPersonReach(f32 pitch, anim::AttackShape shape, f32 attack, f32 g
     // Оси взгляда в оси модели: правая сторона модели — −X; наклон —
     // поворот вокруг X, вверх — к +Y.
     v.x = -v.x;
-    const f32 c = std::cos(pitch), s = std::sin(pitch);
-    return { v.x, v.y * c + v.z * s, -v.y * s + v.z * c };
+    return lookTilt(pitch) * v;
 }
 
 f32 firstPersonBack(f32 pitch) {
-    const f32 s = std::sin(pitch);
-    return FP_BODY_BACK_DOWN * std::max(0.f, -s) - FP_BODY_AHEAD_UP * std::max(0.f, s);
+    // Вертикаль взгляда: −1 — под ноги, +1 — в зенит.
+    const f32 up = (lookTilt(pitch) * glm::vec3(0.f, 0.f, 1.f)).y;
+    return FP_BODY_BACK_DOWN * std::max(0.f, -up) - FP_BODY_AHEAD_UP * std::max(0.f, up);
 }
 
 u16 NpcRenderer::heldItem(const ecs::Registry& reg, ecs::Entity e) const {
@@ -269,7 +274,7 @@ void NpcRenderer::appendPlayer(ecs::Registry& reg, f32 timeSec, f32 alpha) {
         // с вещью уходила бы из кадра, стоило пойти боком.
         const f32 yaw = mine ? eyes_.yaw
                       : fc ? ecs::drawYaw(reg, e, *fc, alpha) : orient::yawFromDirection(velXZ.x, velXZ.y);
-        if (mine) at -= firstPersonBack(eyes_.pitch) * glm::vec3(std::sin(yaw), 0.f, std::cos(yaw));
+        if (mine) at -= firstPersonBack(eyes_.pitch) * orient::forward(yaw);
 
         // Нормируем по скорости бега: на спринте шаг обязан быть
         // шире, чем на шаге, — иначе обе скорости выглядят одинаково.
