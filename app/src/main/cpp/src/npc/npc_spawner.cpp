@@ -211,6 +211,7 @@ ecs::Entity spawnCaravan(world::ChunkManager& world, ecs::Registry& reg,
     if (auto* ai = reg.get<NpcAI>(e)) {
         ai->travelTarget = c.b;
         ai->homePos      = c.a;
+        ai->roadNext     = settlement::roadBends(c.path, c.progress, ai->road);
         ai->state        = NpcAI::Travel;
     }
     return e;
@@ -229,6 +230,7 @@ ecs::Entity spawnMigrant(world::ChunkManager& world, ecs::Registry& reg,
     if (auto* ai = reg.get<NpcAI>(e)) {
         ai->travelTarget = m.b;
         ai->homePos      = m.b;
+        ai->roadNext     = settlement::roadBends(m.path, m.progress, ai->road);
         ai->state        = NpcAI::Travel;
     }
     return e;
@@ -330,6 +332,8 @@ void NpcSpawner::update(world::ChunkManager& world,
                     settlements_.migrant(tag->home, tag->persistKey, m)) {
                     ai->travelTarget = m.b;
                     ai->homePos      = m.b;
+                    // Он ещё в деревне — дорога для него с начала.
+                    ai->roadNext     = settlement::roadBends(m.path, 0.f, ai->road);
                     ai->state        = NpcAI::Travel;
                     ai->stateTime    = 0.f;
                     ai->path.clear();

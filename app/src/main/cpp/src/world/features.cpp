@@ -3770,8 +3770,9 @@ namespace {
 // узлу пути, к которому прямая не задевает закрытого узла; изломы — на
 // сухих узлах дальше ROAD_BEND_FROM_WELL от колодцев. Каждый отрезок
 // проверяется по блокам; не прошёл — делится узлом пути посередине.
-// Обхода нет и в своих ячейках — дорога остаётся прямой, с бродом,
-// как была.
+// Обхода без брода нет и в своих ячейках — дороги нет (решение автора
+// 23 октября 2026): сеть региона связывает деревни через другие дороги,
+// а отрезанная морем или широкой рекой остаётся без этой.
 
 /// Река не шире этого — узел пути через неё открыт: по узлу русло меряет
 /// сток, а дорога пересекает его наискось, и запас до моста нужен.
@@ -3798,24 +3799,16 @@ struct RoadGrid {
         }
         return (RoadNode)(m - 1u);
     }
-    /// Ближайший к точке узел закрыт — по пробам через пол-узла.
-    bool lineClear(glm::ivec2 a, glm::ivec2 b, bool corners) {
+    /// Прямая не задевает закрытого узла: ближайший узел — по пробам
+    /// через четверть узла.
+    bool lineClear(glm::ivec2 a, glm::ivec2 b) {
         const i32 dx = b.x - a.x, dz = b.y - a.y;
         const i32 n = std::max(1, std::max(std::abs(dx), std::abs(dz)) / (hydro::NODE / 4));
         for (i32 k = 0; k <= n; ++k) {
             const i32 x = a.x + dx * k / n, z = a.y + dz * k / n;
-            if (corners) {
-                // Все четыре узла вокруг: прямая мимо озера не проходит
-                // между узлами незамеченной.
-                const i32 i = x >> hydro::NODE_SHIFT, j = z >> hydro::NODE_SHIFT;
-                for (i32 q = 0; q < 4; ++q)
-                    if (inside(i + (q & 1), j + (q >> 1)) && at(i + (q & 1), j + (q >> 1)) == RoadNode::Closed)
-                        return false;
-            } else {
-                const i32 i = (x + hydro::NODE / 2) >> hydro::NODE_SHIFT;
-                const i32 j = (z + hydro::NODE / 2) >> hydro::NODE_SHIFT;
-                if (at(i, j) == RoadNode::Closed) return false;
-            }
+            const i32 i = (x + hydro::NODE / 2) >> hydro::NODE_SHIFT;
+            const i32 j = (z + hydro::NODE / 2) >> hydro::NODE_SHIFT;
+            if (at(i, j) == RoadNode::Closed) return false;
         }
         return true;
     }
@@ -3884,11 +3877,17 @@ std::vector<glm::ivec2> roadNodePath(RoadGrid& g, glm::ivec2 s, glm::ivec2 t) {
 }
 
 /// Путь дороги from → to в окне [x0, x1] × [z0, z1] (блоки, включительно).
+/// Пусто — пути без брода нет, дороги нет.
 std::vector<glm::ivec2> routeRoad(const TerrainGenerator* terrain, glm::ivec3 from3, glm::ivec3 to3,
                                   i32 x0, i32 z0, i32 x1, i32 z1) {
     const glm::ivec2 from{ from3.x, from3.z }, to{ to3.x, to3.z };
     std::vector<glm::ivec2> straight{ from, to };
+    // Без рельефа воды не знаем: дорога — прямая.
     if (!terrain) return straight;
+    // Прямая остаётся прямой, если каждая её переправа — мост. Судит
+    // только проверка по блокам: узел узкой реки открыт, а наискось и
+    // на излучине её русло бывает шире моста.
+    if (roadSegmentBridged(*terrain, from, to)) return straight;
     // Окно — узлы внутри ячеек, с полотном дороги в запасе.
     constexpr i32 PAD = ROAD_HALF + 2;
     RoadGrid g;
@@ -3897,18 +3896,15 @@ std::vector<glm::ivec2> routeRoad(const TerrainGenerator* terrain, glm::ivec3 fr
     g.j0 = (z0 + PAD + hydro::NODE - 1) >> hydro::NODE_SHIFT;
     g.w = std::max(0, ((x1 - PAD) >> hydro::NODE_SHIFT) - g.i0 + 1);
     g.d = std::max(0, ((z1 - PAD) >> hydro::NODE_SHIFT) - g.j0 + 1);
-    if (g.w < 2 || g.d < 2) return straight;
+    if (g.w < 2 || g.d < 2) return {};
     g.memo.assign((usize)g.w * (usize)g.d, 0);
-
-    // Прямая далеко от закрытых узлов — прямая; рядом — по блокам.
-    if (g.lineClear(from, to, true) || roadSegmentBridged(*terrain, from, to)) return straight;
 
     auto nodeOf = [&](glm::ivec2 p) {
         return glm::ivec2(std::clamp((p.x + hydro::NODE / 2) >> hydro::NODE_SHIFT, g.i0, g.i0 + g.w - 1),
                           std::clamp((p.y + hydro::NODE / 2) >> hydro::NODE_SHIFT, g.j0, g.j0 + g.d - 1));
     };
     const std::vector<glm::ivec2> nodes = roadNodePath(g, nodeOf(from), nodeOf(to));
-    if (nodes.size() < 2) return straight;
+    if (nodes.size() < 2) return {};
 
     // Точки пути: колодцы на концах, узлы между ними — в блоках.
     std::vector<glm::ivec2> pts;
@@ -3931,26 +3927,30 @@ std::vector<glm::ivec2> routeRoad(const TerrainGenerator* terrain, glm::ivec3 fr
         usize next = cur + 1;
         for (usize j = pts.size() - 1; j > cur + 1; --j) {
             if (j + 1 != pts.size() && !bend(j)) continue;
-            if (g.lineClear(pts[cur], pts[j], false)) { next = j; break; }
+            if (g.lineClear(pts[cur], pts[j])) { next = j; break; }
         }
         keepIdx.push_back(next);
         cur = next;
     }
 
-    // Проверка по блокам: отрезок с бродом делится узлом посередине.
+    // Проверка по блокам: отрезок с бродом делится изломом поближе к
+    // середине. Делить нечем — отрезок остаётся, и дороги нет.
     std::vector<usize> out{ keepIdx.front() };
     for (usize k = 1; k < keepIdx.size(); ++k) {
         std::vector<usize> stack{ keepIdx[k] };
         while (!stack.empty()) {
             const usize lo = out.back(), hi = stack.back();
             if (hi - lo >= 2 && !roadSegmentBridged(*terrain, pts[lo], pts[hi])) {
-                usize mid = (lo + hi) / 2;
-                for (usize dm = 0; dm < hi - lo; ++dm) {
-                    if (mid + dm < hi && bend(mid + dm)) { mid += dm; break; }
-                    if (dm < mid - lo && bend(mid - dm)) { mid -= dm; break; }
+                const usize half = (lo + hi) / 2;
+                usize mid = 0;
+                for (usize dm = 0; dm < hi - lo && mid == 0; ++dm) {
+                    if (half + dm < hi && bend(half + dm)) mid = half + dm;
+                    else if (dm < half - lo && bend(half - dm)) mid = half - dm;
                 }
-                stack.push_back(mid);
-                continue;
+                if (mid != 0) {
+                    stack.push_back(mid);
+                    continue;
+                }
             }
             out.push_back(hi);
             stack.pop_back();
@@ -3958,6 +3958,8 @@ std::vector<glm::ivec2> routeRoad(const TerrainGenerator* terrain, glm::ivec3 fr
     }
     std::vector<glm::ivec2> path;
     for (const usize k : out) path.push_back(pts[k]);
+    for (usize k = 1; k < path.size(); ++k)
+        if (!roadSegmentBridged(*terrain, path[k - 1], path[k])) return {};
     return path;
 }
 
@@ -3988,7 +3990,11 @@ std::vector<RoadLink> regionRoadsUncached(i32 rx, i32 rz, u64 worldSeed,
         return a.d2 != b.d2 ? a.d2 < b.d2 : a.i != b.i ? a.i < b.i : a.j < b.j;
     });
 
-    // Остов (Краскал) — и все дороги соседних ячеек, как были.
+    // Остов (Краскал) — и все дороги соседних ячеек, как были. Ребро
+    // без пути (море или широкая река без обхода в регионе) — не
+    // дорога: остов связывает его деревни следующими рёбрами, а
+    // отрезанная водой деревня остаётся без этой дороги (решение автора
+    // 23 октября 2026).
     std::vector<u32> parent(vs.size());
     for (u32 i = 0; i < parent.size(); ++i) parent[i] = i;
     auto root = [&](u32 x) {
@@ -3999,7 +4005,6 @@ std::vector<RoadLink> regionRoadsUncached(i32 rx, i32 rz, u64 worldSeed,
     for (const E& e : es) {
         const u32 a = root(e.i), b = root(e.j);
         const bool joins = a != b;
-        if (joins) parent[a] = b;
         if (!joins && !e.adjacent) continue;
         RoadLink r;
         r.a = vs[e.i].cell;
@@ -4011,6 +4016,8 @@ std::vector<RoadLink> regionRoadsUncached(i32 rx, i32 rz, u64 worldSeed,
         r.path = routeRoad(terrain, r.from, r.to, x0 * SUPER_CHUNK_BLOCKS, z0 * SUPER_CHUNK_BLOCKS,
                            (x0 + REGION_CELLS) * SUPER_CHUNK_BLOCKS - 1,
                            (z0 + REGION_CELLS) * SUPER_CHUNK_BLOCKS - 1);
+        if (r.path.empty()) continue;
+        if (joins) parent[a] = b;
         out.push_back(std::move(r));
     }
     return out;
@@ -4057,6 +4064,8 @@ bool crossRoad(glm::ivec2 a, glm::ivec2 b, u64 worldSeed, const TerrainGenerator
                             std::min(a.y, b.y) * SUPER_CHUNK_BLOCKS,
                             (std::max(a.x, b.x) + 1) * SUPER_CHUNK_BLOCKS - 1,
                             (std::max(a.y, b.y) + 1) * SUPER_CHUNK_BLOCKS - 1);
+    // Пути без брода в двух ячейках нет — дороги нет.
+    if (m.road.path.empty()) return false;
     m.exists = true;
     out = m.road;
     return true;

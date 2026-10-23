@@ -1331,6 +1331,23 @@ glm::vec3 alongRoad(const std::vector<glm::vec3>& path, f32 progress) {
     return path.back();
 }
 
+u32 roadBends(const std::vector<glm::vec3>& path, f32 progress, std::vector<glm::vec3>& bends) {
+    bends.clear();
+    if (path.size() < 3) return 0;
+    f32 total = 0.f;
+    for (usize i = 1; i < path.size(); ++i) total += glm::length(path[i] - path[i - 1]);
+    const f32 done = std::clamp(progress, 0.f, 1.f) * total;
+    f32 at = 0.f;
+    bool found = false;
+    u32 next = 0;
+    for (usize i = 1; i + 1 < path.size(); ++i) {
+        at += glm::length(path[i] - path[i - 1]);
+        if (!found && at > done) { next = (u32)bends.size(); found = true; }
+        bends.push_back(path[i]);
+    }
+    return found ? next : (u32)bends.size();
+}
+
 std::vector<glm::vec3> roadPoints(const Settlement& s, SettlementId to, const glm::vec3& a,
                                   const glm::vec3& b) {
     std::vector<glm::vec3> out;

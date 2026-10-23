@@ -1401,7 +1401,7 @@ void testMusicPlaceFromWorld() {
                     outside = outside && !wd.insideHallBuilding(at(c.center, world::CASTLE_HALF + 1, 0));
                 }
             }
-        char m[320];
+        char m[384];
         std::snprintf(m, sizeof(m), "внутри дерева-подземелья (%u) и замка (%u) — «зал», у края изнутри — "
                       "тоже (точек края в соседней ячейке: %u), за краем и под ветвью снаружи ствола "
                       "— нет (под ветвью в квадрате 12 от оси: %u)", trees, castles, across, branch);

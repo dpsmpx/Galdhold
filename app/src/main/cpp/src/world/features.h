@@ -360,6 +360,8 @@ u32 villageStreets(const VillageSite& v, const TerrainGenerator& terrain, u64 wo
 /// колодцу: из деревни дорога выходит прямо, и её улица — вдоль неё.
 /// Путь не выходит за свои ячейки — регион у дороги региона, две
 /// соседние ячейки у дороги через границу: так её находит roadsNear.
+/// Пути без брода в них нет — нет и дороги (решение автора 23 октября
+/// 2026): в воду дорога не уходит.
 struct RoadLink {
     glm::ivec2 a{ 0 }, b{ 0 };       ///< ячейки деревень
     glm::ivec3 from{ 0 }, to{ 0 };   ///< колодцы: from — деревни a, to — деревни b
@@ -391,7 +393,8 @@ i32 roadWaterTop(const TerrainGenerator& terrain, const TerrainGenerator::Column
 bool roadSegmentBridged(const TerrainGenerator& terrain, glm::ivec2 a, glm::ivec2 b);
 
 /// Дороги внутри региона (rx, rz): остов и дороги соседних ячеек, без
-/// повторов. Ячейка a — с меньшим номером (по x, затем по z). Порядок
+/// повторов. Деревни, между которыми пути без брода нет, остов
+/// связывает через другие; отрезанная водой остаётся без дороги. Ячейка a — с меньшим номером (по x, затем по z). Порядок
 /// — по длине, равные — по ячейкам. Память на поток.
 const std::vector<RoadLink>& regionRoads(i32 rx, i32 rz, u64 worldSeed,
                                          const TerrainGenerator* terrain);
@@ -409,8 +412,8 @@ void roadsNear(i32 wx, i32 wz, i32 margin, u64 worldSeed, const TerrainGenerator
 
 /// Мост (3.3.4, шаг 7.3) длиннее этого не строится, блоков: через
 /// озеро, морской залив и реку шире дорога не мостится на сотню блоков,
-/// а обходит их (RoadLink::path). Брод остаётся, только если обхода в
-/// своих ячейках нет.
+/// а обходит их (RoadLink::path); обхода в своих ячейках нет — нет и
+/// дороги.
 constexpr i32 ROAD_BRIDGE_MAX = 24;
 
 // ---- Указатели у дорог (ROADMAP 3.3.4, шаг 7.1) ----

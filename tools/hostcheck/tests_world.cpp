@@ -1008,7 +1008,8 @@ void testSliceAroundStartVillage() {
     // Дорога идёт от колодца прямо, а дома стоят кольцом: дом, двор,
     // фонарь или станок на её линии перегораживали путь — камень под
     // ними не ложится, и «дорога» кончалась стеной. Под линией дороги
-    // нет ничего построенного; мощёно всё, кроме бродов через реку.
+    // нет ничего построенного; мощёно всё, над водой — настил моста:
+    // брода нет, широкую воду дорога обходит (RoadLink::path).
     {
         constexpr i32 ROADS = 12;
         i32 clear = 0, pavedAll = 0;
@@ -1022,11 +1023,18 @@ void testSliceAroundStartVillage() {
             if (!v0.exists || !v1.exists) continue;
             Voxels v{ gen, seed, {}, {} };
             const glm::ivec3 a = v0.center, b = v1.center;
-            const i32 dx = b.x - a.x, dz = b.z - a.z;
-            const i32 steps = std::max(std::abs(dx), std::abs(dz));
+            std::vector<world::RoadLink> from;
+            world::roadsFrom(0, 0, seed, &gen, from);
+            std::vector<glm::ivec2> path;
+            for (const world::RoadLink& r : from)
+                if (r.a == nc || r.b == nc) path = r.path;
+            if (path.size() < 2) continue;
             i32 built = 0, paved = 0, wet = 0, points = 0;
-            for (i32 i = 0; i <= steps; ++i) {
-                const i32 x = a.x + dx * i / steps, z = a.z + dz * i / steps;
+            for (usize sg = 1; sg < path.size(); ++sg)
+            for (i32 i = 0, dx = path[sg].x - path[sg - 1].x, dz = path[sg].y - path[sg - 1].y,
+                     steps = std::max(1, std::max(std::abs(dx), std::abs(dz)));
+                 i <= steps; ++i) {
+                const i32 x = path[sg - 1].x + dx * i / steps, z = path[sg - 1].y + dz * i / steps;
                 // Сам колодец — начало дороги, а не преграда на ней.
                 if (dist2({ x, 0, z }, a) < 16 || dist2({ x, 0, z }, b) < 16) continue;
                 ++points;
@@ -1063,10 +1071,10 @@ void testSliceAroundStartVillage() {
                 wet   += v.at(x, g, z) == world::WATER ? 1 : 0;
             }
             if (built == 0) ++clear;
-            if (points > 0 && paved + wet == points) ++pavedAll;
+            if (points > 0 && paved == points && wet == 0) ++pavedAll;
         }
         std::snprintf(m, sizeof(m), "дорога от колодца до колодца: ничего поперёк в %d из %d, "
-                      "мощена (кроме бродов, с мостами) в %d", clear, ROADS, pavedAll);
+                      "мощена, над водой — мост, в %d", clear, ROADS, pavedAll);
         check(clear == ROADS && pavedAll == ROADS, m);
     }
 
@@ -4909,6 +4917,99 @@ void testDesertGrowsCactus() {
 }
 
 // ------------------------------------------------------------
+// Дорога обходит широкую воду (решение автора 22 октября 2026)
+// ------------------------------------------------------------
+//
+// Мост кладётся только через русло не длиннее ROAD_BRIDGE_MAX, и дорога
+// через озеро или широкую реку уходила в воду бродом. Теперь путь
+// дороги — ломаная (RoadLink::path): прямая остаётся прямой, пока каждая
+// её переправа — мост; иначе изломы уводят её к узкому месту или вокруг
+// озера. Изломы — на суше, за деревней, в своих ячейках.
+void testRoadsAroundWideWater() {
+    group("дорога обходит широкую воду: без брода, изломы на суше, за деревней, в своих ячейках");
+
+    world::blocks();
+    u32 roads = 0, straight = 0, straightKept = 0, wide = 0, around = 0, fordless = 0, bends = 0,
+        bendsDry = 0, bendsFar = 0, inCells = 0, ends = 0;
+    const i64 keep2 = (i64)world::ROAD_BEND_FROM_WELL * world::ROAD_BEND_FROM_WELL;
+    for (u64 seed : { 0x71A6Eull, 12648430ull, 4242ull, 777ull }) {
+        world::TerrainGenerator gen(seed);
+        std::set<std::pair<std::pair<i32, i32>, std::pair<i32, i32>>> seen;
+        auto look = [&](const world::RoadLink& r, i32 x0, i32 z0, i32 x1, i32 z1) {
+            if (!seen.insert({ { r.a.x, r.a.y }, { r.b.x, r.b.y } }).second) return;
+            ++roads;
+            const glm::ivec2 from{ r.from.x, r.from.z }, to{ r.to.x, r.to.z };
+            if (r.path.size() >= 2 && r.path.front() == from && r.path.back() == to) ++ends;
+            bool all = r.path.size() >= 2;
+            for (usize k = 1; all && k < r.path.size(); ++k)
+                all = world::roadSegmentBridged(gen, r.path[k - 1], r.path[k]);
+            if (all) ++fordless;
+            if (world::roadSegmentBridged(gen, from, to)) {
+                ++straight;
+                if (r.path.size() == 2) ++straightKept;
+            } else {
+                ++wide;
+                if (all && r.path.size() > 2) ++around;
+            }
+            bool inside = true;
+            for (usize k = 0; k < r.path.size(); ++k) {
+                const glm::ivec2 p = r.path[k];
+                inside = inside && p.x >= x0 && p.x <= x1 && p.y >= z0 && p.y <= z1;
+                if (k == 0 || k + 1 == r.path.size()) continue;
+                ++bends;
+                if (world::roadWaterTop(gen, gen.column(p.x, p.y), p.x, p.y) < 0) ++bendsDry;
+                const i64 fa = (i64)(p.x - from.x) * (p.x - from.x) + (i64)(p.y - from.y) * (p.y - from.y);
+                const i64 fb = (i64)(p.x - to.x) * (p.x - to.x) + (i64)(p.y - to.y) * (p.y - to.y);
+                if (fa >= keep2 && fb >= keep2) ++bendsFar;
+            }
+            if (inside) ++inCells;
+        };
+        constexpr i32 B = world::SUPER_CHUNK_BLOCKS;
+        for (i32 rz = -3; rz <= 3; ++rz)
+            for (i32 rx = -3; rx <= 3; ++rx) {
+                const i32 x0 = world::regionFirstCell(rx), z0 = world::regionFirstCell(rz);
+                for (const world::RoadLink& r : world::regionRoads(rx, rz, seed, &gen))
+                    look(r, x0 * B, z0 * B, (x0 + world::REGION_CELLS) * B - 1, (z0 + world::REGION_CELLS) * B - 1);
+                // Дороги через границу региона — в пределах двух ячеек.
+                for (i32 sx = x0; sx < x0 + world::REGION_CELLS; ++sx)
+                    for (i32 sz = z0; sz < z0 + world::REGION_CELLS; ++sz) {
+                        std::vector<world::RoadLink> from;
+                        world::roadsFrom(sx, sz, seed, &gen, from);
+                        for (const world::RoadLink& r : from)
+                            if (!r.inRegion)
+                                look(r, std::min(r.a.x, r.b.x) * B, std::min(r.a.y, r.b.y) * B,
+                                     (std::max(r.a.x, r.b.x) + 1) * B - 1, (std::max(r.a.y, r.b.y) + 1) * B - 1);
+                    }
+            }
+    }
+    char m[320];
+    std::snprintf(m, sizeof(m), "дорог %u: концы — колодцы %u, без брода %u; прямых с мостами %u, из них "
+                  "прямыми и остались %u; прямая ушла бы в воду шире моста у %u, обходят её %u", roads, ends,
+                  fordless, straight, straightKept, wide, around);
+    check(roads > 100 && ends == roads && fordless == roads && straightKept == straight && wide > 0 &&
+              around == wide, m);
+    std::snprintf(m, sizeof(m), "изломов %u: на суше %u, дальше %d блоков от колодцев %u; путь в своих "
+                  "ячейках у %u дорог из %u", bends, bendsDry, world::ROAD_BEND_FROM_WELL, bendsFar,
+                  inCells, roads);
+    check(bends > 0 && bendsDry == bends && bendsFar == bends && inCells == roads, m);
+
+    // Путник в мире идёт по изломам (NpcAI::road): доля пути — точка на
+    // ломаной, первый излом впереди — тот, до которого ещё не дошли.
+    {
+        const std::vector<glm::vec3> path{ { 0.f, 5.f, 0.f }, { 100.f, 5.f, 0.f }, { 100.f, 5.f, 100.f },
+                                           { 200.f, 5.f, 100.f } };
+        std::vector<glm::vec3> bendsAt;
+        const glm::vec3 mid = settlement::alongRoad(path, 0.5f);
+        const u32 n0 = settlement::roadBends(path, 0.f, bendsAt);
+        const u32 nMid = settlement::roadBends(path, 0.5f, bendsAt);
+        const u32 nEnd = settlement::roadBends(path, 1.f, bendsAt);
+        check(glm::length(mid - glm::vec3(100.f, 5.f, 50.f)) < 0.01f && bendsAt.size() == 2 && n0 == 0 &&
+                  nMid == 1 && nEnd == 2 && settlement::alongRoad(path, 1.f) == path.back(),
+              "доля пути — точка на ломаной; первый излом впереди — по пройденному");
+    }
+}
+
+// ------------------------------------------------------------
 // Дороги региона (этап 4, шаг 4.3)
 // ------------------------------------------------------------
 //
@@ -4925,7 +5026,13 @@ void testRegionRoads() {
     using slicecheck::dist2;
 
     // ---- 1. Связность и прежние дороги ----
+    //
+    // Пути без брода нет — нет и дороги (решение автора 23 октября
+    // 2026): деревни, которые разделила вода, остов связывает через
+    // другие, а где нельзя — между частями сети прямая уходит в воду
+    // шире моста.
     i32 regions = 0, connected = 0, adjacentKept = 0, adjacent = 0, added = 0, crossOk = 0, cross = 0;
+    i32 apartByWater = 0, apartDry = 0, adjacentWet = 0, crossWet = 0;
     bool same = true;
     for (u64 seed : { 0x71A6Eull, 12648430ull, 0xC0FFEEull }) {
         world::TerrainGenerator gen(seed), gen2(seed);
@@ -4944,7 +5051,8 @@ void testRegionRoads() {
                 same = same && again.size() == roads.size();
                 for (usize i = 0; same && i < roads.size(); ++i)
                     same = roads[i].a == again[i].a && roads[i].b == again[i].b &&
-                           roads[i].from == again[i].from && roads[i].to == again[i].to;
+                           roads[i].from == again[i].from && roads[i].to == again[i].to &&
+                           roads[i].path == again[i].path;
 
                 std::map<std::pair<i32, i32>, i32> comp;
                 for (usize i = 0; i < vs.size(); ++i) comp[{ vs[i].x, vs[i].y }] = (i32)i;
@@ -4964,6 +5072,17 @@ void testRegionRoads() {
                 bool one = inside;
                 for (usize i = 1; i < vs.size(); ++i) one = one && find((i32)i) == find(0);
                 if (one) ++connected;
+                else if (inside) {
+                    bool wet = true;
+                    for (usize i = 0; i < vs.size(); ++i)
+                        for (usize j = i + 1; j < vs.size(); ++j)
+                            if (find((i32)i) != find((i32)j)) {
+                                const glm::ivec3 ci = world::villageAt(vs[i].x, vs[i].y, seed, &gen).center;
+                                const glm::ivec3 cj = world::villageAt(vs[j].x, vs[j].y, seed, &gen).center;
+                                wet = wet && !world::roadSegmentBridged(gen, { ci.x, ci.z }, { cj.x, cj.z });
+                            }
+                    ++(wet ? apartByWater : apartDry);
+                }
                 // Дороги соседних ячеек: внутри региона — в сети,
                 // через границу — у roadsFrom, без обмена.
                 for (usize i = 0; i < vs.size(); ++i)
@@ -4971,11 +5090,18 @@ void testRegionRoads() {
                         const glm::ivec2 d = vs[i] - vs[j];
                         if (std::abs(d.x) + std::abs(d.y) != 1) continue;
                         ++adjacent;
+                        bool kept = false;
                         for (const world::RoadLink& r : roads)
                             if ((r.a == vs[i] && r.b == vs[j]) || (r.a == vs[j] && r.b == vs[i])) {
-                                ++adjacentKept;
+                                kept = true;
                                 break;
                             }
+                        if (kept) ++adjacentKept;
+                        else {
+                            const glm::ivec3 ci = world::villageAt(vs[i].x, vs[i].y, seed, &gen).center;
+                            const glm::ivec3 cj = world::villageAt(vs[j].x, vs[j].y, seed, &gen).center;
+                            if (!world::roadSegmentBridged(gen, { ci.x, ci.z }, { cj.x, cj.z })) ++adjacentWet;
+                        }
                     }
                 for (const glm::ivec2 v : vs) {
                     static const i32 SIDE[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
@@ -4986,20 +5112,29 @@ void testRegionRoads() {
                         ++cross;
                         std::vector<world::RoadLink> from;
                         world::roadsFrom(v.x, v.y, seed, &gen, from);
+                        bool found = false;
                         for (const world::RoadLink& r : from)
-                            if (!r.inRegion && (r.a == n || r.b == n)) { ++crossOk; break; }
+                            if (!r.inRegion && (r.a == n || r.b == n)) { found = true; break; }
+                        if (found) ++crossOk;
+                        else {
+                            const glm::ivec3 ca = world::villageAt(v.x, v.y, seed, &gen).center;
+                            const glm::ivec3 cb = world::villageAt(n.x, n.y, seed, &gen).center;
+                            if (!world::roadSegmentBridged(gen, { ca.x, ca.z }, { cb.x, cb.z })) ++crossWet;
+                        }
                     }
                 }
             }
     }
-    char m[240];
-    std::snprintf(m, sizeof(m), "регионов с двумя деревнями и больше %d: связаны целиком %d; "
-                  "новых дорог %d, дорог соседних ячеек на месте %d из %d", regions, connected,
-                  added, adjacentKept, adjacent);
-    check(regions > 50 && connected == regions && adjacentKept == adjacent && added > regions / 2, m);
-    std::snprintf(m, sizeof(m), "дороги через границу регионов на месте и без обмена: %d из %d",
-                  crossOk, cross);
-    check(crossOk == cross && cross > 0, m);
+    char m[320];
+    std::snprintf(m, sizeof(m), "регионов с двумя деревнями и больше %d: связаны целиком %d, "
+                  "разделены водой %d, разделены сушей %d; новых дорог %d, дорог соседних ячеек на "
+                  "месте %d из %d (нет — за водой без обхода: %d)", regions, connected, apartByWater,
+                  apartDry, added, adjacentKept, adjacent, adjacentWet);
+    check(regions > 50 && apartDry == 0 && connected + apartByWater == regions && connected * 10 >= regions * 9 &&
+              adjacentKept + adjacentWet == adjacent && added > regions / 2, m);
+    std::snprintf(m, sizeof(m), "дороги через границу регионов на месте и без обмена: %d из %d "
+                  "(нет — за водой без обхода: %d)", crossOk, cross, crossWet);
+    check(crossOk + crossWet == cross && crossOk * 10 >= cross * 9 && cross > 0, m);
     check(same, "та же сеть в другом сеансе — в том же порядке");
 
     // ---- 2. Новые дороги — камень по вокселям, деревня их не загораживает ----
@@ -5018,11 +5153,14 @@ void testRegionRoads() {
                     ++roads;
                     Voxels v{ gen, SEED, {}, {} };
                     const glm::ivec3 a = r.from, b = r.to;
-                    const i32 dx = b.x - a.x, dz = b.z - a.z;
-                    const i32 steps = std::max(std::abs(dx), std::abs(dz));
                     i32 inVillage = 0, paved = 0, wet = 0, points = 0;
-                    for (i32 i = 0; i <= steps; ++i) {
-                        const i32 x = a.x + dx * i / steps, z = a.z + dz * i / steps;
+                    // По ломаной пути: где прямая ушла бы в широкую воду,
+                    // дорога её обходит (RoadLink::path).
+                    for (usize sg = 1; sg < r.path.size(); ++sg)
+                    for (i32 i = 0, dx = r.path[sg].x - r.path[sg - 1].x, dz = r.path[sg].y - r.path[sg - 1].y,
+                             steps = std::max(1, std::max(std::abs(dx), std::abs(dz)));
+                         i <= steps; ++i) {
+                        const i32 x = r.path[sg - 1].x + dx * i / steps, z = r.path[sg - 1].y + dz * i / steps;
                         const i64 da = dist2({ x, 0, z }, a), db = dist2({ x, 0, z }, b);
                         if (da < 16 || db < 16) continue;
                         ++points;
@@ -5050,10 +5188,11 @@ void testRegionRoads() {
                         wet   += v.at(x, g, z) == world::WATER ? 1 : 0;
                     }
                     if (inVillage == 0) ++villageClear;
-                    if (points > 0 && (paved + wet) * 100 >= points * 90) ++pavedAll;
+                    // Брода нет: над водой — настил моста.
+                    if (points > 0 && paved * 100 >= points * 90 && wet == 0) ++pavedAll;
                 }
         std::snprintf(m, sizeof(m), "новых дорог по вокселям %d: деревня на конце не загораживает %d, "
-                      "мощено (с бродами) девять десятых и больше — %d", roads, villageClear, pavedAll);
+                      "мощено девять десятых и больше, в воде ни шага — %d", roads, villageClear, pavedAll);
         check(roads >= 6 && villageClear == roads && pavedAll == roads, m);
     }
 
@@ -5086,7 +5225,12 @@ void testRegionRoads() {
                                 ++standing;
                                 break;
                             }
-                        const glm::ivec2 to{ s[i].toWell.x - p.x, s[i].toWell.z - p.y };
+                        // Доска — вдоль дороги к первому излому от своей
+                        // деревни (у прямой — к колодцу на другом конце).
+                        const bool fromA = s[i].toWell == r.to;
+                        const glm::ivec3 here = fromA ? r.from : r.to;
+                        const glm::ivec2 next = r.leaving(fromA ? r.a : r.b);
+                        const glm::ivec2 to{ next.x - p.x, next.y - p.y };
                         if (s[i].step.x * to.x + s[i].step.y * to.y > 0) ++pointing;
                         world::RoadSign a{}, c{};
                         if (world::roadSignAt(p.x, p.y, SEED, &gen, a) && world::roadSignAt(b.x, b.y, SEED, &gen, c) &&
@@ -5094,8 +5238,7 @@ void testRegionRoads() {
                             ++found;
                         // Не на дороге: до её оси по поперечной — больше
                         // полуширины.
-                        const glm::ivec3 here = s[i].toWell == r.to ? r.from : r.to;
-                        const i32 ddx = s[i].toWell.x - here.x, ddz = s[i].toWell.z - here.z;
+                        const i32 ddx = next.x - here.x, ddz = next.y - here.z;
                         const bool alongX = std::abs(ddx) >= std::abs(ddz);
                         const i32 steps = std::max(std::abs(ddx), std::abs(ddz));
                         const i32 k = alongX ? std::abs(p.x - here.x) : std::abs(p.y - here.z);
@@ -5118,18 +5261,17 @@ void testRegionRoads() {
         constexpr u64 SEED = 0x71A6E;
         world::TerrainGenerator gen(SEED);
         Voxels v{ gen, SEED, {}, {} };
-        auto waterTop = [&](i32 x, i32 z) {
-            const auto col = gen.column(x, z);
-            return col.lavaTop > 0 ? -1 : gen.hydrology().column(x, z, col.surface).waterTop;
-        };
+        auto waterTop = [&](i32 x, i32 z) { return world::roadWaterTop(gen, gen.column(x, z), x, z); };
         u32 bridges = 0, decked = 0, steps = 0;
         for (i32 rz = -2; rz <= 2 && bridges < 6; ++rz)
             for (i32 rx = -2; rx <= 2 && bridges < 6; ++rx)
-                for (const world::RoadLink& r : world::regionRoads(rx, rz, SEED, &gen)) {
-                    const i32 dx = r.to.x - r.from.x, dz = r.to.z - r.from.z;
+                for (const world::RoadLink& r : world::regionRoads(rx, rz, SEED, &gen))
+                for (usize sg = 1; sg < r.path.size(); ++sg) {
+                    const glm::ivec2 p0 = r.path[sg - 1];
+                    const i32 dx = r.path[sg].x - p0.x, dz = r.path[sg].y - p0.y;
                     const i32 n = std::max(std::abs(dx), std::abs(dz));
                     if (n <= 0) continue;
-                    auto at = [&](i32 i) { return glm::ivec2(r.from.x + dx * i / n, r.from.z + dz * i / n); };
+                    auto at = [&](i32 i) { return glm::ivec2(p0.x + dx * i / n, p0.y + dz * i / n); };
                     for (i32 i = 1; i < n && bridges < 6; ) {
                         if (waterTop(at(i).x, at(i).y) < 0) { ++i; continue; }
                         i32 j = i;
@@ -8653,8 +8795,9 @@ void testVillageStreetsFollowTerrain() {
             roadsFrom(sx, sz, SEED, &gen, roads);
             std::vector<glm::vec2> roadEnds;
             for (const RoadLink& r : roads) {
-                const glm::ivec3 far = r.a == glm::ivec2{ sx, sz } ? r.to : r.from;
-                roadEnds.push_back({ (f32)far.x + 0.5f, (f32)far.z + 0.5f });
+                // Улица — вдоль выхода дороги: до первого излома.
+                const glm::ivec2 far = r.leaving({ sx, sz });
+                roadEnds.push_back({ (f32)far.x + 0.5f, (f32)far.y + 0.5f });
                 const glm::vec2 dir = glm::normalize(roadEnds.back() - glm::vec2{ (f32)cx + 0.5f, (f32)cz + 0.5f });
                 bool along = false;
                 for (u32 k = 0; k < ns; ++k) {
@@ -9805,33 +9948,4 @@ void testOreByBiomeAndDepth() {
               !world::oreCommonIn(world::Plains, world::GOLD_ORE) &&
               !world::oreCommonIn(world::Swamp, world::IRON_ORE),
           "руда заданий — по таблице генератора");
-}
-
-// SCRATCH-ROADS: временная разведка, удалить.
-void testScratchRoads() {
-    group("scratch roads");
-    const u64 seed = 4242;
-    world::TerrainGenerator t(seed);
-    std::vector<i32> raw;
-    auto t0 = std::chrono::steady_clock::now();
-    for (i32 i = 0; i < 2000; ++i) raw.push_back(t.column(i * 3, i * 2).surface);
-    auto t1 = std::chrono::steady_clock::now();
-    i32 acc = 0;
-    for (i32 i = 0; i < 2000; ++i) acc += t.hydrology().column(i * 3, i * 2, raw[(usize)i]).waterTop;
-    auto t2 = std::chrono::steady_clock::now();
-    for (i32 i = 0; i < 2000; ++i) acc += t.hydrology().column(i * 3, i * 2, raw[(usize)i]).waterTop;
-    auto t3 = std::chrono::steady_clock::now();
-    for (i32 i = 0; i < 2000; ++i) acc += t.surfaceHeight(i * 3, i * 2);
-    auto t4 = std::chrono::steady_clock::now();
-    for (i32 i = 0; i < 2000; ++i) { const auto n = t.hydrology().node(i * 3 >> 5, i * 2 >> 5); acc += n.lakeLevel; }
-    auto t5 = std::chrono::steady_clock::now();
-    for (i32 i = 0; i < 2000; ++i) acc += t.column(i * 3, i * 2).surface;
-    auto t6 = std::chrono::steady_clock::now();
-    for (i32 i = 0; i < 2000; ++i) acc += t.column(i * 3 + 1, i * 2).surface;
-    auto t7 = std::chrono::steady_clock::now();
-    auto us = [](auto a, auto b) { return std::chrono::duration<f64, std::micro>(b - a).count() / 2000.0; };
-    char m[240];
-    std::snprintf(m, sizeof(m), "column %.1f us, hydro cold %.1f us, hydro warm %.1f us, surfaceHeight %.1f us, node %.2f us, column again %.1f, neighbour %.1f (%d)",
-                  us(t0, t1), us(t1, t2), us(t2, t3), us(t3, t4), us(t4, t5), us(t5, t6), us(t6, t7), acc);
-    check(true, m);
 }
