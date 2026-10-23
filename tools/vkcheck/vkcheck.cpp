@@ -1546,7 +1546,8 @@ int main(int argc, char** argv) {
         const glm::vec3 sc = cam.skyColor();
         clears[0].color = {{ sc.x, sc.y, sc.z, 1.0f }};
     }
-    clears[1].depthStencil = { 1.0f, 0 };
+    // Обратная глубина, как у игры (render::Camera::projection).
+    clears[1].depthStencil = { 0.0f, 0 };
     clears[2] = clears[0];
     // Проход сцены: в свою картинку (своим размером и числом отсчётов)
     // или прямо в кадр.

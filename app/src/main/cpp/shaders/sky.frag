@@ -286,8 +286,9 @@ void main() {
     vec2 uv  = gl_FragCoord.xy / cam.screenSize.xy;
     vec2 ndc = uv * 2.0 - 1.0;
 
-    vec4 nearH = cam.invViewProj * vec4(ndc, 0.0, 1.0);
-    vec4 farH  = cam.invViewProj * vec4(ndc, 1.0, 1.0);
+    // Обратная глубина: ближняя плоскость — z = 1, дальняя — 0.
+    vec4 nearH = cam.invViewProj * vec4(ndc, 1.0, 1.0);
+    vec4 farH  = cam.invViewProj * vec4(ndc, 0.0, 1.0);
     vec3 dir = normalize(farH.xyz / farH.w - nearH.xyz / nearH.w);
 
     // Свет суток приходит готовым: считает его render::Camera::toUbo,

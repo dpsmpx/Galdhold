@@ -1929,13 +1929,69 @@ void testFramePassOrder() {
               "и выключена запись глубины");
     }
 
-    // Вершинный шейдер неба обязан класть z на дальнюю плоскость:
-    // только тогда LESS_OR_EQUAL пропускает его ровно там, где
-    // глубина осталась очищенной.
+    // Вершинный шейдер неба обязан класть z на дальнюю плоскость: при
+    // обратной глубине это z = 0, и GREATER_OR_EQUAL пропускает небо
+    // ровно там, где глубина осталась очищенной (в 0).
     const std::string skyVert = readSource("app/src/main/cpp/shaders/sky.vert");
     if (!skyVert.empty())
-        check(skyVert.find("uv * 2.0 - 1.0, 1.0, 1.0") != NONE,
-              "небо лежит на дальней плоскости (z = 1)");
+        check(skyVert.find("uv * 2.0 - 1.0, 0.0, 1.0") != NONE,
+              "небо лежит на дальней плоскости (z = 0, обратная глубина)");
+
+    // ---- Обратная глубина (проверяющий #177) ----
+    //
+    // С дальней плоскостью за кругом подгрузки мир рисуется дальше 512
+    // блоков, и прямая глубина там давала шаг около блока: трава, край
+    // воды и листва вдали мерцали. Обратная — ближняя плоскость 1,
+    // дальняя 0 — отдаёт густые у нуля разряды float дальним
+    // поверхностям. Проверка — расчётом глубины, как её запишет D32F:
+    // две плоскости в четверти блока друг от друга вдали различимы.
+    {
+        render::Camera cam;
+        cam.setAspect(2.f);
+        cam.setFarPlane(4096.f);
+        const glm::mat4 p = cam.projection();
+        auto depth = [&](f32 d) {
+            const glm::vec4 c = p * glm::vec4(0.f, 0.f, -d, 1.f);
+            return (f32)(c.z / c.w);
+        };
+        const f32 nearD = depth(0.11f), farD = depth(4000.f);
+        // Прежняя прямая глубина у тех же плоскостей — для сравнения.
+        const glm::mat4 old = glm::perspective(glm::radians(70.f), 2.f, 0.1f, 4096.f);
+        auto oldDepth = [&](f32 d) {
+            const glm::vec4 c = old * glm::vec4(0.f, 0.f, -d, 1.f);
+            return (f32)(c.z / c.w);
+        };
+        // С шагом в четверть блока от 512 до 2048: каждая следующая
+        // плоскость дальше предыдущей и по глубине.
+        u32 steps = 0, ordered = 0, oldOrdered = 0;
+        for (f32 d = 512.f; d < 2048.f; d += 0.25f) {
+            ++steps;
+            ordered += depth(d) > depth(d + 0.25f) ? 1u : 0u;
+            oldOrdered += oldDepth(d) < oldDepth(d + 0.25f) ? 1u : 0u;
+        }
+        check(nearD > farD && nearD > 0.9f && farD >= 0.f && farD < 0.001f,
+              "обратная глубина: ближнее — к 1, дальнее — к 0");
+        char m[200];
+        std::snprintf(m, sizeof(m), "в 512–2048 блоках плоскости через четверть блока различимы и по порядку: "
+                      "%u из %u (прямая глубина — %u)", ordered, steps, oldOrdered);
+        check(ordered == steps && oldOrdered * 2 < steps, m);
+    }
+    const std::string pipeSrc = readSource("app/src/main/cpp/src/vk/vk_pipeline.cpp");
+    const std::string pipeH = readSource("app/src/main/cpp/src/vk/vk_pipeline.h");
+    const std::string ctxSrc = readSource("app/src/main/cpp/src/vk/vk_context.cpp");
+    const std::string shadow = readSource("app/src/main/cpp/src/render/shadow_map.cpp");
+    check(pipeSrc.find("dss.depthCompareOp   = d.depthCompare;") != NONE &&
+              pipeH.find("VkCompareOp           depthCompare = VK_COMPARE_OP_GREATER_OR_EQUAL;") != NONE,
+          "конвейеры сцены сравнивают GREATER_OR_EQUAL");
+    usize clearZero = 0;
+    for (usize i = 0; (i = ctxSrc.find("depthStencil = { 0.0f, 0 }", i)) != NONE; ++i) ++clearZero;
+    check(clearZero == 2 && ctxSrc.find("depthStencil = { 1.0f, 0 }") == NONE,
+          "глубина сцены и итогового прохода очищается в 0");
+    usize lessShadow = 0;
+    for (usize i = 0; (i = shadow.find("d.depthCompare = VK_COMPARE_OP_LESS_OR_EQUAL;", i)) != NONE; ++i)
+        ++lessShadow;
+    check(lessShadow == 3 && shadow.find("clear.depthStencil = { 1.f, 0 };") != NONE,
+          "карта теней — прямая глубина: три её конвейера LESS_OR_EQUAL, очистка в 1");
 }
 
 // ------------------------------------------------------------

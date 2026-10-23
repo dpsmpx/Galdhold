@@ -86,7 +86,7 @@ bool GraphicsPipeline::create(VkDevice dev, ShaderCache& shaders, const Pipeline
     VkPipelineDepthStencilStateCreateInfo dss{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
     dss.depthTestEnable  = d.depthTest;
     dss.depthWriteEnable = d.depthWrite;
-    dss.depthCompareOp   = VK_COMPARE_OP_LESS_OR_EQUAL;
+    dss.depthCompareOp   = d.depthCompare;
     dss.depthBoundsTestEnable = VK_FALSE;
     dss.stencilTestEnable = VK_FALSE;
 

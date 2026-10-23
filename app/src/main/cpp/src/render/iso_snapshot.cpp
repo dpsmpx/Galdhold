@@ -996,7 +996,8 @@ bool IsoSnapshot::renderTile(const Tile& t) {
     // Фон — не небо: за границей территории ничего нет, и показывать
     // там небо значило бы обещать мир, которого в снимке нет.
     clears[0].color = { { 0.06f, 0.07f, 0.09f, 1.f } };
-    clears[1].depthStencil = { 1.f, 0 };
+    // Обратная глубина, как у игры (iso_projection.cpp): дальше всего — 0.
+    clears[1].depthStencil = { 0.f, 0 };
 
     VkRenderPassBeginInfo rbi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     rbi.renderPass = renderPass_;
