@@ -245,7 +245,7 @@ void UiContext::text(const std::string& s, float x, float y, float scale, UiColo
             rx = x0; ry = y0; rw = x1 - x0; rh = y1 - y0;
         }
         if (seen && textSink_) textSink_->push_back(s);
-        if (seen && runSink_)  runSink_->push_back({ s, rx, ry, rw, rh });
+        if (seen && runSink_)  runSink_->push_back({ s, rx, ry, rw, rh, g });
     }
     if (!r_) return;
     float cx = x;

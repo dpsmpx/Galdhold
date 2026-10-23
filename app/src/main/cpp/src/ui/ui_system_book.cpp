@@ -190,14 +190,38 @@ void UiSystem::drawBookshelfScreen(player::Player& player) {
         const f32 inner = layout_.dp(theme::SPACE_S_DP);
         const f32 is = layout_.dp(SHELF_ICON_DP);
         itemIcon(ui_, def.item, r.x + (r.w - is) * 0.5f, r.y + inner, is, COL_WHITE);
-        // Название — под значком, в ширину плитки; непрочитанная книга
-        // из сумки — с пометкой.
+        // Название — под значком, в ширину плитки, подписью (`Label`) в
+        // одну-две строки по словам: его обязаны прочесть, а ужатое до
+        // ширины плитки оно выходило в пиксель шрифта (аудит новых
+        // экранов, Н2). Мельче — только слово, которое и одно не встаёт.
+        // Непрочитанная книга из сумки — с пометкой.
         const std::string title = cfg::tr(def.title.c_str());
         const f32 tw = r.w - inner * 2.f;
-        const f32 ts = ui_.fitScale(title, tw, theme::TEXT_LABEL);
+        std::vector<std::string> lines;
+        for (usize i = 0; i < title.size();) {
+            while (i < title.size() && title[i] == ' ') ++i;
+            usize j = i;
+            while (j < title.size() && title[j] != ' ') ++j;
+            if (j == i) break;
+            const std::string word = title.substr(i, j - i);
+            if (!lines.empty() && lines.size() < 2 &&
+                ui_.textWidth(lines.back() + " " + word, theme::TEXT_LABEL) <= tw)
+                lines.back() += " " + word;
+            else if (lines.size() < 2)
+                lines.push_back(word);
+            else
+                lines.back() += " " + word;
+            i = j;
+        }
+        f32 ts = theme::TEXT_LABEL;
+        for (const std::string& l : lines) ts = std::min(ts, ui_.fitScale(l, tw, theme::TEXT_LABEL));
         f32 ty = r.y + inner + is + inner;
-        ui_.text(title, r.x + (r.w - ui_.textWidth(title, ts)) * 0.5f, ty, ts,
-                 pressed ? theme::Ink : theme::TextPrimary);
+        for (const std::string& l : lines) {
+            ui_.text(l, r.x + (r.w - ui_.textWidth(l, ts)) * 0.5f, ty, ts,
+                     pressed ? theme::Ink : theme::TextPrimary);
+            ty += ui_.lineStep(ts);
+        }
+        ty -= ui_.lineStep(ts);
         if (!onShelf && bs >= 0) {
             ty += ui_.lineStep(ts);
             const char* mark = cfg::tr("Unread");
@@ -537,12 +561,17 @@ void UiSystem::drawBookScreen() {
             }
         }
 
-        // Подвал: номер страницы посередине.
+        // Подвал: номер страницы посередине — того, что на странице
+        // осталось от кнопок листания: на узкой странице середина
+        // приходилась на кнопку, и номер наезжал на неё.
         if (pi < bookPages_.size()) {
             char num[16];
             std::snprintf(num, sizeof(num), "%u", pi + 1u);
             const f32 nw = ui_.textWidth(num, theme::TEXT_LABEL);
-            ui_.text(num, p.x + (p.w - nw) * 0.5f,
+            f32 lo = p.x, hi = p.x + p.w;
+            if (L.prev.x >= p.x && L.prev.x < p.x + p.w) lo = std::max(lo, L.prev.x + L.prev.w);
+            if (L.next.x >= p.x && L.next.x < p.x + p.w) hi = std::min(hi, L.next.x);
+            ui_.text(num, lo + (hi - lo - nw) * 0.5f,
                      L.prev.y + (L.prev.h - ui_.textHeight(theme::TEXT_LABEL)) * 0.5f,
                      theme::TEXT_LABEL, theme::BookInkSoft);
         }

@@ -5,6 +5,7 @@
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.
 // ============================================================
 #include "tests_common.h"
+#include "books/book.h"
 #include "controls/desktop_controls.h"
 #include "controls/bindings.h"
 #include "ui/logo_icon.h"
@@ -11709,6 +11710,12 @@ void testTextIsReadableAndFits() {
         { ui::Screen::Worlds,     -1, "миры" },
         { ui::Screen::NewWorld,   -1, "новый мир" },
         { ui::Screen::ButtonLayout, -1, "раскладка кнопок" },
+        // Новые экраны (аудит новых экранов, Н8): полка с двумя книгами,
+        // открытая книга, карта и клавиши.
+        { ui::Screen::Bookshelf,  -1, "полка книг" },
+        { ui::Screen::Book,       -1, "книга" },
+        { ui::Screen::Map,        -1, "карта" },
+        { ui::Screen::InputBinds, -1, "клавиши" },
         // Презентация: загрузка (99) и каждый кадр ролика с его текстом.
         { ui::Screen::Presentation, 99, "презентация: загрузка" },
         { ui::Screen::Presentation,  0, "презентация: заставка" },
@@ -11726,7 +11733,7 @@ void testTextIsReadableAndFits() {
         { ui::Screen::Presentation, 50, "презентация: выбор этапа" },
     };
 
-    int frames = 0, overflow = 0, collide = 0, offscreen = 0;
+    int frames = 0, overflow = 0, collide = 0, offscreen = 0, tiny = 0;
     int reported = 0;
     for (int lang = 0; lang < 2; ++lang) {
         config::settings() = config::Settings{};
@@ -11744,6 +11751,7 @@ void testTextIsReadableAndFits() {
                 inv->addItem(items::ITEM_POTION_MANA_SMALL, 3);
             }
             if (auto* wal = pl.wallet()) wal->receive(2000);
+            if (auto* lib = reg.get<books::Library>(pl.entity())) lib->add(books::BOOK_RECIPES);
 
             for (const Shot& sh : SHOTS) {
                 ui::UiSystem sys;
@@ -11757,6 +11765,7 @@ void testTextIsReadableAndFits() {
                     sys.navDepth = 1;
                 }
                 sys.screen = sh.sc;
+                if (sh.sc == ui::Screen::Book) sys.openBook(books::BOOK_GUIDE);
                 if (sh.sc == ui::Screen::Presentation) {
                     sys.atMainMenu = true;
                     presentationView(sys.presentation, sh.tab == 50 ? 4 : sh.tab);
@@ -11780,6 +11789,18 @@ void testTextIsReadableAndFits() {
                     check(false, m);
                 };
 
+                // Не мельче минимального кегля (UI_DESIGN_SYSTEM.md, §9:
+                // Caption) — на поддерживаемых экранах; 640×360 — нет.
+                if (sz.w >= 1280) {
+                    const f32 minG = sys.glyphPx(ui::theme::TEXT_CAPTION);
+                    for (const auto& a : runs)
+                        if (a.w > 0.f && a.g + 0.01f < minG) {
+                            char ex[64];
+                            std::snprintf(ex, sizeof(ex), " — пиксель шрифта %.0f, мельче Caption (%.0f)",
+                                          (double)a.g, (double)minG);
+                            ++tiny; say("", a, ex);
+                        }
+                }
                 for (usize i = 0; i < runs.size(); ++i) {
                     const auto& a = runs[i];
                     if (a.w <= 0.f) continue;
@@ -11823,8 +11844,8 @@ void testTextIsReadableAndFits() {
     config::L().setLanguage(savedCfg.language);
 
     std::snprintf(m, sizeof(m), "кадров %d: строк за краем %d, вылезших из кнопок %d, "
-                  "наехавших друг на друга %d", frames, offscreen, overflow, collide);
-    check(offscreen == 0 && overflow == 0 && collide == 0, m);
+                  "наехавших друг на друга %d, мельче Caption %d", frames, offscreen, overflow, collide, tiny);
+    check(offscreen == 0 && overflow == 0 && collide == 0 && tiny == 0, m);
 
     // ---- 4. Значки состояний: подпись в своём квадрате ----
     //

@@ -304,6 +304,49 @@ void testBookScreens() {
         check(rig.sys.screen == ui::Screen::Bookshelf, "«назад» из книги — снова к полке");
     }
 
+    // ---- 2а. Названия книг на полке — подписью, не мельче (аудит новых
+    // экранов, Н2): ужатые до ширины плитки, они выходили в пиксель
+    // шрифта. Переносом — в одну-две строки, в своей плитке. ----
+    {
+        struct Sz { i32 w, h, dpi; bool pc; const char* name; };
+        const Sz SIZES[] = { { 2400, 1080, 420, false, "телефон" }, { 1280, 720, 320, false, "тесный" },
+                             { 1366, 768, 160, true, "ноутбук" } };
+        const config::Settings saved = config::settingsConst();
+        const config::Language savedLang = config::L().language();
+        u32 small = 0, outside = 0, titles = 0;
+        for (int lang = 0; lang < 2; ++lang) {
+            config::settings().language = lang ? config::Language::Russian : config::Language::English;
+            config::L().setLanguage(config::settings().language);
+            for (const Sz& sz : SIZES) {
+                UiRig rig(sz.w, sz.h, sz.dpi, sz.pc);
+                rig.reg.get<books::Library>(rig.pl.entity())->add(books::BOOK_RECIPES);
+                const u32 shelf = rig.reg.get<books::Library>(rig.pl.entity())->shelf;
+                rig.sys.enterGame();
+                rig.sys.openScreen(ui::Screen::Bookshelf);
+                rig.frame();
+                std::vector<ui::UiContext::TextRun> runs;
+                rig.sys.setTextRunSink(&runs);
+                rig.frame();
+                rig.sys.setTextRunSink(nullptr);
+                const ui::BookshelfLayout L = rig.sys.bookshelfLayout(shelf, 0u);
+                const f32 labelG = rig.sys.glyphPx(ui::theme::TEXT_LABEL);
+                for (const auto& r : runs)
+                    for (const auto& b : L.books) {
+                        if (!b.r.contains(r.x + r.w * 0.5f, r.y + r.h * 0.5f)) continue;
+                        ++titles;
+                        small += r.g + 0.01f < labelG ? 1u : 0u;
+                        outside += (r.x < b.r.x || r.x + r.w > b.r.x + b.r.w ||
+                                    r.y + r.h > b.r.y + b.r.h) ? 1u : 0u;
+                    }
+            }
+        }
+        config::settings() = saved;
+        config::L().setLanguage(savedLang);
+        std::snprintf(m, sizeof(m), "строк названий на полке %u (два языка, три экрана): мельче подписи %u, "
+                      "вне плитки %u", titles, small, outside);
+        check(titles >= 12 && small == 0 && outside == 0, m);
+    }
+
     // ---- 3. Чтение из сумки: на полку и сразу открыть ----
     {
         UiRig rig(2400, 1080, 420);
