@@ -351,12 +351,16 @@ void RenderSystem::render(vk::Context& ctx) {
 
 void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
     config::GraphicsSettings& gs = settings_->graphics;
-    // Для решений автонастройки и стража негоден и кадр-рывок: он
-    // говорит о паузе, а не о цене графики. Развёртке лестницы нужна
-    // только догрузка: на lavapipe любой кадр дольше четверти секунды.
-    // Страж судит долгую догрузку (AutoTune::LOAD_QUIET_SEC), поэтому
-    // ему рывок и догрузка — порознь.
-    const bool hitch = dt > 0.25f;
+    // Настоящий интервал кадра: dt игры обрезан для мира, а рывок стражу
+    // нужен целиком (setFrameInterval). Не задан — dt.
+    const f32 interval = frameInterval_ > 0.f ? frameInterval_ : dt;
+    frameInterval_ = 0.f;
+    // Для решений автонастройки негоден кадр-рывок: он говорит о паузе,
+    // а не о цене графики. Развёртке лестницы нужна только догрузка: на
+    // lavapipe любой кадр дольше четверти секунды. Страж судит и рывки,
+    // и догрузку — долей времени ниже 30 кадров (AutoTune::SHARE_DOWN),
+    // поэтому ему рывок не «занят», а догрузка — отдельно.
+    const bool hitch = interval > 0.25f;
     const bool busy = uploading || hitch;
 
     // ---- Автонастройка: снижение выбранного по замеру ----
@@ -426,7 +430,9 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
     //
     // Страховка снизу при любом положении автонастройки: показанных
     // кадров меньше 30 в секунду (средний интервал за окно, два окна
-    // подряд — AutoTune::FloorRule; догрузка дольше окна — в замере)
+    // подряд — AutoTune::FloorRule; догрузка дольше окна — в замере) или
+    // за последнюю минуту 30% времени и больше ушло на кадры медленнее
+    // 30 — с догрузкой любой длины и с рывками (AutoTune::SHARE_DOWN)
     // — ступень вниз по
     // той же лестнице. Меряется интервал показанного кадра, а не время
     // GPU: порог — о том, что видит игрок, и кадр, упёршийся в
@@ -440,7 +446,7 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
     const u32 tuneDepth = gs.autoTune ? (u32)gs.tuneDepth : 0u;
     if (judges.floor) {
         const u32 was = floorDepth_;
-        if (floor_.addFrame(dt * 1000.f, FLOOR_BUDGET_MS, dt, hitch, true, true, uploading)) {
+        if (floor_.addFrame(interval * 1000.f, FLOOR_BUDGET_MS, interval, false, true, true, uploading)) {
             floorDepth_ = floor_.depth();
             ++gfx_.floorChanges;
             // Игроку говорят, только когда страж и правда упростил
@@ -448,9 +454,11 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
             const i32 lowered = (i32)std::max(floorDepth_, tuneDepth) -
                                 (i32)std::max(was, tuneDepth);
             if (lowered > 0) floorNotice_ += lowered;
-            LOGI("Графика: меньше %.0f кадров — страж %s до ступени %u из %zu (кадр в среднем %.1f мс)",
+            LOGI("Графика: меньше %.0f кадров — страж %s до ступени %u из %zu (кадр в среднем %.1f мс, "
+                 "ниже %.0f кадров — %.0f%% времени за минуту)",
                  (double)FLOOR_FPS, floorDepth_ > was ? "снизил" : "вернул", floorDepth_,
-                 ladder_.size(), (double)floor_.lastWindowMs());
+                 ladder_.size(), (double)floor_.lastWindowMs(), (double)FLOOR_FPS,
+                 (double)(floor_.lastShare() * 100.f));
         }
     } else {
         // Страж молчит (развёртка, тяжёлая нагрузка, полигон): и глубину,

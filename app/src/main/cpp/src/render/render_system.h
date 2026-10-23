@@ -48,6 +48,12 @@ public:
               config::EngineSettings& settings, SceneLayer* layer = nullptr);
     void shutdown();
 
+    /// Настоящий интервал показанного кадра, секунд, — до prepareFrame.
+    /// Игра обрезает dt для мира (рывок не должен телепортировать), а
+    /// стражу 30 кадров рывок нужен целиком (AutoTune::SHARE_DOWN). Не
+    /// задан — страж берёт dt кадра.
+    void setFrameInterval(f32 seconds) { frameInterval_ = seconds; }
+
     /// alpha — доля между тактами симуляции: слой рисует свои модели
     /// между прошлым и текущим тактом (ecs/interpolation.h). 1 —
     /// положения последнего такта; так рисуется всё, что живёт не
@@ -242,6 +248,7 @@ private:
     /// Страж 30 кадров (Р15): та же лестница, свой замер — интервал
     /// показанных кадров. Глубина в настройки не пишется.
     AutoTune              floor_{AutoTune::FloorRule{}};
+    f32                   frameInterval_ = 0.f;   ///< setFrameInterval, на один кадр
     u32                   floorDepth_ = 0;
     i32                   floorNotice_ = 0;
     bool                  floorOn_ = true;

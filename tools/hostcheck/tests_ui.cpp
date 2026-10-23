@@ -4216,7 +4216,7 @@ void testFrameFloorWiring() {
     const usize sweeps = rs.find("const bool sweeping = passSweep_.active() || ladderSweep_.active();");
     const usize judges = rs.find("frameJudges(gs, sweeping, floorOn_)");
     const usize guard = rs.find("if (judges.floor)");
-    const usize call = rs.find("floor_.addFrame(dt * 1000.f, FLOOR_BUDGET_MS");
+    const usize call = rs.find("floor_.addFrame(interval * 1000.f, FLOOR_BUDGET_MS");
     check(sweeps != NONE && judges != NONE && guard != NONE && call != NONE &&
               sweeps < judges && judges < guard && guard < call,
           "страж меряет интервал кадра против 33 мс и спрашивает только frameJudges");

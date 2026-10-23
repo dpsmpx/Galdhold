@@ -1016,8 +1016,10 @@ void testFrameBudgetControllers() {
             check(fell && deep >= 1 && once.depth() == 0, m);
             // Граница перерыва (LOAD_QUIET_SEC): догрузка по 1,5 с при
             // 15 кадрах с перерывами чуть короче 0,5 с — одна догрузка, и
-            // страж её судит; с перерывами чуть длиннее — каждый раз новая,
-            // короче окна, и мимо.
+            // страж её судит окном; с перерывами чуть длиннее — каждая
+            // догрузка своя и короче окна, но времени ниже 30 кадров — две
+            // трети, и страж судит её долей (решение автора 22 октября
+            // 2026, AutoTune::SHARE_DOWN).
             auto withGaps = [&](f32 gap) {
                 AutoTune a{FLOOR};
                 a.reset(0, 20);
@@ -1031,8 +1033,54 @@ void testFrameBudgetControllers() {
             };
             check(withGaps(AutoTune::LOAD_QUIET_SEC - 0.1f) >= 1,
                   "перерывы короче LOAD_QUIET_SEC — та же догрузка: страж судит");
-            check(withGaps(AutoTune::LOAD_QUIET_SEC + 0.1f) == 0,
-                  "перерывы длиннее — каждая догрузка своя и короче окна: мимо");
+            check(withGaps(AutoTune::LOAD_QUIET_SEC + 0.1f) >= 1,
+                  "перерывы длиннее — догрузки короче окна, но две трети времени ниже 30: страж судит долей");
+            // Долг проверяющего (10 октября 2026): догрузка по 1,9 с при 15
+            // кадрах и 0,5 с тишины — около 80% времени ниже 30 — окном не
+            // судилась никогда.
+            {
+                AutoTune a{FLOOR};
+                a.reset(0, 20);
+                f32 tg = 0.f;
+                bool down = false;
+                while (tg < 120.f && !down) {
+                    for (f32 x = 0.f; x < 1.9f && !down; x += s15, tg += s15)
+                        down = a.addFrame(s15 * 1000.f, floorMs, s15, false, true, true, true);
+                    for (f32 x = 0.f; x < 0.5f && !down; x += 1.f / 60.f, tg += 1.f / 60.f)
+                        down = a.addFrame(1000.f / 60.f, floorMs, 1.f / 60.f, false, true, true, false);
+                }
+                std::snprintf(m, sizeof(m), "догрузка 1,9 с при 15 кадрах и 0,5 с тишины — страж вниз через "
+                              "%.0f с (ниже 30 — %.0f%% времени)", (double)tg, (double)(a.lastShare() * 100.f));
+                check(down && a.depth() >= 1 && tg < AutoTune::WARMUP_SEC + AutoTune::SHARE_MIN_SEC + 3.f, m);
+            }
+            // Рывки: ровные 60 кадров и рывок по 0,6 с каждые 1,5 с — кадров
+            // в секунду в среднем мало, а прежде рывки (дольше 0,25 с) не
+            // мерились вовсе. Редкий рывок — по-прежнему мимо (выше).
+            {
+                AutoTune a{FLOOR};
+                a.reset(0, 20);
+                f32 th = 0.f;
+                bool down = false;
+                while (th < 120.f && !down) {
+                    down = a.addFrame(600.f, floorMs, 0.6f, false, true, true, false);
+                    th += 0.6f;
+                    for (f32 x = 0.f; x < 0.9f && !down; x += 1.f / 60.f, th += 1.f / 60.f)
+                        down = a.addFrame(1000.f / 60.f, floorMs, 1.f / 60.f, false, true, true, false);
+                }
+                check(down && a.depth() >= 1, "частые рывки по 0,6 с — страж вниз: рывки меряются");
+            }
+            // Окно, ушедшее в фон без отметки: один «кадр» в 30 с — в долю
+            // идёт не дольше HITCH_CAP_SEC, и минута ровных 60 — без смен.
+            {
+                AutoTune a{FLOOR};
+                a.reset(0, 20);
+                for (f32 t0 = 0.f; t0 < 10.f; t0 += 1.f / 60.f)
+                    a.addFrame(1000.f / 60.f, floorMs, 1.f / 60.f, false, true, true, false);
+                a.addFrame(30000.f, floorMs, 30.f, false, true, true, false);
+                for (f32 t0 = 0.f; t0 < 60.f; t0 += 1.f / 60.f)
+                    a.addFrame(1000.f / 60.f, floorMs, 1.f / 60.f, false, true, true, false);
+                check(a.depth() == 0, "долгая пауза одним кадром — в долю не дольше секунды: без смен");
+            }
             // Автонастройка мерит игру, а не загрузку: догрузку не судит.
             AutoTune tuneLoad;
             tuneLoad.reset(0, 20);
@@ -1040,9 +1088,13 @@ void testFrameBudgetControllers() {
                 tuneLoad.addFrame(100.f, 1000.f / 60.f, 0.1f, false, true, false, true);
             check(tuneLoad.depth() == 0, "автонастройка догрузку не судит");
             const std::string rs = readSource("app/src/main/cpp/src/render/render_system.cpp");
-            check(rs.find("floor_.addFrame(dt * 1000.f, FLOOR_BUDGET_MS, dt, hitch, true, true, uploading)") !=
+            check(rs.find("floor_.addFrame(interval * 1000.f, FLOOR_BUDGET_MS, interval, false, true, true, uploading)") !=
                       std::string::npos,
-                  "игра даёт стражу догрузку отдельно от рывка");
+                  "игра даёт стражу настоящий интервал кадра (с рывками) и догрузку отдельно");
+            const std::string ms = readSource("app/src/main/cpp/src/main.cpp");
+            check(ms.find("render->setFrameInterval(frameInterval_);") != std::string::npos &&
+                      ms.find("frameInterval_ = std::max(dt, 0.f);") != std::string::npos,
+                  "игра меряет интервал до обрезки dt и отдаёт его рендеру");
         }
         // Запас держится — назад к выбранному, но не туда, откуда
         // в этой сессии спускались.

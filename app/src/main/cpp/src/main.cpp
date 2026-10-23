@@ -1594,6 +1594,8 @@ struct Engine final : platform::App {
         suspended_ = false;
         initialized = true;
         updateRunning();
+        // Время в фоне — не кадр: стражу 30 кадров оно было бы рывком.
+        lastTime = std::chrono::steady_clock::now();
         return true;
     }
 
@@ -4134,6 +4136,7 @@ struct Engine final : platform::App {
             render->setTransientLights(gameLights_.data(), (u32)gameLights_.size());
             overlayPlayer_ = player.get();
             overlayWorld_  = world.get();
+            render->setFrameInterval(frameInterval_);
             render->prepareFrame(vk, *world, registry, timeSec, dt, drawAlpha_);
             // Автонастройка сменила глубину по замеру — настройки
             // поменялись сами и должны пережить перезапуск; игроку —
@@ -4587,6 +4590,8 @@ struct Engine final : platform::App {
     // ломался цикл дня и ночи и анимация в шейдерах.
     const std::chrono::steady_clock::time_point startTime = std::chrono::steady_clock::now();
     std::chrono::steady_clock::time_point lastTime = startTime;
+    /// Настоящий интервал последнего кадра, секунд (до обрезки dt).
+    f32 frameInterval_ = 0.f;
     // Окно сводки измеряется НАСТОЯЩИМИ часами, а не накопленным dt:
     // dt обрезается сверху (0.1 с), и «кадров в секунду» из него
     // врало бы ровно там, где кадры идут хуже всего.
@@ -4686,6 +4691,9 @@ struct Engine final : platform::App {
         const auto now = std::chrono::steady_clock::now();
         f32 dt = std::chrono::duration<f32>(now - lastTime).count();
         lastTime = now;
+        // Настоящий интервал — стражу 30 кадров, рывок целиком
+        // (RenderSystem::setFrameInterval); миру — обрезанный.
+        frameInterval_ = std::max(dt, 0.f);
         if (dt > 0.1f) dt = 0.1f;
         if (dt < 0.f)  dt = 0.f;
         menuNavTick(dt);
