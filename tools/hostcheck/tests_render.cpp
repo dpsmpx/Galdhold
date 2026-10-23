@@ -2621,6 +2621,125 @@ TopMap topFaces(const std::vector<world::Quad>& quads) {
 // ------------------------------------------------------------
 // Порядок смешивания воды
 // ------------------------------------------------------------
+// ------------------------------------------------------------
+// Живая вода вдали от начала мира и в долгой игре (проверяющий #183)
+// ------------------------------------------------------------
+//
+// Шум ряби и струй брал аргументом мировые координаты и время, и во
+// float в ста тысячах блоков от начала или после суток игры рябь пошла
+// бы ступеньками. Теперь шейдер берёт точку от начала отсчёта у
+// камеры, а большое считает процессор в double (render/live_water.h).
+// Проверка — тем же расчётом, что у шейдера, во float: аргумент шума
+// в далёкой точке после суток игры совпадает с точным по модулю
+// периода — при двух разных началах отсчёта, то есть узор не прыгает,
+// когда начало отсчёта переезжает.
+void testLiveWaterFarAndLong() {
+    group("живая вода: вдали от начала и после суток игры шум точен и не прыгает");
+    using namespace render;
+    using namespace render::water;
+
+    // Расстояние двух чисел по модулю периода шума.
+    auto off = [](f64 a, f64 b) {
+        f64 d = std::fmod(a - b, PERIOD);
+        if (d < 0.0) d += PERIOD;
+        return std::min(d, PERIOD - d);
+    };
+
+    const glm::dvec2 p{ 123456.37, -98765.81 };   // точка на воде, далеко
+    WaterClock clock;
+    for (i32 i = 0; i < 90000; ++i) clock.advance({ 3.f, -1.5f }, 1.f);   // сутки с лишним
+    const f64 t = clock.time;
+
+    f64 worst = 0.0;
+    for (const glm::ivec2 origin : { waterOrigin((f32)p.x, (f32)p.y),
+                                     waterOrigin((f32)p.x + 40.f, (f32)p.y - 70.f) }) {
+        const LiveWaterUbo u = liveWaterUbo(origin, clock);
+        // Точка от начала отсчёта — так её даёт voxel.vert: разность целых
+        // плюс доля внутри блока, во float.
+        const glm::vec2 r{ (f32)(p.x - (f64)origin.x), (f32)(p.y - (f64)origin.y) };
+
+        // Рябь: R·(r·K) + постоянная против R·(p·K − снос).
+        auto ripple = [&](f32 cs, f32 sn, f32 k, const glm::dvec2& drift, f32 cx, f32 cy) {
+            const glm::vec2 a{ r.x * k, r.y * k };
+            const f32 sx = cs * a.x - sn * a.y + cx, sy = sn * a.x + cs * a.y + cy;
+            const f64 ex = (f64)cs * (p.x * (f64)k - drift.x) - (f64)sn * (p.y * (f64)k - drift.y);
+            const f64 ey = (f64)sn * (p.x * (f64)k - drift.x) + (f64)cs * (p.y * (f64)k - drift.y);
+            worst = std::max(worst, std::max(off(sx, ex), off(sy, ey)));
+        };
+        ripple(R1C, R1S, K1, clock.ripple1, u.ripple.x, u.ripple.y);
+        ripple(R2C, R2S, K2, clock.ripple2, u.ripple.z, u.ripple.w);
+
+        // Струя на косом течении, k = 5: вдоль — dot(r, dir)·A1 + начало
+        // отсчёта − (u + k²·v) против (dot(p, dir) − скорость·t)·A1.
+        const glm::vec2 dir{ -DIAG, DIAG }, side{ -dir.y, dir.x };
+        const i32 k = 5;
+        auto along = [&](const glm::vec2& v, const glm::vec4& o) {
+            auto sgn = [](f32 x) { return x > 0.f ? 1.f : x < 0.f ? -1.f : 0.f; };
+            return sgn(v.x) * (std::fabs(v.x) > 0.9f ? o.x : o.z) + sgn(v.y) * (std::fabs(v.y) > 0.9f ? o.y : o.w);
+        };
+        const f32 k2 = (f32)(k * k);
+        const f32 s1x = (r.x * dir.x + r.y * dir.y) * A1 + along(dir, u.axis[0]) - (u.flow.x + k2 * u.flow.y);
+        const f32 s1y = (r.x * side.x + r.y * side.y) * B1 + along(side, u.axis[1]);
+        const f64 speed = (f64)FLOW_BASE + (f64)FLOW_GAIN * (f64)(k * k) / 49.0;
+        const f64 e1x = (p.x * (f64)dir.x + p.y * (f64)dir.y - speed * t) * (f64)A1;
+        const f64 e1y = (p.x * (f64)side.x + p.y * (f64)side.y) * (f64)B1;
+        worst = std::max(worst, std::max(off(s1x, e1x), off(s1y, e1y)));
+
+        // Бурление на прямом течении, k = 7.
+        const glm::vec2 d2{ 0.f, -1.f }, s2{ 1.f, 0.f };
+        const i32 kk = 7;
+        const f32 c1x = (r.x * d2.x + r.y * d2.y) * CA + along(d2, u.axis[4]) -
+                        (u.churn.x + (f32)(kk * kk) * u.churn.y) - 31.f;
+        const f32 c1y = (r.x * s2.x + r.y * s2.y) * CB + along(s2, u.axis[5]) + 9.f + u.churn.z;
+        const f64 sp7 = (f64)FLOW_BASE + (f64)FLOW_GAIN * 49.0 / 49.0;
+        const f64 ec1x = (p.x * (f64)d2.x + p.y * (f64)d2.y - sp7 * t) * (f64)CA - 31.0 + (f64)CHURN_X * t;
+        const f64 ec1y = (p.x * (f64)s2.x + p.y * (f64)s2.y) * (f64)CB + 9.0 + (f64)CHURN_Y * t;
+        worst = std::max(worst, std::max(off(c1x, ec1x), off(c1y, ec1y)));
+    }
+    char m[320];
+    std::snprintf(m, sizeof(m), "в 160 тыс. блоков от начала после %.0f с: аргумент шума отходит от точного "
+                  "на %.5f доли узла при двух началах отсчёта", t, worst);
+    check(worst < 2e-3, m);
+
+    // Прежний расчёт во float у той же точки — для сравнения: он и был
+    // долгом.
+    {
+        const f32 old = (f32)p.x * K2 - 3.f * (f32)t * (1.1f + 0.18f * 3.354f);
+        const f64 exact = p.x * (f64)K2 - 3.0 * t * (1.1 + 0.18 * 3.354);
+        std::snprintf(m, sizeof(m), "прежний расчёт во float отходил на %.3f доли узла", off(old, exact));
+        check(off(old, exact) > 1e-2, m);
+    }
+
+    // Числа шейдера — те же, что у процессора: текстом, как шаг
+    // крапчатости.
+    const std::string src = readSource("app/src/main/cpp/shaders/voxel.frag");
+    check(!src.empty(), "voxel.frag прочитан");
+    auto value = [&](const char* name) {
+        const std::string key = std::string("const highp float ") + name + " = ";
+        const usize i = src.find(key);
+        return i == std::string::npos ? -1.0 : std::atof(src.substr(i + key.size(), 16).c_str());
+    };
+    const struct { const char* name; f32 v; } NUMS[] = {
+        { "WATER_K1", K1 }, { "WATER_K2", K2 }, { "WATER_A1", A1 }, { "WATER_B1", B1 },
+        { "WATER_A2", A2 }, { "WATER_B2", B2 }, { "WATER_CA", CA }, { "WATER_CB", CB },
+        { "WATER_DIAG", DIAG },
+    };
+    bool same = true;
+    for (const auto& n : NUMS)
+        if (std::fabs(value(n.name) - (f64)n.v) > 1e-6) {
+            std::printf("       %s в шейдере — %g, в C++ — %g\n", n.name, value(n.name), (f64)n.v);
+            same = false;
+        }
+    char r1[96], r2[96];
+    std::snprintf(r1, sizeof(r1), "WATER_R1 = mat2(%.2f, %.2f, %.2f, %.2f)", R1C, R1S, -R1S, R1C);
+    std::snprintf(r2, sizeof(r2), "WATER_R2 = mat2(%.2f, %.2f, %.2f, %.2f)", R2C, R2S, -R2S, R2C);
+    same = same && src.find(r1) != std::string::npos && src.find(r2) != std::string::npos;
+    check(same, "числа шума в voxel.frag — те же, что в render/live_water.h");
+    // И шейдер больше не тянет в шум мировые координаты и время.
+    check(src.find("liveWater(vWaterPos,") != std::string::npos && src.find("cam.wind.z") == std::string::npos,
+          "шум берёт точку от начала отсчёта, а не мировую, и не берёт время кадра");
+}
+
 void testWaterSortedByWaterCenter() {
     group("вода: порядок смешивания считается по самой воде");
 

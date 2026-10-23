@@ -48,6 +48,8 @@ layout(location = 3) in flat highp uint vInfo;
 /// всё highp; здесь блок формы mediump, и перевод потерял бы младшие
 /// биты зерна. См. комментарий в voxel.vert.
 layout(location = 4) in flat highp uint vSeed;
+/// Точка на воде от начала отсчёта шума живой воды — см. voxel.vert.
+layout(location = 5) in highp vec2  vWaterPos;
 
 layout(set = 0, binding = 0) uniform CameraUbo {
     mat4 viewProj;
@@ -91,6 +93,14 @@ layout(set = 0, binding = 0) uniform CameraUbo {
     mat4 shadowMat[3];   // мир -> карта теней каскада
     vec4 water;          // rgb — цвет верхней грани воды (sRGB), a — её прозрачность
     vec4 clouds;         // xy — снос облаков ветром, блоков, накоплен по кадрам; zw — запас
+    // Живая вода (render/live_water.h): шум — от начала отсчёта у
+    // камеры, большие слагаемые посчитаны на процессоре в double и
+    // свёрнуты по периоду шума (256). highp: во фрагменте блок mediump.
+    highp vec4 waterOrigin;  // xy — начало отсчёта (x, z), целые блоки; zw — запас
+    highp vec4 waterRipple;  // xy, zw — сдвиг двух октав ряби
+    highp vec4 waterFlow;    // струи: xy — первая, zw — вторая (u + k²·v)
+    highp vec4 waterChurn;   // бурление: xy — вдоль (u + k²·v), z — поперёк; w — запас
+    highp vec4 waterAxis[6]; // начало отсчёта вдоль и поперёк течения: A1, B1, A2, B2, CA, CB
 } cam;
 
 // Карта теней солнца (render/shadow_map.h). Объявлена всегда, читается
@@ -287,16 +297,55 @@ struct LiveWater {
     float      foam;    // доля пены, 0..1
 };
 
-// p — точка на воде, dirQ/flow/turb — течение из мешера (направление
-// 0..7, скорость и бурление 0..1), wind — ветер, блоков в секунду,
-// t — время, секунд.
-LiveWater liveWater(highp vec2 p, int dirQ, highp float flow, highp float turb,
-                    highp vec2 wind, highp float t, highp float footprint) {
+// ---- Точность вдали от начала мира и в долгой игре ----
+//
+// Аргумент шума — мировые координаты ×1,4–3,3 и время ×0,6–6,7. Во
+// float в ста тысячах блоков от начала или после суток игры он уже не
+// различал соседних долей, и рябь шла бы ступеньками. Теперь шум берёт
+// точку от начала отсчёта у камеры (vWaterPos — разность целых, точна),
+// а всё большое — начало отсчёта, снос ряби ветром, часы струй —
+// считает процессор в double и сворачивает по периоду шума, 256
+// (render/live_water.h). Узор от этого не меняется и не прыгает, когда
+// начало отсчёта переезжает: сдвиг входит в постоянные целиком.
+//
+// Числа ниже живут и в render/live_water.h — там по ним считаются
+// большие слагаемые, здесь малые. Сверяет их проверка, текстом.
+const highp float WATER_K1 = 1.4;     // рябь: волн на блок, две октавы
+const highp float WATER_K2 = 3.1;
+const highp float WATER_A1 = 0.45;    // струя: вдоль и поперёк течения
+const highp float WATER_B1 = 1.7;
+const highp float WATER_A2 = 1.1;     // мелкая струя
+const highp float WATER_B2 = 3.3;
+const highp float WATER_CA = 1.3;     // бурление
+const highp float WATER_CB = 2.9;
+const highp float WATER_DIAG = 0.7071;
+// Повороты октав ряби от сетки мира, чтобы не читались клетки.
+const highp mat2 WATER_R1 = mat2(0.80, 0.60, -0.60, 0.80);
+const highp mat2 WATER_R2 = mat2(-0.47, 0.88, -0.88, -0.47);
+
+// Начало отсчёта вдоль направления v на коэффициент шума: o — Ox·c,
+// Oz·c, Ox·c·DIAG, Oz·c·DIAG по модулю 256. Доли v — 0, ±1 и ±DIAG,
+// так что сумма точна для любого из восьми направлений течения.
+highp float waterAlong(highp vec2 v, highp vec4 o) {
+    return sign(v.x) * (abs(v.x) > 0.9 ? o.x : o.z) +
+           sign(v.y) * (abs(v.y) > 0.9 ? o.y : o.w);
+}
+
+// r — точка на воде от начала отсчёта (vWaterPos), dirQ/flowK/turb —
+// течение из мешера (направление 0..7, скорость 0..7, бурление 0..1),
+// wind — ветер, блоков в секунду.
+LiveWater liveWater(highp vec2 r, int dirQ, int flowK, highp float turb,
+                    highp vec2 wind, highp float footprint) {
     const vec2 FLOW_DIR[8] = vec2[8](
-        vec2( 1.0,  0.0), vec2( 0.7071,  0.7071),
-        vec2( 0.0,  1.0), vec2(-0.7071,  0.7071),
-        vec2(-1.0,  0.0), vec2(-0.7071, -0.7071),
-        vec2( 0.0, -1.0), vec2( 0.7071, -0.7071));
+        vec2( 1.0,  0.0), vec2( WATER_DIAG,  WATER_DIAG),
+        vec2( 0.0,  1.0), vec2(-WATER_DIAG,  WATER_DIAG),
+        vec2(-1.0,  0.0), vec2(-WATER_DIAG, -WATER_DIAG),
+        vec2( 0.0, -1.0), vec2( WATER_DIAG, -WATER_DIAG));
+    highp float flow = float(flowK) * (1.0 / 7.0);
+    // Скорость струй — 0,3 + 4,2·flow², и её путь за время t — u + k²·v
+    // по модулю 256 (cam.waterFlow, waterChurn): k² — целое, и свёртка
+    // по периоду с ним точна.
+    highp float k2 = float(flowK * flowK);
     LiveWater w;
     w.slope = vec2(0.0);
     w.foam = 0.0;
@@ -304,43 +353,40 @@ LiveWater liveWater(highp vec2 p, int dirQ, highp float flow, highp float turb,
     // ---- рябь от ветра: у всякой воды, у стоячей и моря — только она ----
     //
     // Две мелкие октавы, повёрнутые от сетки мира, чтобы не читались
-    // клетки, бегут по ветру. Сильнее ветер — заметнее рябь; на быстрой
-    // воде её забивают струи.
+    // клетки, бегут по ветру — снос копит процессор по кадрам, как у
+    // облаков: смена ветра не переставляет рябь разом. Сильнее ветер —
+    // заметнее рябь; на быстрой воде её забивают струи.
     highp float ws = length(wind);
-    highp vec2 wd = ws > 0.05 ? wind / ws : vec2(0.8, 0.6);
     highp float ripple = clamp(0.35 + ws * 0.06, 0.35, 1.0) * (1.0 - 0.6 * flow);
     {
-        const highp mat2 R1 = mat2(0.80, 0.60, -0.60, 0.80);
-        const highp mat2 R2 = mat2(-0.47, 0.88, -0.88, -0.47);
-        const highp float K1 = 1.4, K2 = 3.1;
-        highp vec3 n1 = waterNoise(R1 * (p * K1 - wd * (t * (0.6 + 0.10 * ws))));
-        highp vec3 n2 = waterNoise(R2 * (p * K2 - wd * (t * (1.1 + 0.18 * ws))));
-        // Наклон по p: k · Rᵀ · наклон по аргументу (вектор слева — Rᵀ).
-        w.slope += (n1.yz * R1) * (K1 * 0.070 * waterFade(K1, footprint) * ripple);
-        w.slope += (n2.yz * R2) * (K2 * 0.032 * waterFade(K2, footprint) * ripple);
+        highp vec3 n1 = waterNoise(WATER_R1 * (r * WATER_K1) + cam.waterRipple.xy);
+        highp vec3 n2 = waterNoise(WATER_R2 * (r * WATER_K2) + cam.waterRipple.zw);
+        // Наклон по r: k · Rᵀ · наклон по аргументу (вектор слева — Rᵀ).
+        w.slope += (n1.yz * WATER_R1) * (WATER_K1 * 0.070 * waterFade(WATER_K1, footprint) * ripple);
+        w.slope += (n2.yz * WATER_R2) * (WATER_K2 * 0.032 * waterFade(WATER_K2, footprint) * ripple);
     }
 
     // ---- течение: струи вдоль, чем быстрее — тем длиннее и резвее ----
     if (flow > 0.0) {
         highp vec2 dir = FLOW_DIR[dirQ];
         highp vec2 side = vec2(-dir.y, dir.x);
-        // Скорость струй, блоков в секунду: равнинная река — около
-        // блока, горная — четыре с лишним.
-        highp float speed = 0.3 + 4.2 * flow * flow;
-        highp float along = dot(p, dir) - speed * t;
-        highp float across = dot(p, side);
+        // Струи бегут вдоль течения: равнинная река — около блока в
+        // секунду, горная — четыре с лишним; их путь — в cam.waterFlow.
+        highp float along = dot(r, dir);
+        highp float across = dot(r, side);
 
         // Струя — длинная вдоль течения и узкая поперёк.
-        const highp float A1 = 0.45, B1 = 1.7;
-        highp vec3 s1 = waterNoise(vec2(along * A1, across * B1));
-        w.slope += (dir * (s1.y * A1) + side * (s1.z * B1)) *
-                   ((0.020 + 0.060 * flow) * waterFade(B1, footprint));
+        highp vec3 s1 = waterNoise(vec2(
+            along * WATER_A1 + waterAlong(dir, cam.waterAxis[0]) - (cam.waterFlow.x + k2 * cam.waterFlow.y),
+            across * WATER_B1 + waterAlong(side, cam.waterAxis[1])));
+        w.slope += (dir * (s1.y * WATER_A1) + side * (s1.z * WATER_B1)) *
+                   ((0.020 + 0.060 * flow) * waterFade(WATER_B1, footprint));
         // Мелкая струя бежит быстрее — поверхность не скользит одним листом.
-        const highp float A2 = 1.1, B2 = 3.3;
-        highp vec3 s2 = waterNoise(vec2((along - speed * 0.35 * t) * A2, across * B2) +
-                                   vec2(17.0, 5.0));
-        w.slope += (dir * (s2.y * A2) + side * (s2.z * B2)) *
-                   (0.028 * flow * waterFade(B2, footprint));
+        highp vec3 s2 = waterNoise(vec2(
+            along * WATER_A2 + waterAlong(dir, cam.waterAxis[2]) - (cam.waterFlow.z + k2 * cam.waterFlow.w) + 17.0,
+            across * WATER_B2 + waterAlong(side, cam.waterAxis[3]) + 5.0));
+        w.slope += (dir * (s2.y * WATER_A2) + side * (s2.z * WATER_B2)) *
+                   (0.028 * flow * waterFade(WATER_B2, footprint));
 
         // Быстрая вода — светлые полосы пены на гребнях струй.
         highp float streakFoam = smoothstep(0.74, 0.95, s1.x) * max(flow - 0.45, 0.0) * 1.1;
@@ -351,11 +397,11 @@ LiveWater liveWater(highp vec2 p, int dirQ, highp float flow, highp float turb,
         // течением; пена — рваными нитями вдоль него, а не пятнами.
         highp float churnFoam = 0.0;
         if (turb > 0.0) {
-            const highp float CA = 1.3, CB = 2.9;
-            highp vec3 c1 = waterNoise(vec2(along * CA, across * CB) + vec2(-31.0, 9.0) +
-                                       vec2(t * 0.9, t * 0.6));
-            w.slope += (dir * (c1.y * CA) + side * (c1.z * CB)) *
-                       (0.045 * turb * waterFade(CB, footprint));
+            highp vec3 c1 = waterNoise(vec2(
+                along * WATER_CA + waterAlong(dir, cam.waterAxis[4]) - (cam.waterChurn.x + k2 * cam.waterChurn.y) - 31.0,
+                across * WATER_CB + waterAlong(side, cam.waterAxis[5]) + 9.0 + cam.waterChurn.z));
+            w.slope += (dir * (c1.y * WATER_CA) + side * (c1.z * WATER_CB)) *
+                       (0.045 * turb * waterFade(WATER_CB, footprint));
             churnFoam = smoothstep(0.66, 0.90, c1.x) * turb * (0.25 + 0.45 * flow);
         }
         // Вдали пена не рябит, а ложится ровным светлым тоном.
@@ -637,10 +683,9 @@ void main() {
             float foam = 0.0;
             if (cam.quality.y > 0.5) {
                 uint flowMeta = uint(clamp(vColor.a * 255.0 + 0.5, 0.0, 255.0));
-                highp float flow = float((flowMeta >> 3) & 7u) * (1.0 / 7.0);
                 highp float turb = float((flowMeta >> 6) & 3u) * (1.0 / 3.0);
-                LiveWater lw = liveWater(vWorldPos.xz, int(flowMeta & 7u), flow, turb,
-                                         cam.wind.xy, cam.wind.z, footprint);
+                LiveWater lw = liveWater(vWaterPos, int(flowMeta & 7u), int((flowMeta >> 3) & 7u), turb,
+                                         cam.wind.xy, footprint);
                 Nw = normalize(vec3(-lw.slope.x, 1.0, -lw.slope.y));
                 foam = lw.foam;
 

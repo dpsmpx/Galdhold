@@ -99,6 +99,8 @@ CameraUbo IsoSnapshot::fixedLightUbo(const iso::Camera& cam, iso::View view,
     u.weather   = glm::vec4(0.f);                        // ни туч, ни осадков
     // Ветра нет, зерно крапчатости есть: см. объявление.
     u.wind      = glm::vec4(0.f, 0.f, 0.f, tintSeed);
+    // Живая вода на снимке стоит: часы на нуле, начало отсчёта — начало мира.
+    setLiveWater(u, liveWaterUbo({ 0, 0 }, WaterClock{}));
     u.lightInfo = glm::vec4(0.f);                        // ни одного факела
     for (u32 i = 0; i < MAX_GPU_LIGHTS; ++i) {
         u.lightPos[i]   = glm::vec4(0.f);

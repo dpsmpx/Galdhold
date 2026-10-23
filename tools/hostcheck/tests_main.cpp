@@ -59,6 +59,7 @@ void testGraphicsCostSquares();
 void testAutoTuneNotice();
 void testResumeLeavesNoGhosts();
 void testWaterSortedByWaterCenter();
+void testLiveWaterFarAndLong();
 void testSettingsTogglesActuallyToggle();
 void testMenusDoNotSitOnHud();
 void testCompactHudUnderMenus();
@@ -478,6 +479,7 @@ int main(int argc, char** argv) {
     RUN(testAutoTuneNotice);
     RUN(testResumeLeavesNoGhosts);
     RUN(testWaterSortedByWaterCenter);
+    RUN(testLiveWaterFarAndLong);
     RUN(testSettingsTogglesActuallyToggle);
     RUN(testMenusDoNotSitOnHud);
     RUN(testCompactHudUnderMenus);
