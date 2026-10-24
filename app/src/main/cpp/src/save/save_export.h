@@ -18,6 +18,7 @@ enum class TransferStatus : u8 {
     ReadError,
     WriteError,
     BadFile,      ///< это не сейв: не тот магический номер или версия
+    TooLarge,     ///< больше EXPORT_MAX_BYTES: такой не выгружают и не загружают
 };
 
 const char* transferStatusString(TransferStatus s);
@@ -30,6 +31,13 @@ const char* transferStatusString(TransferStatus s);
 /// «ghwrld» — Galdhold world (поручение автора 5 октября 2026; прежнее
 /// «.vxworld» осталось от рабочего названия VoxelRPG).
 constexpr const char* EXPORT_EXT = ".ghwrld";
+
+/// Предел выгруженного мира. Загрузка читает файл в память целиком, и
+/// чужой файл в гигабайты на телефоне кончился бы вылетом, а не словами
+/// (аудит ИБ, раздел 3.7); выгрузка больше предела не пишет — игра не
+/// создаёт файла, который сама не примет. Та же цифра — у копии
+/// выбранного файла на Android (MainActivity.MAX_WORLD_BYTES).
+constexpr u64 EXPORT_MAX_BYTES = 256ull * 1024ull * 1024ull;
 
 /// Куда складывать выгруженные миры внутри общего каталога.
 constexpr const char* EXPORT_SUBDIR = "worlds";

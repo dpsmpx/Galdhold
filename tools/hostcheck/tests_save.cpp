@@ -1404,6 +1404,34 @@ void testWorldsMenuCreateAndTransfer() {
               "слот по-прежнему пуст");
         std::remove(alien.c_str());
 
+        // Файл больше предела не читается в память целиком: чужой файл
+        // в гигабайты на телефоне кончился бы вылетом (аудит ИБ, 3.7).
+        // Разреженный — места на диске он не занимает.
+        const std::string huge = dir + "/huge" + save::EXPORT_EXT;
+        {
+            std::FILE* hf = std::fopen(huge.c_str(), "wb");
+            check(hf != nullptr, "большой файл создан");
+            if (hf) {
+                std::fwrite("VWOX", 1, 4, hf);
+                std::fseek(hf, (long)save::EXPORT_MAX_BYTES, SEEK_SET);
+                std::fputc(0, hf);
+                std::fclose(hf);
+            }
+        }
+        check(save::importSlot(huge, mgr.slots().slot(2, 1)) == save::TransferStatus::TooLarge &&
+                  !mgr.slots().slot(2, 1).occupied(),
+              "файл больше предела — «слишком большой», слот не тронут");
+        std::remove(huge.c_str());
+        // Копия выбранного файла на Android обрывается на том же пределе.
+        {
+            const std::string java = readSource("app/src/main/java/com/dpsmpx/galdhold/MainActivity.java");
+            const std::string cpp  = readSource("app/src/main/cpp/src/save/save_export.h");
+            check(java.find("MAX_WORLD_BYTES = 256L * 1024L * 1024L;") != std::string::npos &&
+                      cpp.find("EXPORT_MAX_BYTES = 256ull * 1024ull * 1024ull;") != std::string::npos &&
+                      save::EXPORT_MAX_BYTES == 256ull * 1024ull * 1024ull,
+                  "предел копии на Android — тот же, что у загрузки");
+        }
+
         std::remove(junk.c_str());
         std::remove(outPath.c_str());
         from.removeFiles();

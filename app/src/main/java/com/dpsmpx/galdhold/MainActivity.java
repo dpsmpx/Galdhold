@@ -34,6 +34,11 @@ public class MainActivity extends EngineActivity {
     /** Куда кладётся выбранный файл: игра читает его уже оттуда. */
     private static final String PICKED_NAME = "picked_world.ghwrld";
 
+    /** Предел копии — тот же, что у загрузки мира (save::EXPORT_MAX_BYTES,
+     *  save_export.h): файл больше игра не примет, копировать его целиком
+     *  незачем. Сходство цифр сверяет hostcheck (tests_save.cpp). */
+    private static final long MAX_WORLD_BYTES = 256L * 1024L * 1024L;
+
     /**
      * Выбранный файл готов.
      *
@@ -91,7 +96,14 @@ public class MainActivity extends EngineActivity {
             os = new FileOutputStream(out);
             byte[] buf = new byte[64 * 1024];
             int n;
-            while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+            long total = 0;
+            // Больше предела — не мир: копия обрывается сразу за ним, и
+            // игра скажет «слишком большой», не заняв места без меры.
+            while ((n = in.read(buf)) > 0) {
+                os.write(buf, 0, n);
+                total += n;
+                if (total > MAX_WORLD_BYTES) break;
+            }
             os.flush();
             nativeWorldPicked(out.getAbsolutePath());
         } catch (Exception e) {

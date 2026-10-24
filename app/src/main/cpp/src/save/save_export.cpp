@@ -43,13 +43,21 @@ bool validCatalogFile(const std::string& n) {
     return validPartName(n.substr(0, ext - 17));
 }
 
-bool readWhole(const std::string& path, std::vector<u8>& out) {
+/// Файл целиком — если он не больше `max`. Больше — `tooBig`, и память
+/// под него не просится.
+bool readWhole(const std::string& path, std::vector<u8>& out, u64 max = ~0ull,
+               bool* tooBig = nullptr) {
     FILE* f = sys::openFile(path.c_str(), "rb");
     if (!f) return false;
     std::fseek(f, 0, SEEK_END);
     const long sz = std::ftell(f);
     std::fseek(f, 0, SEEK_SET);
     if (sz < 0) { std::fclose(f); return false; }
+    if ((u64)sz > max) {
+        if (tooBig) *tooBig = true;
+        std::fclose(f);
+        return false;
+    }
     out.resize((usize)sz);
     const usize got = out.empty() ? 0 : std::fread(out.data(), 1, out.size(), f);
     std::fclose(f);
@@ -88,6 +96,7 @@ const char* transferStatusString(TransferStatus s) {
         case TransferStatus::ReadError:  return "файл не прочитан";
         case TransferStatus::WriteError: return "файл не записан";
         case TransferStatus::BadFile:    return "это не мир";
+        case TransferStatus::TooLarge:   return "мир больше предела";
         default:                         return "?";
     }
 }
@@ -152,6 +161,9 @@ TransferStatus exportSlot(const SaveSlot& slot, const std::string& dir,
     for (const std::string& n : names) {
         std::vector<u8> bytes;
         if (!readWhole(slot.path() + "/" + n, bytes)) return TransferStatus::ReadError;
+        // Больше предела — не выгружается: загрузка такой не примет.
+        if ((u64)file.size() + 8u + n.size() + bytes.size() > EXPORT_MAX_BYTES)
+            return TransferStatus::TooLarge;
         putU32(file, (u32)n.size());
         file.insert(file.end(), n.begin(), n.end());
         putU32(file, (u32)bytes.size());
@@ -169,7 +181,9 @@ TransferStatus exportSlot(const SaveSlot& slot, const std::string& dir,
 
 TransferStatus importSlot(const std::string& file, const SaveSlot& slot) {
     std::vector<u8> raw;
-    if (!readWhole(file, raw)) return TransferStatus::ReadError;
+    bool tooBig = false;
+    if (!readWhole(file, raw, EXPORT_MAX_BYTES, &tooBig))
+        return tooBig ? TransferStatus::TooLarge : TransferStatus::ReadError;
     if (raw.size() < 12) return TransferStatus::BadFile;
     if (getU32(&raw[0]) != EXPORT_MAGIC) return TransferStatus::BadFile;
     if (getU32(&raw[4]) != EXPORT_VERSION) return TransferStatus::BadFile;
