@@ -6714,8 +6714,8 @@ void testMenuWidthLimit() {
 // 19,5:9, 16:10, 4:3 и 21:9, на телефоне, планшете и мониторе.
 // Допуск — от пиксельного шрифта: буквы рисуются целыми пикселями
 // экрана, и строка текста в точках на разной плотности разная — на
-// 1024x768 (точка — 1,07 пикселя) надпись на 17 % крупнее, чем на
-// 2400x1080. Положение — до 1,5 % холста (14 точек по ширине, 8 по
+// 1024x768 (точка — 1,07 пикселя) основной текст на 25 % крупнее, чем
+// на 2400x1080, а подпись — на 37,5 % мельче. Положение — до 1,5 % холста (14 точек по ширине, 8 по
 // высоте: таблица «Клавиши и кнопки» по самому длинному имени смещается
 // на половину разницы его ширины), размер — до 8 точек или до четверти
 // у зон по ширине надписи. Телефоны и
@@ -6746,6 +6746,10 @@ void testOneLayoutOnEveryScreen() {
         // ответами кузнеца.
         { ui::Screen::NewWorld, -1, "новый мир" },      { ui::Screen::IsoSnapshot, -1, "снимок мира" },
         { ui::Screen::GenLayers, -1, "слои генерации" }, { ui::Screen::Dialogue, -1, "разговор" },
+        // Трудный разговор: самая длинная реплика воспоминаний и пять
+        // самых длинных ответов — число колонок ответов выбирается по
+        // высоте реплики (проверяющий 24 октября 2026).
+        { ui::Screen::Dialogue, 1, "разговор: длинная реплика, пять ответов" },
     };
     struct Sz { i32 w, h, dpi; bool pc; const char* name; };
     const Sz SIZES[] = {
@@ -6783,6 +6787,26 @@ void testOneLayoutOnEveryScreen() {
                 if (auto* dlg = rig.pl.activeDialogue()) {
                     dlg->nodes = npc::dialogues().get(npc::BLACKSMITH_RESONANCE_DIALOGUE).nodes;
                     dlg->currentNodeId = dlg->nodes.empty() ? 0 : dlg->nodes.front().id;
+                    if (sc.tab == 1) {
+                        npc::DialogueNode node;
+                        node.id = 1;
+                        std::vector<std::string> answers;
+                        for (const char* root : { npc::MEMORY_DIALOGUE, npc::BLACKSMITH_RESONANCE_DIALOGUE })
+                            for (const npc::DialogueNode& n : npc::dialogues().get(root).nodes) {
+                                if (n.text.size() > node.text.size()) node.text = n.text;
+                                for (const npc::DialogueChoice& c : n.choices) answers.push_back(c.text);
+                            }
+                        std::stable_sort(answers.begin(), answers.end(),
+                                         [](const std::string& a, const std::string& b) { return a.size() > b.size(); });
+                        for (usize k = 0; k < 5 && !answers.empty(); ++k) {
+                            npc::DialogueChoice c;
+                            c.text = answers[k % answers.size()];
+                            c.action = npc::DialogueAction::EndDialogue;
+                            node.choices.push_back(c);
+                        }
+                        dlg->nodes = { node };
+                        dlg->currentNodeId = 1;
+                    }
                     dlg->active = true;
                     dlg->playerEntity = (u32)rig.pl.entity();
                 }
