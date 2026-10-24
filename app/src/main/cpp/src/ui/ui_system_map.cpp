@@ -595,8 +595,9 @@ void UiSystem::clampMapCam(const map::KnownMap* km, const glm::vec2& feet) {
     // Рамка исследованного, блоков; не открыто ничего — точка игрока.
     glm::vec2 lo = feet, hi = feet;
     if (km && km->bounds.any) {
-        lo = { (f32)(km->bounds.cx0 * map::CELL), (f32)(km->bounds.cz0 * map::CELL) };
-        hi = { (f32)((km->bounds.cx1 + 1) * map::CELL), (f32)((km->bounds.cz1 + 1) * map::CELL) };
+        // Во float: рамка — из сохранения, и целое здесь не нужно.
+        lo = { (f32)km->bounds.cx0 * (f32)map::CELL, (f32)km->bounds.cz0 * (f32)map::CELL };
+        hi = { ((f32)km->bounds.cx1 + 1.f) * (f32)map::CELL, ((f32)km->bounds.cz1 + 1.f) * (f32)map::CELL };
     }
     // Отдаление — пока рамка не поместится вся, с полем; не листают
     // пустоту (поручение автора 19 октября 2026).

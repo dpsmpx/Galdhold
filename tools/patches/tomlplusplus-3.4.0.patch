@@ -35,7 +35,8 @@ TOML_ASSERT_ASSUME(is_bare_key_character(*cp) || is_string_delimiter(*cp)):
 до parse_key — ошибка разбора «expected bare key starting character or
 string delimiter»; в выпуск 3.4.x не вошла.
 
-3. Значение массива, начатое концом значения («[}», «[#»). Ключ после
+3. Значение массива, начатое концом значения («[}», «[[}»; «#» сюда не
+доходит — комментарий съедает пропуск до этой ветки). Ключ после
 «=» parse_key_value_pair_and_insert проверяет сам («expected value,
 saw …»), а parse_array зовёт parse_value без проверки, и тот начинается
 с TOML_ASSERT_ASSUME(!is_value_terminator(*cp)): без NDEBUG — падение

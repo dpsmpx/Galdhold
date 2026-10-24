@@ -56,7 +56,10 @@ def blobs():
     check = git("cat-file", "--batch-check=%(objectname) %(objecttype) %(objectsize)",
                 data="\n".join(paths).encode()).decode().splitlines()
     for line in check:
-        sha, kind, size = line.split()
+        parts = line.split()
+        if len(parts) < 3:   # «<id> missing»: объекта в клоне нет
+            continue
+        sha, kind, size = parts
         if kind == "blob":
             out[sha] = (paths[sha], int(size))
     return out

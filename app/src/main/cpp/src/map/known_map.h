@@ -20,6 +20,7 @@
 #pragma once
 #include "../core/types.h"
 #include "../ecs/entity.h"
+#include <cstdint>
 #include <glm/glm.hpp>
 #include <unordered_map>
 #include <vector>
@@ -36,6 +37,12 @@ constexpr i32 CELL = 4;
 /// Плитка хранения — TILE_CELLS × TILE_CELLS ячеек.
 constexpr i32 TILE_CELLS = 32;
 constexpr i32 TILE_LEN   = TILE_CELLS * TILE_CELLS;
+/// Пределы плитки при чтении сохранения: дальше — не своя карта, а
+/// подобранный файл. Ячейка — из блока i32 (cellOf), предел — с запасом
+/// вдвое: ячейка × CELL и край рамки + 1 считаются в i32 без
+/// переполнения — и в чтении, и на экране карты (аудит ИБ, Б9).
+constexpr i32 TILE_MAX = (INT32_MAX / 2) / (CELL * TILE_CELLS);
+constexpr i32 TILE_MIN = -TILE_MAX - 1;
 /// Сколько земли вокруг себя игрок открывает, блоков.
 constexpr i32 REVEAL_RADIUS = 48;
 /// Ближе этого к месту — место открыто, блоков (ответ автора: «около 48»).
