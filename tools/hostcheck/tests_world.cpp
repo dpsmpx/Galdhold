@@ -9751,6 +9751,25 @@ void testKnownMap() {
         save::ByteReader rc(cut);
         map::KnownMap bad;
         check(!map::read(rc, bad), "обрезанная карта — ошибка чтения");
+        // Плитка с координатой, ячейки которой не помещаются в i32, — из
+        // подобранного файла: не читается (ячейка считалась бы
+        // переполнением знакового). Край допустимого — читается.
+        auto oneTile = [](i32 tx, i32 tz) {
+            save::ByteWriter bw;
+            bw.varU32(0);                       // мест нет
+            bw.varU32(1);                       // одна плитка
+            bw.writeI32(tx);
+            bw.writeI32(tz);
+            bw.varU32((u32)map::TILE_LEN);      // одна серия на всю плитку
+            bw.writeU16(1);
+            save::ByteReader br(bw.data());
+            map::KnownMap km;
+            return map::read(br, km);
+        };
+        check(!oneTile(INT32_MAX, 0) && !oneTile(0, INT32_MIN) &&
+                  !oneTile(INT32_MAX / map::TILE_CELLS + 1, 0) &&
+                  oneTile(INT32_MAX / map::TILE_CELLS, INT32_MIN / map::TILE_CELLS) && oneTile(-1, 2),
+              "плитка карты за пределом ячеек i32 — ошибка чтения, край — читается");
     }
     jobs::gJobs.stop();
 }
