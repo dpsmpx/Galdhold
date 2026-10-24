@@ -5313,6 +5313,52 @@ void testQuestsFromCircumstances() {
                 }
         check(found && same, "причина и её ключ — в сохранении задания");
     }
+
+    // ---- 7. Звери вернулись; раздатчик ушёл, не дождавшись ----
+    //
+    // Звери притихают на SITUATION_RECENT_DAYS: потом логово снова
+    // угроза, и ответ на неё — новый (проверяющий 24 октября 2026: второй
+    // ответ не записывался, и поручение о тех же зверях шло по кругу).
+    // Предложенное и не взятое уходит вместе с раздатчиком — иначе оно
+    // держало бы причину занятой до перезагрузки (npc::forgetOffers).
+    {
+        live->simulatedTo += (f64)(settlement::SITUATION_RECENT_DAYS + 1) *
+                             (f64)world::DayCycle::DAY_LENGTH_SEC;
+        store.setTime(live->simulatedTo);
+        stockUp();
+        sit = situation();
+        got = firstCaused(q);
+        std::snprintf(m, sizeof(m), "через %llu суток угроза — %s: поручение о зверях %d",
+                      (unsigned long long)(settlement::SITUATION_RECENT_DAYS + 1),
+                      settlement::threatName(sit.threat), got && q.cause == quests::QuestCause::Beasts ? 1 : 0);
+        check(sit.threat == settlement::Threat::Beasts && got && q.cause == quests::QuestCause::Beasts, m);
+
+        // Предложил — и ушёл, не дождавшись.
+        const ecs::Entity giver = reg.create();
+        reg.add(giver, npc::NpcAI{});
+        const ecs::Entity offered = takeOffer(q);
+        reg.get<npc::NpcAI>(giver)->offerTo(owner, offered.id);
+        quests::Quest again;
+        u32 same = 0;
+        for (u64 seed = 1; seed <= 40; ++seed)
+            same += caused(seed, again) && again.causeKey == q.causeKey ? 1u : 0u;
+        npc::forgetOffers(reg, giver);
+        reg.destroy(giver);
+        const bool freed = !reg.alive(offered) && firstCaused(again) && again.causeKey == q.causeKey;
+        std::snprintf(m, sizeof(m), "пока предложено — второго нет (%u); ушёл раздатчик — предложение с ним, "
+                      "поручение о тех же зверях снова есть", same);
+        check(same == 0 && freed, m);
+
+        // Сдали снова — второй ответ записан, звери снова притихли.
+        turnIn(again);
+        u32 answers = 0;
+        for (const settlement::Event& e : live->journal)
+            answers += e.type == settlement::EventType::Answered && e.target == again.causeKey ? 1u : 0u;
+        sit = situation();
+        std::snprintf(m, sizeof(m), "сдано снова — ответов на это логово %u, угроза — %s", answers,
+                      settlement::threatName(sit.threat));
+        check(answers == 2 && sit.threat != settlement::Threat::Beasts, m);
+    }
 }
 
 // ------------------------------------------------------------

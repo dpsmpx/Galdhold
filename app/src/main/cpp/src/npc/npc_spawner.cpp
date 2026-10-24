@@ -345,6 +345,7 @@ void NpcSpawner::update(world::ChunkManager& world,
                 settlements_.isDead(tag->home, tag->persistKey)) loadedDead.push_back(e);
         }
         for (auto e : loadedDead) {
+            forgetOffers(reg, e);
             reg.destroy(e);
             if (activeCount_ > 0) --activeCount_;
         }
@@ -517,6 +518,7 @@ void NpcSpawner::update(world::ChunkManager& world,
                 toRemove.push_back(e);
         }
         for (auto e : toRemove) {
+            forgetOffers(reg, e);
             reg.destroy(e);
             if (activeCount_ > 0) --activeCount_;
         }

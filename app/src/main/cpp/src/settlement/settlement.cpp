@@ -8,6 +8,7 @@
 #include "../core/det_math.h"
 STRICT_FP_BEGIN
 #include "settlement.h"
+#include "situation.h"
 #include "stocks.h"
 #include "memory.h"
 #include "../content/random_streams.h"
@@ -1478,10 +1479,14 @@ bool Settlements::answer(SettlementId where, u64 source, u64 causeKey, EventId c
     auto it = built_.find(where);
     if (it == built_.end() || causeKey == 0) return false;
     Settlement& s = it->second;
-    // Ответ один: второй раз номер того же ответа в тот же день уже в
-    // журнале, а отвеченное раньше не отвечают снова.
-    for (const Event& e : s.journal)
-        if (e.type == EventType::Answered && e.target == causeKey) return false;
+    // Ответ один, пока беда «недавняя» — то же окно, что у situationOf:
+    // второй раз номер того же ответа в тот же день уже в журнале. Звери
+    // логова притихают на SITUATION_RECENT_DAYS; вернулись позже — ответ
+    // на них новый, иначе угроза стояла бы вечно, а поручение о тех же
+    // зверях шло бы по кругу.
+    const u64 today = dayOf(now_);
+    const u64 since = today > SITUATION_RECENT_DAYS ? today - SITUATION_RECENT_DAYS : 0;
+    if (answered(s, causeKey, since)) return false;
     std::vector<Event> events;
     record(s, EventType::Answered, dayOf(now_), source, causeKey, cause, events);
     s.touched = true;

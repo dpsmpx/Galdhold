@@ -20,6 +20,7 @@
 #include "../sim/entity_key.h"
 #include "../content/random_streams.h"
 #include "../settlement/settlement.h"
+#include "../quests/quest.h"
 #include <cmath>
 #include <algorithm>
 #include <vector>
@@ -989,7 +990,21 @@ void updateNpcs(world::ChunkManager& world,
         if (tf->position.y < -10.f) toRemove.push_back(e);
     }
 
-    for (ecs::Entity e : toRemove) reg.destroy(e);
+    for (ecs::Entity e : toRemove) {
+        forgetOffers(reg, e);
+        reg.destroy(e);
+    }
+}
+
+void forgetOffers(ecs::Registry& reg, ecs::Entity npc) {
+    NpcAI* ai = reg.get<NpcAI>(npc);
+    if (!ai) return;
+    for (const NpcAI::QuestOffer& o : ai->offers) {
+        const ecs::Entity qe = reg.fromId(o.quest);
+        const quests::Quest* q = reg.get<quests::Quest>(qe);
+        if (q && q->state == quests::QuestState::Available && !q->isStory()) reg.destroy(qe);
+    }
+    ai->offers.clear();
 }
 
 } // namespace npc
