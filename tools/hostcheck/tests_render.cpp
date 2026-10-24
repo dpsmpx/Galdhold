@@ -312,8 +312,8 @@ void testVoxelShading() {
     check(flagged && othersPlain, "бит верхней грани воды — у неё и только у неё");
     check(depthInRed, "толща — в красном байте, блоков × WATER_DEPTH_STEP");
 
-    // Глубокое озеро с соседями по сторонам: соседа по диагонали у
-    // чанка нет, и угол чанка не должен мельчать — иначе сверху сеткой
+    // Глубокое озеро с соседями по сторонам: сосед по диагонали не
+    // загружен, и угол чанка не должен мельчать — иначе сверху сеткой
     // через чанк видны бледные пятна.
     {
         auto deep = std::make_unique<world::Chunk>();
@@ -334,6 +334,70 @@ void testVoxelShading() {
             for (u8 d : q.waterDepth) full = full && d == world::WATER_DEPTH_MAX;
         }
         check(tops > 0 && full, "глубокое озеро: углы чанка — во всю толщу, без пятен");
+    }
+
+    // Общий угол четырёх чанков на наклонном дне (проверяющий #183):
+    // каждый из четырёх читает все четыре колонки вокруг угла — свою и
+    // соседей, по диагонали тоже (ChunkNeighbors::nxnz), — и толща в
+    // углу у всех одна. Прежде угловой сосед не читался, и каждый чанк
+    // усреднял свои три колонки из четырёх — шов в доле блока мутности.
+    {
+        constexpr i32 S = world::CHUNK_SIZE;
+        // Толща колонки (wx, wz): дно наклонено по обеим осям.
+        auto depthOf = [](i32 wx, i32 wz) { return std::clamp(1 + (wx - 30) + 2 * (wz - 30), 1, 10); };
+        std::unique_ptr<world::Chunk> grid[2][2];
+        for (i32 cz = 0; cz < 2; ++cz)
+            for (i32 cx = 0; cx < 2; ++cx) {
+                auto c = std::make_unique<world::Chunk>();
+                c->coord = { cx, 0, cz };
+                for (i32 x = 0; x < S; ++x)
+                    for (i32 z = 0; z < S; ++z) {
+                        const i32 floorY = LEVEL - depthOf(cx * S + x, cz * S + z);
+                        for (i32 y = 0; y <= floorY; ++y) c->draft()[world::chunkIndex(x, y, z)] = world::STONE;
+                        for (i32 y = floorY + 1; y <= LEVEL; ++y) c->draft()[world::chunkIndex(x, y, z)] = world::WATER;
+                        c->waterFlowY[(usize)x * S + (usize)z] = (u8)(LEVEL + 1);
+                        c->waterFlow[(usize)x * S + (usize)z] = 0;
+                    }
+                grid[cz][cx] = std::move(c);
+            }
+        auto at = [&](i32 cx, i32 cz) -> const world::Chunk* {
+            return cx >= 0 && cx < 2 && cz >= 0 && cz < 2 ? grid[cz][cx].get() : nullptr;
+        };
+        // Толща в мировом углу (S, S) у чанка (cx, cz); -1 — угла нет.
+        auto cornerOf = [&](i32 cx, i32 cz, bool diagonal) {
+            world::ChunkNeighbors n;
+            n.nx = at(cx - 1, cz); n.px = at(cx + 1, cz);
+            n.nz = at(cx, cz - 1); n.pz = at(cx, cz + 1);
+            if (diagonal) {
+                n.nxnz = at(cx - 1, cz - 1); n.pxnz = at(cx + 1, cz - 1);
+                n.nxpz = at(cx - 1, cz + 1); n.pxpz = at(cx + 1, cz + 1);
+            }
+            std::vector<world::Quad> qs;
+            world::buildGreedyMesh(*at(cx, cz), n, qs);
+            const i32 gxW = S - cx * S, gzW = S - cz * S;   // угол в своих координатах
+            for (const auto& q : waterTops(qs)) {
+                const i32 x0 = (i32)q.v0.pos.x, x1 = x0 + (i32)q.du.x;
+                const i32 z0 = (i32)q.v0.pos.z, z1 = z0 + (i32)q.dv.z;
+                for (i32 i = 0; i < 4; ++i) {
+                    const i32 gx = (i == 0 || i == 3) ? x0 : x1, gz = (i == 0 || i == 1) ? z0 : z1;
+                    if (gx == gxW && gz == gzW) return (i32)q.waterDepth[i];
+                }
+            }
+            return -1;
+        };
+        const i32 sum = depthOf(S - 1, S - 1) + depthOf(S, S - 1) + depthOf(S - 1, S) + depthOf(S, S);
+        const i32 want = (sum + 2) / 4;
+        i32 got[4], gotOld[4];
+        for (i32 k = 0; k < 4; ++k) {
+            got[k] = cornerOf(k & 1, k >> 1, true);
+            gotOld[k] = cornerOf(k & 1, k >> 1, false);
+        }
+        char m[200];
+        std::snprintf(m, sizeof(m), "угол четырёх чанков на наклонном дне: толща %d, %d, %d, %d при среднем "
+                      "%d (без угловых соседей было %d, %d, %d, %d)", got[0], got[1], got[2], got[3], want,
+                      gotOld[0], gotOld[1], gotOld[2], gotOld[3]);
+        check(got[0] == want && got[1] == want && got[2] == want && got[3] == want &&
+                  !(gotOld[0] == gotOld[1] && gotOld[1] == gotOld[2] && gotOld[2] == gotOld[3]), m);
     }
     world::setMeshWaterDepth(wasDepth);
 
@@ -1865,13 +1929,69 @@ void testFramePassOrder() {
               "и выключена запись глубины");
     }
 
-    // Вершинный шейдер неба обязан класть z на дальнюю плоскость:
-    // только тогда LESS_OR_EQUAL пропускает его ровно там, где
-    // глубина осталась очищенной.
+    // Вершинный шейдер неба обязан класть z на дальнюю плоскость: при
+    // обратной глубине это z = 0, и GREATER_OR_EQUAL пропускает небо
+    // ровно там, где глубина осталась очищенной (в 0).
     const std::string skyVert = readSource("app/src/main/cpp/shaders/sky.vert");
     if (!skyVert.empty())
-        check(skyVert.find("uv * 2.0 - 1.0, 1.0, 1.0") != NONE,
-              "небо лежит на дальней плоскости (z = 1)");
+        check(skyVert.find("uv * 2.0 - 1.0, 0.0, 1.0") != NONE,
+              "небо лежит на дальней плоскости (z = 0, обратная глубина)");
+
+    // ---- Обратная глубина (проверяющий #177) ----
+    //
+    // С дальней плоскостью за кругом подгрузки мир рисуется дальше 512
+    // блоков, и прямая глубина там давала шаг около блока: трава, край
+    // воды и листва вдали мерцали. Обратная — ближняя плоскость 1,
+    // дальняя 0 — отдаёт густые у нуля разряды float дальним
+    // поверхностям. Проверка — расчётом глубины, как её запишет D32F:
+    // две плоскости в четверти блока друг от друга вдали различимы.
+    {
+        render::Camera cam;
+        cam.setAspect(2.f);
+        cam.setFarPlane(4096.f);
+        const glm::mat4 p = cam.projection();
+        auto depth = [&](f32 d) {
+            const glm::vec4 c = p * glm::vec4(0.f, 0.f, -d, 1.f);
+            return (f32)(c.z / c.w);
+        };
+        const f32 nearD = depth(0.11f), farD = depth(4000.f);
+        // Прежняя прямая глубина у тех же плоскостей — для сравнения.
+        const glm::mat4 old = glm::perspective(glm::radians(70.f), 2.f, 0.1f, 4096.f);
+        auto oldDepth = [&](f32 d) {
+            const glm::vec4 c = old * glm::vec4(0.f, 0.f, -d, 1.f);
+            return (f32)(c.z / c.w);
+        };
+        // С шагом в четверть блока от 512 до 2048: каждая следующая
+        // плоскость дальше предыдущей и по глубине.
+        u32 steps = 0, ordered = 0, oldOrdered = 0;
+        for (f32 d = 512.f; d < 2048.f; d += 0.25f) {
+            ++steps;
+            ordered += depth(d) > depth(d + 0.25f) ? 1u : 0u;
+            oldOrdered += oldDepth(d) < oldDepth(d + 0.25f) ? 1u : 0u;
+        }
+        check(nearD > farD && nearD > 0.9f && farD >= 0.f && farD < 0.001f,
+              "обратная глубина: ближнее — к 1, дальнее — к 0");
+        char m[200];
+        std::snprintf(m, sizeof(m), "в 512–2048 блоках плоскости через четверть блока различимы и по порядку: "
+                      "%u из %u (прямая глубина — %u)", ordered, steps, oldOrdered);
+        check(ordered == steps && oldOrdered * 2 < steps, m);
+    }
+    const std::string pipeSrc = readSource("app/src/main/cpp/src/vk/vk_pipeline.cpp");
+    const std::string pipeH = readSource("app/src/main/cpp/src/vk/vk_pipeline.h");
+    const std::string ctxSrc = readSource("app/src/main/cpp/src/vk/vk_context.cpp");
+    const std::string shadow = readSource("app/src/main/cpp/src/render/shadow_map.cpp");
+    check(pipeSrc.find("dss.depthCompareOp   = d.depthCompare;") != NONE &&
+              pipeH.find("VkCompareOp           depthCompare = VK_COMPARE_OP_GREATER_OR_EQUAL;") != NONE,
+          "конвейеры сцены сравнивают GREATER_OR_EQUAL");
+    usize clearZero = 0;
+    for (usize i = 0; (i = ctxSrc.find("depthStencil = { 0.0f, 0 }", i)) != NONE; ++i) ++clearZero;
+    check(clearZero == 2 && ctxSrc.find("depthStencil = { 1.0f, 0 }") == NONE,
+          "глубина сцены и итогового прохода очищается в 0");
+    usize lessShadow = 0;
+    for (usize i = 0; (i = shadow.find("d.depthCompare = VK_COMPARE_OP_LESS_OR_EQUAL;", i)) != NONE; ++i)
+        ++lessShadow;
+    check(lessShadow == 3 && shadow.find("clear.depthStencil = { 1.f, 0 };") != NONE,
+          "карта теней — прямая глубина: три её конвейера LESS_OR_EQUAL, очистка в 1");
 }
 
 // ------------------------------------------------------------
@@ -2621,6 +2741,125 @@ TopMap topFaces(const std::vector<world::Quad>& quads) {
 // ------------------------------------------------------------
 // Порядок смешивания воды
 // ------------------------------------------------------------
+// ------------------------------------------------------------
+// Живая вода вдали от начала мира и в долгой игре (проверяющий #183)
+// ------------------------------------------------------------
+//
+// Шум ряби и струй брал аргументом мировые координаты и время, и во
+// float в ста тысячах блоков от начала или после суток игры рябь пошла
+// бы ступеньками. Теперь шейдер берёт точку от начала отсчёта у
+// камеры, а большое считает процессор в double (render/live_water.h).
+// Проверка — тем же расчётом, что у шейдера, во float: аргумент шума
+// в далёкой точке после суток игры совпадает с точным по модулю
+// периода — при двух разных началах отсчёта, то есть узор не прыгает,
+// когда начало отсчёта переезжает.
+void testLiveWaterFarAndLong() {
+    group("живая вода: вдали от начала и после суток игры шум точен и не прыгает");
+    using namespace render;
+    using namespace render::water;
+
+    // Расстояние двух чисел по модулю периода шума.
+    auto off = [](f64 a, f64 b) {
+        f64 d = std::fmod(a - b, PERIOD);
+        if (d < 0.0) d += PERIOD;
+        return std::min(d, PERIOD - d);
+    };
+
+    const glm::dvec2 p{ 123456.37, -98765.81 };   // точка на воде, далеко
+    WaterClock clock;
+    for (i32 i = 0; i < 90000; ++i) clock.advance({ 3.f, -1.5f }, 1.f);   // сутки с лишним
+    const f64 t = clock.time;
+
+    f64 worst = 0.0;
+    for (const glm::ivec2 origin : { waterOrigin((f32)p.x, (f32)p.y),
+                                     waterOrigin((f32)p.x + 40.f, (f32)p.y - 70.f) }) {
+        const LiveWaterUbo u = liveWaterUbo(origin, clock);
+        // Точка от начала отсчёта — так её даёт voxel.vert: разность целых
+        // плюс доля внутри блока, во float.
+        const glm::vec2 r{ (f32)(p.x - (f64)origin.x), (f32)(p.y - (f64)origin.y) };
+
+        // Рябь: R·(r·K) + постоянная против R·(p·K − снос).
+        auto ripple = [&](f32 cs, f32 sn, f32 k, const glm::dvec2& drift, f32 cx, f32 cy) {
+            const glm::vec2 a{ r.x * k, r.y * k };
+            const f32 sx = cs * a.x - sn * a.y + cx, sy = sn * a.x + cs * a.y + cy;
+            const f64 ex = (f64)cs * (p.x * (f64)k - drift.x) - (f64)sn * (p.y * (f64)k - drift.y);
+            const f64 ey = (f64)sn * (p.x * (f64)k - drift.x) + (f64)cs * (p.y * (f64)k - drift.y);
+            worst = std::max(worst, std::max(off(sx, ex), off(sy, ey)));
+        };
+        ripple(R1C, R1S, K1, clock.ripple1, u.ripple.x, u.ripple.y);
+        ripple(R2C, R2S, K2, clock.ripple2, u.ripple.z, u.ripple.w);
+
+        // Струя на косом течении, k = 5: вдоль — dot(r, dir)·A1 + начало
+        // отсчёта − (u + k²·v) против (dot(p, dir) − скорость·t)·A1.
+        const glm::vec2 dir{ -DIAG, DIAG }, side{ -dir.y, dir.x };
+        const i32 k = 5;
+        auto along = [&](const glm::vec2& v, const glm::vec4& o) {
+            auto sgn = [](f32 x) { return x > 0.f ? 1.f : x < 0.f ? -1.f : 0.f; };
+            return sgn(v.x) * (std::fabs(v.x) > 0.9f ? o.x : o.z) + sgn(v.y) * (std::fabs(v.y) > 0.9f ? o.y : o.w);
+        };
+        const f32 k2 = (f32)(k * k);
+        const f32 s1x = (r.x * dir.x + r.y * dir.y) * A1 + along(dir, u.axis[0]) - (u.flow.x + k2 * u.flow.y);
+        const f32 s1y = (r.x * side.x + r.y * side.y) * B1 + along(side, u.axis[1]);
+        const f64 speed = (f64)FLOW_BASE + (f64)FLOW_GAIN * (f64)(k * k) / 49.0;
+        const f64 e1x = (p.x * (f64)dir.x + p.y * (f64)dir.y - speed * t) * (f64)A1;
+        const f64 e1y = (p.x * (f64)side.x + p.y * (f64)side.y) * (f64)B1;
+        worst = std::max(worst, std::max(off(s1x, e1x), off(s1y, e1y)));
+
+        // Бурление на прямом течении, k = 7.
+        const glm::vec2 d2{ 0.f, -1.f }, s2{ 1.f, 0.f };
+        const i32 kk = 7;
+        const f32 c1x = (r.x * d2.x + r.y * d2.y) * CA + along(d2, u.axis[4]) -
+                        (u.churn.x + (f32)(kk * kk) * u.churn.y) - 31.f;
+        const f32 c1y = (r.x * s2.x + r.y * s2.y) * CB + along(s2, u.axis[5]) + 9.f + u.churn.z;
+        const f64 sp7 = (f64)FLOW_BASE + (f64)FLOW_GAIN * 49.0 / 49.0;
+        const f64 ec1x = (p.x * (f64)d2.x + p.y * (f64)d2.y - sp7 * t) * (f64)CA - 31.0 + (f64)CHURN_X * t;
+        const f64 ec1y = (p.x * (f64)s2.x + p.y * (f64)s2.y) * (f64)CB + 9.0 + (f64)CHURN_Y * t;
+        worst = std::max(worst, std::max(off(c1x, ec1x), off(c1y, ec1y)));
+    }
+    char m[320];
+    std::snprintf(m, sizeof(m), "в 160 тыс. блоков от начала после %.0f с: аргумент шума отходит от точного "
+                  "на %.5f доли узла при двух началах отсчёта", t, worst);
+    check(worst < 2e-3, m);
+
+    // Прежний расчёт во float у той же точки — для сравнения: он и был
+    // долгом.
+    {
+        const f32 old = (f32)p.x * K2 - 3.f * (f32)t * (1.1f + 0.18f * 3.354f);
+        const f64 exact = p.x * (f64)K2 - 3.0 * t * (1.1 + 0.18 * 3.354);
+        std::snprintf(m, sizeof(m), "прежний расчёт во float отходил на %.3f доли узла", off(old, exact));
+        check(off(old, exact) > 1e-2, m);
+    }
+
+    // Числа шейдера — те же, что у процессора: текстом, как шаг
+    // крапчатости.
+    const std::string src = readSource("app/src/main/cpp/shaders/voxel.frag");
+    check(!src.empty(), "voxel.frag прочитан");
+    auto value = [&](const char* name) {
+        const std::string key = std::string("const highp float ") + name + " = ";
+        const usize i = src.find(key);
+        return i == std::string::npos ? -1.0 : std::atof(src.substr(i + key.size(), 16).c_str());
+    };
+    const struct { const char* name; f32 v; } NUMS[] = {
+        { "WATER_K1", K1 }, { "WATER_K2", K2 }, { "WATER_A1", A1 }, { "WATER_B1", B1 },
+        { "WATER_A2", A2 }, { "WATER_B2", B2 }, { "WATER_CA", CA }, { "WATER_CB", CB },
+        { "WATER_DIAG", DIAG },
+    };
+    bool same = true;
+    for (const auto& n : NUMS)
+        if (std::fabs(value(n.name) - (f64)n.v) > 1e-6) {
+            std::printf("       %s в шейдере — %g, в C++ — %g\n", n.name, value(n.name), (f64)n.v);
+            same = false;
+        }
+    char r1[96], r2[96];
+    std::snprintf(r1, sizeof(r1), "WATER_R1 = mat2(%.2f, %.2f, %.2f, %.2f)", R1C, R1S, -R1S, R1C);
+    std::snprintf(r2, sizeof(r2), "WATER_R2 = mat2(%.2f, %.2f, %.2f, %.2f)", R2C, R2S, -R2S, R2C);
+    same = same && src.find(r1) != std::string::npos && src.find(r2) != std::string::npos;
+    check(same, "числа шума в voxel.frag — те же, что в render/live_water.h");
+    // И шейдер больше не тянет в шум мировые координаты и время.
+    check(src.find("liveWater(vWaterPos,") != std::string::npos && src.find("cam.wind.z") == std::string::npos,
+          "шум берёт точку от начала отсчёта, а не мировую, и не берёт время кадра");
+}
+
 void testWaterSortedByWaterCenter() {
     group("вода: порядок смешивания считается по самой воде");
 
@@ -4648,6 +4887,270 @@ void testModelsAreVoxelsEverywhere() {
         const u16 sword = items::items().itemForWeapon(combat::WEAPON_IRON_SWORD);
         check(held(sword) == 1 && held(items::ITEM_TORCH) == 0,
               "с мечом в руке — меч, а не выбранное на поясе");
+    }
+}
+
+// ------------------------------------------------------------
+// Тело героя от первого лица (решение автора 23 октября 2026): без
+// головы, вещь в руке — внизу кадра при любом наклоне взгляда, жест
+// сбора и финишер видны, глядя под ноги — грудь и ноги. Вещь — в
+// правой руке: модель двуногого больше не зеркальна.
+// ------------------------------------------------------------
+void testFirstPersonBody() {
+    group("render: тело от первого лица — без головы, вещь в кадре");
+    char m[240];
+
+    // ---- 1. Правая рука — справа ----
+    //
+    // Модель смотрит в +Z, правая сторона тела — −X. Камера за спиной
+    // (тоже смотрит в +Z) видит правую руку справа: её «вправо» — −X.
+    {
+        const entity::Rig& rg = player::rig();
+        entity::Pose pose;
+        anim::poseFor(rg, pose, anim::AnimState{});
+        const entity::Grip g = entity::resolveGrip(rg, pose, glm::vec3(0.f), 0.f);
+        const glm::vec3 camRight{ -1.f, 0.f, 0.f };   // Camera::right() при yaw 0
+        std::snprintf(m, sizeof(m), "вещь — в правой руке: кисть на %.2f блока вправо от середины",
+                      (double)glm::dot(g.pos, camRight));
+        check(g.valid && glm::dot(g.pos, camRight) > 0.2f, m);
+    }
+
+    ecs::Registry reg;
+    player::Player pl;
+    pl.init(reg, glm::vec3(0.5f, 64.f, 0.5f));
+    const ecs::Entity me = pl.entity();
+    auto* inv = pl.inventory();
+    auto* eq = reg.get<combat::EquippedWeapon>(me);
+    check(inv && eq, "сумка и рука есть");
+    if (!inv || !eq) return;
+    inv->clearAll();
+    inv->activeHotbar = 0;
+
+    render::NpcRenderer nr;
+    nr.buildModels();
+    const entity::Rig& rg = player::rig();
+    u32 visible = 0;
+    for (u8 i = 0; i < rg.count; ++i) visible += rg.parts[i].visible ? 1u : 0u;
+
+    // Кадр камеры в глазах: положение — как у Camera от первого лица.
+    const glm::vec3 feet = reg.get<ecs::Transform>(me)->position;
+    const glm::vec3 eye = feet + glm::vec3(0.f, pl.firstPersonEye, 0.f);
+    auto clip = [&](f32 yaw, f32 pitch, f32 aspect) {
+        const glm::vec3 f{ std::cos(pitch) * std::sin(yaw), std::sin(pitch), std::cos(pitch) * std::cos(yaw) };
+        return glm::perspective(glm::radians(70.f), aspect, 0.1f, 500.f) *
+               glm::lookAt(eye, eye + f, glm::vec3(0.f, 1.f, 0.f));
+    };
+    auto ndc = [](const glm::mat4& vp, const glm::vec3& w) {
+        const glm::vec4 c = vp * glm::vec4(w, 1.f);
+        return glm::vec3(c.x / c.w, c.y / c.w, c.w);   // x вправо, y вверх; z — глубина
+    };
+    auto frameOf = [&](f32 yaw, f32 pitch) {
+        nr.setEyes({ true, me, yaw, pitch });
+        nr.rebuild(reg, 0.f, true);
+    };
+
+    // ---- 2. Голова — только в тени, вещь — внизу справа ----
+    const u16 sword = items::items().itemForWeapon(combat::WEAPON_IRON_SWORD);
+    struct Held { u16 item; u16 weapon; const char* name; };
+    const Held helds[] = {
+        { sword,                     combat::WEAPON_IRON_SWORD, "меч"   },
+        { items::ITEM_TORCH,         combat::WEAPON_NONE,       "факел" },
+        { items::ITEM_STONE_PICKAXE, combat::WEAPON_NONE,       "кирка" },
+    };
+    for (const Held& h : helds) {
+        eq->weaponId = h.weapon;
+        inv->hotbarSlot(0) = h.weapon == combat::WEAPON_NONE ? items::ItemStack{ h.item, 1, {} } : items::ItemStack{};
+        const u32 mesh = nr.heldMesh(h.item);
+        const render::VoxelModel& model = items::itemModel(h.item);
+        u32 shown = 0, cases = 0, offCenter = 0, low = 0, right = 0;
+        f32 worstY = -9.f;
+        bool headless = true;
+        for (f32 yaw : { 0.f, 2.3f })
+            for (f32 pitch = -1.45f; pitch <= 1.41f; pitch += 0.29f) {
+                frameOf(yaw, pitch);
+                u32 body = 0;
+                const render::VoxelModelInstance* held = nullptr;
+                for (const auto& [msh, inst] : nr.frame()) {
+                    if (msh == mesh) held = &inst;
+                    else ++body;
+                }
+                headless = headless && body == visible - 1 && nr.shadowOnly().size() == 1;
+                if (!held) { headless = false; continue; }
+                // Вещь — отрезок от хвата к дальнему концу модели.
+                const glm::quat q(held->rot.w, held->rot.x, held->rot.y, held->rot.z);
+                const f32 vs = model.voxelSize;
+                const glm::vec3 grip = held->pos + q * render::gripPoint(model, items::heldUpright(h.item));
+                glm::vec3 far = grip;
+                for (int c = 0; c < 8; ++c) {
+                    const glm::vec3 corner{ ((c & 1) ? 0.5f : -0.5f) * (f32)model.sx * vs,
+                                            ((c & 2) ? 1.f : 0.f) * (f32)model.sy * vs,
+                                            ((c & 4) ? 0.5f : -0.5f) * (f32)model.sz * vs };
+                    const glm::vec3 w = held->pos + q * corner;
+                    if (glm::length(w - grip) > glm::length(far - grip)) far = w;
+                }
+                for (f32 aspect : { 16.f / 9.f, 4.f / 3.f, 2.2f }) {
+                    const glm::mat4 vp = clip(yaw, pitch, aspect);
+                    bool in = false, centered = false, high = false, left = false;
+                    for (int k = 0; k <= 16; ++k) {
+                        const glm::vec3 a = ndc(vp, glm::mix(grip, far, (f32)k / 16.f));
+                        if (a.z < 0.1f || std::fabs(a.x) > 1.f || std::fabs(a.y) > 1.f) continue;
+                        in = true;
+                        centered = centered || glm::length(glm::vec2(a)) < 0.15f;
+                        high = high || a.y > 0.f;
+                        left = left || a.x < 0.f;
+                        worstY = std::max(worstY, a.y);
+                    }
+                    ++cases;
+                    shown += in ? 1u : 0u;
+                    offCenter += in && !centered ? 1u : 0u;
+                    low += in && !high ? 1u : 0u;
+                    right += in && !left ? 1u : 0u;
+                }
+            }
+        std::snprintf(m, sizeof(m), "%s: в кадре %u из %u (наклон −83°…+81°, три экрана); прицел свободен %u, "
+                      "в нижней половине %u (выше всего %.2f), справа %u", h.name, shown, cases, offCenter, low,
+                      (double)worstY, right);
+        check(shown == cases && offCenter == cases && low == cases && right == cases, m);
+        std::snprintf(m, sizeof(m), "%s: голова своего тела — не в кадре, а в тени", h.name);
+        check(headless, m);
+    }
+
+    // ---- 3. Под ногами — грудь и ноги, камера не внутри тела ----
+    {
+        eq->weaponId = combat::WEAPON_IRON_SWORD;
+        const f32 pitch = -1.4f;
+        frameOf(0.f, pitch);
+        const glm::mat4 vp = clip(0.f, pitch, 16.f / 9.f);
+        const glm::vec3 back = -render::firstPersonBack(pitch) * glm::vec3(0.f, 0.f, 1.f);
+        entity::Pose pose;
+        anim::AnimState st;
+        st.hold = 1.f;
+        st.holdAt = render::firstPersonReach(pitch);
+        anim::poseFor(rg, pose, st);
+        entity::ResolvedPart parts[entity::MAX_PARTS];
+        const u8 n = entity::resolve(rg, pose, feet + back, 0.f, parts, entity::MAX_PARTS);
+        bool chest = false, legs = false;
+        f32 nearest = 9.f;
+        u8 w = 0;
+        for (u8 i = 0; i < rg.count && w < n; ++i) {
+            if (!rg.parts[i].visible) continue;
+            const entity::ResolvedPart& p = parts[w++];
+            const entity::PartRole r = rg.parts[i].role;
+            if (r == entity::PartRole::Head) continue;
+            const glm::vec3 l = glm::inverse(p.rot) * (eye - p.center);
+            nearest = std::min(nearest, glm::length(l - glm::clamp(l, -p.size * 0.5f, p.size * 0.5f)));
+            // Грудь — середина передней грани торса; ноги — низ голени.
+            const glm::vec3 probe = r == entity::PartRole::Torso
+                ? p.center + p.rot * glm::vec3(0.f, 0.f, p.size.z * 0.5f)
+                : p.center - p.rot * glm::vec3(0.f, p.size.y * 0.5f, 0.f);
+            const glm::vec3 a = ndc(vp, probe);
+            const bool inFrame = a.z > 0.1f && std::fabs(a.x) < 1.f && std::fabs(a.y) < 1.f;
+            if (r == entity::PartRole::Torso) chest = inFrame;
+            if (r == entity::PartRole::LowerLegFL || r == entity::PartRole::LowerLegFR) legs = legs || inFrame;
+        }
+        std::snprintf(m, sizeof(m), "глядя под ноги, в кадре грудь и ноги; до ближней части тела %.2f блока",
+                      (double)nearest);
+        check(chest && legs && nearest > 0.15f, m);
+    }
+
+    // ---- 4. Удары, защита, жест сбора и финишер — в кадре ----
+    //
+    // От первого лица их ведёт кисть (render::firstPersonReach): удар
+    // проходит через кадр, и ни кисть, ни вещь не подходят к камере
+    // ближе её ближней плоскости.
+    {
+        auto* g = reg.get<player::Gesture>(me);
+        auto* ws = reg.get<combat::WeaponState>(me);
+        check(g && ws, "у игрока есть жест и замах");
+        if (g && ws) {
+            const f32 pitch = -0.5f;
+            const glm::mat4 vp = clip(0.f, pitch, 16.f / 9.f);
+            auto inFrame = [&](const glm::vec3& w) {
+                const glm::vec3 a = ndc(vp, w);
+                return a.z > 0.1f && std::fabs(a.x) < 1.f && std::fabs(a.y) < 1.f;
+            };
+            // Пустая рука: кисть — нижний конец предплечья, третья часть
+            // кадра (торс, плечо, предплечье; голова — в тени).
+            eq->weaponId = combat::WEAPON_NONE;
+            inv->hotbarSlot(0) = items::ItemStack{};
+            auto hand = [&]() {
+                frameOf(0.f, pitch);
+                return nr.frame().size() >= 3 && inFrame(nr.frame()[2].second.pos);
+            };
+            const bool idle = hand();
+            g->reach = 0.5f;                       // середина жеста — рука вытянута
+            const bool gather = hand();
+            g->reach = 0.f;
+            ws->swingAnim = 1.f;                   // кулак прошёл сквозь цель
+            const bool punch = hand();
+            ws->swingAnim = 0.f;
+            check(!idle && gather && punch,
+                  "пустая рука в покое опущена, на жесте сбора и ударе кулаком — в кадре");
+
+            // Меч: удар, финишер и защита.
+            eq->weaponId = combat::WEAPON_IRON_SWORD;
+            const u32 mesh = nr.heldMesh(sword);
+            const render::VoxelModel& model = items::itemModel(sword);
+            u32 seen = 0, samples = 0, tooClose = 0;
+            auto look = [&]() {
+                frameOf(0.f, pitch);
+                for (const auto& [msh, inst] : nr.frame()) {
+                    if (msh != mesh) continue;
+                    const glm::quat q(inst.rot.w, inst.rot.x, inst.rot.y, inst.rot.z);
+                    const glm::vec3 grip = inst.pos + q * render::gripPoint(model, false);
+                    const glm::vec3 tip = inst.pos + q * glm::vec3(0.5f * (f32)model.sx * model.voxelSize, 0.f, 0.f);
+                    bool any = false;
+                    for (int k = 0; k <= 8; ++k) {
+                        const glm::vec3 w = glm::mix(grip, tip, (f32)k / 8.f);
+                        any = any || inFrame(w);
+                        tooClose += glm::length(w - eye) < 0.12f ? 1u : 0u;
+                    }
+                    ++samples;
+                    seen += any ? 1u : 0u;
+                    return any;
+                }
+                ++samples;
+                return false;
+            };
+            bool strike = true;
+            for (f32 a = -1.f; a <= 1.001f; a += 0.25f) {
+                ws->swingAnim = a;
+                const bool in = look();
+                if (a > 0.f) strike = strike && in;
+            }
+            ws->swingAnim = 0.f;
+            g->finisherForm = (u8)combat::FinisherForm::Sweep;
+            for (f32 left = 1.f; left > 0.f; left -= 0.1f) {
+                g->finisher = left;
+                look();
+            }
+            g->finisher = 0.f;
+            auto* gs = reg.get<combat::GuardState>(me);
+            if (gs) gs->pose = 1.f;
+            const bool guard = gs && look();
+            if (gs) gs->pose = 0.f;
+            std::snprintf(m, sizeof(m), "меч: в ударе, финишере и защите в кадре %u из %u положений, удар — весь; "
+                          "ближе 0,12 блока к камере — %u", seen, samples, tooClose);
+            check(strike && guard && seen * 10 >= samples * 7 && tooClose == 0, m);
+        }
+    }
+
+    // ---- 5. Чужое тело — с головой (Р3); камера снаружи — своё тоже ----
+    {
+        player::Player other;
+        other.init(reg, glm::vec3(4.5f, 64.f, 0.5f));
+        frameOf(0.f, 0.f);
+        const usize firstPersonFrame = nr.frame().size();
+        nr.setEyes({ false, me, 0.f, 0.f });
+        nr.rebuild(reg, 0.f, true);
+        const usize outside = nr.frame().size();
+        nr.setEyes({ true, ecs::Entity{}, 0.f, 0.f });
+        nr.rebuild(reg, 0.f, true);
+        const usize debugCam = nr.frame().size();
+        std::snprintf(m, sizeof(m), "в глазах: своё без головы, второй участник целиком (%zu частей); "
+                      "снаружи — оба целиком (%zu); прибитая камера — никого (%zu)",
+                      firstPersonFrame, outside, debugCam);
+        check(firstPersonFrame + 1 == outside && nr.shadowOnly().empty() && debugCam == 0, m);
     }
 }
 

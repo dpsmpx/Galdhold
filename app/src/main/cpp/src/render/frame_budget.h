@@ -15,6 +15,7 @@
 #pragma once
 #include "../core/types.h"
 #include "../config/graphics.h"
+#include <array>
 #include <vector>
 
 namespace render {
@@ -98,6 +99,21 @@ public:
     /// мир) иначе снижала бы графику на всю сессию. Кончилась догрузка,
     /// и кадр снова с запасом (UP_FRAC, UP_HOLD_SEC) — ступень
     /// возвращается.
+    /// Доля времени ниже 30 кадров (решение автора 22 октября 2026). Окно
+    /// в 2 с и среднее по нему не судили догрузку короче окна с
+    /// перерывами длиннее LOAD_QUIET_SEC, сколько бы её ни было (1,9 с
+    /// при 15 кадрах и 0,5 с тишины — около 80% времени ниже 30), и
+    /// кадров-рывков не видели вовсе. Теперь страж ещё и копит время за
+    /// последнюю минуту (SHARE_SEC, посекундно): сколько его ушло на кадры
+    /// медленнее 30 в секунду — с догрузкой любой длины и с рывками.
+    /// Доля SHARE_DOWN и больше — ступень вниз; судить начинает, когда
+    /// накоплено SHARE_MIN_SEC. Рывок идёт в долю не дольше HITCH_CAP_SEC:
+    /// окно, ушедшее в фон без отметки, — не минута недобора. Назад такая
+    /// ступень не запрещена: недобор урывками, а не ровный.
+    static constexpr u32 SHARE_SEC     = 60;
+    static constexpr f32 SHARE_MIN_SEC = 20.f;
+    static constexpr f32 SHARE_DOWN    = 0.30f;
+    static constexpr f32 HITCH_CAP_SEC = 1.f;
     static constexpr f32 UP_FRAC     = 0.60f;  ///< ниже — запас
     static constexpr f32 TWO_STEPS   = 1.25f;  ///< медиана выше бюджета во столько — две ступени
     static constexpr f32 THREE_STEPS = 1.6f;   ///< во столько — три
@@ -127,6 +143,9 @@ public:
     /// Итог последнего закрытого окна, мс: медиана (время GPU или
     /// интервал) или средний интервал у стража; 0 — окон ещё не было.
     f32 lastWindowMs() const { return lastWindow_; }
+    /// Доля времени ниже 30 кадров за накопленное окно (страж); 0 — пока
+    /// не судил.
+    f32 lastShare() const { return lastShare_; }
 
 private:
     u32   depth_ = 0;
@@ -149,6 +168,16 @@ private:
     /// В текущем окне были кадры догрузки — спуск по нему назад не
     /// запрещает (LOAD_QUIET_SEC).
     bool  windowLoading_ = false;
+    /// Доля времени ниже 30 кадров (страж): посекундные корзины за
+    /// SHARE_SEC — всё время и медленное; текущая секунда — копится.
+    std::array<f32, SHARE_SEC> shareTotal_{};
+    std::array<f32, SHARE_SEC> shareSlow_{};
+    u32   shareAt_ = 0, shareFilled_ = 0;
+    f32   curTotal_ = 0.f, curSlow_ = 0.f;
+    f32   lastShare_ = 0.f;
+    void  clearShare();
+    /// Кадр в долю времени; true — глубина сменилась.
+    bool  shareFrame(f32 ms, f32 budgetMs, f32 dt);
 };
 
 /// Динамическое разрешение: внутренний масштаб между min и max.

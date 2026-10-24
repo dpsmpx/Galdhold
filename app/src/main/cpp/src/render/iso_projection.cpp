@@ -69,9 +69,11 @@ Camera makeCamera(const Box& box, View v, f32 pixelsPerUnit, u32 maxSide) {
     const f32 nearZ = minZ - 1.f;
     const f32 farZ  = maxZ + 1.f;
 
+    // Ближняя и дальняя — местами: обратная глубина, как у игровой
+    // камеры, — конвейеры у снимка те же (vk::PipelineDesc::depthCompare).
     cam.proj = glm::ortho(cx - halfW, cx + halfW,
                           cy - halfH, cy + halfH,
-                          nearZ, farZ);
+                          farZ, nearZ);
     // Как и в игровой камере: в координатах отсечения Vulkan ось Y
     // смотрит вниз. Одно и то же правило, записанное в двух местах, —
     // но правило это Vulkan'а, а не наше, и общего кода у матриц нет.

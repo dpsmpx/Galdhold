@@ -113,6 +113,13 @@ struct CameraUbo {
     glm::mat4 shadowMat[3];
     glm::vec4 water;
     glm::vec4 clouds;
+    // Живая вода (render/live_water.h): gpubench кладёт нули — часы
+    // стоят, начало отсчёта — начало мира.
+    glm::vec4 waterOrigin;
+    glm::vec4 waterRipple;
+    glm::vec4 waterFlow;
+    glm::vec4 waterChurn;
+    glm::vec4 waterAxis[6];
 };
 
 u32 findMem(VkPhysicalDevice phys, u32 bits, VkMemoryPropertyFlags want) {

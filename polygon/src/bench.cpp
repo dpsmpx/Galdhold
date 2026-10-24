@@ -147,8 +147,11 @@ int runBench(const char* filter) {
     auto center = makeChunk(0, 0);
     auto nx = makeChunk(-1, 0), px = makeChunk(1, 0);
     auto nz = makeChunk(0, -1), pz = makeChunk(0, 1);
+    auto nxnz = makeChunk(-1, -1), pxnz = makeChunk(1, -1);
+    auto nxpz = makeChunk(-1, 1), pxpz = makeChunk(1, 1);
     world::ChunkNeighbors nb{};
     nb.nx = nx.get(); nb.px = px.get(); nb.nz = nz.get(); nb.pz = pz.get();
+    nb.nxnz = nxnz.get(); nb.pxnz = pxnz.get(); nb.nxpz = nxpz.get(); nb.pxpz = pxpz.get();
 
     // ---- Меширование ----
     std::printf("\nмеширование и вершины\n");

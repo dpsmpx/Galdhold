@@ -43,6 +43,7 @@
 #include "render/iso_projection.h"
 #include "render/iso_save.h"
 #include "render/iso_snapshot.h"
+#include "render/ladder_look.h"
 #include "render/ladder_sweep.h"
 #include "render/lights.h"
 #include "render/pass_sweep.h"
@@ -1016,8 +1017,10 @@ void testFrameBudgetControllers() {
             check(fell && deep >= 1 && once.depth() == 0, m);
             // Граница перерыва (LOAD_QUIET_SEC): догрузка по 1,5 с при
             // 15 кадрах с перерывами чуть короче 0,5 с — одна догрузка, и
-            // страж её судит; с перерывами чуть длиннее — каждый раз новая,
-            // короче окна, и мимо.
+            // страж её судит окном; с перерывами чуть длиннее — каждая
+            // догрузка своя и короче окна, но времени ниже 30 кадров — две
+            // трети, и страж судит её долей (решение автора 22 октября
+            // 2026, AutoTune::SHARE_DOWN).
             auto withGaps = [&](f32 gap) {
                 AutoTune a{FLOOR};
                 a.reset(0, 20);
@@ -1031,8 +1034,54 @@ void testFrameBudgetControllers() {
             };
             check(withGaps(AutoTune::LOAD_QUIET_SEC - 0.1f) >= 1,
                   "перерывы короче LOAD_QUIET_SEC — та же догрузка: страж судит");
-            check(withGaps(AutoTune::LOAD_QUIET_SEC + 0.1f) == 0,
-                  "перерывы длиннее — каждая догрузка своя и короче окна: мимо");
+            check(withGaps(AutoTune::LOAD_QUIET_SEC + 0.1f) >= 1,
+                  "перерывы длиннее — догрузки короче окна, но две трети времени ниже 30: страж судит долей");
+            // Долг проверяющего (10 октября 2026): догрузка по 1,9 с при 15
+            // кадрах и 0,5 с тишины — около 80% времени ниже 30 — окном не
+            // судилась никогда.
+            {
+                AutoTune a{FLOOR};
+                a.reset(0, 20);
+                f32 tg = 0.f;
+                bool down = false;
+                while (tg < 120.f && !down) {
+                    for (f32 x = 0.f; x < 1.9f && !down; x += s15, tg += s15)
+                        down = a.addFrame(s15 * 1000.f, floorMs, s15, false, true, true, true);
+                    for (f32 x = 0.f; x < 0.5f && !down; x += 1.f / 60.f, tg += 1.f / 60.f)
+                        down = a.addFrame(1000.f / 60.f, floorMs, 1.f / 60.f, false, true, true, false);
+                }
+                std::snprintf(m, sizeof(m), "догрузка 1,9 с при 15 кадрах и 0,5 с тишины — страж вниз через "
+                              "%.0f с (ниже 30 — %.0f%% времени)", (double)tg, (double)(a.lastShare() * 100.f));
+                check(down && a.depth() >= 1 && tg < AutoTune::WARMUP_SEC + AutoTune::SHARE_MIN_SEC + 3.f, m);
+            }
+            // Рывки: ровные 60 кадров и рывок по 0,6 с каждые 1,5 с — кадров
+            // в секунду в среднем мало, а прежде рывки (дольше 0,25 с) не
+            // мерились вовсе. Редкий рывок — по-прежнему мимо (выше).
+            {
+                AutoTune a{FLOOR};
+                a.reset(0, 20);
+                f32 th = 0.f;
+                bool down = false;
+                while (th < 120.f && !down) {
+                    down = a.addFrame(600.f, floorMs, 0.6f, false, true, true, false);
+                    th += 0.6f;
+                    for (f32 x = 0.f; x < 0.9f && !down; x += 1.f / 60.f, th += 1.f / 60.f)
+                        down = a.addFrame(1000.f / 60.f, floorMs, 1.f / 60.f, false, true, true, false);
+                }
+                check(down && a.depth() >= 1, "частые рывки по 0,6 с — страж вниз: рывки меряются");
+            }
+            // Окно, ушедшее в фон без отметки: один «кадр» в 30 с — в долю
+            // идёт не дольше HITCH_CAP_SEC, и минута ровных 60 — без смен.
+            {
+                AutoTune a{FLOOR};
+                a.reset(0, 20);
+                for (f32 t0 = 0.f; t0 < 10.f; t0 += 1.f / 60.f)
+                    a.addFrame(1000.f / 60.f, floorMs, 1.f / 60.f, false, true, true, false);
+                a.addFrame(30000.f, floorMs, 30.f, false, true, true, false);
+                for (f32 t0 = 0.f; t0 < 60.f; t0 += 1.f / 60.f)
+                    a.addFrame(1000.f / 60.f, floorMs, 1.f / 60.f, false, true, true, false);
+                check(a.depth() == 0, "долгая пауза одним кадром — в долю не дольше секунды: без смен");
+            }
             // Автонастройка мерит игру, а не загрузку: догрузку не судит.
             AutoTune tuneLoad;
             tuneLoad.reset(0, 20);
@@ -1040,9 +1089,13 @@ void testFrameBudgetControllers() {
                 tuneLoad.addFrame(100.f, 1000.f / 60.f, 0.1f, false, true, false, true);
             check(tuneLoad.depth() == 0, "автонастройка догрузку не судит");
             const std::string rs = readSource("app/src/main/cpp/src/render/render_system.cpp");
-            check(rs.find("floor_.addFrame(dt * 1000.f, FLOOR_BUDGET_MS, dt, hitch, true, true, uploading)") !=
+            check(rs.find("floor_.addFrame(interval * 1000.f, FLOOR_BUDGET_MS, interval, false, true, true, uploading)") !=
                       std::string::npos,
-                  "игра даёт стражу догрузку отдельно от рывка");
+                  "игра даёт стражу настоящий интервал кадра (с рывками) и догрузку отдельно");
+            const std::string ms = readSource("app/src/main/cpp/src/main.cpp");
+            check(ms.find("render->setFrameInterval(frameInterval_);") != std::string::npos &&
+                      ms.find("frameInterval_ = std::max(dt, 0.f);") != std::string::npos,
+                  "игра меряет интервал до обрезки dt и отдаёт его рендеру");
         }
         // Запас держится — назад к выбранному, но не туда, откуда
         // в этой сессии спускались.
@@ -1107,6 +1160,41 @@ void testFrameBudgetControllers() {
         check(sameQuality(tuned(hi, 0), hi) && sameQuality(tuned(hi, ladder, 4), tuned(hi, 4)),
               "глубина 0 — выбранное как есть; готовая лестница даёт то же");
         check(tuned(hi, 1000).renderScale == bottom.renderScale, "глубже лестницы — её низ");
+        // Дальность прорисовки и существ — в конце при любой заметности
+        // (ответ автора 24 октября 2026): это то, что игрок видит в игре,
+        // а не вид картинки. Кроме добавки «Максимума» — дальности сверх
+        // 12: она снимается среди первых, «Максимум» сперва возвращается к
+        // High (ответ автора 24 октября 2026, ROADMAP 3.5.1).
+        GraphicsSettings mx;
+        mx.preset = GraphicsPreset::Maximum;
+        mx.viewDistanceLimit = 24;   // мини-замер устройства: дальше 12
+        applyPreset(mx);
+        bool sightLast = true;
+        for (const GraphicsSettings& g : { hi, low, mx }) {
+            bool sight = false;
+            for (const TuneStep& st : tuneLadder(g)) {
+                if (st.maximumOnly) continue;
+                if (tuneKnobIsSight(st.knob)) sight = true;
+                else if (sight) sightLast = false;
+            }
+        }
+        check(sightLast && tuneKnobIsSight(TuneKnob::ViewDistance) &&
+                  tuneKnobIsSight(TuneKnob::EntityDistance) && !tuneKnobIsSight(TuneKnob::Shadows),
+              "дальность и существа — в конце лестницы у Low, High и «Максимума»");
+        const std::vector<TuneStep> mxLadder = tuneLadder(mx);
+        usize mxSafe = mxLadder.size();
+        for (usize i = 0; i < mxLadder.size(); ++i)
+            if (mxLadder[i].maximumOnly && mxLadder[i].knob == TuneKnob::ViewDistance) mxSafe = i;
+        bool mxFirst = mxSafe < mxLadder.size() && mx.viewDistance > VIEW_DISTANCE_SAFE;
+        for (usize i = 0; i < mxSafe && mxFirst; ++i) {
+            const TuneKnob k = mxLadder[i].knob;
+            mxFirst = k == TuneKnob::FloraFar || k == TuneKnob::ShadowFlora ||
+                      k == TuneKnob::ObjectDetail || k == TuneKnob::AntiAliasing ||
+                      k == TuneKnob::Shadows;
+        }
+        check(mxFirst && tuned(mx, (u32)mxSafe + 1).viewDistance == VIEW_DISTANCE_SAFE &&
+                  tuned(mx, (u32)mxSafe + 1).renderScale == mx.renderScale,
+              "«Максимум» сперва снимает свои добавки, дальность сверх 12 — тоже, до разрешения");
     }
 
     // ---- DynamicResolution ----
@@ -4584,6 +4672,108 @@ void testWorldCatalog() {
 // что идёт в замер и итог «каждая ступень не дороже предыдущей» — по
 // подставному времени кадра. Цену на настоящем Vulkan меряет прогон
 // игры без окна в hostcheck («Лестница графики на lavapipe»).
+// Развёртка заметности ступеней лестницы (render::LadderLook, ROADMAP
+// 3.5.2): план снимков, цепочки параметра, контрольный повтор и порядок
+// «однозначно во всех сценах» — на искусственных кадрах.
+void testLadderLook() {
+    group("render: заметность ступеней лестницы");
+    using L = render::LadderLook;
+    using namespace config;
+    constexpr u32 W = 20, H = 10;
+    // Кадр: серый, первые `n` точек сдвинуты на `by`.
+    auto frame = [](u32 n, i32 by) {
+        std::vector<u8> f(W * H * 4, 100);
+        for (u32 i = 0; i < n && i < W * H; ++i)
+            for (u32 c = 0; c < 3; ++c) f[i * 4 + c] = (u8)(100 + by);
+        return f;
+    };
+    // Прогнать: `shotOf(scene, rung)` — кадр снимка ступени (-1 — выбранная
+    // графика, -2 — повтор). Ступень снимка — по настройкам развёртки.
+    auto run = [&](L& look, const std::vector<TuneStep>& ladder, u32 scenes, auto shotOf) {
+        GraphicsSettings chosen;
+        chosen.preset = GraphicsPreset::Maximum;
+        applyPreset(chosen);
+        look.start(ladder, scenes);
+        u32 starts = 0;
+        for (u32 f = 0; f < 10000 && look.active(); ++f) {
+            if (look.takeSceneStart()) ++starts;
+            if (!look.wantShot(L::WARM_SEC, false)) continue;
+            // Какая ступень у этого снимка — по тому, что развёртка рисует.
+            const GraphicsSettings g = look.settings(chosen);
+            i32 rung = look.shot() == 0 ? -1 : -2;
+            for (u32 i = 0; i < (u32)ladder.size() && rung == -2; ++i) {
+                std::vector<TuneStep> chain;
+                for (u32 k = 0; k <= i; ++k)
+                    if (ladder[k].knob == ladder[i].knob) chain.push_back(ladder[k]);
+                if (!sameQuality(g, chosen) && sameQuality(g, tuned(chosen, chain, (u32)chain.size())))
+                    rung = (i32)i;
+            }
+            look.addShot(shotOf(look.scene(), rung), W, H);
+        }
+        return starts;
+    };
+    const std::vector<TuneStep> ladder = {
+        { TuneKnob::Shadows, (i32)ShadowQuality::Low },
+        { TuneKnob::Shadows, (i32)ShadowQuality::Off },
+        { TuneKnob::Sky,     (i32)SkyQuality::Low },
+    };
+    // Тени Low — 10 точек, Off — ещё 10 сверх Low, небо — 100 точек.
+    L look;
+    const u32 starts = run(look, ladder, 2, [&](u32, i32 rung) {
+        return rung == 0 ? frame(10, 20) : rung == 1 ? frame(20, 20) : rung == 2 ? frame(100, 20)
+                                                                          : frame(0, 0);
+    });
+    char m[200];
+    std::snprintf(m, sizeof m, "две сцены, снимков в сцене %u: выбранная, три ступени, повтор",
+                  look.shotsPerScene());
+    check(look.finished() && starts == 2 && look.shotsPerScene() == 5, m);
+    check(std::fabs(look.changedPct(0, 0) - 5.f) < 0.01f && std::fabs(look.changedPct(1, 2) - 50.f) < 0.01f,
+          "заметность ступени — доля сдвинутых точек от выбранной графики");
+    check(std::fabs(look.changedPct(0, 1) - 5.f) < 0.01f,
+          "звено цепочки — от предыдущего звена своего параметра, а не от выбранной");
+    check(look.noisePct(0) == 0.f && look.noisePct(1) == 0.f && look.misordered().empty() && look.passed(),
+          "повтор совпал, заметное — позже незаметного: проходит");
+
+    // Заметное раньше незаметного во всех сценах — провал; хоть в одной
+    // наоборот — вывод неоднозначен, не провал.
+    const std::vector<TuneStep> skyFirst = {
+        { TuneKnob::Sky,     (i32)SkyQuality::Low },
+        { TuneKnob::Shadows, (i32)ShadowQuality::Low },
+    };
+    L bad;
+    run(bad, skyFirst, 2, [&](u32, i32 rung) {
+        return rung == 0 ? frame(100, 20) : rung == 1 ? frame(10, 20) : frame(0, 0);
+    });
+    check(bad.misordered() == std::vector<std::pair<u32, u32>>({ { 0u, 1u } }) && !bad.passed(),
+          "ступень, во всех сценах заметнее более поздней, названа");
+    L mixed;
+    run(mixed, skyFirst, 2, [&](u32 s, i32 rung) {
+        if (rung == 0) return frame(s == 0 ? 100 : 0, 20);   // ночью неба не видно
+        return rung == 1 ? frame(10, 20) : frame(0, 0);
+    });
+    check(mixed.misordered().empty(), "сцены расходятся — порядок не решается замером");
+    // Дальность — в конце при любой заметности.
+    const std::vector<TuneStep> sightFirst = {
+        { TuneKnob::ViewDistance, TUNE_MIN_VIEW_DISTANCE },
+        { TuneKnob::Sky,          (i32)SkyQuality::Low },
+    };
+    L sight;
+    run(sight, sightFirst, 1, [&](u32, i32 rung) {
+        return rung == 0 ? frame(100, 20) : rung == 1 ? frame(10, 20) : frame(0, 0);
+    });
+    check(sight.misordered().empty(), "дальность с видом картинки не сравнивается");
+    // Повтор разошёлся с первым кадром — замер шумит.
+    L noisy;
+    run(noisy, ladder, 1, [&](u32, i32 rung) { return rung == -2 && noisy.shot() > 0 ? frame(5, 20)
+                                                                                     : frame(0, 0); });
+    check(noisy.noisePct(0) > L::NOISE_PCT && !noisy.passed(), "шумный повтор — провал");
+    // Пока сцена идёт, мир не стоит и снимков нет.
+    L warm;
+    warm.start(ladder, 1);
+    check(!warm.worldFrozen() && !warm.wantShot(L::WARM_SEC * 0.5f, false) && !warm.worldFrozen(),
+          "сцена сперва идёт: мир не стоит, снимков нет");
+}
+
 void testLadderSweep() {
     group("render: развёртка лестницы графики");
     using S = render::LadderSweep;
@@ -5120,6 +5310,7 @@ int main(int argc, char** argv) {
     RUN(testShadowCascades);
     RUN(testPassSweepMasks);
     RUN(testLadderSweep);
+    RUN(testLadderLook);
     RUN(testClipboardLogTrimming);
     RUN(testDebugMetricsAggregation);
     RUN(testDebugThresholds);

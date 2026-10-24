@@ -8,6 +8,7 @@
 #include "../core/det_math.h"
 STRICT_FP_BEGIN
 #include "settlement.h"
+#include "situation.h"
 #include "stocks.h"
 #include "memory.h"
 #include "../content/random_streams.h"
@@ -400,7 +401,9 @@ bool baseline(const world::TerrainGenerator& terrain, i32 sx, i32 sz, u64 worldS
         Link l;
         l.to = settlementId(other.x, other.y);
         l.days = 1u + (u32)(r.length() / CARAVAN_BLOCKS_PER_DAY);
-        out.links.push_back(l);
+        l.road = r.path;
+        if (r.a != glm::ivec2{ sx, sz }) std::reverse(l.road.begin(), l.road.end());
+        out.links.push_back(std::move(l));
     }
     std::sort(out.links.begin(), out.links.end(),
               [](const Link& a, const Link& b) { return a.to < b.to; });
@@ -438,6 +441,7 @@ const char* eventName(EventType type) {
         case EventType::Left:           return "житель ушёл к соседям";
         case EventType::Arrived:        return "житель пришёл от соседей";
         case EventType::BossSlain:      return "хозяин подземелья пал";
+        case EventType::Answered:       return "на беду ответили";
         case EventType::Count:          break;
     }
     return "?";
@@ -1314,6 +1318,51 @@ const Settlement* Settlements::find(SettlementId id) const {
     return it != built_.end() ? &it->second : nullptr;
 }
 
+glm::vec3 alongRoad(const std::vector<glm::vec3>& path, f32 progress) {
+    if (path.empty()) return glm::vec3(0.f);
+    if (path.size() == 1) return path.front();
+    f32 total = 0.f;
+    for (usize i = 1; i < path.size(); ++i) total += glm::length(path[i] - path[i - 1]);
+    f32 left = std::clamp(progress, 0.f, 1.f) * total;
+    for (usize i = 1; i < path.size(); ++i) {
+        const f32 len = glm::length(path[i] - path[i - 1]);
+        if (left <= len || i + 1 == path.size())
+            return path[i - 1] + (path[i] - path[i - 1]) * (len > 0.f ? std::min(1.f, left / len) : 1.f);
+        left -= len;
+    }
+    return path.back();
+}
+
+u32 roadBends(const std::vector<glm::vec3>& path, f32 progress, std::vector<glm::vec3>& bends) {
+    bends.clear();
+    if (path.size() < 3) return 0;
+    f32 total = 0.f;
+    for (usize i = 1; i < path.size(); ++i) total += glm::length(path[i] - path[i - 1]);
+    const f32 done = std::clamp(progress, 0.f, 1.f) * total;
+    f32 at = 0.f;
+    bool found = false;
+    u32 next = 0;
+    for (usize i = 1; i + 1 < path.size(); ++i) {
+        at += glm::length(path[i] - path[i - 1]);
+        if (!found && at > done) { next = (u32)bends.size(); found = true; }
+        bends.push_back(path[i]);
+    }
+    return found ? next : (u32)bends.size();
+}
+
+std::vector<glm::vec3> roadPoints(const Settlement& s, SettlementId to, const glm::vec3& a,
+                                  const glm::vec3& b) {
+    std::vector<glm::vec3> out;
+    for (const Link& l : s.links) {
+        if (l.to != to || l.road.size() < 2) continue;
+        for (const glm::ivec2& p : l.road) out.push_back({ (f32)p.x + 0.5f, a.y, (f32)p.y + 0.5f });
+        out.front() = a;
+        out.back() = b;
+        return out;
+    }
+    return { a, b };
+}
+
 void Settlements::caravans(std::vector<CaravanView>& out) const {
     const f64 day = (f64)world::DayCycle::DAY_LENGTH_SEC;
     for (const auto& [id, s] : built_)
@@ -1329,6 +1378,7 @@ void Settlements::caravans(std::vector<CaravanView>& out) const {
             v.key = caravanKey(id, c.to, c.arrives);
             v.a = glm::vec3(s.site.center) + glm::vec3(0.5f, 0.f, 0.5f);
             v.b = glm::vec3(to->second.site.center) + glm::vec3(0.5f, 0.f, 0.5f);
+            v.path = roadPoints(s, c.to, v.a, v.b);
             v.progress = (f32)std::clamp((now_ - leaves) / ((f64)days * day), 0.0, 1.0);
             v.cargo = c.cargo;
             out.push_back(std::move(v));
@@ -1361,6 +1411,7 @@ bool migrantView(const std::map<SettlementId, Settlement>& built, SettlementId f
     v.npcType = m.who.npcType;
     v.a = glm::vec3(s.site.center) + glm::vec3(0.5f, 0.f, 0.5f);
     v.b = glm::vec3(to->second.site.center) + glm::vec3(0.5f, 0.f, 0.5f);
+    v.path = roadPoints(s, m.to, v.a, v.b);
     v.progress = (f32)std::clamp((now - leaves) / ((f64)days * day), 0.0, 1.0);
     return true;
 }
@@ -1421,6 +1472,25 @@ bool Settlements::bossSlain(SettlementId where, u64 source, u64 siteKey) {
     record(s, EventType::BossSlain, dayOf(now_), source, siteKey, 0, events);
     s.touched = true;
     LOGI("Поселение (%d, %d): весть — хозяин подземелья пал", s.sx, s.sz);
+    return true;
+}
+
+bool Settlements::answer(SettlementId where, u64 source, u64 causeKey, EventId cause) {
+    auto it = built_.find(where);
+    if (it == built_.end() || causeKey == 0) return false;
+    Settlement& s = it->second;
+    // Ответ один, пока беда «недавняя» — то же окно, что у situationOf:
+    // второй раз номер того же ответа в тот же день уже в журнале. Звери
+    // логова притихают на SITUATION_RECENT_DAYS; вернулись позже — ответ
+    // на них новый, иначе угроза стояла бы вечно, а поручение о тех же
+    // зверях шло бы по кругу.
+    const u64 today = dayOf(now_);
+    const u64 since = today > SITUATION_RECENT_DAYS ? today - SITUATION_RECENT_DAYS : 0;
+    if (answered(s, causeKey, since)) return false;
+    std::vector<Event> events;
+    record(s, EventType::Answered, dayOf(now_), source, causeKey, cause, events);
+    s.touched = true;
+    LOGI("Поселение (%d, %d): на беду ответили", s.sx, s.sz);
     return true;
 }
 

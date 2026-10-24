@@ -72,6 +72,8 @@ struct ScreenOutcome {
     /// Ремесло: блок станка, которым сделано (WORKBENCH, ANVIL,
     /// ALCHEMY_TABLE); AIR — руками.
     u16  station = 0;
+    /// Что делали руками или как латали (crafting::Work) — так и звучит.
+    u8   work = 0;
 };
 
 /// Мир, в котором исполняется действие.

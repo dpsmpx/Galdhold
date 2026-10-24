@@ -24,6 +24,9 @@ layout(location = 0) out vec4      vColor;
 layout(location = 1) out vec3      vWorldPos;
 layout(location = 2) out vec2      vShade;
 layout(location = 3) out flat uint vInfo;
+// Точка на воде от начала отсчёта шума живой воды (см. voxel.vert):
+// здесь начало отсчёта — начало мира.
+layout(location = 5) out vec2      vWaterPos;
 
 void main() {
     vec2 uv = vec2((gl_VertexIndex << 1) & 2, gl_VertexIndex & 2);
@@ -47,4 +50,5 @@ void main() {
     // получается в несколько пикселей, как на настоящем склоне.
     vWorldPos = vec3(uv.x * 100.0, 40.0 + uv.y * 20.0, uv.y * 100.0);
     vShade    = vec2(0.75, 0.9);
+    vWaterPos = vWorldPos.xz;
 }

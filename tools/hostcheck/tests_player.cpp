@@ -3445,6 +3445,8 @@ void testArmorAndAccessories() {
     };
 
     // ---- 1. Предметы: место, прибавка, модель, рецепт, починка ----
+    // Русское имя — при русском языке, который проверка включает сама.
+    const RussianForTest ru;
     u32 bad = 0;
     const char* firstBad = nullptr;
     EquipBonus leatherSet, ironSet;
@@ -5446,12 +5448,17 @@ void testAbilitiesAreEarned() {
         for (int i = 0; i < 12 && !rs->finisherReady; ++i) rs->onHit(false);
         check(rs->finisherReady, "шкала полна");
         step({}, 1);
-        check(ab->has(progression::ABILITY_FINISHER) &&
-              (ab->takeFresh() & progression::ABILITY_FINISHER),
-              "шкала впервые полна — финишер получен");
-        check(audio::events().lastSound() == audio::SOUND_RESONANCE_READY,
-              "полная шкала — два звона: финишер готов");
-        audio::events().setEngine(nullptr);
+        // Финишер открывает кузнец (3.4.1, фаза 4; ответ автора 24 октября
+        // 2026): до его «Попробую» полная шкала только звенит, нажатие —
+        // ничего.
+        check(!ab->has(progression::ABILITY_FINISHER) &&
+                  audio::events().lastSound() == audio::SOUND_RESONANCE_STEP,
+              "до кузнеца полная шкала только звенит — финишера нет");
+        step(fin, 1);
+        check(rs->finisherReady, "и нажатие финишера ничего не тратит");
+        // Кузнец объяснил (его разговор — testBlacksmithExplainsResonance).
+        ab->grant(progression::ABILITY_FINISHER);
+        check((ab->takeFresh() & progression::ABILITY_FINISHER) != 0, "финишер — от кузнеца");
 
         // Финишер тратит Резонанс самого участника: шкала пуста, второе
         // нажатие ничего не делает. И пробивает защиту — по делу, а не
@@ -5465,10 +5472,20 @@ void testAbilitiesAreEarned() {
         check(bgBefore && bgBefore->up, "разбойник перед участником держит защиту");
         step(fin, 1);
         check(!rs->finisherReady && rs->value <= 0.f, "финишер потратил шкалу");
-        step({}, (int)(player::FINISHER_WINDUP_S * 60.f) + 2);   // замах (3.4.1, раздел 8)
+        // Самый первый — миг остановки на вершине замаха (3.4.1, фаза 5):
+        // за обычный замах удара ещё нет, через FIRST_FINISHER_HOLD_S — есть.
+        step({}, (int)(player::FINISHER_WINDUP_S * 60.f) + 2);
+        check(!ab->firstFinisherDone && bandit.valid() && reg.get<combat::GuardState>(bandit) &&
+                  reg.get<combat::GuardState>(bandit)->up,
+              "первый финишер ждёт на вершине замаха — удара ещё нет");
+        step({}, (int)(player::FIRST_FINISHER_HOLD_S * 60.f) + 2);
         const auto* bgAfter = bandit.valid() ? reg.get<combat::GuardState>(bandit) : nullptr;
         check(bgAfter && !bgAfter->up && bgAfter->pending == combat::GuardResult::Broken,
               "финишер пробивает поднятую защиту сразу — удар, который она не держит");
+        check(ab->firstFinisherDone && ab->takeFirstRelease() && !ab->takeFirstRelease() &&
+                  audio::events().lastSound() == audio::SOUND_RESONANCE_FIRST,
+              "первый финишер — свой аккорд и одна строка «Сталь ответила»");
+        audio::events().setEngine(nullptr);
         if (bandit.valid()) reg.destroy(bandit);
         const f32 cd = rs->finisherCooldown;
         step(fin, 1);
@@ -5484,9 +5501,9 @@ void testAbilitiesAreEarned() {
         save::ByteReader r(w.data());
         check(save::deserializePlayer(r, reg, pl.entity()), "игрок прочитан обратно");
         ab = reg.get<progression::Abilities>(pl.entity());
-        check(ab && ab->known == known && ab->resonanceAwoken && ab->fresh == 0 &&
-              !ab->awakeningFresh,
-              "способности и всплеск пережили сохранение; повторно о них не говорят");
+        check(ab && ab->known == known && ab->resonanceAwoken && ab->firstFinisherDone &&
+                  ab->fresh == 0 && !ab->awakeningFresh && !ab->firstReleaseFresh,
+              "способности, всплеск и первый финишер пережили сохранение; повторно о них не говорят");
     }
     jobs::gJobs.stop();
 
@@ -5553,7 +5570,7 @@ void testAbilitiesAreEarned() {
 // защита); полная шкала, оставшаяся с боя, его не даёт.
 // ------------------------------------------------------------
 void testNoFinisherInFirstFight() {
-    group("Резонанс: в первом бою — всплеск, финишер — после оружия от стража");
+    group("Резонанс: в первом бою — всплеск, финишер — от кузнеца");
 
     world::blocks();
     items::items();
@@ -5600,16 +5617,18 @@ void testNoFinisherInFirstFight() {
         check(!ab->has(progression::ABILITY_FINISHER),
               "полная шкала с первого боя финишера не даёт и после оружия от стража");
 
-        // ---- Шкала растаяла и наполнилась снова — финишер ----
+        // ---- Шкала растаяла и наполнилась снова — всё ещё только звон ----
+        // Финишер открывает кузнец (3.4.1, фаза 4; ответ автора 24 октября
+        // 2026), а не новое наполнение.
         step({}, 60 * 7);
         check(!rs->finisherReady && rs->value <= 0.f, "без ударов шкала растаяла");
         for (int i = 0; i < 9; ++i) rs->onHit(false);
         step({}, 1);
-        check(ab->has(progression::ABILITY_FINISHER) &&
-              (ab->takeFresh() & progression::ABILITY_FINISHER),
-              "новое наполнение после оружия от стража — финишер получен");
+        check(rs->finisherReady && !ab->has(progression::ABILITY_FINISHER),
+              "новое наполнение после оружия от стража финишера не даёт — его даёт кузнец");
+        ab->grant(progression::ABILITY_FINISHER);   // «Попробую» у кузнеца
         step(fin, 1);
-        check(!rs->finisherReady && rs->value <= 0.f, "и финишер тратит шкалу");
+        check(!rs->finisherReady && rs->value <= 0.f, "после кузнеца финишер тратит шкалу");
     }
     jobs::gJobs.stop();
 

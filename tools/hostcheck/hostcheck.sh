@@ -1188,6 +1188,55 @@ if [ -f /usr/share/vulkan/icd.d/lvp_icd.json ] || [ -n "${VK_ICD_FILENAMES:-}" ]
         fi
         echo "✓ потеря устройства: две пережиты (графика собрана заново), третья — слова игроку и выход; $(grep -E '^без окна:' "$OUT/game-devlost.log" | sed 's/^без окна: //')"
 
+        # ---- Сочетания настроек ----
+        #
+        # ROADMAP 4.2, шаги 3, 4, 8: игра без окна сама меняет настройки
+        # тем же путём, что меню (config::SettingsSweep, --settings-sweep,
+        # только с VOXEL_TEST_HOOKS): все пресеты, каждая пара значений
+        # графики и интерфейса хоть раз (попарно), крайности туда-обратно
+        # — и всё это дважды. Провал — ошибка слоя проверки (пересборка
+        # ресурсов при смене), прогон не дошёл до конца или второй проход
+        # прибавил памяти больше SettingsSweep::LEAK_MB (утечка при
+        # пересоздании).
+        echo "==> Сочетания настроек..."
+        SWEEP="$OUT/game-settings"
+        rm -rf "$SWEEP"; mkdir -p "$SWEEP"
+        printf '[Game]\nlog_to_file=1\n' > "$SWEEP/settings.cfg"
+        VK_ICD_FILENAMES="${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/lvp_icd.json}" \
+            "$GAME_BUILD/galdhold" --headless 40000 --settings-sweep --assets "$OUT" \
+            --assets "$PROJ/app/src/main/data" --data "$SWEEP" > "$OUT/game-settings.log" 2>&1
+        SWEEP_CODE=$?
+        if [ "$SWEEP_CODE" -ne 0 ] ||
+           ! grep -q "развёртка настроек: шагов [0-9]* пройдено" "$SWEEP/galdhold.log" ||
+           grep -q "развёртка настроек: ПРОВАЛ" "$SWEEP/galdhold.log" ||
+           ! grep -qE "^без окна:.*ошибок слоя проверки 0" "$OUT/game-settings.log"; then
+            echo "✗ Сочетания настроек: код $SWEEP_CODE"
+            grep -E "^без окна:" "$OUT/game-settings.log" | sed 's/^/    /'
+            grep -E "развёртка настроек: (ПРОВАЛ|шаг [0-9]+ из)" "$SWEEP/galdhold.log" 2>/dev/null |
+                tail -3 | sed 's/^/    /'
+            echo "    журнал: $SWEEP/galdhold.log"
+            exit 1
+        fi
+        echo "✓ $(grep -oE "развёртка настроек: шагов [0-9]+ пройдено.*" "$SWEEP/galdhold.log" | head -1); $(grep -E '^без окна:' "$OUT/game-settings.log" | sed 's/^без окна: //')"
+        # Перезапуск (шаг 4): тот же каталог — мир, сохранённый при выходе
+        # из развёртки, и настройки не по умолчанию поверх записанных
+        # (позже в файле — прав). Игра обязана продолжить мир, прочитать
+        # и применить настройки, и слой проверки молчит.
+        printf 'ui_scale=1.3000\nlanguage=ru\njoystick_left=0\ngraphics_preset=custom\nanti_aliasing=msaa4\nshadows=off\nview_distance=6\n' \
+            >> "$SWEEP/settings.cfg"
+        VK_ICD_FILENAMES="${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/lvp_icd.json}" \
+            "$GAME_BUILD/galdhold" --headless 120 --assets "$OUT" \
+            --assets "$PROJ/app/src/main/data" --data "$SWEEP" > "$OUT/game-settings2.log" 2>&1
+        SWEEP_CODE=$?
+        if [ "$SWEEP_CODE" -ne 0 ] || ! grep -q "Load OK" "$OUT/game-settings2.log" ||
+           ! grep -qE "графика: пресет custom.*сглаживание msaa4.*тени off" "$OUT/game-settings2.log" ||
+           ! grep -qE "^без окна:.*ошибок слоя проверки 0" "$OUT/game-settings2.log"; then
+            echo "✗ Перезапуск с прежними настройками: код $SWEEP_CODE"
+            grep -E "^без окна:|Load|Settings" "$OUT/game-settings2.log" | head -5 | sed 's/^/    /'
+            exit 1
+        fi
+        echo "✓ перезапуск: мир продолжен, настройки прочитаны и применены; $(grep -E '^без окна:' "$OUT/game-settings2.log" | sed 's/^без окна: //')"
+
         # ---- Лестница графики на lavapipe ----
         #
         # Автонастройка и страж 30 кадров (DECISIONS.md, Р15) снимают
@@ -1245,6 +1294,37 @@ if [ -f /usr/share/vulkan/icd.d/lvp_icd.json ] || [ -n "${VK_ICD_FILENAMES:-}" ]
             exit 1
         fi
         echo "✓ Лестница графики: ступеней в лестнице ${LADDER_STEPS}, кадр от ${LADDER_TOP} до ${LADDER_LOW} мс, ни одна не дороже предыдущей"
+
+        # ---- Заметность лестницы на lavapipe ----
+        #
+        # Лестница снимает сперва то, что глаз почти не видит (Р15). Цену
+        # ступени хост мерит неверно, заметность — нет: это разница самих
+        # кадров. Развёртка заметности (render::LadderLook) снимает кадр
+        # выбранной графики и с каждой ступенью в четырёх сценах — день и
+        # вечер у деревни, ночь с факелами и дождём, лес (ответ автора
+        # 24 октября 2026), — пока мир стоит. Провал — повтор кадра
+        # разошёлся с первым (замер шумит), ступень не снята или ранняя
+        # ступень во всех сценах заметнее поздней. Около двух минут.
+        echo "==> Заметность лестницы на lavapipe..."
+        LOOK="$OUT/game-look"
+        rm -rf "$LOOK"; mkdir -p "$LOOK"
+        printf '[Game]\nlog_to_file=1\n\n[Render]\ngraphics_ladder_look=1\nexit_after_sweep=1\n' \
+            > "$LOOK/settings.cfg"
+        if ! VK_ICD_FILENAMES="${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/lvp_icd.json}" \
+                "$GAME_BUILD/galdhold" --headless 40000 --assets "$OUT" \
+                --assets "$PROJ/app/src/main/data" --data "$LOOK" > "$OUT/game-look.log" 2>&1; then
+            echo "✗ Заметность лестницы: прогон игры без окна не дошёл до конца (журнал: $OUT/game-look.log)"
+            exit 1
+        fi
+        if ! grep -q "заметность лестницы: ни одна ступень не заметнее" "$OUT/game-look.log"; then
+            echo "✗ Заметность лестницы:"
+            grep -hE "заметность лестницы|^\[.\] +[0-9]+  |контрольный повтор" "$OUT/game-look.log" |
+                head -40 | sed 's/^/    /'
+            echo "    снимки: $LOOK/ladder_look"
+            exit 1
+        fi
+        LOOK_STEPS=$(grep -oE "заметность лестницы: ступеней в лестнице: [0-9]+" "$OUT/game-look.log" | grep -oE "[0-9]+$")
+        echo "✓ Заметность лестницы: ступеней ${LOOK_STEPS}, сцен 4, повтор кадра совпал, ни одна ступень не заметнее более поздней во всех сценах"
     else
         echo "==> Кадр игры без окна: пропущено (нет cmake)"
     fi

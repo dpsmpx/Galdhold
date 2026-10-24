@@ -79,11 +79,16 @@ enum SoundId : u16 {
     // ---- Взаимодействия (ROADMAP 3.3.8) ----
     // У каждой работы свой звук — из того, что в ней происходит:
     // чем по чему бьют, из чего вещь, в каком ритме идёт дело.
-    SOUND_CRAFT_HAND,       ///< руками, без станка: стук кремня, обвязка
+    SOUND_CRAFT_HAND,       ///< руками: оббить кремень или камень, обвязать
+    SOUND_CRAFT_HEW,        ///< руками: тесать дерево — срезы ножом и щепа
+    SOUND_CRAFT_ROAST,      ///< руками: жарить — шипение и треск жира
+    SOUND_CRAFT_BIND,       ///< руками: вязать — шорох волокна и затянутый узел
     SOUND_CRAFT_WORKBENCH,  ///< верстак: пила по дереву, киянка
     SOUND_CRAFT_ANVIL,      ///< наковальня с горном: мех, молот по стали
     SOUND_CRAFT_ALCHEMY,    ///< алхимический стол: варево и склянки
-    SOUND_REPAIR,           ///< починка: брусок по лезвию, проверка стуком
+    SOUND_REPAIR,           ///< починка стали: брусок по лезвию, проверка стуком
+    SOUND_REPAIR_STITCH,    ///< починка кожи: проколы шилом и протянутая нить
+    SOUND_REPAIR_PLANE,     ///< починка дерева: два хода рубанка и стук
     SOUND_EAT,              ///< еда: укус и жевание
     SOUND_DRINK,            ///< зелье: глотки и воздух в склянке
     SOUND_GATHER,           ///< сорвать растение: шорох и надлом стебля
@@ -103,6 +108,7 @@ enum SoundId : u16 {
     SOUND_RESONANCE_AWAKEN, ///< первое проявление: восходящий тон и аккорд
     SOUND_RESONANCE_STEP,   ///< шкала поднялась на ступень: тихий звон
     SOUND_RESONANCE_READY,  ///< шкала полна, финишер готов: два звона вверх
+    SOUND_RESONANCE_FIRST,  ///< самый первый финишер: аккорд мира поверх звука формы
 
     // --- Музыка (ТЗ 7: 3-4 трека с плавными переходами) ---
     /// Шум дождя: зацикленный, громкость идёт за силой осадков.
@@ -158,7 +164,7 @@ constexpr SoundId INTERACTION_SOUND_FIRST = SOUND_CRAFT_HAND;
 constexpr SoundId INTERACTION_SOUND_LAST  = SOUND_SPILL;
 /// Звуки Резонанса (ROADMAP 3.4.1) — подряд, synthResonance.
 constexpr SoundId RESONANCE_SOUND_FIRST = SOUND_FINISHER_BURST;
-constexpr SoundId RESONANCE_SOUND_LAST  = SOUND_RESONANCE_READY;
+constexpr SoundId RESONANCE_SOUND_LAST  = SOUND_RESONANCE_FIRST;
 
 /// Частота синтеза музыки.
 ///

@@ -1019,7 +1019,8 @@ void Context::beginScenePass() {
     // если проход неба выключен ради замера.
     VkClearValue clears[2];
     clears[0].color = {{ 0.45f, 0.62f, 0.85f, 1.0f }};
-    clears[1].depthStencil = { 1.0f, 0 };
+    // Обратная глубина: дальше всего — 0 (Camera::projection).
+    clears[1].depthStencil = { 0.0f, 0 };
     VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     if (scene_.valid()) {
         passExtent_          = scene_.extentFor(sceneScale_);
@@ -1042,7 +1043,8 @@ void Context::beginFinalPass() {
     if (passOpen_) endPass();
     VkClearValue clears[2];
     clears[0].color = {{ 0.f, 0.f, 0.f, 1.0f }};
-    clears[1].depthStencil = { 1.0f, 0 };
+    // Обратная глубина, как у сцены: дальше всего — 0.
+    clears[1].depthStencil = { 0.0f, 0 };
     VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     rp.renderPass        = finalPass_;
     rp.framebuffer       = framebuffers_[imgIdx_];

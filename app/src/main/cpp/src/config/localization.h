@@ -158,6 +158,10 @@ enum class StrKey : u16 {
     Gfx_PerfNormal,
     Gfx_PerfBad,
     Gfx_PerfCritical,
+    Gfx_CostTitle,
+    Gfx_CostLow,
+    Gfx_CostNoticeable,
+    Gfx_CostHigh,
 
     // --- Изометрический снимок мира ---
     Iso_Title, Iso_Open, Iso_Size, Iso_View, Iso_Preview,

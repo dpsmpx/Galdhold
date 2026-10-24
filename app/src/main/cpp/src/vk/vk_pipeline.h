@@ -63,6 +63,12 @@ struct PipelineDesc {
     VkFrontFace           frontFace  = VK_FRONT_FACE_COUNTER_CLOCKWISE;
     bool                  depthTest  = true;
     bool                  depthWrite = true;
+    /// Сравнение глубины. Сцена — обратная глубина (ближе — больше,
+    /// очистка в 0; render::Camera::projection): с ней float глубины
+    /// различает дальние поверхности, а прямая на 512 блоках давала
+    /// шаг в блок и мерцание. Карта теней — прямая: проекция у неё
+    /// ортографическая, точность ровная (render/shadow_map.cpp).
+    VkCompareOp           depthCompare = VK_COMPARE_OP_GREATER_OR_EQUAL;
     bool                  blend      = false;
 
     /// Phase 7: push constants

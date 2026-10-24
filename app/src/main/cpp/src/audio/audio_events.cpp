@@ -3,6 +3,7 @@
  * @brief Звук: движок AAudio, процедурные эффекты, динамическая музыка.
  */
 #include "audio_events.h"
+#include "../crafting/recipe.h"
 #include "../world/block_types.h"
 #include <algorithm>
 #include <cmath>
@@ -237,21 +238,38 @@ void AudioEvents::blockPlace(u16 /*blockId*/, const glm::vec3& worldPos) {
     say3D(SOUND_BLOCK_PLACE, worldPos, 0.7f);
 }
 
-void AudioEvents::craft(u16 stationBlock, const glm::vec3& worldPos) {
+void AudioEvents::craft(u16 stationBlock, crafting::Work work, const glm::vec3& worldPos) {
     if (!engine_) return;
     SoundId id = SOUND_CRAFT_HAND;
     switch (stationBlock) {
         case world::WORKBENCH:     id = SOUND_CRAFT_WORKBENCH; break;
         case world::ANVIL:         id = SOUND_CRAFT_ANVIL;     break;
         case world::ALCHEMY_TABLE: id = SOUND_CRAFT_ALCHEMY;   break;
-        default:                   break;
+        default:
+            // Руками — то, что делают: тешут, жарят, вяжут, оббивают.
+            switch (work) {
+                case crafting::Work::Hew:   id = SOUND_CRAFT_HEW;   break;
+                case crafting::Work::Roast: id = SOUND_CRAFT_ROAST; break;
+                case crafting::Work::Bind:  id = SOUND_CRAFT_BIND;  break;
+                default:                    break;
+            }
+            break;
     }
     say3D(id, worldPos, 0.9f);
 }
 
-void AudioEvents::repair(const glm::vec3& worldPos) {
+void AudioEvents::repair(crafting::Work work, const glm::vec3& worldPos) {
     if (!engine_) return;
-    say3D(SOUND_REPAIR, worldPos, 0.85f);
+    // Латают тем, из чего сделано: сталь точат, кожу шьют, дерево
+    // строгают, кремень оббивают.
+    SoundId id = SOUND_REPAIR;
+    switch (work) {
+        case crafting::Work::Stitch: id = SOUND_REPAIR_STITCH; break;
+        case crafting::Work::Plane:  id = SOUND_REPAIR_PLANE;  break;
+        case crafting::Work::Knap:   id = SOUND_CRAFT_HAND;    break;
+        default:                     break;
+    }
+    say3D(id, worldPos, 0.85f);
 }
 
 void AudioEvents::enchant(const glm::vec3& worldPos) {
@@ -309,6 +327,11 @@ void AudioEvents::resonanceStep() {
 void AudioEvents::resonanceReady() {
     if (!engine_) return;
     say(SOUND_RESONANCE_READY, 0.8f);
+}
+
+void AudioEvents::resonanceFirstRelease(const glm::vec3& worldPos) {
+    if (!engine_) return;
+    say3D(SOUND_RESONANCE_FIRST, worldPos, 1.0f);
 }
 
 void AudioEvents::say(SoundId id, f32 gain) {

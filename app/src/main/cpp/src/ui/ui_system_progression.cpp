@@ -335,15 +335,20 @@ void UiSystem::drawAttributesScreen(player::Player& player) {
         const f32 tx = r.x + layout_.dp(theme::SPACE_L_DP);
         ui_.text(rows[i].label, tx, r.y + layout_.dp(theme::SPACE_M_DP),
                  theme::TEXT_BODY, theme::TextPrimary);
-        // Что даёт характеристика — то, ради чего её вкладывают: не
-        // мельче Label (§9; И10), в ширину до числа.
+        // Что даёт характеристика — то, ради чего её вкладывают: Label,
+        // в ширину до числа, под именем; не встаёт в строку — переносом,
+        // и только потом мельче, но не мельче Caption (§9; И10). Строка,
+        // ужатая по ширине, на узкой колонке при крупном интерфейсе
+        // мельчала до пикселя шрифта (ROADMAP 4.2).
         {
             const f32 descW = layout_.attrButton(i, false).x - layout_.dp(theme::SPACE_XXL_DP) * 2.f - tx;
-            ui_.text(rows[i].desc, tx,
-                     r.y + r.h - layout_.dp(theme::SPACE_M_DP)
-                         - ui_.textHeight(theme::TEXT_LABEL),
-                     ui_.fitScale(rows[i].desc, descW, theme::TEXT_LABEL),
-                     theme::TextSecondary);
+            const f32 top = r.y + layout_.dp(theme::SPACE_M_DP) + ui_.textHeight(theme::TEXT_BODY) +
+                            layout_.dp(theme::SPACE_S_DP);
+            const f32 bottom = r.y + r.h - layout_.dp(theme::SPACE_M_DP);
+            const f32 ds = ui_.fitWrappedScale(rows[i].desc, descW, bottom - top, theme::TEXT_LABEL,
+                                               theme::TEXT_CAPTION);
+            ui_.textWrapped(rows[i].desc, tx, bottom - ui_.wrappedHeight(rows[i].desc, descW, ds), descW,
+                            ds, theme::TextSecondary);
         }
 
         // Число — вложенное вместе с черновиком. Черновик виден

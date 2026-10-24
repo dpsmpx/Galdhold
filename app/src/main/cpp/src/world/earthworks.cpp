@@ -173,6 +173,16 @@ VillagePadFit villagePadFit(const TerrainGenerator& terrain, i32 cx, i32 cz, u32
         return g < minLand || terrain.hydrology().column(x, z, g).waterTop >= 0;
     };
     if (wetAt(cx, cz)) return fit;
+    // Ядро (VILLAGE_CORE) — не на русле и не в долине: ни воды, ни
+    // земли, которую река срезала ниже природной. Сеткой через 3 блока
+    // — уже русла: русло пройдёт между точками, а его долина — нет.
+    for (i32 dz = -VILLAGE_CORE; dz <= VILLAGE_CORE; dz += 3)
+        for (i32 dx = -VILLAGE_CORE; dx <= VILLAGE_CORE; dx += 3) {
+            if (dx * dx + dz * dz > VILLAGE_CORE * VILLAGE_CORE) continue;
+            const i32 g = terrain.naturalSurfaceHeight(cx + dx, cz + dz);
+            const hydro::ColumnWater w = terrain.hydrology().column(cx + dx, cz + dz, g);
+            if (w.waterTop >= 0 || w.surface < g - 1) return fit;
+        }
     static const i32 probe[8][2] = {
         { 36, 0 }, { -36, 0 }, { 0, 36 }, { 0, -36 },
         { 26, 26 }, { 26, -26 }, { -26, 26 }, { -26, -26 },

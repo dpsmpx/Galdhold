@@ -38,6 +38,14 @@ layout(set = 0, binding = 0) uniform CameraUbo {
     mat4 shadowMat[3];   // мир -> карта теней каскада
     vec4 water;          // rgb — цвет верхней грани воды (sRGB), a — её прозрачность
     vec4 clouds;         // xy — снос облаков ветром, блоков, накоплен по кадрам; zw — запас
+    // Живая вода (render/live_water.h): шум — от начала отсчёта у
+    // камеры, большие слагаемые посчитаны на процессоре в double и
+    // свёрнуты по периоду шума (256). highp: во фрагменте блок mediump.
+    highp vec4 waterOrigin;  // xy — начало отсчёта (x, z), целые блоки; zw — запас
+    highp vec4 waterRipple;  // xy, zw — сдвиг двух октав ряби
+    highp vec4 waterFlow;    // струи: xy — первая, zw — вторая (u + k²·v)
+    highp vec4 waterChurn;   // бурление: xy — вдоль (u + k²·v), z — поперёк; w — запас
+    highp vec4 waterAxis[6]; // начало отсчёта вдоль и поперёк течения: A1, B1, A2, B2, CA, CB
 } cam;
 
 layout(location = 0) out vec4 outColor;
@@ -278,8 +286,9 @@ void main() {
     vec2 uv  = gl_FragCoord.xy / cam.screenSize.xy;
     vec2 ndc = uv * 2.0 - 1.0;
 
-    vec4 nearH = cam.invViewProj * vec4(ndc, 0.0, 1.0);
-    vec4 farH  = cam.invViewProj * vec4(ndc, 1.0, 1.0);
+    // Обратная глубина: ближняя плоскость — z = 1, дальняя — 0.
+    vec4 nearH = cam.invViewProj * vec4(ndc, 1.0, 1.0);
+    vec4 farH  = cam.invViewProj * vec4(ndc, 0.0, 1.0);
     vec3 dir = normalize(farH.xyz / farH.w - nearH.xyz / nearH.w);
 
     // Свет суток приходит готовым: считает его render::Camera::toUbo,

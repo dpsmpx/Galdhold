@@ -239,37 +239,48 @@ namespace {
 constexpr TuneStep LADDER[] = {
     // Сначала — то, что сверх High снял «Максимум»: глаз теряет меньше
     // всего, а цена — заметная (подлесок вдали, полные растения в тенях
-    // и вдали).
+    // и вдали), — и шаги «Максимума» и своих настроек до уровня High.
     { TuneKnob::FloraFar,       0 },
     { TuneKnob::ShadowFlora,    0 },
     { TuneKnob::ObjectDetail,   (i32)ObjectDetail::High },
     { TuneKnob::AntiAliasing,   (i32)AntiAliasing::Msaa2 },
     { TuneKnob::Shadows,        (i32)ShadowQuality::Medium },
-    // Дальше 12 чанков — дорого на любом GPU. Только у «Максимума»: свои
-    // настройки с дальностью сверх 12 (ползунок — до предела устройства)
-    // снижают её, как прежде, ступенью «дальность → 10».
+    // Дальше 12 чанков — добавка «Максимума», дорогая на любом GPU, —
+    // тоже здесь, хоть это и дальность: сперва «Максимум» возвращается к
+    // High (ответ автора 24 октября 2026, ROADMAP 3.5.1). Свои настройки
+    // с дальностью сверх 12 снижают её, как прежде, ступенью
+    // «дальность → 10».
     { TuneKnob::ViewDistance,   VIEW_DISTANCE_SAFE, true },
+    // Дальше — по заметности: развёртка заметности (render::LadderLook,
+    // ROADMAP 3.5.2) снимает каждую ступень в четырёх сценах — день и
+    // вечер у деревни, ночь с факелами и дождём, лес, — и ступень стоит
+    // раньше другой, если во всех сценах она однозначно менее заметна;
+    // где сцены расходятся — прежний порядок (ответ автора 24 октября
+    // 2026). Таблица — docs/GRAPHICS_SETTINGS.md, «Проверки».
     { TuneKnob::Particles,      (i32)ParticleQuality::Medium },
-    { TuneKnob::RenderScale,    90 },
     { TuneKnob::Vegetation,     (i32)VegetationQuality::Medium },
     { TuneKnob::Sky,            (i32)SkyQuality::Medium },
-    { TuneKnob::AntiAliasing,   (i32)AntiAliasing::Fxaa },
     { TuneKnob::Shadows,        (i32)ShadowQuality::Low },
-    { TuneKnob::RenderScale,    80 },
-    { TuneKnob::EntityDistance, (i32)TUNE_MIN_ENTITY_DISTANCE },
-    { TuneKnob::ObjectDetail,   (i32)ObjectDetail::Low },
-    { TuneKnob::Ao,             (i32)AoQuality::Low },
     { TuneKnob::Lights,         (i32)LightQuality::Low },
     { TuneKnob::Particles,      (i32)ParticleQuality::Low },
-    { TuneKnob::ViewDistance,   10 },
+    { TuneKnob::RenderScale,    90 },
+    { TuneKnob::AntiAliasing,   (i32)AntiAliasing::Fxaa },
+    { TuneKnob::RenderScale,    80 },
     { TuneKnob::Shadows,        (i32)ShadowQuality::Off },
     { TuneKnob::RenderScale,    70 },
+    { TuneKnob::Ao,             (i32)AoQuality::Low },
     { TuneKnob::Vegetation,     (i32)VegetationQuality::Low },
     { TuneKnob::VegetationAnim, 0 },
-    { TuneKnob::ViewDistance,   8 },
+    { TuneKnob::ObjectDetail,   (i32)ObjectDetail::Low },
     { TuneKnob::Sky,            (i32)SkyQuality::Low },
     { TuneKnob::RenderScale,    TUNE_MIN_RENDER_SCALE },
     { TuneKnob::AntiAliasing,   (i32)AntiAliasing::Off },
+    // В конце — то, что игрок видит в игре, а не вид картинки:
+    // существа вдали и дальность прорисовки (ответ автора 24 октября
+    // 2026; tuneKnobIsSight).
+    { TuneKnob::EntityDistance, (i32)TUNE_MIN_ENTITY_DISTANCE },
+    { TuneKnob::ViewDistance,   10 },
+    { TuneKnob::ViewDistance,   8 },
     { TuneKnob::ViewDistance,   TUNE_MIN_VIEW_DISTANCE },
     // Ниже этих пределов — существа Short, разрешение 50%, дальность 4 —
     // лестница не идёт (TUNE_MIN_*): нижняя ступень, не дающая 30
@@ -352,6 +363,10 @@ bool sameQuality(const GraphicsSettings& a, const GraphicsSettings& b) {
 bool sameLadder(const GraphicsSettings& a, const GraphicsSettings& b) {
     return sameQuality(a, b) &&
            (a.preset == GraphicsPreset::Maximum) == (b.preset == GraphicsPreset::Maximum);
+}
+
+bool tuneKnobIsSight(TuneKnob k) {
+    return k == TuneKnob::ViewDistance || k == TuneKnob::EntityDistance;
 }
 
 const char* tuneKnobName(TuneKnob k) {

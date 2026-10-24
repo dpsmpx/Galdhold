@@ -43,9 +43,14 @@ bool ChunkManager::insideHallBuilding(const glm::vec3& feet) const {
     auto cellOf = [](i32 v) { return (i32)std::floor((f32)v / (f32)SUPER_CHUNK_BLOCKS); };
     for (i32 sz = cellOf(z - R); sz <= cellOf(z + R); ++sz)
         for (i32 sx = cellOf(x - R); sx <= cellOf(x + R); ++sx) {
-            if (const DungeonSite t = treeDungeonAt(sx, sz, seed(), &g); t.exists)
-                if (std::abs(x - t.center.x) <= TREE_HALL_REACH && std::abs(z - t.center.z) <= TREE_HALL_REACH)
+            // Дерево — по кругу ствола на высоте ног (insideTreeTrunk), а
+            // не по квадрату: под ветвью, пандусом и балконом снаружи
+            // ствола — не зал. Земля у оси — от пола зала (center.y).
+            if (const DungeonSite t = treeDungeonAt(sx, sz, seed(), &g); t.exists) {
+                const i32 ground = t.center.y - treeDungeonLayout(t.seed).hallDy;
+                if (insideTreeTrunk(t.seed, (i32)std::floor(feet.y) - ground, x - t.center.x, z - t.center.z))
                     return true;
+            }
             if (const CastleSite c = castleAt(sx, sz, seed(), &g); c.exists)
                 if (std::abs(x - c.center.x) <= CASTLE_HALF && std::abs(z - c.center.z) <= CASTLE_HALF)
                     return true;

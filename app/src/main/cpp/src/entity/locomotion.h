@@ -219,6 +219,19 @@ struct AnimState {
     /// Кладётся ПОВЕРХ удара и вытесняет его: замахнуться со щитом
     /// перед лицом нельзя, и поза обязана говорить об этом сама.
     f32 guard = 0.f;
+
+    /// Рука с вещью вынесена к точке `holdAt`, доля 0..1 (reachPose).
+    ///
+    /// От первого лица вещь в руке обязана быть в кадре (решение автора
+    /// 23 октября 2026): рука держит её перед собой, и точка идёт за
+    /// взглядом. Удар, защита и жест кладутся ПОВЕРХ: замах начинается
+    /// оттуда, где рука держит вещь.
+    f32 hold = 0.f;
+    /// Куда вынесена кисть от правого плеча: вектор в осях модели
+    /// (модель смотрит в +Z, правая сторона — −X). От плеча, а не от
+    /// глаз: рука короче, чем от плеча до глаза, и точку перед глазами
+    /// она не достала бы.
+    glm::vec3 holdAt{ 0.f };
     f32 death     = 0.f;   ///< секунды с момента смерти, 0 — жив
     f32 air       = 0.f;   ///< доля воздушной позы, 0..1
     f32 land      = 0.f;   ///< доля посадочной позы, 0..1
@@ -341,11 +354,13 @@ inline bool isFrontLeg(entity::PartRole r) {
 /// Дуга удара, положенная поверх позы.
 ///
 /// Оси проверены численно на humanoidRig и означают буквально
-/// следующее (сустав плеча, рука висит вниз):
+/// следующее (сустав плеча, рука висит вниз; правая рука — на −X,
+/// модель смотрит в +Z):
 ///
 ///   * `x > 0` — кисть уходит НАЗАД (−Z), `x < 0` — ВПЕРЁД (+Z);
-///   * `z > 0` — кисть уходит НАРУЖУ (+X, вправо от тела),
-///     `z < 0` — ПОПЕРЁК тела, влево;
+///   * у правой руки `z < 0` — кисть уходит НАРУЖУ (−X, вправо от
+///     тела), `z > 0` — ПОПЕРЁК тела, влево; у левой — наоборот;
+///   * у корпуса `y < 0` уводит правое плечо назад;
 ///   * `y` у висящей руки не делает ничего: ось вращения совпадает
 ///     с самой рукой. Поэтому горизонтальный замах строится из X и
 ///     Z, а не из Y.
@@ -373,9 +388,9 @@ inline void attackPose(const entity::Rig& rig, entity::Pose& pose,
         // Меч: рука уходит за правое плечо и проносится поперёк тела.
         case AttackShape::Slash:
             if (right)      { e.x += 0.50f * draw - 0.70f * strike;
-                              e.z += 1.15f * draw - 0.95f * strike; }
+                              e.z -= 1.15f * draw - 0.95f * strike; }
             else if (left)  { e.x -= 0.30f * draw - 0.20f * strike; }
-            else if (torso) { e.y += 0.28f * draw - 0.42f * strike; }
+            else if (torso) { e.y -= 0.28f * draw - 0.42f * strike; }
             break;
 
         // Топор: над головой и вниз. Корпус отклоняется назад в
@@ -393,7 +408,7 @@ inline void attackPose(const entity::Rig& rig, entity::Pose& pose,
         case AttackShape::Thrust:
             if (right)      { e.x += 0.90f * draw - 1.30f * strike; }
             else if (left)  { e.x -= 0.55f * hold; }
-            else if (torso) { e.y += 0.34f * draw - 0.30f * strike;
+            else if (torso) { e.y -= 0.34f * draw - 0.30f * strike;
                               e.x -= 0.22f * strike; }
             break;
 
@@ -410,14 +425,14 @@ inline void attackPose(const entity::Rig& rig, entity::Pose& pose,
         case AttackShape::Draw:
             if (left)       { e.x -= 1.30f * hold; }
             else if (right) { e.x -= 0.90f * hold;
-                              e.z -= 0.55f * draw - 0.15f * strike; }
-            else if (torso) { e.y += 0.30f * hold; }
+                              e.z += 0.55f * draw - 0.15f * strike; }
+            else if (torso) { e.y -= 0.30f * hold; }
             break;
 
         // Посох: ладонь поднимается вверх-наружу и толкает вперёд.
         case AttackShape::Cast:
             if (right)      { e.x -= 0.35f * draw + 0.95f * strike;
-                              e.z += 1.25f * draw - 0.60f * strike; }
+                              e.z -= 1.25f * draw - 0.60f * strike; }
             else if (left)  { e.x -= 0.30f * hold; }
             else if (torso) { e.x -= 0.12f * draw - 0.16f * strike; }
             break;
@@ -452,26 +467,98 @@ inline void guardPose(const entity::Rig& rig, entity::Pose& pose, f32 g) {
         const entity::PartRole r = rig.parts[i].role;
         glm::vec3& e = pose.euler[i];
 
-        // Оси см. в attackPose: x < 0 — кисть вперёд, z < 0 —
-        // поперёк тела. Обе руки идут вперёд и внутрь, к середине
-        // груди; правая (с оружием) держит его плашмя перед лицом,
-        // левая прикрывает ниже.
+        // Оси см. в attackPose: x < 0 — кисть вперёд, у правой
+        // z > 0 — поперёк тела. Обе руки идут вперёд и внутрь, к
+        // середине груди; правая (с оружием) держит его плашмя перед
+        // лицом, левая прикрывает ниже.
         if (isRightArm(r)) {
             e.x = e.x * (1.f - k) + (-1.25f) * k;
-            e.z = e.z * (1.f - k) + (-0.60f) * k;
+            e.z = e.z * (1.f - k) + ( 0.60f) * k;
         } else if (isLeftArm(r)) {
             e.x = e.x * (1.f - k) + (-1.40f) * k;
-            e.z = e.z * (1.f - k) + ( 0.80f) * k;
+            e.z = e.z * (1.f - k) + (-0.80f) * k;
         } else if (r == entity::PartRole::Torso) {
             // Вполоборота и чуть пригнувшись: подставляют плечо, а
             // не грудь.
-            e.y += 0.30f * k;
+            e.y -= 0.30f * k;
             e.x += 0.16f * k;
         } else if (r == entity::PartRole::Head) {
             // Голова прячется за руки.
             e.x += 0.18f * k;
         }
     }
+}
+
+/// Углы сустава (x, z при y = 0), которые уводят висящее вниз звено в
+/// направлении `d` (в осях родителя, единичное).
+///
+/// jointRotation(x, 0, z) · (0, −1, 0) = (sin z, −cos z·cos x,
+/// −cos z·sin x) — отсюда z = asin dₓ, x = atan2(−d_z, −d_y).
+inline glm::vec3 hangToward(const glm::vec3& d) {
+    const f32 z = std::asin(std::clamp(d.x, -1.f, 1.f));
+    const f32 x = std::atan2(-d.z, -d.y);
+    return { x, 0.f, z };
+}
+
+/// Правая рука выносит кисть на `reach` от плеча (оси модели), доля
+/// `k`: обратная задача на два звена — плечо и предплечье.
+///
+/// Локоть уходит вниз, наружу и назад: предплечье идёт от него вверх
+/// к кисти, и вещь, продолжающая предплечье (render::holdRotation),
+/// смотрит вверх и вперёд, а не в землю. Цель дальше длины руки — рука
+/// вытягивается к ней, насколько хватает.
+inline void reachPose(const entity::Rig& rig, entity::Pose& pose, f32 k,
+                      const glm::vec3& reach)
+{
+    if (k <= 0.001f) return;
+    k = std::min(k, 1.f);
+    i8 up = -1, lo = -1;
+    for (u8 i = 0; i < rig.count && i < entity::MAX_PARTS; ++i) {
+        if (rig.parts[i].role == entity::PartRole::UpperArmR) up = (i8)i;
+        if (rig.parts[i].role == entity::PartRole::LowerArmR) lo = (i8)i;
+    }
+    if (up < 0 || lo < 0 || rig.parts[lo].parent != up) return;
+
+    // Плечо и поворот его родителя — в позе, как их собирает resolve.
+    glm::quat rot[entity::MAX_PARTS];
+    glm::vec3 piv[entity::MAX_PARTS];
+    for (u8 i = 0; i <= (u8)up; ++i) {
+        const entity::Part& p = rig.parts[i];
+        const bool has = p.parent >= 0 && p.parent < (i8)i;
+        const glm::quat pr = has ? rot[p.parent] : glm::quat(1.f, 0.f, 0.f, 0.f);
+        const glm::vec3 pp = has ? piv[p.parent] : glm::vec3(0.f, rig.groundOffset, 0.f);
+        rot[i] = pr * entity::jointRotation(pose.euler[i]);
+        piv[i] = pp + pr * p.pivot;
+    }
+    const entity::Part& pu = rig.parts[up];
+    const entity::Part& pl = rig.parts[lo];
+    const glm::quat parent = pu.parent >= 0 ? rot[pu.parent] : glm::quat(1.f, 0.f, 0.f, 0.f);
+    const glm::vec3 S = piv[up];
+    // Длины звеньев: от сустава до кисти (нижний край коробки).
+    const f32 a = std::fabs(pl.pivot.y);
+    const f32 c = std::fabs(pl.boxOffset.y) + pl.size.y * 0.5f;
+    if (a < 1e-3f || c < 1e-3f) return;
+
+    const glm::vec3 to = reach;
+    f32 d = glm::length(to);
+    if (d < 1e-4f) return;
+    const glm::vec3 u = to / d;
+    d = std::clamp(d, std::fabs(a - c) + 1e-3f, a + c - 1e-3f);
+    const f32 cosA = std::clamp((a * a + d * d - c * c) / (2.f * a * d), -1.f, 1.f);
+    // Локоть — вниз, наружу и назад (правая сторона — −X).
+    const glm::vec3 hint{ -0.5f, -1.f, -0.5f };
+    glm::vec3 pole = hint - u * glm::dot(hint, u);
+    if (glm::length(pole) < 1e-4f) pole = glm::vec3(-1.f, 0.f, 0.f);
+    pole = glm::normalize(pole);
+    const glm::vec3 E = S + a * (cosA * u + std::sqrt(1.f - cosA * cosA) * pole);
+    const glm::vec3 H = S + d * u;
+
+    const glm::vec3 upAngles = hangToward(glm::normalize(glm::inverse(parent) * (E - S)));
+    const glm::quat upRot = parent * entity::jointRotation(upAngles);
+    const glm::vec3 loAngles = hangToward(glm::normalize(glm::inverse(upRot) * (H - E)));
+
+    pose.euler[up] = pose.euler[up] * (1.f - k) + upAngles * k;
+    pose.euler[lo] = pose.euler[lo] * (1.f - k) + loAngles * k;
 }
 
 /// Поза сущности: покой смешивается с шагом по нормированной скорости.
@@ -544,6 +631,10 @@ inline void poseFor(const entity::Rig& rig, entity::Pose& pose,
                 pose.euler[i].x += 0.25f * st.land;
         }
     }
+
+    // Вещь перед собой — под ударом и защитой: замах идёт оттуда, где
+    // рука её держит.
+    reachPose(rig, pose, st.hold, st.holdAt);
 
     // Удар глушится защитой: замахнуться со щитом перед лицом
     // нельзя, и половинчатых поз между этими двумя не бывает.

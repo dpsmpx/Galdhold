@@ -8,6 +8,8 @@
 #include "content/identity.h"
 #include "content/random_streams.h"
 #include "settlement/situation.h"
+#include "mobs/boss_profile.h"
+#include "world/dungeon.h"
 #include "settlement/stocks.h"
 #include <unordered_set>
 
@@ -323,8 +325,11 @@ void testMigrantWalksTheRoad() {
         }
         return out;
     };
+    // Где стоит игрок: посреди дороги, а для жителей, стоящих в
+    // деревне, — у её колодца (житель встаёт только в построенный чанк).
+    glm::vec3 viewer = playerPos;
     auto tick = [&](int n) {
-        for (int i = 0; i < n; ++i) spawner.update(world, reg, sim::one({ ecs::Entity{}, playerPos }), SEED);
+        for (int i = 0; i < n; ++i) spawner.update(world, reg, sim::one({ ecs::Entity{}, viewer }), SEED);
     };
 
     const u64 first = sendOff();
@@ -361,6 +366,8 @@ void testMigrantWalksTheRoad() {
 
     // ---- Стоял в мире, когда полночь увела его, — поворачивает к дороге ----
     {
+        viewer = { (f32)A.x + 0.5f, (f32)A.y, (f32)A.z + 0.5f };
+        check(loadUntilReady(world, viewer, A.x, A.z), "деревня, откуда уходят, построена");
         tick(60 * 2);
         u64 standing = 0;
         for (const auto& res : from->residents) {
@@ -381,6 +388,8 @@ void testMigrantWalksTheRoad() {
     }
 
     // ---- Дошёл — живёт у соседа ----
+    viewer = playerPos;
+    check(loadUntilReady(world, viewer, mx, mz), "середина дороги снова построена");
     const u64 second = sendOff();
     found.clear();
     for (int i = 0; i < 60 * 6 && found.empty(); ++i) { tick(1); found = withKey(second); }
@@ -394,6 +403,13 @@ void testMigrantWalksTheRoad() {
     check(r && r->alive && r->newcomer && !settlements.migrantOnRoad(from->id, second),
           "в полночь прихода он — в жителях соседа, пришлым");
     check(killedFirst, "убитый в пути к соседу не пришёл");
+    // Пришёл — уходит с дороги, и вселяет его сосед у себя: смотреть
+    // туда, где он теперь живёт. Сосед бывает дальше дальности мира от
+    // середины дороги (дорога длиннее двух дальностей).
+    viewer = { (f32)B.x + 0.5f, (f32)B.y, (f32)B.z + 0.5f };
+    check(loadUntilReady(world, viewer, B.x, B.z), "деревня соседа построена");
+    tick(60 * 2);
+    found = withKey(second);
     const auto* tag = found.size() == 1 ? reg.get<npc::NpcTag>(found.front()) : nullptr;
     check(found.size() == 1 && tag && tag->home == to->id,
           "и в мире он один — уже житель соседа");
@@ -410,7 +426,9 @@ void testDeadNpcStaysDead() {
     npc::npcRegistry();
 
     constexpr u64 SEED = 4242;
-    world::ChunkManager mgr(SEED, 1);
+    // Жители встают только в построенных чанках (NpcSpawner): мир
+    // вокруг деревни строится, как у игрока, с дальностью шире деревни.
+    world::ChunkManager mgr(SEED, 3);
 
     // Та же деревня, что и в проверке домов, и найденная тем же
     // способом — через общую раскладку, а не копию её правил.
@@ -424,6 +442,8 @@ void testDeadNpcStaysDead() {
                 if (s2.exists) { site = s2; homeId = settlement::settlementId(a, b); }
             }
     if (!site.exists) { check(false, "деревня не нашлась"); return; }
+    if (!jobs::gJobs.running()) jobs::gJobs.start(2);
+    if (!loadAroundWell(mgr, site)) { jobs::gJobs.stop(); return; }
 
     const glm::vec3 home{
         (f32)site.center.x,
@@ -594,6 +614,7 @@ void testDeadNpcStaysDead() {
         check(s->alive() < fed, "в деревне без еды умирают от голода");
         check(liveHere == s->alive(), "и на улицах её жителей столько, сколько живых в записях");
     }
+    jobs::gJobs.stop();
 }
 
 // ------------------------------------------------------------
@@ -640,7 +661,9 @@ void testResidentKeyIsNeverZero() {
     // надо её же: правило «ключ = npcPersistentKey» проверяется рядом
     // (testSettlementBaseline), а здесь — что ноль из него не выходит.
     constexpr u64 SEED = 4242;
-    world::ChunkManager mgr(SEED, 1);
+    // Жители встают только в построенных чанках (NpcSpawner): мир
+    // вокруг деревни строится, как у игрока, с дальностью шире деревни.
+    world::ChunkManager mgr(SEED, 3);
     usize villages = 0;
     usize residents = 0;
     usize zeroResidents = 0;
@@ -676,6 +699,8 @@ void testResidentKeyIsNeverZero() {
                 if (s2.exists) site = s2;
             }
     if (!site.exists) { check(false, "деревня не нашлась"); return; }
+    if (!jobs::gJobs.running()) jobs::gJobs.start(2);
+    if (!loadAroundWell(mgr, site)) { jobs::gJobs.stop(); return; }
 
     const glm::vec3 home{
         (f32)site.center.x,
@@ -705,6 +730,7 @@ void testResidentKeyIsNeverZero() {
                 born, after, distinct());
     check(after == born, "через минуту их столько же, а не куча копий");
     check(distinct() == after, "и у каждого свой ключ");
+    jobs::gJobs.stop();
 }
 
 // ------------------------------------------------------------
@@ -3644,7 +3670,9 @@ void testResidentsMaterializeOnce() {
 
     constexpr u64 SEED = 4242;
     constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
-    world::ChunkManager mgr(SEED, 1);
+    // Жители встают только в построенных чанках (NpcSpawner): мир
+    // вокруг деревни строится, как у игрока, с дальностью шире деревни.
+    world::ChunkManager mgr(SEED, 3);
     world::VillageSite site;
     settlement::SettlementId homeId = 0;
     for (i32 r = 0; r < 12 && !site.exists; ++r)
@@ -3655,6 +3683,8 @@ void testResidentsMaterializeOnce() {
                 if (s2.exists) { site = s2; homeId = settlement::settlementId(a, b); }
             }
     if (!site.exists) { check(false, "деревня не нашлась"); return; }
+    if (!jobs::gJobs.running()) jobs::gJobs.start(2);
+    if (!loadAroundWell(mgr, site)) { jobs::gJobs.stop(); return; }
     const glm::vec3 home{ (f32)site.center.x,
                           (f32)mgr.generator().surfaceHeight(site.center.x, site.center.z),
                           (f32)site.center.z };
@@ -3737,6 +3767,7 @@ void testResidentsMaterializeOnce() {
     for (usize i = 0; i < picks.size(); ++i)
         if (const auto* p = picks.get(picks.entityAt((u32)i))) again[p->stack.itemId] += p->stack.count;
     check(again == cargo, "и не удваивается, пока тело лежит");
+    jobs::gJobs.stop();
 }
 
 // ------------------------------------------------------------
@@ -4993,6 +5024,466 @@ void testQuestGoodsReachTheVillage() {
 }
 
 // ------------------------------------------------------------
+// Поручения из обстоятельств (ROADMAP 3.2.1, шаг 9; решение автора
+// 23 октября 2026): генератор побочных поручений читает нужду, угрозу и
+// события деревни раздатчика. Без беды — нет поручения о ней; одна
+// причина — одно поручение; сданное поручение об угрозе — ответ в
+// журнале деревни, и угрозой это больше не считается.
+// ------------------------------------------------------------
+void testQuestsFromCircumstances() {
+    group("3.2.1: поручения из обстоятельств деревни — нужда, звери, убийство, дорога");
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+    mobs::mobRegistry();
+    char m[260];
+
+    // ---- Мир: стартовая деревня среза, логово по соседству, сосед ----
+    u64 SEED = 0;
+    glm::ivec2 cell{ 0 }, nextCell{ 0 };
+    for (u64 k = 0; k < 60 && SEED == 0; ++k) {
+        const u64 s = 0x5C3ull + k * 104729ull;
+        const world::SlicePlan& p = world::slicePlan(s);
+        const world::SliceSite& v = p.at(world::SliceRole::StartVillage);
+        const world::SliceSite& l = p.at(world::SliceRole::Lair);
+        const world::SliceSite& n = p.at(world::SliceRole::NextVillage);
+        if (v.exists && l.exists && n.exists &&
+            std::max(std::abs(l.cell.x - v.cell.x), std::abs(l.cell.y - v.cell.y)) == 1) {
+            SEED = s;
+            cell = v.cell;
+            nextCell = n.cell;
+        }
+    }
+    check(SEED != 0, "мир со стартовой деревней, логовом по соседству и соседом нашёлся");
+    if (SEED == 0) return;
+    world::ChunkManager wd(SEED, 1);
+    const world::TerrainGenerator& gen = wd.generator();
+    settlement::Settlements store;
+    settlement::Settlement* live = store.at(gen, cell.x, cell.y, SEED);
+    check(live != nullptr, "деревня построена");
+    if (!live) return;
+
+    ecs::Registry reg;
+    reg.setService(&store);
+    player::Player pl;
+    pl.init(reg, glm::vec3((f32)live->site.center.x, (f32)live->site.center.y + 1.f,
+                           (f32)live->site.center.z));
+    const ecs::Entity p = pl.entity();
+    const u64 owner = reg.stableId(p);
+    u64 elder = 0;
+    for (const settlement::Resident& r : live->residents)
+        if (r.job == settlement::Profession::Elder) elder = r.key;
+    const quests::StoryChapter* need = quests::storyNeedChapter();
+    check(need != nullptr && !need->needItems.empty(), "глава «нужда» и её список — есть");
+    if (!need) return;
+
+    auto opts = [&](u64 seed) {
+        quests::QuestGenOptions o;
+        o.giverId   = 77;
+        o.ownerId   = owner;
+        o.giverPos  = live->site.center;
+        o.village   = live;
+        o.giverKey  = elder;
+        o.allowDefend = true;
+        o.seed      = seed;
+        return o;
+    };
+    // Поручение о беде, если раздатчик о ней заговорит.
+    auto caused = [&](u64 seed, quests::Quest& q) {
+        q = quests::Quest{};
+        return quests::causeErrand(reg, wd, opts(seed), q);
+    };
+    // Первое из сорока зёрен, на котором раздатчик говорит о беде.
+    auto firstCaused = [&](quests::Quest& q) {
+        for (u64 seed = 1; seed <= 40; ++seed) if (caused(seed, q)) return true;
+        return false;
+    };
+    auto stockUp = [&]() {
+        for (const settlement::Stock& c : live->capacity) {
+            const u32 want = std::max(live->reserveOf(c.itemId), 4u) * 2;
+            if (live->stockOf(c.itemId) < want) live->put(c.itemId, want - live->stockOf(c.itemId));
+        }
+    };
+    auto situation = [&]() { return settlement::situationOf(*live, &gen); };
+    auto takeOffer = [&](const quests::Quest& q) {
+        const ecs::Entity e = reg.create();
+        reg.add(e, q);
+        return e;
+    };
+    // Сдать задание раздатчику — тем же разговором, что в игре.
+    auto turnIn = [&](quests::Quest q) {
+        const ecs::Entity giver = reg.create();
+        reg.add(giver, ecs::Transform{ glm::vec3(live->site.center) + glm::vec3(2.f, 1.f, 0.f) });
+        npc::NpcTag tag;
+        tag.id = npc::NPC_QUEST_GIVER;
+        tag.home = live->id;
+        reg.add(giver, tag);
+        reg.add(giver, npc::NpcAI{});
+        q.id = quests::nextQuestId();
+        q.state = quests::QuestState::Completed;
+        q.giverId = 0;
+        q.ownerId = owner;
+        const ecs::Entity qe = takeOffer(q);
+        reg.get<quests::QuestLog>(p)->addActive(qe);
+        if (q.tmpl.type == quests::QuestType::Collect)
+            reg.get<items::Inventory>(p)->addItem(q.tmpl.targetItemId, (u16)q.tmpl.requiredCount);
+        npc::ActiveDialogue d;
+        d.active = true;
+        d.npcEntity = (u32)giver;
+        d.playerEntity = (u32)p;
+        npc::DialogueChoice c;
+        c.action = npc::DialogueAction::CompleteQuest;
+        npc::applyChoice(reg, wd, d, c);
+        reg.destroy(giver);
+    };
+
+    // ---- 1. Звери логова по соседству ----
+    stockUp();
+    settlement::Situation sit = situation();
+    quests::Quest q;
+    bool got = firstCaused(q);
+    std::snprintf(m, sizeof(m), "нужды нет (%s), угроза — %s: поручение %d — вид %d, тварь %u ×%d, у логова %d",
+                  settlement::needName(sit.need), settlement::threatName(sit.threat), got ? 1 : 0,
+                  (int)q.tmpl.type, q.tmpl.targetMobId, q.tmpl.requiredCount,
+                  (int)glm::length(glm::vec2(q.tmpl.targetLocation.x - live->site.center.x,
+                                             q.tmpl.targetLocation.z - live->site.center.z)));
+    check(sit.need == settlement::Need::None && sit.threat == settlement::Threat::Beasts && got &&
+              q.cause == quests::QuestCause::Beasts && q.tmpl.type == quests::QuestType::Kill &&
+              q.tmpl.targetMobId != mobs::MOB_NONE && q.tmpl.requiredCount == need->needBeasts &&
+              q.villageId == live->id, m);
+    const std::string beastsText = quests::questDescription(q);
+    check(beastsText.rfind("Beasts from a den nearby", 0) == 0 || beastsText.rfind("Звери", 0) == 0,
+          "рассказ поручения начинается с причины");
+    {
+        // Одна причина — одно поручение: пока оно предложено или взято,
+        // о тех же зверях второго нет.
+        const ecs::Entity e = takeOffer(q);
+        quests::Quest again;
+        u32 same = 0;
+        for (u64 seed = 1; seed <= 40; ++seed)
+            same += caused(seed, again) && again.cause == q.cause && again.causeKey == q.causeKey ? 1u : 0u;
+        check(same == 0, "о тех же зверях второго поручения нет, пока первое у участника");
+        reg.destroy(e);
+    }
+    // Сдано — звери притихли: угрозы от этого логова нет.
+    turnIn(q);
+    sit = situation();
+    std::snprintf(m, sizeof(m), "сдано — в журнале ответ, угроза — %s (сила %u)",
+                  settlement::threatName(sit.threat), sit.threatLevel);
+    check(settlement::answered(*live, q.causeKey) && sit.threat != settlement::Threat::Beasts, m);
+
+    // ---- 2. Без беды — нет поручения о ней ----
+    {
+        u32 any = 0;
+        for (u64 seed = 1; seed <= 40; ++seed) {
+            quests::Quest none;
+            any += caused(seed, none) ? 1u : 0u;
+            const ecs::Entity e = quests::generateQuest(reg, wd, opts(seed));
+            const quests::Quest* gq = reg.get<quests::Quest>(e);
+            any += gq && gq->cause != quests::QuestCause::None ? 1u : 0u;
+            reg.destroy(e);
+        }
+        std::snprintf(m, sizeof(m), "ни нужды, ни угрозы (%s, %s): поручений о беде %u из 40",
+                      settlement::needName(situation().need), settlement::threatName(situation().threat), any);
+        check(situation().need == settlement::Need::None && situation().threat == settlement::Threat::None &&
+                  any == 0, m);
+    }
+
+    // ---- 3. Не хватает еды — принести то, что участник добудет ----
+    for (const settlement::Stock& c : live->capacity)
+        if (items::items().isFood(c.itemId)) live->take(c.itemId, live->stockOf(c.itemId));
+    sit = situation();
+    got = firstCaused(q);
+    std::snprintf(m, sizeof(m), "еды нет (%s, сила %u): принести %s ×%d",
+                  settlement::needName(sit.need), sit.needLevel,
+                  got ? items::itemKey(q.tmpl.targetItemId) : "-", q.tmpl.requiredCount);
+    check(sit.need == settlement::Need::Food && got && q.cause == quests::QuestCause::Need &&
+              q.tmpl.type == quests::QuestType::Collect && items::items().isFood(q.tmpl.targetItemId) &&
+              std::find(need->needItems.begin(), need->needItems.end(), q.tmpl.targetItemId) !=
+                  need->needItems.end() &&
+              q.tmpl.requiredCount == need->needBase + need->needPerLevel * std::max<i32>(1, sit.needLevel),
+          m);
+    {
+        // Беда — «беда» (сила 3) или нет, раздатчик о ней заговаривает тем
+        // вернее, чем она сильнее: у сильной — почти всегда.
+        u32 spoke = 0;
+        for (u64 seed = 1; seed <= 40; ++seed) {
+            const ecs::Entity e = quests::generateQuest(reg, wd, opts(seed));
+            const quests::Quest* gq = reg.get<quests::Quest>(e);
+            spoke += gq && gq->cause == quests::QuestCause::Need ? 1u : 0u;
+            if (gq && gq->cause == quests::QuestCause::Need && gq->tmpl.requiredCount != q.tmpl.requiredCount)
+                spoke = 1000;
+            reg.destroy(e);
+        }
+        std::snprintf(m, sizeof(m), "сила нужды %u: о ней — %u из 40 поручений", sit.needLevel, spoke);
+        check(spoke > 0 && spoke <= 40 && (sit.needLevel < 3 || spoke == 40), m);
+    }
+    // Принесённое — на склад: нужда уходит сама.
+    const u32 before = live->stockOf(q.tmpl.targetItemId);
+    turnIn(q);
+    check(live->stockOf(q.tmpl.targetItemId) == before + (u32)q.tmpl.requiredCount,
+          "сдано — принесённое на складе деревни");
+    stockUp();
+
+    // ---- 4. Убили жителя — «защити» работника ----
+    u64 victim = 0;
+    for (const settlement::Resident& r : live->residents)
+        if (r.alive && r.job != settlement::Profession::Elder &&
+            settlement::professions().get(r.job).site == settlement::SiteKind::None) victim = r.key;
+    if (victim == 0)
+        for (const settlement::Resident& r : live->residents)
+            if (r.alive && r.job != settlement::Profession::Elder) victim = r.key;
+    check(victim != 0 && store.markDead(live->id, victim, 5), "жителя убили — событие в журнале");
+    sit = situation();
+    got = firstCaused(q);
+    u64 killedEvent = 0;
+    for (const settlement::Event& e : live->journal)
+        if (e.type == settlement::EventType::ResidentKilled && e.target == victim) killedEvent = e.id;
+    std::snprintf(m, sizeof(m), "угроза — %s: поручение %d — вид %d, причина %d, работник %u",
+                  settlement::threatName(sit.threat), got ? 1 : 0, (int)q.tmpl.type, (int)q.cause,
+                  (unsigned)q.partnerJob);
+    check(sit.threat == settlement::Threat::Violence && got && q.cause == quests::QuestCause::Violence &&
+              q.tmpl.type == quests::QuestType::Defend && q.causeKey == killedEvent && q.partnerKey != 0, m);
+    turnIn(q);
+    sit = situation();
+    bool answeredKill = false;
+    for (const settlement::Event& e : live->journal)
+        answeredKill |= e.type == settlement::EventType::Answered && e.target == killedEvent &&
+                        e.cause == killedEvent && e.source == owner;
+    std::snprintf(m, sizeof(m), "сдано — за убитого ответили (кто — участник), угроза — %s",
+                  settlement::threatName(sit.threat));
+    check(answeredKill && sit.threat != settlement::Threat::Violence, m);
+    {
+        // Одно событие — одно поручение: отвеченное второго не даёт.
+        quests::Quest again;
+        u32 same = 0;
+        for (u64 seed = 1; seed <= 40; ++seed)
+            same += caused(seed, again) && again.causeKey == killedEvent ? 1u : 0u;
+        check(same == 0 && !store.answer(live->id, owner, killedEvent, killedEvent),
+              "отвеченное убийство второго поручения не даёт и второго ответа тоже");
+    }
+
+    // ---- 5. Пропал караван к соседу — очистить дорогу ----
+    {
+        settlement::Event ev;
+        ev.type   = settlement::EventType::CaravanLost;
+        ev.day    = settlement::dayOf(live->simulatedTo);
+        ev.where  = live->id;
+        ev.source = 9;
+        ev.target = settlement::settlementId(nextCell.x, nextCell.y);
+        ev.id     = settlement::eventId(SEED, live->id, ev.type, ev.day, ev.target);
+        live->journal.push_back(ev);
+        sit = situation();
+        got = firstCaused(q);
+        const world::VillageSite a = world::villageAt(cell.x, cell.y, SEED, &gen);
+        const world::VillageSite b = world::villageAt(nextCell.x, nextCell.y, SEED, &gen);
+        const glm::ivec2 mid = (glm::ivec2(a.center.x, a.center.z) + glm::ivec2(b.center.x, b.center.z)) / 2;
+        std::snprintf(m, sizeof(m), "угроза — %s: поручение %d — вид %d, тварь %u ×%d, от середины дороги %d",
+                      settlement::threatName(sit.threat), got ? 1 : 0, (int)q.tmpl.type, q.tmpl.targetMobId,
+                      q.tmpl.requiredCount,
+                      (int)glm::length(glm::vec2(q.tmpl.targetLocation.x - mid.x, q.tmpl.targetLocation.z - mid.y)));
+        check(sit.threat == settlement::Threat::Roads && got && q.cause == quests::QuestCause::Roads &&
+                  q.causeKey == ev.id && q.tmpl.type == quests::QuestType::Kill &&
+                  q.tmpl.targetMobId != mobs::MOB_NONE && q.tmpl.targetLocation.x == mid.x &&
+                  q.tmpl.targetLocation.z == mid.y, m);
+        turnIn(q);
+        check(settlement::answered(*live, ev.id) && situation().threat != settlement::Threat::Roads,
+              "сдано — дорогу очистили, угрозы дорог нет");
+    }
+
+    // ---- 6. Причина переживает сохранение ----
+    {
+        quests::Quest w = q;
+        w.id = quests::nextQuestId();
+        w.state = quests::QuestState::Active;
+        reg.get<quests::QuestLog>(p)->addActive(takeOffer(w));
+        save::ByteWriter bw;
+        save::serializePlayer(bw, reg, p);
+        ecs::Registry reg2;
+        player::Player pl2;
+        pl2.init(reg2, glm::vec3(0.f, 64.f, 0.f));
+        save::ByteReader br(bw.data());
+        bool same = save::deserializePlayer(br, reg2, pl2.entity());
+        bool found = false;
+        if (const auto* log2 = reg2.get<quests::QuestLog>(pl2.entity()))
+            for (const ecs::Entity qe : log2->activeQuests)
+                if (const quests::Quest* r = reg2.get<quests::Quest>(qe); r && r->id == w.id) {
+                    found = true;
+                    same = same && r->cause == w.cause && r->causeKey == w.causeKey;
+                }
+        check(found && same, "причина и её ключ — в сохранении задания");
+    }
+
+    // ---- 7. Звери вернулись; раздатчик ушёл, не дождавшись ----
+    //
+    // Звери притихают на SITUATION_RECENT_DAYS: потом логово снова
+    // угроза, и ответ на неё — новый (проверяющий 24 октября 2026: второй
+    // ответ не записывался, и поручение о тех же зверях шло по кругу).
+    // Предложенное и не взятое уходит вместе с раздатчиком — иначе оно
+    // держало бы причину занятой до перезагрузки (npc::forgetOffers).
+    {
+        live->simulatedTo += (f64)(settlement::SITUATION_RECENT_DAYS + 1) *
+                             (f64)world::DayCycle::DAY_LENGTH_SEC;
+        store.setTime(live->simulatedTo);
+        stockUp();
+        sit = situation();
+        got = firstCaused(q);
+        std::snprintf(m, sizeof(m), "через %llu суток угроза — %s: поручение о зверях %d",
+                      (unsigned long long)(settlement::SITUATION_RECENT_DAYS + 1),
+                      settlement::threatName(sit.threat), got && q.cause == quests::QuestCause::Beasts ? 1 : 0);
+        check(sit.threat == settlement::Threat::Beasts && got && q.cause == quests::QuestCause::Beasts, m);
+
+        // Предложил — и ушёл, не дождавшись.
+        const ecs::Entity giver = reg.create();
+        reg.add(giver, npc::NpcAI{});
+        const ecs::Entity offered = takeOffer(q);
+        reg.get<npc::NpcAI>(giver)->offerTo(owner, offered.id);
+        quests::Quest again;
+        u32 same = 0;
+        for (u64 seed = 1; seed <= 40; ++seed)
+            same += caused(seed, again) && again.causeKey == q.causeKey ? 1u : 0u;
+        npc::forgetOffers(reg, giver);
+        reg.destroy(giver);
+        const bool freed = !reg.alive(offered) && firstCaused(again) && again.causeKey == q.causeKey;
+        std::snprintf(m, sizeof(m), "пока предложено — второго нет (%u); ушёл раздатчик — предложение с ним, "
+                      "поручение о тех же зверях снова есть", same);
+        check(same == 0 && freed, m);
+
+        // Сдали снова — второй ответ записан, звери снова притихли.
+        turnIn(again);
+        u32 answers = 0;
+        for (const settlement::Event& e : live->journal)
+            answers += e.type == settlement::EventType::Answered && e.target == again.causeKey ? 1u : 0u;
+        sit = situation();
+        std::snprintf(m, sizeof(m), "сдано снова — ответов на это логово %u, угроза — %s", answers,
+                      settlement::threatName(sit.threat));
+        check(answers == 2 && sit.threat != settlement::Threat::Beasts, m);
+    }
+}
+
+// ------------------------------------------------------------
+// Уникальность на живых мирах (ROADMAP 3.2.1, шаг 11): две деревни
+// одного уклада, прожившие сорок суток, отличаются тем, что видит
+// игрок, — чем живут, чего им не хватает, что говорят жители, где
+// стража, о чём просит староста; два подземелья одного мира — ходами и
+// боем хозяина. Отличает то, что наблюдается, а не номер в записи.
+// ------------------------------------------------------------
+void testIdentityOnLiveWorlds() {
+    group("3.2.1: живые миры — деревни одного уклада и подземелья различимы");
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+    mobs::mobRegistry();
+    char m[260];
+
+    u32 pairs = 0, apart = 0, villages = 0, asked = 0;
+    u32 dPairs = 0, dLayout = 0, dBoss = 0;
+    u32 rPairs = 0, rApart = 0;
+    std::set<u8> greetings, causes;
+    for (u64 seed : { 0x51707ull, 20260920ull, 0x71A6Eull }) {
+        world::ChunkManager wd(seed, 1);
+        const world::TerrainGenerator& gen = wd.generator();
+        settlement::Settlements store;
+        store.setTime(40.0 * world::DayCycle::DAY_LENGTH_SEC);
+        ecs::Registry reg;
+        reg.setService(&store);
+
+        // Что видно в деревне: опора и нужда, слова жителя об обстоятельствах,
+        // где стоит стража (ступень угрозы — npc::guardPost) и о чём просит
+        // староста (причина, вид и цель поручения о беде).
+        struct Look { std::vector<u64> seen; world::VillageStyle style; };
+        std::vector<Look> looks;
+        for (i32 sz = -5; sz <= 5; ++sz)
+            for (i32 sx = -5; sx <= 5; ++sx) {
+                settlement::Settlement* v = store.at(gen, sx, sz, seed);
+                if (!v) continue;
+                const settlement::Situation sit = settlement::situationOf(*v, &gen);
+                // Жители одного ремесла в одной деревне: облик (вариант
+                // оснастки — от ключа особи, как у npc::rigFor), дом и друг.
+                for (usize a = 0; a < v->residents.size(); ++a)
+                    for (usize b = a + 1; b < v->residents.size(); ++b) {
+                        const settlement::Resident& ra = v->residents[a];
+                        const settlement::Resident& rb = v->residents[b];
+                        if (!ra.alive || !rb.alive || ra.job != rb.job) continue;
+                        auto variant = [](u64 key) { return (u32)(key ^ (key >> 32)) % npc::NPC_VARIANTS; };
+                        ++rPairs;
+                        rApart += variant(ra.key) != variant(rb.key) || ra.home != rb.home ||
+                                  settlement::friendOf(*v, ra.key) != settlement::friendOf(*v, rb.key) ? 1u : 0u;
+                    }
+                u64 elder = 0;
+                for (const settlement::Resident& r : v->residents)
+                    if (r.job == settlement::Profession::Elder) elder = r.key;
+                quests::QuestGenOptions o;
+                o.village = v;
+                o.giverKey = elder;
+                o.giverPos = v->site.center;
+                o.allowDefend = true;
+                quests::Quest q{};
+                bool errand = false;
+                for (u64 k = 1; k <= 8 && !errand; ++k) {
+                    o.seed = k;
+                    q = quests::Quest{};
+                    errand = quests::causeErrand(reg, wd, o, q);
+                }
+                asked += errand ? 1u : 0u;
+                causes.insert((u8)q.cause);
+                const u32 greet = npc::situationNode(sit, false);
+                greetings.insert((u8)greet);
+                looks.push_back({ { (u64)sit.livelihood, (u64)sit.need, sit.needItem, (u64)sit.threat,
+                                    (u64)sit.trend, greet, sit.threatLevel, (u64)q.cause,
+                                    (u64)q.tmpl.type, q.tmpl.targetItemId, q.tmpl.targetMobId,
+                                    (u64)npc::situationNode(sit, true) },
+                                  v->site.style });
+            }
+        villages += (u32)looks.size();
+        for (usize a = 0; a < looks.size(); ++a)
+            for (usize b = a + 1; b < looks.size(); ++b) {
+                if (looks[a].style != looks[b].style) continue;
+                ++pairs;
+                apart += looks[a].seen != looks[b].seen ? 1u : 0u;
+            }
+
+        // Подземелья мира: ходы (dungeonLayout) и профиль хозяина по ключу
+        // встречи — тем же, что у спавнера.
+        struct Dun { std::vector<i32> rooms; i32 profile; };
+        std::vector<Dun> duns;
+        for (i32 sz = -8; sz <= 8; ++sz)
+            for (i32 sx = -8; sx <= 8; ++sx) {
+                const world::DungeonSite d = world::dungeonAt(sx, sz, seed, gen);
+                if (!d.exists) continue;
+                const world::DungeonLayout L = world::dungeonLayout(d.center.x, d.center.z, d.seed);
+                Dun x;
+                x.rooms.push_back(L.gateAlongX ? 1 : 0);
+                x.rooms.push_back(L.gateSide);
+                for (u32 r = 0; r < L.roomCount; ++r) {
+                    x.rooms.push_back((i32)L.rooms[r].use);
+                    x.rooms.push_back(L.rooms[r].c.x - L.hall.x);
+                    x.rooms.push_back(L.rooms[r].c.y - L.hall.y);
+                }
+                x.profile = mobs::pickBossProfile(content::encounterIdentity(seed, mobs::Spawner::siteKey(sx, sz)));
+                duns.push_back(std::move(x));
+            }
+        for (usize a = 0; a < duns.size(); ++a)
+            for (usize b = a + 1; b < duns.size(); ++b) {
+                ++dPairs;
+                dLayout += duns[a].rooms != duns[b].rooms ? 1u : 0u;
+                dBoss += duns[a].profile != duns[b].profile ? 1u : 0u;
+            }
+        reg.setService<settlement::Settlements>(nullptr);
+    }
+    std::snprintf(m, sizeof(m), "деревень %u в трёх мирах за 40 суток; пар одного уклада %u, различимы %u; "
+                  "староста просит о беде в %u; слов об обстоятельствах %zu, причин поручений %zu",
+                  villages, pairs, apart, asked, greetings.size(), causes.size());
+    check(villages >= 20 && pairs >= 10 && apart * 10 >= pairs * 9 && asked > 0 && greetings.size() >= 3 &&
+              causes.size() >= 2, m);
+    std::snprintf(m, sizeof(m), "пар жителей одного ремесла в одной деревне %u: различимы обликом, домом или "
+                  "другом %u", rPairs, rApart);
+    check(rPairs >= 20 && rApart * 20 >= rPairs * 19, m);
+    std::snprintf(m, sizeof(m), "пар подземелий %u: ходы различны у %u, бой хозяина — у %u", dPairs, dLayout, dBoss);
+    check(dPairs >= 3 && dLayout == dPairs && dBoss > 0, m);
+}
+
+// ------------------------------------------------------------
 // С3: цепочка среза с последствием (решение автора 18 октября 2026).
 // Первая глава — по нужде деревни раздатчика: принести еду или товар,
 // иначе — зверей из логова по соседству; просить не о чем — дальше.
@@ -5235,7 +5726,7 @@ void testStoryChapterFromVillage() {
         reg.add(qe, q);
         reg.get<quests::QuestLog>(p)->addActive(qe);
         sp->activeId = q.id;
-        if (auto* ai = reg.get<npc::NpcAI>(giver)) ai->offeredQuest = 0;
+        if (auto* ai = reg.get<npc::NpcAI>(giver)) ai->offerTo(reg.stableId(p), 0);
         const char* root = npc::npcRegistry().get(npc::NPC_QUEST_GIVER).dialogueRoot;
         if (!npc::startDialogue(reg, wd, (u32)p, (u32)giver, root)) return nullptr;
         auto* d = reg.get<npc::ActiveDialogue>(p);
@@ -5538,7 +6029,7 @@ void testErrandsToVillagers() {
         o.giverKey     = giverKey;
         o.seed         = seed;
         const ecs::Entity qe = quests::generateQuest(reg, wd, o);
-        if (auto* ai = reg.get<npc::NpcAI>(giver)) { ai->offeredQuest = (u32)qe; ai->offerCooldown = 0.f; }
+        if (auto* ai = reg.get<npc::NpcAI>(giver)) { ai->offerTo(reg.stableId(p), (u32)qe); ai->offerCooldown = 0.f; }
         return qe;
     };
     auto* inv = reg.get<items::Inventory>(p);

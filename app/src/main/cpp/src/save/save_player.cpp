@@ -68,12 +68,10 @@ void writeQuest(ByteWriter& w, const quests::Quest& q) {
     w.writeI32(q.tmpl.targetLocation.z);
     w.writeI32(q.tmpl.targetRadius);
     w.writeI32(q.tmpl.requiredCount);
-    w.writeF32(q.tmpl.timeLimit);
     w.writeU8((u8)q.tmpl.giverFaction);
 
     w.writeU8((u8)q.state);
     w.writeI32(q.progress);
-    w.writeF32(q.timeRemaining);
     w.writeU64(q.giverId);
     w.writeU64(q.ownerId);
 
@@ -94,6 +92,9 @@ void writeQuest(ByteWriter& w, const quests::Quest& q) {
     w.writeU8(q.partnerJob);
     w.writeU8(q.defendStage);
     w.writeF32(q.defendTimer);
+    // Причина поручения (3.2.1, шаг 9): рассказ и ответ при сдаче.
+    w.writeU8((u8)q.cause);
+    w.writeU64(q.causeKey);
 }
 
 bool readQuest(ByteReader& r, quests::Quest& q) {
@@ -113,7 +114,6 @@ bool readQuest(ByteReader& r, quests::Quest& q) {
     r.i32v(q.tmpl.targetLocation.z);
     r.i32v(q.tmpl.targetRadius);
     r.i32v(q.tmpl.requiredCount);
-    r.f32v(q.tmpl.timeLimit);
     u8 giverFaction = 0;
     r.u8v(giverFaction);
     q.tmpl.giverFaction = (factions::FactionId)giverFaction;
@@ -123,7 +123,6 @@ bool readQuest(ByteReader& r, quests::Quest& q) {
     if (stateU > (u8)quests::QuestState::Abandoned) return false;
     q.state = (quests::QuestState)stateU;
     r.i32v(q.progress);
-    r.f32v(q.timeRemaining);
     if (!r.u64v(q.giverId)) return false;
     if (!r.u64v(q.ownerId)) return false;
     quests::ensureQuestIdAbove(q.id);
@@ -153,6 +152,10 @@ bool readQuest(ByteReader& r, quests::Quest& q) {
     if (!r.u8v(q.partnerJob) || q.partnerJob >= (u8)settlement::Profession::Count) return false;
     if (!r.u8v(q.defendStage) || q.defendStage > quests::DEFEND_UNDER_ATTACK) return false;
     if (!r.f32v(q.defendTimer) || !(q.defendTimer >= 0.f && q.defendTimer < 1.0e6f)) return false;
+    u8 causeU = 0;
+    if (!r.u8v(causeU) || causeU >= (u8)quests::QuestCause::Count) return false;
+    q.cause = (quests::QuestCause)causeU;
+    if (!r.u64v(q.causeKey)) return false;
     return true;
 }
 
@@ -314,8 +317,10 @@ void serializePlayer(ByteWriter& w, ecs::Registry& reg, ecs::Entity player) {
     {
         const auto* ab = reg.get<progression::Abilities>(player);
         w.writeU8(ab ? ab->known : 0u);
-        // Байт Резонанса: бит 0 — проявился, бит 1 — кузнец объяснил.
-        w.writeU8((ab && ab->resonanceAwoken ? 1u : 0u) | (ab && ab->resonanceTaught ? 2u : 0u));
+        // Байт Резонанса: бит 0 — проявился, бит 1 — кузнец объяснил,
+        // бит 2 — первый настоящий финишер уже был (3.4.1, фаза 5).
+        w.writeU8((ab && ab->resonanceAwoken ? 1u : 0u) | (ab && ab->resonanceTaught ? 2u : 0u) |
+                  (ab && ab->firstFinisherDone ? 4u : 0u));
     }
 
     // Библиотека: прочитанные книги — значками в паузе. Без неё
@@ -626,7 +631,7 @@ bool deserializePlayer(ByteReader& r, ecs::Registry& reg, ecs::Entity player) {
         u8 known = 0, awoken = 0;
         if (!r.u8v(known) || !r.u8v(awoken)) return false;
         if (known & ~progression::ABILITY_ALL) return false;
-        if (awoken & ~3u) return false;
+        if (awoken & ~7u) return false;
         auto* ab = reg.get<progression::Abilities>(player);
         if (!ab) {
             reg.add(player, progression::Abilities{});
@@ -638,6 +643,7 @@ bool deserializePlayer(ByteReader& r, ecs::Registry& reg, ecs::Entity player) {
             ab->known           = known;
             ab->resonanceAwoken = (awoken & 1u) != 0;
             ab->resonanceTaught = (awoken & 2u) != 0;
+            ab->firstFinisherDone = (awoken & 4u) != 0;
         }
     }
 

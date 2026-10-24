@@ -726,7 +726,11 @@ void Player::updateImpl(world::ChunkManager& world,
     // ---- Interact ----
     if (auto* g = reg_->get<Gesture>(entity_)) {
         g->reach    = std::max(0.f, g->reach - dt / GATHER_GESTURE_S);
-        g->finisher = std::max(0.f, g->finisher - dt / FINISHER_POSE_S);
+        // Миг остановки первого финишера — на вершине замаха: поза ждёт.
+        if (g->finisherHold > 0.f && g->finisher <= 1.f - FINISHER_WINDUP_S / FINISHER_POSE_S)
+            g->finisherHold = std::max(0.f, g->finisherHold - dt);
+        else
+            g->finisher = std::max(0.f, g->finisher - dt / FINISHER_POSE_S);
     }
     // В замахе финишера руки заняты: заговорить и подобрать — после удара.
     if (input.interactPressed && !dialogueOpen && !finisherPending_.active) {
@@ -823,13 +827,20 @@ void Player::updateImpl(world::ChunkManager& world,
             if (spent > 0.f) {
                 const combat::FinisherForm form =
                     combat::finisherFormOf(combat::weapons().get(equipped.weaponId));
-                finisherPending_ = PendingFinisher{ FINISHER_WINDUP_S, spent * d.finisherDamageMult,
-                                                    (u8)form, true };
+                // Самый первый — достижение, а не открытая кнопка (3.4.1,
+                // фаза 5; ответ автора 24 октября 2026): миг остановки на
+                // вершине замаха и свет стягивается гуще и издалека.
+                const auto* abF = reg_->get<progression::Abilities>(entity_);
+                const bool first = abF && !abF->firstFinisherDone;
+                const f32 windup = FINISHER_WINDUP_S + (first ? FIRST_FINISHER_HOLD_S : 0.f);
+                finisherPending_ = PendingFinisher{ windup, spent * d.finisherDamageMult,
+                                                    (u8)form, true, first };
                 if (auto* g = reg_->get<Gesture>(entity_)) {
                     g->finisher     = 1.f;
                     g->finisherForm = (u8)form;
+                    g->finisherHold = first ? FIRST_FINISHER_HOLD_S : 0.f;
                 }
-                combat::spawnConvergingTraces(attackOrigin, 1.8f, FINISHER_WINDUP_S, 16,
+                combat::spawnConvergingTraces(attackOrigin, first ? 2.8f : 1.8f, windup, first ? 32 : 16,
                                               combat::RESONANCE_TRACE_COLOR,
                                               combat::RESONANCE_TRACE_COLOR2);
             }
@@ -838,6 +849,7 @@ void Player::updateImpl(world::ChunkManager& world,
         if (finisherPending_.active && finisherPending_.left <= 0.f) {
             const f32 mult = finisherPending_.mult;
             const combat::FinisherForm form = (combat::FinisherForm)finisherPending_.form;
+            const bool first = finisherPending_.first;
             finisherPending_ = PendingFinisher{};
             {
 
@@ -958,6 +970,18 @@ void Player::updateImpl(world::ChunkManager& world,
                 // миг стихает (раздел 21).
                 audio::events().finisher((u8)form, center);
                 pendingMusicDuck = true;
+                // Испытание кузнеца засчитывает высвобождение (3.4.1, фаза 4).
+                quests::notifyFinisherReleased(*reg_, (u32)entity_);
+                // Первый — свой аккорд поверх звука формы, толчок сильнее и
+                // строка журнала голосом мира (фаза 5). Отмечается на ударе,
+                // а не на нажатии: сорванный замах первым не считается.
+                if (first)
+                    if (auto* abF = reg_->get<progression::Abilities>(entity_)) {
+                        abF->firstFinisherDone = true;
+                        abF->firstReleaseFresh = true;
+                        audio::events().resonanceFirstRelease(center);
+                        cameraShake_ += 0.25f;
+                    }
                 lastAction.hitCount = (i32)hits.size();
                 // Добивание — самый сильный удар в игре, и кадр
                 // обязан это сказать; сила — по форме.
@@ -1005,15 +1029,14 @@ void Player::updateImpl(world::ChunkManager& world,
     // ---- Резонанс открывается в бою ----
     //
     // Первое проявление — всплеск, когда Резонанс впервые отозвался на
-    // удар; финишер — когда шкала впервые наполнилась уже после первого
-    // боя (решение автора 8 октября 2026: в первом бою — только
-    // всплеск, без финишера). Первый бой кончается первым оружием от
-    // стража — с ним приходит защита. Голыми руками шкала доходит до
-    // предела за девять ударов подряд, ещё в бою у деревни, — финишера
-    // это не даёт; и полная шкала, оставшаяся с боя и замершая в
-    // разговоре со стражем (бой в разговоре стоит), — тоже: финишер даёт
-    // только новое наполнение. Отмечает симуляция; показывает
-    // представление (takeAwakening, takeFresh).
+    // удар; финишер — урок кузнеца после него (3.4.1, фаза 4), и урок
+    // ждёт, когда первый бой позади (решение автора 8 октября 2026: в
+    // первом бою — только всплеск, без финишера). Первый бой кончается
+    // первым оружием от стража — с ним приходит защита, и без неё кузнец
+    // об уроке не заговаривает (npc::startDialogue). Голыми руками шкала
+    // доходит до предела за девять ударов подряд, ещё в бою у деревни, —
+    // она только звенит. Отмечает симуляция; показывает представление
+    // (takeAwakening, takeFresh).
     if (auto* abNow = reg_->get<progression::Abilities>(entity_)) {
         if (const auto* rs = reg_->get<combat::ResonanceState>(entity_)) {
             bool woke = false;
@@ -1026,9 +1049,9 @@ void Player::updateImpl(world::ChunkManager& world,
                 cameraShake_ += 0.3f;
                 woke = true;
             }
+            // Финишер открывает кузнец (3.4.1, фаза 4; ответ автора
+            // 24 октября 2026): до его «Попробую» полная шкала только звенит.
             const bool full = rs->finisherReady;
-            if (full && !finisherFullSeen_ && abNow->has(progression::ABILITY_GUARD))
-                abNow->grant(progression::ABILITY_FINISHER);
             // Шкала слышна: ступень — тихий звон, полная при знакомом
             // финишере — два звона вверх. До первого проявления она
             // молчит, на такте проявления говорит всплеск.
@@ -1541,7 +1564,10 @@ void Player::resyncReputationBaseline() {
 void Player::cancelFinisher() {
     finisherPending_ = PendingFinisher{};
     if (reg_)
-        if (auto* g = reg_->get<Gesture>(entity_)) g->finisher = 0.f;
+        if (auto* g = reg_->get<Gesture>(entity_)) {
+            g->finisher = 0.f;
+            g->finisherHold = 0.f;
+        }
 }
 
 void Player::noticeStartMarker() {

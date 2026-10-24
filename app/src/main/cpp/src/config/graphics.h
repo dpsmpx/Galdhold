@@ -203,11 +203,10 @@ struct GraphicsSettings {
 // ---- автонастройка: лестница снижения ----
 //
 // Ступень снижает один параметр пресета до потолка. Порядок —
-// от того, что глаз почти не видит, к заметному: сглаживание и тени
-// сперва, разрешение сцены — малыми шагами вперемешку с остальным,
-// дальность прорисовки и существ — в конце. Порядок записан по замеру
-// полигона (цена уровней и прохода ландшафта, docs/GRAPHICS_SETTINGS.md)
-// и уточняется замером цены каждой настройки на устройствах.
+// от того, что глаз почти не видит, к заметному, по замеру заметности
+// в четырёх сценах (render::LadderLook, ROADMAP 3.5.2); дальность
+// прорисовки и существ — в конце (tuneKnobIsSight). Цену ступеней даёт
+// развёртка цены на устройствах (render::LadderSweep, TODO.md).
 
 enum class TuneKnob : u8 {
     AntiAliasing, Shadows, Particles, RenderScale, Vegetation, Sky,
@@ -251,6 +250,11 @@ bool sameQuality(const GraphicsSettings& a, const GraphicsSettings& b);
 bool sameLadder(const GraphicsSettings& a, const GraphicsSettings& b);
 /// Имя параметра для журнала.
 const char* tuneKnobName(TuneKnob k);
+/// Параметр о том, что игрок видит в игре, а не о виде картинки:
+/// дальность прорисовки и существ. Их ступени — в конце лестницы при
+/// любой заметности (ответ автора 24 октября 2026), и развёртка
+/// заметности их с другими не сравнивает.
+bool tuneKnobIsSight(TuneKnob k);
 
 /// Значения пресета — те поля GraphicsSettings, что в него входят.
 void applyQualityLevel(GraphicsSettings& g, QualityLevel level);

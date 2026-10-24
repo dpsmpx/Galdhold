@@ -114,6 +114,16 @@ QuestTemplateRegistry::QuestTemplateRegistry() {
         "The last hoard", "A hoard nobody has reached in living memory.",
         1, 1, 2100, 300, 55);
 
+    // ---------------- Release ----------------
+    //
+    // Испытание кузнеца (3.4.1, фаза 4): не раздаётся генератором — его
+    // даёт объяснивший Резонанс кузнец (quests::offerResonanceTrial),
+    // без награды (ответ автора 24 октября 2026); текст — этот шаблон.
+    for (u8 d = 0; d < (u8)QuestDifficulty::Count; ++d)
+        set(QuestType::Release, (QuestDifficulty)d,
+            "Trial of steel", "Fill the steel with clean blows and turned ones, then let it go.",
+            1, 1, 0, 0, 0);
+
     // ---------------- Defend ----------------
     //
     // Работник своей деревни на его месте (решение автора 22 октября
@@ -182,6 +192,7 @@ const char* questTypeName(QuestType t) {
         case QuestType::Defend:  return "Defend";
         case QuestType::Deliver: return "Deliver";
         case QuestType::Treasure: return "Treasure";
+        case QuestType::Release: return "Release";
         default:                 return "?";
     }
 }

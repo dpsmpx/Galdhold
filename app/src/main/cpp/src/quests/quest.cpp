@@ -94,6 +94,20 @@ bool notifyMobKilled(ecs::Registry& reg, u32 playerEntity,
     return changed;
 }
 
+bool notifyFinisherReleased(ecs::Registry& reg, u32 playerEntity) {
+    auto* log = reg.get<QuestLog>(playerEntity);
+    if (!log) return false;
+    bool changed = false;
+    for (ecs::Entity qe : log->activeQuests) {
+        auto* q = reg.get<Quest>(qe);
+        if (!q || q->state != QuestState::Active || q->tmpl.type != QuestType::Release) continue;
+        ++q->progress;
+        checkCompletion(*q);
+        changed = true;
+    }
+    return changed;
+}
+
 u16 carriedItemOf(const Quest& q) {
     if (q.tmpl.type == QuestType::Deliver) return q.tmpl.targetItemId;
     if (q.tmpl.type != QuestType::Collect) return items::ITEM_NONE;
@@ -204,28 +218,6 @@ bool notifyLocationReached(ecs::Registry& reg, u32 playerEntity,
         if (distSq <= radius * radius) {
             q->progress = std::max(q->tmpl.requiredCount, 1);
             checkCompletion(*q);
-            changed = true;
-        }
-    }
-    return changed;
-}
-
-bool tickQuestTime(ecs::Registry& reg, u32 playerEntity, f32 dt) {
-    auto* log = reg.get<QuestLog>(playerEntity);
-    if (!log) return false;
-
-    bool changed = false;
-
-    for (ecs::Entity qe : log->activeQuests) {
-        auto* q = reg.get<Quest>(qe);
-        if (!q) continue;
-        if (q->state != QuestState::Active) continue;
-        if (q->tmpl.timeLimit <= 0.f) continue;
-
-        q->timeRemaining -= dt;
-        if (q->timeRemaining <= 0.f) {
-            q->timeRemaining = 0.f;
-            q->state = QuestState::Failed;
             changed = true;
         }
     }

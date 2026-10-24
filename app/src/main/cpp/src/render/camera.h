@@ -5,6 +5,7 @@
 #pragma once
 #include "../core/types.h"
 #include "lights.h"
+#include "live_water.h"
 #include "../core/math.h"
 #include "../physics/raycast.h"
 #include "../world/voxel_world.h"
@@ -88,7 +89,23 @@ struct CameraUbo {
     /// (Camera::driftClouds), а не «ветер × время» — смена ветра иначе
     /// переставляла бы всё небо разом. zw — запас.
     glm::vec4 clouds;
+    /// Живая вода (live_water.h): шум — от начала отсчёта у камеры,
+    /// большие слагаемые — здесь, в double, свёрнутые по периоду шума.
+    glm::vec4 waterOrigin;   ///< xy — начало отсчёта (x, z), целые блоки
+    glm::vec4 waterRipple;   ///< xy, zw — сдвиг двух октав ряби
+    glm::vec4 waterFlow;     ///< струи: xy — первая (u, v), zw — вторая
+    glm::vec4 waterChurn;    ///< бурление: xy — вдоль (u, v), z — поперёк
+    glm::vec4 waterAxis[6];  ///< начало отсчёта на A1, B1, A2, B2, CA, CB
 };
+
+/// Поля живой воды — в блок камеры.
+inline void setLiveWater(CameraUbo& u, const LiveWaterUbo& w) {
+    u.waterOrigin = w.origin;
+    u.waterRipple = w.ripple;
+    u.waterFlow   = w.flow;
+    u.waterChurn  = w.churn;
+    for (u32 i = 0; i < 6; ++i) u.waterAxis[i] = w.axis[i];
+}
 
 /// Цвет и прозрачность верхней грани воды — из реестра блоков, у
 /// первого блока с Liquid::Water: у игры и полигона вода своя, и
@@ -197,7 +214,11 @@ public:
     ///
     /// Копится в double: во float после суток игры шаг кадра стал бы
     /// меньше точности числа, и облака поехали бы ступенями.
-    void driftClouds(f32 dt) { cloudDrift_ += glm::dvec2(wind_) * (f64)dt; }
+    void driftClouds(f32 dt) {
+        cloudDrift_ += glm::dvec2(wind_) * (f64)dt;
+        // Рябь живой воды сносит тот же ветер, и копится она так же.
+        water_.advance(wind_, dt);
+    }
     glm::vec2 cloudDrift() const { return glm::vec2(cloudDrift_); }
 
     /// Зерно мира. Из него шейдер террейна берёт крапчатость блоков:
@@ -400,7 +421,13 @@ public:
         // считаются в одном месте и разойтись не могут.
         const bool swaps = (surfaceRot_ == 90 || surfaceRot_ == 270);
         const f32 a = (swaps && aspect_ > 0.f) ? 1.f / aspect_ : aspect_;
-        auto p = glm::perspective(glm::radians(fov_), a, near_, far_);
+        // Обратная глубина: ближняя плоскость — 1, дальняя — 0 (ближняя и
+        // дальняя переданы местами). float глубины густ у нуля, и вдали
+        // его разряды достаются дальним поверхностям: прямая на 512
+        // блоках давала шаг глубины в блок, и трава, край воды и листва
+        // вдали мерцали (проверяющий #177). Конвейеры сравнивают
+        // GREATER_OR_EQUAL, глубина очищается в 0 (vk::PipelineDesc).
+        auto p = glm::perspective(glm::radians(fov_), a, far_, near_);
         p[1][1] *= -1.f;
         if (surfaceRot_ == 0) return p;
         // Знак проверен устройством, а не рассуждением. Без доворота
@@ -491,6 +518,7 @@ public:
         defaultGraphicsUbo(u);
         // Снос облаков — после полей по умолчанию: там он нулевой.
         u.clouds = glm::vec4((f32)cloudDrift_.x, (f32)cloudDrift_.y, 0.f, 0.f);
+        setLiveWater(u, liveWaterUbo(waterOrigin(position_.x, position_.z), water_));
 
         u.lightInfo = glm::vec4((f32)lightCount_, 0.f, 0.f, 0.f);
         for (u32 i = 0; i < MAX_GPU_LIGHTS; ++i) {
@@ -532,6 +560,7 @@ private:
     f32 cloud_ = 0.f, precip_ = 0.f, rainbow_ = 0.f, snowMix_ = 0.f;
     glm::vec2 wind_{0.f};
     glm::dvec2 cloudDrift_{0.0};  ///< снос облаков, блоков (driftClouds)
+    WaterClock water_;            ///< часы живой воды (driftClouds)
     f32       tintSeed_ = 0.f;
     i32 debugShading_ = 0;
     bool debugCamera_ = false;

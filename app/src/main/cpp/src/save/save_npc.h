@@ -26,9 +26,11 @@ bool deserializeBosses(ByteReader& r, mobs::Spawner* spawner);
 /// (Spawner::sprungKeys): без них после загрузки они случались бы снова.
 void serializeSprung(ByteWriter& w, const mobs::Spawner* spawner);
 bool deserializeSprung(ByteReader& r, mobs::Spawner* spawner);
-/// Вычищенные гарнизоны (Spawner::clearedGarrisons): без них после
-/// загрузки комнаты подземелья, дерево-данж и замок заполнялись снова.
+/// Вычищенные гарнизоны (Spawner::clearedGarrisons) и павшие по местам
+/// (Spawner::slainGarrisonSeats): без них после загрузки комнаты
+/// подземелья, дерево-данж и замок заполнялись снова. Чтение убирает из
+/// реестра тварей, которых сохранение знает павшими (Spawner::setGarrisons).
 void serializeGarrisons(ByteWriter& w, const mobs::Spawner* spawner, const ecs::Registry& reg);
-bool deserializeGarrisons(ByteReader& r, mobs::Spawner* spawner, const ecs::Registry& reg);
+bool deserializeGarrisons(ByteReader& r, mobs::Spawner* spawner, ecs::Registry& reg);
 
 } // namespace save

@@ -760,6 +760,10 @@ int main(int argc, char** argv) {
         nb.px = findChunk(c.coord.x + 1, c.coord.z);
         nb.nz = findChunk(c.coord.x, c.coord.z - 1);
         nb.pz = findChunk(c.coord.x, c.coord.z + 1);
+        nb.nxnz = findChunk(c.coord.x - 1, c.coord.z - 1);
+        nb.pxnz = findChunk(c.coord.x + 1, c.coord.z - 1);
+        nb.nxpz = findChunk(c.coord.x - 1, c.coord.z + 1);
+        nb.pxpz = findChunk(c.coord.x + 1, c.coord.z + 1);
         return nb;
     };
 
@@ -793,6 +797,10 @@ int main(int argc, char** argv) {
         nb.px = findChunk(c->coord.x + 1, c->coord.z);
         nb.nz = findChunk(c->coord.x, c->coord.z - 1);
         nb.pz = findChunk(c->coord.x, c->coord.z + 1);
+        nb.nxnz = findChunk(c->coord.x - 1, c->coord.z - 1);
+        nb.pxnz = findChunk(c->coord.x + 1, c->coord.z - 1);
+        nb.nxpz = findChunk(c->coord.x - 1, c->coord.z + 1);
+        nb.pxpz = findChunk(c->coord.x + 1, c->coord.z + 1);
         world::buildGreedyMesh(*c, nb, quads);
         u32 opaque = 0;
         render::buildChunkVertices(*c, quads, verts, idx, opaque);
@@ -1360,6 +1368,10 @@ int main(int argc, char** argv) {
             nb.px = findChunk(c->coord.x + 1, c->coord.z);
             nb.nz = findChunk(c->coord.x, c->coord.z - 1);
             nb.pz = findChunk(c->coord.x, c->coord.z + 1);
+            nb.nxnz = findChunk(c->coord.x - 1, c->coord.z - 1);
+            nb.pxnz = findChunk(c->coord.x + 1, c->coord.z - 1);
+            nb.nxpz = findChunk(c->coord.x - 1, c->coord.z + 1);
+            nb.pxpz = findChunk(c->coord.x + 1, c->coord.z + 1);
             world::buildGreedyMesh(*c, nb, q2);
             render::buildChunkVertices(*c, q2, v2, i2, op2);
             const glm::vec3 org{ (float)c->coord.x * world::CHUNK_SIZE, 0.f,
@@ -1399,6 +1411,10 @@ int main(int argc, char** argv) {
                 nb0.px = findChunk(c->coord.x + 1, c->coord.z);
                 nb0.nz = findChunk(c->coord.x, c->coord.z - 1);
                 nb0.pz = findChunk(c->coord.x, c->coord.z + 1);
+                nb0.nxnz = findChunk(c->coord.x - 1, c->coord.z - 1);
+                nb0.pxnz = findChunk(c->coord.x + 1, c->coord.z - 1);
+                nb0.nxpz = findChunk(c->coord.x - 1, c->coord.z + 1);
+                nb0.pxpz = findChunk(c->coord.x + 1, c->coord.z + 1);
                 world::buildGreedyMesh(*c, nb0, q2);
                 render::buildChunkVertices(*c, q2, v2, i2, op2);
                 if (i2.empty()) continue;
@@ -1530,7 +1546,8 @@ int main(int argc, char** argv) {
         const glm::vec3 sc = cam.skyColor();
         clears[0].color = {{ sc.x, sc.y, sc.z, 1.0f }};
     }
-    clears[1].depthStencil = { 1.0f, 0 };
+    // Обратная глубина, как у игры (render::Camera::projection).
+    clears[1].depthStencil = { 0.0f, 0 };
     clears[2] = clears[0];
     // Проход сцены: в свою картинку (своим размером и числом отсчётов)
     // или прямо в кадр.

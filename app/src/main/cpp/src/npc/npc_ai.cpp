@@ -20,6 +20,7 @@
 #include "../sim/entity_key.h"
 #include "../content/random_streams.h"
 #include "../settlement/settlement.h"
+#include "../quests/quest.h"
 #include <cmath>
 #include <algorithm>
 #include <vector>
@@ -789,10 +790,21 @@ void updateNpcs(world::ChunkManager& world,
             // Переселенцу (шаг 4.7) возвращаться некуда — цель у него и
             // есть дом, колодец соседа: дошёл — ждёт там, пока запись не
             // поставит его в жители соседа.
+            // Сначала — изломы дороги: она обходит широкую воду.
+            if (ai->roadNext < ai->road.size()) {
+                glm::vec3 b = ai->road[ai->roadNext] - pos;
+                b.y = 0.f;
+                if (glm::length(b) < 2.5f) {
+                    ++ai->roadNext;
+                    ai->repathCooldown = 0.f;
+                }
+            }
+            const bool atBend = ai->roadNext < ai->road.size();
+            const glm::vec3 aim = atBend ? ai->road[ai->roadNext] : ai->travelTarget;
             glm::vec3 d = ai->travelTarget - pos;
             d.y = 0.f;
             const f32 len = glm::length(d);
-            if (len < 2.5f) {
+            if (!atBend && len < 2.5f) {
                 if (ai->travelTarget == ai->homePos) {
                     vel->linear.x = vel->linear.z = 0.f;
                     ai->state = NpcAI::Idle;
@@ -800,10 +812,13 @@ void updateNpcs(world::ChunkManager& world,
                     break;
                 }
                 std::swap(ai->travelTarget, ai->homePos);
+                std::reverse(ai->road.begin(), ai->road.end());
+                ai->roadNext = 0;
+                ai->repathCooldown = 0.f;
                 ai->stateTime = 0.f;
                 break;
             }
-            const glm::vec3 dir = steerTo(world, *ai, pos, ai->travelTarget, 2.5f);
+            const glm::vec3 dir = steerTo(world, *ai, pos, aim, 2.5f);
             vel->linear.x = dir.x * def.moveSpeed;
             vel->linear.z = dir.z * def.moveSpeed;
             break;
@@ -975,7 +990,21 @@ void updateNpcs(world::ChunkManager& world,
         if (tf->position.y < -10.f) toRemove.push_back(e);
     }
 
-    for (ecs::Entity e : toRemove) reg.destroy(e);
+    for (ecs::Entity e : toRemove) {
+        forgetOffers(reg, e);
+        reg.destroy(e);
+    }
+}
+
+void forgetOffers(ecs::Registry& reg, ecs::Entity npc) {
+    NpcAI* ai = reg.get<NpcAI>(npc);
+    if (!ai) return;
+    for (const NpcAI::QuestOffer& o : ai->offers) {
+        const ecs::Entity qe = reg.fromId(o.quest);
+        const quests::Quest* q = reg.get<quests::Quest>(qe);
+        if (q && q->state == quests::QuestState::Available && !q->isStory()) reg.destroy(qe);
+    }
+    ai->offers.clear();
 }
 
 } // namespace npc

@@ -357,6 +357,7 @@ void UiSystem::tickUi(f32 dt) {
     skillScroll.tick(dt);
     pauseScroll.tick(dt);
     questScroll.tick(dt);
+    questDetailScroll.tick(dt);
     settingsScroll.tick(dt);
     tradeScroll.tick(dt);
     legalScroll.tick(dt);
@@ -493,10 +494,10 @@ void UiSystem::showOutcome(player::Player& actor, const player::ScreenOutcome& o
             // Работа звучит своим станком и оттуда, где он стоит
             // (ROADMAP 3.3.8).
             if (o.kind == K::Craft) {
-                audio::events().craft(o.station, o.at);
+                audio::events().craft(o.station, (crafting::Work)o.work, o.at);
                 notify(T(StrKey::Notif_Crafted), theme::NoticeKind::Good);
             } else {
-                audio::events().repair(o.at);
+                audio::events().repair((crafting::Work)o.work, o.at);
                 notify(cfg::tr("Repaired"), theme::NoticeKind::Good);
             }
         } else {
@@ -894,9 +895,13 @@ void UiSystem::drawDebugLine(u32 line, const char* text, f32 scale, UiColor c) {
     // Размер — из «Раскладки интерфейса»; у правого края строка прижата
     // вправо, к кнопкам меню и сумки (ROADMAP 3.3.9). Шире места —
     // мельче: строка координат длинная, а место на тесном экране узкое.
-    // Не влезает и самой мелкой ступенью — обрезается: место строки
-    // игрок может растянуть в «Раскладке интерфейса».
-    const f32 s = ui_.fitScale(text, r.w, scale * layout_.itemPlace(HudLayout::ITEM_DEBUG).size);
+    // Самая мелкая ступень — Caption (служебное, UI_DESIGN_SYSTEM.md, §9):
+    // fitScale ужимал её до пикселя шрифта (ROADMAP 4.2). Не влезает и
+    // на ней — обрезается: место строки игрок может растянуть в
+    // «Раскладке интерфейса».
+    const f32 want = std::max(scale * layout_.itemPlace(HudLayout::ITEM_DEBUG).size, theme::TEXT_CAPTION);
+    f32 s = ui_.fitScale(text, r.w, want);
+    if (ui_.glyphPx(s) < ui_.glyphPx(theme::TEXT_CAPTION)) s = theme::TEXT_CAPTION;
     const std::string t = fitText(text, r.w, s);
     const f32 x = layout_.debugAlignRight() ? r.x + r.w - ui_.textWidth(t, s) : r.x;
     ui_.text(t, x, r.y + (r.h - ui_.textHeight(s)) * 0.5f, s, c);

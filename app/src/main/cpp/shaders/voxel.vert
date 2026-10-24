@@ -43,6 +43,14 @@ layout(set = 0, binding = 0) uniform CameraUbo {
     mat4 shadowMat[3];   // мир -> карта теней каскада
     vec4 water;          // rgb — цвет верхней грани воды (sRGB), a — её прозрачность
     vec4 clouds;         // xy — снос облаков ветром, блоков, накоплен по кадрам; zw — запас
+    // Живая вода (render/live_water.h): шум — от начала отсчёта у
+    // камеры, большие слагаемые посчитаны на процессоре в double и
+    // свёрнуты по периоду шума (256). highp: во фрагменте блок mediump.
+    highp vec4 waterOrigin;  // xy — начало отсчёта (x, z), целые блоки; zw — запас
+    highp vec4 waterRipple;  // xy, zw — сдвиг двух октав ряби
+    highp vec4 waterFlow;    // струи: xy — первая, zw — вторая (u + k²·v)
+    highp vec4 waterChurn;   // бурление: xy — вдоль (u + k²·v), z — поперёк; w — запас
+    highp vec4 waterAxis[6]; // начало отсчёта вдоль и поперёк течения: A1, B1, A2, B2, CA, CB
 } cam;
 
 // Позиции вершин локальны для чанка, мировые собираются здесь.
@@ -78,6 +86,11 @@ layout(location = 3) out flat uint vInfo;
 // различающиеся только старшими битами, обязаны выглядеть по-разному.
 layout(location = 4) out flat uint vSeed;
 
+// Точка на воде от начала отсчёта шума живой воды (cam.waterOrigin):
+// и вершина, и начало отсчёта — целые блоки, разность точна, и шум
+// вдали от начала мира не теряет долей блока (см. liveWater).
+layout(location = 5) out vec2 vWaterPos;
+
 void main() {
     vec3 local = vec3(float( inPacked        & 63u),
                       float((inPacked >>  6) & 255u),
@@ -93,6 +106,7 @@ void main() {
 
     vColor    = inColor;
     vWorldPos = world;
+    vWaterPos = (pc.chunkOrigin.xz - cam.waterOrigin.xy) + local.xz;
     vShade    = vec2(float(ao) * (1.0 / 3.0), float(sky) * (1.0 / 7.0));
     vInfo     = face | (jit << 3) | (waterTop << 5);
     uint seed = uint(cam.wind.w);

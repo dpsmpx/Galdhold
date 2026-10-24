@@ -56,10 +56,12 @@ void EntityLayer::prepare(vk::Context& ctx, const SceneLayerFrame& f) {
     // Модель игрока идёт в тот же поток экземпляров, что и NPC: один
     // конвейер и один буфер на всех двуногих.
     //
-    // Видна она, когда камера не в глазах, — по камере, а не по
-    // режиму игрока: в главном меню камера облетает игрока снаружи,
-    // в каком бы виде он ни играл.
-    npc_.rebuild(*f.registry, f.timeSec, showPlayer_ && !f.cameraInEyes, f.alpha);
+    // Вид от первого лица — по камере, а не по режиму игрока: в главном
+    // меню камера облетает игрока снаружи, в каком бы виде он ни играл.
+    // Камера в глазах — тело с ними без головы, вещь в кадре
+    // (EyeView, npc_renderer.h).
+    npc_.setEyes({ f.cameraInEyes, f.cameraInEyes ? eyes_ : ecs::Entity{}, f.eyeYaw, f.eyePitch });
+    npc_.rebuild(*f.registry, f.timeSec, showPlayer_, f.alpha);
     npc_.upload(ctx);
 
     proj_.rebuild(*f.registry, f.alpha);
@@ -180,23 +182,27 @@ PointLight wornLight(u16 block, const glm::vec3& feet) {
     return LightField::carriedLight(block, feet, BELT_LIGHT_HEIGHT, BELT_LIGHT_DIM);
 }
 
-void gameLights(const player::Player* player, std::vector<PointLight>& out) {
+void carriedLights(const ecs::Registry& reg, ecs::Entity body, const glm::vec3& feet,
+                   std::vector<PointLight>& out) {
+    const items::Inventory* inv = reg.get<items::Inventory>(body);
+    if (!inv) return;
+    // В руке: светильник-блок в активной ячейке ряда быстрых предметов
+    // (как Player::selectedBlock) — или вещь, что светит (фонарь
+    // смотрителя, 3.2.11): положенный в ряд, он светит из руки, как факел.
+    const items::ItemStack& s = inv->activeSlot();
+    const items::ItemDef& d = items::items().get(s.itemId);
+    u16 held = !s.empty() && d.category == items::ItemCategory::Block ? d.payload.blockId : 0;
+    if (LightField::lightOfBlock(held, glm::ivec3(0)).power <= 0.f) held = s.empty() ? 0 : d.lightBlock;
+    if (held) out.push_back(LightField::heldLight(held, feet));
+    // Фонарь на поясе (ROADMAP 3.2.11): надетое, что светит, — у бедра;
+    // сломанное не светит, как и не защищает.
+    if (const u16 lb = inv->wornLightBlock()) out.push_back(wornLight(lb, feet));
+}
+
+void gameLights(const ecs::Registry& reg, sim::Participants who, std::vector<PointLight>& out) {
     out.clear();
-    if (player) {
-        const glm::vec3 feet = player->controller.state().position;
-        const items::Inventory* inv = const_cast<player::Player*>(player)->inventory();
-        // В руке: светильник-блок в активной ячейке ряда быстрых
-        // предметов — или вещь, что светит (фонарь смотрителя, 3.2.11):
-        // положенный в ряд, он светит из руки, как факел.
-        u16 held = player->selectedBlock();
-        if (LightField::lightOfBlock(held, glm::ivec3(0)).power <= 0.f && inv)
-            held = items::items().get(inv->activeSlot().itemId).lightBlock;
-        out.push_back(LightField::heldLight(held, feet));
-        // Фонарь на поясе (ROADMAP 3.2.11): надетое, что светит, — у
-        // бедра; сломанное не светит, как и не защищает.
-        if (inv)
-            if (const u16 lb = inv->wornLightBlock()) out.push_back(wornLight(lb, feet));
-    }
+    for (const sim::ParticipantView& p : who)
+        if (p.entity.valid()) carriedLights(reg, p.entity, p.position, out);
     for (const world::FireGlow& fg : world::fires().glows()) {
         if (fg.power <= 0.f) continue;
         PointLight l;

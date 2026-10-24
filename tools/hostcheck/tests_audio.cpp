@@ -657,6 +657,72 @@ void testInteractionsSoundTheirOwn() {
                           ev.lastSound() == st.sound, m);
             }
 
+            // ---- Руками — то, что делают: тешут, жарят, вяжут ----
+            //
+            // Прежде у всех пятнадцати рецептов без станка звучал стук
+            // кремня и обвязка, а у починки кожи и дерева — брусок по
+            // лезвию (проверяющий #191).
+            struct Hand { const char* recipe; audio::SoundId sound; };
+            const Hand HANDS[] = {
+                { "Flint Hatchet", audio::SOUND_CRAFT_HAND },
+                { "Wooden Shovel", audio::SOUND_CRAFT_HEW },
+                { "Cooked Meat",   audio::SOUND_CRAFT_ROAST },
+                { "Twine",         audio::SOUND_CRAFT_BIND },
+            };
+            for (const Hand& h : HANDS) {
+                const crafting::Recipe* rec = nullptr;
+                for (const crafting::Recipe& r : crafting::recipes().all())
+                    if (r.name && std::strcmp(r.name, h.recipe) == 0) rec = &r;
+                if (!rec) { check(false, h.recipe); continue; }
+                inv->clearAll();
+                for (const auto& in : rec->inputs) inv->addItem(in.itemId, in.count);
+                // Тешут топором: кремнёвый — при себе.
+                if (rec->tool != world::Tool::None) inv->addItem(items::ITEM_FLINT_HATCHET, 1);
+                player::ScreenAction a;
+                a.kind = player::ScreenActionKind::Craft;
+                a.recipe = rec->id;
+                const player::ScreenOutcome o = player::perform({ rig.reg, rig.wd }, rig.pl, a);
+                ev.uiClick();
+                rig.sys.showOutcome(rig.pl, o);
+                std::snprintf(m, sizeof(m), "руками «%s»: сделано %d, звук %u, ждали %u", h.recipe,
+                              (crafting::CraftStatus)o.result == crafting::CraftStatus::Ok,
+                              (unsigned)ev.lastSound(), (unsigned)h.sound);
+                check((crafting::CraftStatus)o.result == crafting::CraftStatus::Ok &&
+                          ev.lastSound() == h.sound, m);
+            }
+            // Починка — по тому, чем латают: кожу шьют, дерево строгают,
+            // кремень оббивают; у верстака — от верстака.
+            struct Mend { u16 item; u16 with; crafting::StationType at; audio::SoundId sound; const char* what; };
+            const Mend MENDS[] = {
+                { items::ITEM_LEATHER_CAP,   items::ITEM_LEATHER, crafting::StationType::Workbench,
+                  audio::SOUND_REPAIR_STITCH, "кожаная шапка — шьют" },
+                { items::ITEM_HUNTING_BOW,   items::ITEM_WOOD,    crafting::StationType::Workbench,
+                  audio::SOUND_REPAIR_PLANE,  "лук — строгают" },
+                { items::ITEM_FLINT_HATCHET, items::ITEM_FLINT,   crafting::StationType::None,
+                  audio::SOUND_CRAFT_HAND,    "кремнёвый топорик — оббивают" },
+            };
+            for (const Mend& md : MENDS) {
+                inv->clearAll();
+                items::ItemStack worn;
+                worn.itemId = md.item;
+                worn.count = 1;
+                worn.wear = 30;
+                inv->putStack(items::INV_MAIN_OFFSET, worn);
+                inv->addItem(md.with, 20);
+                player::ScreenAction fx;
+                fx.kind = player::ScreenActionKind::Repair;
+                fx.dst = (i32)items::INV_MAIN_OFFSET;
+                fx.item = (u16)md.at;
+                const player::ScreenOutcome mo = player::perform({ rig.reg, rig.wd }, rig.pl, fx);
+                ev.uiClick();
+                rig.sys.showOutcome(rig.pl, mo);
+                std::snprintf(m, sizeof(m), "починка: %s — починено %d, звук %u", md.what,
+                              (crafting::CraftStatus)mo.result == crafting::CraftStatus::Ok,
+                              (unsigned)ev.lastSound());
+                check((crafting::CraftStatus)mo.result == crafting::CraftStatus::Ok &&
+                          ev.lastSound() == md.sound, m);
+            }
+
             // ---- Починка у наковальни: свой звук, от наковальни ----
             inv->clearAll();
             items::ItemStack sw;
@@ -1282,7 +1348,7 @@ void testMusicPlaceFromWorld() {
         world::ChunkManager wd(0x7AEE, 1);
         const auto& gen = wd.generator();
         bool tree = false, castle = false, outside = true, edges = true;
-        u32 trees = 0, castles = 0, across = 0;
+        u32 trees = 0, castles = 0, across = 0, branch = 0;
         auto at = [](const glm::ivec3& c, i32 dx, i32 dz) {
             return glm::vec3(c) + glm::vec3((f32)dx + 0.5f, 0.f, (f32)dz + 0.5f);
         };
@@ -1302,10 +1368,31 @@ void testMusicPlaceFromWorld() {
         for (i32 sz = -12; sz <= 12; ++sz)
             for (i32 sx = -12; sx <= 12; ++sx) {
                 if (const world::DungeonSite t = world::treeDungeonAt(sx, sz, wd.seed(), &gen); t.exists) {
+                    // Дерево — по кругу ствола на высоте ног: у стены
+                    // изнутри — зал, шаг за кору — нет. Под ветвью-пандусом
+                    // снаружи ствола квадрат 12 от оси давал зал (проверяющий
+                    // PR #198), круг — нет: `branch` — сколько таких точек.
                     ++trees;
+                    const world::TreeDungeonLayout lay = world::treeDungeonLayout(t.seed);
                     tree = tree || wd.insideHallBuilding(at(t.center, 0, 0));
-                    rim(t.center, world::ChunkManager::TREE_HALL_REACH);
-                    outside = outside && !wd.insideHallBuilding(at(t.center, world::ChunkManager::TREE_HALL_REACH + 1, 0));
+                    for (const glm::ivec2 d : { glm::ivec2(1, 0), glm::ivec2(-1, 0), glm::ivec2(0, 1), glm::ivec2(0, -1) }) {
+                        const f32 ang = std::atan2((f32)d.y, (f32)d.x);
+                        const i32 r = (i32)std::floor(world::treeTrunkRadius(t.seed, lay.hallDy, ang));
+                        edges = edges && wd.insideHallBuilding(at(t.center, d.x * (r - 1), d.y * (r - 1)));
+                        outside = outside && !wd.insideHallBuilding(at(t.center, d.x * (r + 2), d.y * (r + 2)));
+                    }
+                    if (lay.rampFrom != lay.rampTo) {
+                        const i32 dy = (lay.rampFrom + lay.rampTo) / 2;
+                        const f32 ang = (lay.rampAngleFrom + lay.rampAngleTo) * 0.5f;
+                        const f32 rr = world::treeTrunkRadius(t.seed, dy, ang) + 2.f;
+                        const i32 dx = (i32)std::lround(std::cos(ang) * rr), dz = (i32)std::lround(std::sin(ang) * rr);
+                        glm::vec3 p = at(t.center, dx, dz);
+                        p.y += (f32)(dy - lay.hallDy);
+                        const bool square = std::abs(dx) <= 12 && std::abs(dz) <= 12;
+                        const bool in = wd.insideHallBuilding(p);
+                        outside = outside && !in;
+                        branch += square && !in;
+                    }
                 }
                 if (const world::CastleSite c = world::castleAt(sx, sz, wd.seed(), &gen); c.exists) {
                     ++castles;
@@ -1314,10 +1401,11 @@ void testMusicPlaceFromWorld() {
                     outside = outside && !wd.insideHallBuilding(at(c.center, world::CASTLE_HALF + 1, 0));
                 }
             }
-        char m[256];
+        char m[384];
         std::snprintf(m, sizeof(m), "внутри дерева-подземелья (%u) и замка (%u) — «зал», у края изнутри — "
-                      "тоже (точек края в соседней ячейке: %u), за краем — нет", trees, castles, across);
-        check(tree && castle && edges && outside, m);
+                      "тоже (точек края в соседней ячейке: %u), за краем и под ветвью снаружи ствола "
+                      "— нет (под ветвью в квадрате 12 от оси: %u)", trees, castles, across, branch);
+        check(tree && castle && edges && outside && branch > 0, m);
     }
     check(src.find("musicCtx.inCombat = cachedAttacking_ > 0;") != std::string::npos,
           "бой для музыки — когда бьют, погоня — ступенчатое «враги рядом»");

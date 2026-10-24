@@ -583,6 +583,7 @@ private:
         f32  mult   = 0.f;
         u8   form   = 0;
         bool active = false;
+        bool first  = false;   ///< самый первый финишер участника (3.4.1, фаза 5)
     };
     PendingFinisher finisherPending_;
     /// Отменить замах и позу финишера: смерть, разговор. Шкала уже

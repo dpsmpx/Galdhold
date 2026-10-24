@@ -191,6 +191,17 @@ bool liveFocus(ecs::Registry& reg, const Cast& cast, Beat beat, const glm::vec3&
 
 } // namespace
 
+f32 riseToward(f32 rise, f32 goal, f32 len, f32 dt) {
+    // Предел угла за кадр: RISE_RATE, а на длинной стреле — RISE_SPEED по
+    // дуге. Вверх — быстро, но не скачком в кадр (до 60° разом дёргало
+    // камеру, хвосты #181); вниз — плавно, и тоже не быстрее предела:
+    // на стреле длиннее ~31 блока (MAX_PULL такое допускает) плавный
+    // спуск перешёл бы порог шага глаза testPresentationRuns.
+    const f32 step = std::min(RISE_RATE, RISE_SPEED / std::max(len, 1.f)) * std::max(dt, 0.f);
+    if (goal > rise) return std::min(goal, rise + step);
+    return std::max(goal, rise + std::max(-step, (goal - rise) * follow(FOLLOW_RATE, dt)));
+}
+
 void Director::place(world::ChunkManager& world, ecs::Registry& reg, const Cast& cast,
                      u32 shot, f32 local, f32 dt, bool fresh, View& out)
 {
@@ -280,12 +291,7 @@ void Director::place(world::ChunkManager& world, ecs::Registry& reg, const Cast&
                 break;
             }
             const f32 goal = need < 0.f ? (f32)RISE_STEPS * RISE_STEP : need;
-            // Вверх — быстро, но не скачком в кадр (до 60° разом
-            // дёргало камеру, хвосты #181); вниз — плавно.
-            if (fresh) rise_ = goal;
-            else if (goal > rise_)
-                rise_ = std::min(goal, rise_ + std::min(RISE_RATE, RISE_SPEED / std::max(len, 1.f)) * dt);
-            else rise_ += (goal - rise_) * follow(FOLLOW_RATE, dt);
+            rise_ = fresh ? goal : riseToward(rise_, goal, len, dt);
             const glm::vec3 dir = dirAt(rise_);
             out.eye = out.look + dir * (need < 0.f ? physics::cameraBoom(world, out.look, dir, len) : len);
         }

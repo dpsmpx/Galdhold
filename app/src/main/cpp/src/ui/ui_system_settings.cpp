@@ -10,6 +10,43 @@
 
 namespace ui {
 
+namespace {
+
+/// Подписи строк всех вкладок настроек: по ним — одна ступень шрифта
+/// на все (drawSettingsScreen) и самая узкая колонка (settingsLayout).
+constexpr StrKey SETTINGS_LABELS[] = {
+    StrKey::Settings_CameraSens,   StrKey::Settings_InvertX,
+    StrKey::Settings_InvertY,      StrKey::Settings_JoystickLeft,
+    StrKey::Settings_JoystickRadius, StrKey::Settings_JoystickDeadzone,
+    StrKey::Settings_JoystickOpacity, StrKey::Settings_ButtonScale,
+    StrKey::Settings_ButtonOpacity, StrKey::Settings_ButtonLayout,
+    StrKey::Binds_Title,
+    StrKey::Settings_UiScale,      StrKey::Settings_UiOpacity,
+    StrKey::Settings_ShowFps,      StrKey::Settings_ShowCoordinates,
+    StrKey::Settings_ShowTargetOutline, StrKey::Settings_Fullscreen,
+    StrKey::Settings_Minimap,
+    StrKey::Settings_Master,       StrKey::Settings_Music,
+    StrKey::Settings_Sfx,          StrKey::Settings_Language,
+    StrKey::Settings_Autosave,     StrKey::Settings_AutosaveInterval,
+    StrKey::Settings_Logging,      StrKey::Settings_ViewDistance,
+    StrKey::Gfx_Preset,            StrKey::Gfx_AutoTune,
+    StrKey::Gfx_Fov,
+    StrKey::Gfx_RenderScale,       StrKey::Gfx_Vsync,
+    StrKey::Gfx_Brightness,        StrKey::Gfx_DynamicRes,
+    StrKey::Gfx_Vegetation,        StrKey::Gfx_VegetationAnim,
+    StrKey::Gfx_Sky,               StrKey::Gfx_Particles,
+    StrKey::Gfx_Ao,                StrKey::Gfx_Lights,
+    StrKey::Gfx_Shadows,           StrKey::Gfx_AntiAliasing,
+    StrKey::Gfx_EntityDistance,    StrKey::Gfx_ObjectDetail,
+    StrKey::Gfx_FloraFar,          StrKey::Gfx_ShadowFlora,
+    StrKey::Gfx_LodDistance,       StrKey::Gfx_HeavyLoad,
+    StrKey::Gfx_HeavyLoadOn,       StrKey::Gfx_HeavyFarView,
+    StrKey::Gfx_HeavyFullDetail,   StrKey::Gfx_HeavyLiveWater,
+    StrKey::Gfx_HeavyWideWorld,
+};
+
+} // namespace
+
 Rect UiSystem::settingsTabRect(u32 index) const {
     return layout_.menuTab(index, (u32)SettingsTab::Count);
 }
@@ -73,8 +110,18 @@ SettingsLayout UiSystem::settingsLayout() const {
     // И не шире SETTINGS_COL_MAX_DP: где места много (планшет,
     // монитор), колонок больше, а не строки длиннее — подпись и её
     // значение стоят рядом, а не по краям экрана.
+    //
+    // И не уже самой длинной подписи на ступени Label: подписи настроек
+    // обязательны к чтению, и мельче Label их не ужимать (UI_DESIGN_SYSTEM.md,
+    // §9). При крупном интерфейсе строк по высоте влезало меньше,
+    // колонок выходило больше, и подписи всех вкладок мельчали — мельче,
+    // чем без увеличения (ROADMAP 4.2). Лучше листать.
+    f32 labelNeed = 0.f;
+    for (StrKey k : SETTINGS_LABELS)
+        labelNeed = std::max(labelNeed, ui_.textWidth(T(k), theme::TEXT_LABEL));
     const u32 maxRows   = settingsRowCount(SettingsTab::Input);
-    const f32 minColW   = layout_.dp(SETTINGS_COL_MIN_DP);
+    const f32 minColW   = std::max(layout_.dp(SETTINGS_COL_MIN_DP),
+                                   labelNeed + layout_.dp(theme::SPACE_M_DP) * 2.f);
     const f32 maxColW   = layout_.dp(SETTINGS_COL_MAX_DP);
     const u32 widthCols = std::max(1u, (u32)((innerW + L.colGap) / (minColW + L.colGap)));
     const u32 needCols  = (maxRows + fitRows - 1) / fitRows;
@@ -172,34 +219,9 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
     // Считается по подписям всех вкладок: при переключении вкладки
     // размер не прыгает.
     {
-        static constexpr StrKey LABELS[] = {
-            StrKey::Settings_CameraSens,   StrKey::Settings_InvertX,
-            StrKey::Settings_InvertY,      StrKey::Settings_JoystickLeft,
-            StrKey::Settings_JoystickRadius, StrKey::Settings_JoystickDeadzone,
-            StrKey::Settings_JoystickOpacity, StrKey::Settings_ButtonScale,
-            StrKey::Settings_ButtonOpacity, StrKey::Settings_ButtonLayout,
-            StrKey::Binds_Title,
-            StrKey::Settings_UiScale,      StrKey::Settings_UiOpacity,
-            StrKey::Settings_ShowFps,      StrKey::Settings_ShowCoordinates,
-            StrKey::Settings_Minimap,
-            StrKey::Settings_Master,       StrKey::Settings_Music,
-            StrKey::Settings_Sfx,          StrKey::Settings_Language,
-            StrKey::Settings_Autosave,     StrKey::Settings_AutosaveInterval,
-            StrKey::Settings_Logging,      StrKey::Settings_ViewDistance,
-            StrKey::Gfx_Preset,            StrKey::Gfx_AutoTune,
-            StrKey::Gfx_Fov,
-            StrKey::Gfx_RenderScale,       StrKey::Gfx_Vsync,
-            StrKey::Gfx_Brightness,        StrKey::Gfx_DynamicRes,
-            StrKey::Gfx_Vegetation,        StrKey::Gfx_VegetationAnim,
-            StrKey::Gfx_Sky,               StrKey::Gfx_Particles,
-            StrKey::Gfx_Ao,                StrKey::Gfx_Lights,
-            StrKey::Gfx_Shadows,           StrKey::Gfx_AntiAliasing,
-            StrKey::Gfx_EntityDistance,    StrKey::Gfx_ObjectDetail,
-            StrKey::Gfx_FloraFar,          StrKey::Gfx_ShadowFlora,
-        };
         const f32 labelW = L.colW - layout_.dp(theme::SPACE_M_DP) * 2.f;
         f32 ls = theme::TEXT_BODY;
-        for (StrKey k : LABELS) ls = std::min(ls, ui_.fitScale(T(k), labelW, ls));
+        for (StrKey k : SETTINGS_LABELS) ls = std::min(ls, ui_.fitScale(T(k), labelW, ls));
         ui_.setWidgetTextScale(ls);
     }
 
@@ -212,7 +234,10 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
     const Rect view = gfx ? GL.view : L.view;
     settingsScroll.setContentHeight(
         gfx ? GL.contentH : L.contentHeight(settingsRowCount(settingsTab, desktop_)), view.h);
-    if (gfx) drawGraphicsScore(GL.score);
+    if (gfx) {
+        drawGraphicsScore(GL.score);
+        drawGraphicsCostLegend(GL);
+    }
     std::vector<Rect> sliderRows;
 
     // Строка видна — рисуется; нет — пропускается, но место за ней
@@ -498,6 +523,11 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
             def.graphics.worldMemoryMb     = cfg::settingsConst().graphics.worldMemoryMb;
             def.graphics.viewDistanceFarLimit = cfg::settingsConst().graphics.viewDistanceFarLimit;
             def.graphics.worldMemoryFarMb  = cfg::settingsConst().graphics.worldMemoryFarMb;
+            // Какой мир продолжать — тоже не выбор: сброшенный, он до
+            // ближайшего сохранения отдавал падению случайный новый мир
+            // вместо прошлого (проверяющий 24 октября 2026).
+            def.lastProfile = cfg::settingsConst().lastProfile;
+            def.lastSlot    = cfg::settingsConst().lastSlot;
             cfg::settings() = def;
             cfg::L().setLanguage(cfg::settings().language);
             // Через общий путь: он пересобирает раскладку. Сброс звал

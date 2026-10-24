@@ -151,7 +151,10 @@ void Precipitation::update(VoxelWorld& world, const glm::vec3& eye,
             if (gone) d.alive = false;
         }
 
-        if (!d.alive && budget > 0) {
+        // Без времени капли не рождаются: мир стоит (снимки заметности
+        // лестницы, render::LadderLook), и упавшая капля, рождаясь
+        // каждый кадр заново в случайном месте, мигала бы.
+        if (!d.alive && budget > 0 && dt > 0.f) {
             --budget;
             respawn(vr, d, eye, snow);
         }

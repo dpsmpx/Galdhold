@@ -151,25 +151,32 @@ Situation situationOf(const Settlement& s, const world::TerrainGenerator* terrai
     // ---- Угроза: насилие, дороги, звери — по силе ----
     // Освобождённой деревне (С3, Settlement::freed) не грозит то, что
     // было известно до дня освобождения, и не грозят звери логова по
-    // соседству: стража уходит с околицы. Новое — снова угроза.
+    // соседству: стража уходит с околицы. Новое — снова угроза. Так же
+    // не грозит беда, на которую ответили поручением (3.2.1, шаг 9;
+    // EventType::Answered): убитого не вернуть, но за него ответили.
     u64 killed = 0, lost = 0, left = 0, arrived = 0, starved = 0;
     for (const Event& e : s.journal) {
         if (e.day < since) continue;
-        const bool answered = s.freed != 0 && e.day < s.freed;
+        const bool done = (s.freed != 0 && e.day < s.freed) ||
+                          ((e.type == EventType::ResidentKilled || e.type == EventType::CaravanLost) &&
+                           answered(s, e.id));
         switch (e.type) {
-            case EventType::ResidentKilled: if (!answered) ++killed; break;
-            case EventType::CaravanLost:    if (!answered) ++lost;   break;
+            case EventType::ResidentKilled: if (!done) ++killed; break;
+            case EventType::CaravanLost:    if (!done) ++lost;   break;
             case EventType::Left:           ++left;    break;
             case EventType::Arrived:        ++arrived; break;
             case EventType::Starved:        ++starved; break;
             default: break;
         }
     }
+    // Звери логова, которых проредили по поручению, притихли на
+    // SITUATION_RECENT_DAYS — ключ ответа — ячейка логова.
     u8 beasts = 0;
     if (terrain && s.freed == 0) {
         for (i32 dz = -1; dz <= 1 && !beasts; ++dz)
             for (i32 dx = -1; dx <= 1 && !beasts; ++dx)
-                if ((dx || dz) && world::lairAt(s.sx + dx, s.sz + dz, s.worldSeed, terrain).exists)
+                if ((dx || dz) && world::lairAt(s.sx + dx, s.sz + dz, s.worldSeed, terrain).exists &&
+                    !answered(s, settlementId(s.sx + dx, s.sz + dz), since))
                     beasts = 1;
     }
     // По силе; при равной — насилие, потом дороги, потом звери: то, что
@@ -183,6 +190,12 @@ Situation situationOf(const Settlement& s, const world::TerrainGenerator* terrai
     if (arrived > gone)      out.trend = Trend::Growing;
     else if (gone > arrived) out.trend = Trend::Declining;
     return out;
+}
+
+bool answered(const Settlement& s, u64 key, u64 fromDay) {
+    for (const Event& a : s.journal)
+        if (a.type == EventType::Answered && a.target == key && a.day >= fromDay) return true;
+    return false;
 }
 
 const char* needName(Need v) {

@@ -210,8 +210,6 @@ ButtonLayoutUi UiSystem::buttonLayoutUi() const {
     const f32 sep    = layout_.dp(theme::SPACE_XL_DP);   // между группами
     const char* hintText = T(StrKey::Settings_LayoutHint);
     const f32 hintTextW  = ui_.textWidth(hintText, theme::TEXT_LABEL);
-    const f32 lineH      = ui_.textHeight(theme::TEXT_LABEL);
-    const f32 hintH      = lineH + gap;
 
     const f32 oneRow = pad + wReset0 + gap + wDef0 + sep + wSize + sep + wApply0 + pad;
 
@@ -248,7 +246,11 @@ ButtonLayoutUi UiSystem::buttonLayoutUi() const {
                 hintRowH = ui_.wrappedHeight(hintText, panelW - pad * 2.f, theme::TEXT_LABEL) + gap;
         }
         const f32 panelH = (twoRows ? pad * 2.f + h * 2.f + gap : pad * 2.f + h) + hintRowH;
-        const f32 outerHint = hintInside ? 0.f : hintH;
+        // Подсказка снаружи — на своей подложке шириной в панель: по
+        // словам ступенью Label, а не мельче (аудит новых экранов, Н3).
+        const f32 hintBoxH = hintInside ? 0.f
+            : ui_.wrappedHeight(hintText, panelW - pad * 2.f, theme::TEXT_LABEL) + gap * 2.f;
+        const f32 outerHint = hintInside ? 0.f : hintBoxH + gap;
         // Где встать по высоте. Первое место — сверху, под строкой уровня
         // и опыта (она у HUD сверху справа, и панель у самого края
         // ложилась на неё). Но на узком экране штатные кнопки стоят и там,
@@ -325,8 +327,8 @@ ButtonLayoutUi UiSystem::buttonLayoutUi() const {
         }
         if (!hintInside)
             L.hint = { L.panel.x,
-                       L.hintAbove ? L.panel.y - hintH : L.panel.y + L.panel.h + gap,
-                       L.panel.w, lineH };
+                       L.hintAbove ? L.panel.y - outerHint : L.panel.y + L.panel.h + gap,
+                       L.panel.w, hintBoxH };
         return L;
     };
 
@@ -475,10 +477,15 @@ void UiSystem::drawButtonLayoutEditor() {
         ui_.textWrapped(hint, L.hint.x, L.hint.y + std::max(0.f, (L.hint.h - th) * 0.5f),
                         L.hint.w, theme::TEXT_LABEL, theme::TextSecondary);
     } else if (!sel) {
-        const f32 hs = ui_.fitScale(hint, L.hint.w, theme::TEXT_LABEL);
-        const f32 tw = ui_.textWidth(hint, hs);
-        ui_.text(hint, L.hint.x + (L.hint.w - tw) * 0.5f, L.hint.y, hs,
-                 theme::TextPrimary);
+        // Снаружи — по кадру игры: на своей подложке, иначе на снегу и
+        // на небе её не прочесть. Поля — те же, что у панели.
+        const f32 pad = layout_.dp(theme::SPACE_S_DP);
+        ui_.cutRect(L.hint.x, L.hint.y, L.hint.w, L.hint.h, layout_.dp(theme::CHAMFER_PANEL_DP),
+                    withAlpha(theme::Panel, theme::ALPHA_PANEL));
+        const f32 inner = L.hint.w - pad * 2.f;
+        const f32 tw = std::min(inner, ui_.textWidth(hint, theme::TEXT_LABEL));
+        ui_.textWrapped(hint, L.hint.x + pad + (inner - tw) * 0.5f, L.hint.y + pad, inner,
+                        theme::TEXT_LABEL, theme::TextPrimary);
     }
     // Экранные кнопки — поверх панели: на узком экране им некуда
     // деться из верхней полосы, и спрятанную под панель кнопку не

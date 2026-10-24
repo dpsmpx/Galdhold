@@ -20,6 +20,7 @@
 #include "../world/block_types.h"
 #include "../core/log.h"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <unordered_set>
 #include <utility>
@@ -159,6 +160,17 @@ bool generateVillageNpcs(world::ChunkManager& world,
 
 namespace {
 
+/// Построен ли чанк под точкой. Житель, караванщик и переселенец
+/// встают только в построенный: в непостроенном мир читается твёрдым,
+/// и тело, поставленное туда, физика выталкивала вверх, пока чанк
+/// строился (деревня в 200 блоках при дальности прорисовки меньше).
+/// Встанут, когда построят.
+bool builtAt(const world::ChunkManager& world, f32 x, f32 z) {
+    const i32 bx = (i32)std::floor(x), bz = (i32)std::floor(z);
+    const auto chunk = world.findChunk(bx >> 5, bz >> 5);
+    return chunk && chunk->generated.load(std::memory_order_acquire);
+}
+
 /// Где стоит хозяин общей постройки (3.2.6): в ней, у входа изнутри.
 /// Участок — его таверна или мастерская (Resident::house); дома на
 /// участке нет (раскладка с рельефом его не построила) — false, и он
@@ -200,6 +212,7 @@ ecs::Entity spawnCaravan(world::ChunkManager& world, ecs::Registry& reg,
     if (auto* ai = reg.get<NpcAI>(e)) {
         ai->travelTarget = c.b;
         ai->homePos      = c.a;
+        ai->roadNext     = settlement::roadBends(c.path, c.progress, ai->road);
         ai->state        = NpcAI::Travel;
     }
     return e;
@@ -218,6 +231,7 @@ ecs::Entity spawnMigrant(world::ChunkManager& world, ecs::Registry& reg,
     if (auto* ai = reg.get<NpcAI>(e)) {
         ai->travelTarget = m.b;
         ai->homePos      = m.b;
+        ai->roadNext     = settlement::roadBends(m.path, m.progress, ai->road);
         ai->state        = NpcAI::Travel;
     }
     return e;
@@ -319,6 +333,8 @@ void NpcSpawner::update(world::ChunkManager& world,
                     settlements_.migrant(tag->home, tag->persistKey, m)) {
                     ai->travelTarget = m.b;
                     ai->homePos      = m.b;
+                    // Он ещё в деревне — дорога для него с начала.
+                    ai->roadNext     = settlement::roadBends(m.path, 0.f, ai->road);
                     ai->state        = NpcAI::Travel;
                     ai->stateTime    = 0.f;
                     ai->path.clear();
@@ -330,6 +346,7 @@ void NpcSpawner::update(world::ChunkManager& world,
                 settlements_.isDead(tag->home, tag->persistKey)) loadedDead.push_back(e);
         }
         for (auto e : loadedDead) {
+            forgetOffers(reg, e);
             reg.destroy(e);
             if (activeCount_ > 0) --activeCount_;
         }
@@ -382,6 +399,7 @@ void NpcSpawner::update(world::ChunkManager& world,
                      r.job == settlement::Profession::Master) &&
                     r.house != settlement::NO_HOUSE)
                     keeperSpot(world.generator(), home->site, worldSeed, r.house, at);
+                if (!builtAt(world, at.x, at.z)) continue;
                 const NpcSpec s{ r.npcType, at };
                 const u64 key = r.key;
 
@@ -456,7 +474,7 @@ void NpcSpawner::update(world::ChunkManager& world,
             const glm::vec3 p = c.position();
             if (sim::nearestParticipantDist2(who, p) > spawnDist() * spawnDist()) continue;
             const i32 bx = (i32)std::floor(p.x), bz = (i32)std::floor(p.z);
-            if (!world.findChunk(bx >> 5, bz >> 5)) continue;
+            if (!builtAt(world, p.x, p.z)) continue;
             // Земля — настоящая, а не расчётная: у реки и в ложбине она
             // ниже поверхности рельефа.
             i32 gy = world.generator().surfaceHeight(bx, bz);
@@ -475,7 +493,7 @@ void NpcSpawner::update(world::ChunkManager& world,
             const glm::vec3 p = m.position();
             if (sim::nearestParticipantDist2(who, p) > spawnDist() * spawnDist()) continue;
             const i32 bx = (i32)std::floor(p.x), bz = (i32)std::floor(p.z);
-            if (!world.findChunk(bx >> 5, bz >> 5)) continue;
+            if (!builtAt(world, p.x, p.z)) continue;
             i32 gy = world.generator().surfaceHeight(bx, bz);
             for (i32 k = 0; k < 16 && gy > 1 && world.getVoxel(bx, gy - 1, bz) == world::AIR; ++k) --gy;
             if (world.getVoxel(bx, gy - 1, bz) == world::AIR) continue;
@@ -501,6 +519,7 @@ void NpcSpawner::update(world::ChunkManager& world,
                 toRemove.push_back(e);
         }
         for (auto e : toRemove) {
+            forgetOffers(reg, e);
             reg.destroy(e);
             if (activeCount_ > 0) --activeCount_;
         }

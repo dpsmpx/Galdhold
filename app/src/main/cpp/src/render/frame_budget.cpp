@@ -30,26 +30,78 @@ void AutoTune::reset(u32 depth, u32 maxDepth) {
     loadRun_ = 0.f;
     loadQuiet_ = 0.f;
     windowLoading_ = false;
+    clearShare();
+    lastShare_ = 0.f;
+}
+
+void AutoTune::clearShare() {
+    shareTotal_.fill(0.f);
+    shareSlow_.fill(0.f);
+    shareAt_ = shareFilled_ = 0;
+    curTotal_ = curSlow_ = 0.f;
+}
+
+bool AutoTune::shareFrame(f32 ms, f32 budgetMs, f32 dt) {
+    const f32 d = std::min(dt, HITCH_CAP_SEC);
+    curTotal_ += d;
+    if (ms > budgetMs * FLOOR_DOWN_FRAC) curSlow_ += d;
+    if (curTotal_ < 1.f) return false;
+    shareTotal_[shareAt_] = curTotal_;
+    shareSlow_[shareAt_] = curSlow_;
+    shareAt_ = (shareAt_ + 1) % SHARE_SEC;
+    shareFilled_ = std::min(shareFilled_ + 1, SHARE_SEC);
+    curTotal_ = curSlow_ = 0.f;
+
+    f32 total = 0.f, slow = 0.f;
+    for (u32 i = 0; i < shareFilled_; ++i) {
+        total += shareTotal_[i];
+        slow += shareSlow_[i];
+    }
+    lastShare_ = total > 0.f ? slow / total : 0.f;
+    if (total < SHARE_MIN_SEC || lastShare_ < SHARE_DOWN || depth_ >= maxDepth_) return false;
+    // Ступень вниз; назад не запрещена (SHARE_DOWN). Замер — заново:
+    // окно в 2 с и доля после смены судят новую графику.
+    ++depth_;
+    clearShare();
+    samples_.clear();
+    window_ = 0.f;
+    shortWindows_ = 0;
+    headroom_ = 0.f;
+    windowLoading_ = false;
+    ++changes_;
+    warm_ = 0.f;
+    return true;
 }
 
 bool AutoTune::addFrame(f32 ms, f32 budgetMs, f32 dt, bool busy, bool canGoUp, bool interval,
                         bool loading) {
     if (busy || !(ms > 0.f) || !(budgetMs > 0.f) || !(dt > 0.f)) return false;
+    const bool floorJudge = floorRule_ && interval;
 
-    // Догрузка мира: коротка — пауза; у стража дольше окна — цена
-    // дальности, и кадры с ней идут в замер (LOAD_QUIET_SEC).
+    // Догрузка мира: коротка — пауза для окна; у стража дольше окна —
+    // цена дальности, и кадры с ней идут в замер (LOAD_QUIET_SEC).
+    bool pause = false;
     if (loading) {
         loadQuiet_ = 0.f;
         loadRun_ += dt;
-        if (!(floorRule_ && interval) || loadRun_ < WINDOW_SEC) return false;
-        windowLoading_ = true;
+        if (!floorJudge || loadRun_ < WINDOW_SEC) pause = true;
+        else windowLoading_ = true;
     } else {
         loadQuiet_ += dt;
         if (loadQuiet_ >= LOAD_QUIET_SEC) loadRun_ = 0.f;
         else if (loadRun_ > 0.f) loadRun_ += dt;
     }
 
-    if (warm_ < WARMUP_SEC) { warm_ += dt; return false; }
+    // Прогрев — о новых конвейерах, а не о мире: у стража он идёт по
+    // всем кадрам, и по догрузке тоже.
+    if (warm_ < WARMUP_SEC) {
+        if (floorJudge || !pause) warm_ += dt;
+        return false;
+    }
+    // Страж: доля времени ниже 30 кадров — с догрузкой любой длины и с
+    // рывками (SHARE_DOWN).
+    if (floorJudge && shareFrame(ms, budgetMs, dt)) return true;
+    if (pause) return false;
 
     samples_.push_back(ms);
     window_ += dt;

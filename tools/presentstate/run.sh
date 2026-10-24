@@ -21,9 +21,15 @@ command -v "$CXX" >/dev/null 2>&1 || { echo "presentstate: не найден $CX
 # Как soak: линкуемся с объектами игры, уже собранными проверками, —
 # мир ролика тянет почти всю игру. hostcheck кладёт их в
 # build/hostcheck/obj, quick.sh — в build/quick/obj.
+# Объекты — из того каталога, где они свежее: полный прогон и быстрая
+# сборка кладут их каждый в свой, и устаревший каталог полного прогона
+# не собирался с новыми заголовками.
 OBJ=""
+NEWEST=0
 for D in "$PROJ/build/hostcheck/obj" "$PROJ/build/quick/obj"; do
-    if [ -d "$D" ] && [ -n "$(ls -A "$D"/*.o 2>/dev/null)" ]; then OBJ="$D"; break; fi
+    [ -d "$D" ] && [ -n "$(ls -A "$D"/*.o 2>/dev/null)" ] || continue
+    T="$(stat -c %Y "$(ls -t "$D"/*.o | head -1)")"
+    if [ "$T" -gt "$NEWEST" ]; then OBJ="$D"; NEWEST="$T"; fi
 done
 [ -n "$OBJ" ] || {
     echo "presentstate: нет объектов игры — сначала ./tools/hostcheck/quick.sh --build"

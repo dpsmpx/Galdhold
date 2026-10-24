@@ -750,6 +750,11 @@ int main(int argc, char** argv) {
         q.rewards.gold = 120;
         q.rewards.itemBlockId = world::IRON_ORE;
         q.rewards.itemCount = 3;
+        // Поручения о беде деревни (3.2.1, шаг 9) — с причиной первой
+        // фразой: рассказ длиннее, и снимок обязан показать, что он
+        // умещается. Самая длинная причина — у «защити».
+        if (q.tmpl.type == quests::QuestType::Defend) q.cause = quests::QuestCause::Violence;
+        if (q.tmpl.type == quests::QuestType::Kill)   q.cause = quests::QuestCause::Beasts;
         const ecs::Entity qe = reg.create();
         reg.add(qe, q);
         if (auto* log = pl.questLog()) log->addActive(qe);

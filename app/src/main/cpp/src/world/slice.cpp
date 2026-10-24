@@ -232,9 +232,17 @@ SliceSite siteIn(SliceRole r, glm::ivec2 cell, const Axes& x, const SlicePlan& p
         case SliceRole::StartVillage: {
             auto v = gridIn(cell, x.alongX, 32, 128, 32, 128, 16);
             orderByDistance(v, 0, 0, seed, 0x51C1);
-            return onPad(firstFit(v, cell, gen, [&](i32 cx, i32 cz) {
-                return villageGroundFits(gen, cx, cz);
-            }), gen);
+            const auto fits = [&](i32 cx, i32 cz) { return villageGroundFits(gen, cx, cz); };
+            SliceSite s = firstFit(v, cell, gen, fits);
+            // Ближние места все у воды, на круче или у русла (ядро
+            // деревни — не на нём, VILLAGE_CORE) — дальше по ячейке,
+            // ближние первыми. Миры, где место нашлось, — те же.
+            if (!s.exists) {
+                auto w = gridIn(cell, x.alongX, 16, 224, 16, 224, 16);
+                orderByDistance(w, 0, 0, seed, 0x51C1);
+                s = firstFit(w, cell, gen, fits);
+            }
+            return onPad(s, gen);
         }
 
         // ---- Соседняя деревня: в ячейке за стартовой, дорога прямая ----

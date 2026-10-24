@@ -261,6 +261,118 @@ void testHollowEncounter() {
             check(sp.takeSlainHalls().empty(), "весть уходит один раз");
         }
     }
+
+    // ---- 6. Бой в зале целиком: таран — ходом ИИ, помощники — спавнером ----
+    //
+    // Выше колонна рушится прямым вызовом breakArenaPillar, а помощники
+    // заказываются tickBossEncounter: путь «таран врезался → колонна
+    // рухнула» через updateMobs и подъём помощников Spawner::
+    // raiseBossHelpers так не проверялись (проверяющий #186). Здесь
+    // хозяина ставит спавнер в подземелье Полого Владыки, бой идёт ходом
+    // ИИ и спавнера, как в игре; цель уходит с линии броска — и таран
+    // упирается в колонну за ней.
+    {
+        world::DungeonSite hs;
+        for (i32 r = 0; r < 16 && !hs.exists; ++r)
+            for (i32 a = -r; a <= r && !hs.exists; ++a)
+                for (i32 b = -r; b <= r && !hs.exists; ++b)
+                    if (std::max(std::abs(a), std::abs(b)) == r) {
+                        const world::DungeonSite d = world::dungeonAt(a, b, SEED, mgr.generator());
+                        if (d.exists && mobs::bossForDungeon(d.seed, d.slice) == mobs::MOB_BOSS_HOLLOW) hs = d;
+                    }
+        check(hs.exists, "подземелье Полого Владыки нашлось");
+        const glm::vec3 hmid{ (f32)hs.center.x + 0.5f, (f32)hs.center.y, (f32)hs.center.z + 0.5f };
+        bool built = hs.exists;
+        for (i32 i = 0; hs.exists && i < 900; ++i) {
+            mgr.update(hmid);
+            built = mgr.isReadyAt(hs.center.x, hs.center.z) && mgr.pendingJobs() == 0;
+            if (built) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        const world::DungeonLayout HL = world::dungeonLayout(hs.center.x, hs.center.z, hs.seed);
+        ecs::Registry reg;
+        mobs::Spawner sp;
+        world::DayCycle day;
+        day.reset(0.5f, 0);
+        const sim::ParticipantView near{ ecs::Entity{}, hmid };
+        for (i32 i = 0; built && i < 12; ++i) sp.update(mgr, nextTick(reg), sim::one(near), day, SEED, 0.5f);
+        ecs::Entity boss{};
+        if (auto& pool = reg.pool<mobs::BossFight>(); pool.size() > 0) boss = pool.entityAt(0);
+        i32 pk = -1;
+        for (u32 k = 0; k < HL.pillarCount && pk < 0; ++k)
+            if (world::blocks().get(mgr.getVoxel(HL.pillars[k].x, HL.floorY + 4, HL.pillars[k].y)).isSolid)
+                pk = (i32)k;
+        check(built && boss.valid() && reg.get<mobs::MobTag>(boss)->id == mobs::MOB_BOSS_HOLLOW && pk >= 0,
+              "Владыку поставил спавнер, колонна стоит");
+        if (built && boss.valid() && pk >= 0) {
+            // Колонна — два на два блока от угла pc; линия — от её середины
+            // к середине зала, по диагонали: там до колонны напротив
+            // хватает места на разбег.
+            const glm::ivec2 pc = HL.pillars[pk];
+            const glm::vec3 pillar{ (f32)pc.x + 1.f, (f32)HL.floorY, (f32)pc.y + 1.f };
+            glm::vec3 dir = hmid - pillar;
+            dir.y = 0.f;
+            dir = glm::normalize(dir);
+            // Цель — вплотную перед колонной, хозяин — на той же линии
+            // на дальности броска (charge_min — пять блоков), не задевая
+            // колонну напротив: бросок через цель упирается в колонну.
+            const glm::vec3 tAt = pillar + dir * 2.f;
+            const ecs::Entity t = makeTarget(reg, tAt);
+            auto* f = reg.get<mobs::BossFight>(boss);
+            f->asleep = false;
+            f->prowl = false;
+            f->helpers = 2;
+            f->helperMob = mobs::MOB_SKELETON;
+            reg.get<ecs::Transform>(boss)->position = tAt + dir * (def.style.chargeMin + 0.05f);
+            // Вторая фаза — с неё помощники.
+            auto* hp = reg.get<ecs::Health>(boss);
+            hp->current = hp->max * 0.6f;
+            auto skeletons = [&] {
+                u32 n = 0;
+                auto& pool = reg.pool<mobs::MobTag>();
+                for (usize i = 0; i < pool.size(); ++i) {
+                    const ecs::Entity e = pool.entityAt((u32)i);
+                    const auto* tf = reg.get<ecs::Transform>(e);
+                    n += reg.get<mobs::MobTag>(e)->id == mobs::MOB_SKELETON && tf &&
+                         std::fabs(tf->position.x - hmid.x) <= (f32)world::DUNGEON_HALL_HALF + 1.f &&
+                         std::fabs(tf->position.z - hmid.z) <= (f32)world::DUNGEON_HALL_HALF + 1.f;
+                }
+                return n;
+            };
+            const u32 before = skeletons();
+            const u8 downBefore = f->pillarsDown;
+            bool charged = false, rammed = false, dodged = false;
+            u32 peak = before;
+            auto tick = [&] {
+                const sim::ParticipantView pv{ t, reg.get<ecs::Transform>(t)->position };
+                mobs::updateMobs(mgr, nextTick(reg), sim::one(pv), 1.f / 30.f);
+                sp.update(mgr, reg, sim::one(pv), day, SEED, 1.f / 30.f);
+                // Цель на ногах: бой не о том, сколько она выдержит.
+                if (auto* th = reg.get<ecs::Health>(t)) th->current = th->max;
+                peak = std::max(peak, skeletons());
+            };
+            for (i32 i = 0; i < 30 * 15 && !rammed && reg.alive(boss); ++i) {
+                tick();
+                const bool rushing = reg.get<mobs::MobAI>(boss)->rolePhase == mobs::RolePhase::Charge;
+                charged = charged || rushing;
+                // Бросок пошёл — шаг вбок с линии, как сделал бы игрок.
+                if (rushing && !dodged) {
+                    reg.get<ecs::Transform>(t)->position = tAt + glm::vec3(-dir.z, 0.f, dir.x) * 3.5f;
+                    dodged = true;
+                }
+                rammed = reg.get<mobs::BossFight>(boss)->pillarsDown > downBefore;
+            }
+
+            for (i32 i = 0; i < 30 * 3 && reg.alive(boss); ++i) tick();
+            const bool fallen = mgr.getVoxel(pc.x, HL.floorY + 4, pc.y) == world::AIR;
+            std::snprintf(m, sizeof(m), "ходом ИИ: бросок %d, ушёл с линии %d, колонна рухнула %d (пусто %d)",
+                          charged, dodged, rammed, fallen);
+            check(charged && dodged && rammed && fallen, m);
+            std::snprintf(m, sizeof(m), "со второй фазы спавнер поднял помощников: скелетов было %u, стало %u",
+                          before, peak);
+            check(peak == before + 2, m);
+        }
+    }
     jobs::gJobs.stop();
 }
 
@@ -281,17 +393,27 @@ void testDungeonGarrison() {
     if (!jobs::gJobs.running()) jobs::gJobs.start(2);
     constexpr u64 SEED = 0x4011Cull;
     world::ChunkManager mgr(SEED, 3);
+    // Подземелье с караульной: у неё два сиденья (скелет и разбойник), и
+    // на ней видно, что после частичного боя встают только недобитые.
     world::DungeonSite site;
+    auto hasGuard = [](const world::DungeonLayout& l) {
+        for (u32 i = 0; i < l.roomCount; ++i)
+            if (l.rooms[i].use == world::DungeonRoomUse::Guard) return true;
+        return false;
+    };
     for (i32 r = 0; r < 12 && !site.exists; ++r)
         for (i32 a = -r; a <= r && !site.exists; ++a)
             for (i32 b = -r; b <= r && !site.exists; ++b)
-                if (std::max(std::abs(a), std::abs(b)) == r) site = world::dungeonAt(a, b, SEED, mgr.generator());
-    check(site.exists, "подземелье нашлось");
+                if (std::max(std::abs(a), std::abs(b)) == r) {
+                    const world::DungeonSite d = world::dungeonAt(a, b, SEED, mgr.generator());
+                    if (d.exists && hasGuard(world::dungeonLayout(d.center.x, d.center.z, d.seed))) site = d;
+                }
+    check(site.exists, "подземелье с караульной нашлось");
     if (!site.exists) { jobs::gJobs.stop(); return; }
     const world::DungeonLayout L = world::dungeonLayout(site.center.x, site.center.z, site.seed);
     const world::DungeonRoom* room = nullptr;
     for (u32 i = 0; i < L.roomCount && !room; ++i)
-        if (L.rooms[i].use != world::DungeonRoomUse::Cache) room = &L.rooms[i];
+        if (L.rooms[i].use == world::DungeonRoomUse::Guard) room = &L.rooms[i];
     check(room != nullptr, "в нём есть комната с гарнизоном");
     if (!room) { jobs::gJobs.stop(); return; }
     const glm::vec3 mid{ (f32)room->c.x + 0.5f, (f32)L.floorY, (f32)room->c.y + 0.5f };
@@ -306,16 +428,17 @@ void testDungeonGarrison() {
 
     // Твари в комнате: в её прямоугольнике и по высоте её пустоты —
     // обычный спавн ставит на поверхность, не сюда.
+    auto inRoomOne = [&](ecs::Registry& reg, ecs::Entity e) {
+        const auto* tf = reg.get<ecs::Transform>(e);
+        if (!tf) return false;
+        const glm::vec3 q = tf->position;
+        return std::fabs(q.x - mid.x) <= (f32)room->hx + 1.f && std::fabs(q.z - mid.z) <= (f32)room->hz + 1.f &&
+               q.y >= (f32)L.floorY - 0.5f && q.y <= (f32)(L.floorY + room->height);
+    };
     auto inRoom = [&](ecs::Registry& reg) {
         u32 n = 0;
         auto& pool = reg.pool<mobs::MobTag>();
-        for (usize i = 0; i < pool.size(); ++i) {
-            const auto* tf = reg.get<ecs::Transform>(pool.entityAt((u32)i));
-            if (!tf) continue;
-            const glm::vec3 q = tf->position;
-            n += std::fabs(q.x - mid.x) <= (f32)room->hx + 1.f && std::fabs(q.z - mid.z) <= (f32)room->hz + 1.f &&
-                 q.y >= (f32)L.floorY - 0.5f && q.y <= (f32)(L.floorY + room->height);
-        }
+        for (usize i = 0; i < pool.size(); ++i) n += inRoomOne(reg, pool.entityAt((u32)i));
         return n;
     };
     ecs::Registry reg;
@@ -372,6 +495,77 @@ void testDungeonGarrison() {
         run(mid, 3.f);
         std::snprintf(m, sizeof(m), "в сохранении жив, к загрузке пал: в комнате %u, было %u", inRoom(reg), placed);
         check(read1 && inRoom(reg) == placed, m);
+    }
+
+    // Частичный бой: убил одного из двоих и ушёл — на возвращении встаёт
+    // только недобитый, а не полный гарнизон (решение автора 22 октября
+    // 2026). И так же после сохранения и загрузки.
+    // Убить одного живого из комнаты — не тварь обычного спавна снаружи.
+    auto killOne = [&](ecs::Registry& r) {
+        auto& pool = r.pool<mobs::MobTag>();
+        for (usize i = 0; i < pool.size(); ++i) {
+            const ecs::Entity e = pool.entityAt((u32)i);
+            if (!inRoomOne(r, e)) continue;
+            const auto* a = r.get<ecs::AIAgent>(e);
+            if (a && a->state == ecs::AIAgent::Dead) continue;
+            if (auto* aa = r.get<ecs::AIAgent>(e)) aa->state = ecs::AIAgent::Dead;
+            if (auto* hp = r.get<ecs::Health>(e)) hp->current = 0.f;
+            return e;
+        }
+        return ecs::Entity{};
+    };
+    {
+        ecs::Registry rp;
+        mobs::Spawner spp;
+        auto runP = [&](const glm::vec3& at, f32 seconds) {
+            for (f32 t = 0.f; t < seconds; t += 0.5f)
+                spp.update(mgr, nextTick(rp), sim::one({ ecs::Entity{}, at }), day, SEED, 0.5f);
+        };
+        runP(mid, 3.f);
+        const u32 full = inRoom(rp);
+        const ecs::Entity slainOne = killOne(rp);
+        runP(mid, 2.5f);
+        if (rp.alive(slainOne)) rp.destroy(slainOne);   // тело убрано, как после смерти
+        runP(mid + glm::vec3(300.f, 0.f, 0.f), 4.f);
+        const u32 away = inRoom(rp);
+        runP(mid, 3.f);
+        const u32 back = inRoom(rp);
+        std::snprintf(m, sizeof(m), "частичный бой: было %u, убит один, ушёл — %u, вернулся — %u",
+                      full, away, back);
+        check(full == 2 && slainOne.valid() && away == 0 && back == full - 1, m);
+
+        // Сохранение после частичного боя — в новый мир и реестр.
+        save::ByteWriter wp;
+        save::serializeGarrisons(wp, &spp, rp);
+        ecs::Registry rq;
+        mobs::Spawner spq;
+        save::ByteReader rdq(wp.data());
+        const bool readQ = save::deserializeGarrisons(rdq, &spq, rq);
+        for (f32 t = 0.f; t < 3.f; t += 0.5f)
+            spq.update(mgr, nextTick(rq), sim::one({ ecs::Entity{}, mid }), day, SEED, 0.5f);
+        std::snprintf(m, sizeof(m), "частичный бой через сохранение: после загрузки в комнате %u из %u",
+                      inRoom(rq), full);
+        check(readQ && inRoom(rq) == full - 1, m);
+
+        // Сохранение знает комнату вычищенной, а в нынешнем реестре её
+        // гарнизон жив (загрузка того же мира реестр не чистит): живые
+        // уходят из мира, а не стоят никем не учтёнными до деспавна по
+        // тумблеру «Шире живой мир» (Р23; проверяющий PR #198).
+        ecs::Registry rc;
+        mobs::Spawner spc;
+        for (f32 t = 0.f; t < 3.f; t += 0.5f)
+            spc.update(mgr, nextTick(rc), sim::one({ ecs::Entity{}, mid }), day, SEED, 0.5f);
+        while (killOne(rc).valid()) {}
+        save::ByteWriter wc;
+        save::serializeGarrisons(wc, &spc, rc);
+        save::ByteReader rdc(wc.data());
+        const u32 livingBefore = inRoom(rp);
+        const bool readC = save::deserializeGarrisons(rdc, &spp, rp);
+        const u32 livingAfter = inRoom(rp);
+        runP(mid, 3.f);
+        std::snprintf(m, sizeof(m), "вычищено в сохранении, а в реестре живы: было %u, после загрузки %u, "
+                      "рядом через 3 с — %u", livingBefore, livingAfter, inRoom(rp));
+        check(readC && livingBefore > 0 && livingAfter == 0 && inRoom(rp) == 0, m);
     }
 
     // Вычистил комнату до последнего и сразу сохранился — тела ещё лежат,
@@ -495,7 +689,8 @@ void testStoryItems() {
         pl.init(reg, glm::vec3(0.5f, 64.f, 0.5f));
         world::fires().reset();
         std::vector<render::PointLight> lights;
-        render::gameLights(&pl, lights);
+        const sim::ParticipantView one{ pl.entity(), pl.controller.state().position };
+        render::gameLights(reg, sim::one(one), lights);
         auto lit = [&]() {
             u32 n = 0;
             for (const render::PointLight& l : lights) n += l.power > 0.f;
@@ -507,9 +702,26 @@ void testStoryItems() {
             hand.itemId = items::ITEM_KEEPER_LANTERN;
             hand.count  = 1;
         }
-        render::gameLights(&pl, lights);
+        render::gameLights(reg, sim::one(one), lights);
         const u32 held = lit();
         check(dark == 0 && held == 1, "фонарь в руке светит, без него — темно");
+
+        // Свет — у каждого участника с телом (Р3): факел второго светит
+        // у него, а не у первого (проверяющий, 16 октября 2026).
+        player::Player second;
+        second.init(reg, glm::vec3(20.5f, 64.f, 0.5f));
+        if (items::Inventory* inv = second.inventory()) {
+            items::ItemStack& hand = inv->at(items::INV_HOTBAR_OFFSET + inv->activeHotbar);
+            hand.itemId = items::ITEM_TORCH;
+            hand.count  = 1;
+        }
+        const sim::ParticipantView both[2] = {
+            one, { second.entity(), second.controller.state().position } };
+        render::gameLights(reg, sim::Participants(both, 2), lights);
+        bool atSecond = false;
+        for (const render::PointLight& l : lights)
+            atSecond = atSecond || (l.power > 0.f && std::fabs(l.pos.x - 20.5f) < 1.f);
+        check(lit() == 2 && atSecond, "у двух участников — два огня, и у второго — свой, у его ступней");
     }
 
     // ---- Нож пропавшего охотника ----
@@ -3947,6 +4159,9 @@ void testFinisherFormsByWeapon() {
                 auto* rs = reg.get<combat::ResonanceState>(pl.entity());
                 if (!ab || !eq || !rs) return hurt;
                 ab->grant(progression::ABILITY_FINISHER);
+                // Самый первый финишер — с остановкой и аккордом мира поверх
+                // звука формы (фаза 5; tests_player.cpp): здесь — обычный.
+                ab->firstFinisherDone = true;
                 eq->weaponId = weapon;
                 for (int i = 0; i < 60; ++i) pl.update(world, {}, 1.f / 60.f, 0.f, 0.f);
                 std::vector<ecs::Entity> beasts;

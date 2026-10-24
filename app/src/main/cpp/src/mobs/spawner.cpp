@@ -309,9 +309,12 @@ void Spawner::updateGarrison(world::ChunkManager& world, ecs::Registry& reg,
                 // твёрдое», и комната ждёт, а не помечается пустой.
                 const auto chunk = world.findChunk(r.c.x >> 5, r.c.y >> 5);
                 if (!chunk || !chunk->generated.load(std::memory_order_acquire)) continue;
-                u32 wanted = 0, stood = 0;
+                u32 wanted = 0, stood = 0, fallen = 0;
                 for (u32 n = 0; n < 2; ++n) {
                     if (kinds[n] == MOB_NONE) continue;
+                    // Павший на этом сиденье не встаёт: место помнит
+                    // убитых (решение автора 22 октября 2026).
+                    if (seatSlain(roomKey, n)) { ++fallen; continue; }
                     // Не на оси хода: в стороне от середины, по диагонали.
                     const i32 wx = r.c.x + (n ? 1 : -1), wz = r.c.y + (n ? -1 : 1);
                     const i32 y = L.floorY;
@@ -326,12 +329,13 @@ void Spawner::updateGarrison(world::ChunkManager& world, ecs::Registry& reg,
                         g.valid()) {
                         ++mobCount_;
                         ++stood;
-                        roomOf_[entityKey(g)] = roomKey;
+                        roomOf_[entityKey(g)] = { roomKey, (u8)n };
                     }
                 }
                 // Пустая по назначению комната (тайник) — сразу; иначе —
-                // только если гарнизон встал, а не потерялся.
-                if (stood > 0 || (kinds[0] == MOB_NONE && kinds[1] == MOB_NONE) ||
+                // только если гарнизон встал, а не потерялся. Все сиденья
+                // павшие — комната вычищена и стоит пустой.
+                if (stood > 0 || fallen > 0 || (kinds[0] == MOB_NONE && kinds[1] == MOB_NONE) ||
                     (wanted == 0 && kinds[0] != MOB_NONE))
                     garrisonPlaced_.insert(roomKey);
             }
@@ -368,7 +372,10 @@ void Spawner::updateGarrison(world::ChunkManager& world, ecs::Registry& reg,
         // этажи дерева и залы замка — это и есть «воздух над
         // твёрдым», и второй раз выписывать их раскладку значило
         // бы завести копию, которая однажды разойдётся.
-        u32 placed = 0;
+        // Сиденье — номер пробы k: место по нему всегда то же, и павший
+        // на нём занимает свою долю гарнизона, а не уступает её следующей
+        // пробе (иначе на возвращении встал бы полный гарнизон).
+        u32 placed = 0, stood = 0;
         for (i32 k = 0; k < 40 && placed < GARRISON_PER_SITE; ++k) {
             const u32 h = world::feat_util::hashXZ(cx * 61 + k, cz * 37 + k,
                                                    worldSeed ^ 0x9A881u);
@@ -389,6 +396,8 @@ void Spawner::updateGarrison(world::ChunkManager& world, ecs::Registry& reg,
                 if (blocks.isSolid(rd.at(wx, up, wz))) roofed = true;
             if (!roofed) continue;
 
+            if (seatSlain(key, (u32)k)) { ++placed; continue; }
+
             static const u16 KIND[3] = { MOB_SKELETON, MOB_GOBLIN, MOB_BANDIT };
             const u16 id = KIND[(h >> 24) % 3u];
             const glm::vec3 pos{ (f32)wx + 0.5f, (f32)y, (f32)wz + 0.5f };
@@ -396,14 +405,16 @@ void Spawner::updateGarrison(world::ChunkManager& world, ecs::Registry& reg,
                                                content::creatureIdentity(worldSeed, sim::mix64(((u64)h << 8) ^ k)));
                 g.valid()) {
                 ++placed;
+                ++stood;
                 ++mobCount_;
-                roomOf_[entityKey(g)] = key;
+                roomOf_[entityKey(g)] = { key, (u8)k };
             }
         }
 
         if (placed > 0) {
             garrisonPlaced_.insert(key);
-            LOGI("Гарнизон подземелья (%d, %d): %u тварей", at.x, at.z, placed);
+            LOGI("Гарнизон подземелья (%d, %d): %u тварей, павших прежде %u", at.x, at.z, stood,
+                 placed - stood);
         }
     }
 }
@@ -681,7 +692,7 @@ std::vector<u64> Spawner::clearedGarrisons(const ecs::Registry& reg) const {
     std::vector<u64> out;
     for (const u64 place : garrisonPlaced_) {
         const bool someone = std::any_of(roomOf_.begin(), roomOf_.end(), [&](const auto& kv) {
-            return kv.second == place && garrisonLiving(reg, kv.first);
+            return kv.second.place == place && garrisonLiving(reg, kv.first);
         });
         if (!someone) out.push_back(place);
     }
@@ -689,16 +700,49 @@ std::vector<u64> Spawner::clearedGarrisons(const ecs::Registry& reg) const {
     return out;
 }
 
-void Spawner::setClearedGarrisons(std::vector<u64> keys, const ecs::Registry& reg) {
-    garrisonPlaced_.clear();
-    garrisonPlaced_.insert(keys.begin(), keys.end());
-    // Место держат только живые нынешнего реестра. Павший (тело лежит)
-    // его не держит: иначе гарнизон, живой в сохранении, не встал бы
-    // больше никогда. Место, вычищенное в сохранении, — уже не их.
+std::vector<std::pair<u64, u64>> Spawner::slainGarrisonSeats(const ecs::Registry& reg) const {
+    std::unordered_map<u64, u64> all = slainSeats_;
+    // Павшие, ещё не записанные (тело лежит, обход не дошёл), — тоже.
+    for (const auto& kv : roomOf_)
+        if (!garrisonLiving(reg, kv.first)) all[kv.second.place] |= 1ull << kv.second.seat;
+    std::vector<std::pair<u64, u64>> out;
+    for (const auto& kv : all)
+        if (kv.second) out.push_back(kv);
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+void Spawner::recordFallen(const ecs::Registry& reg) {
     std::erase_if(roomOf_, [&](const auto& kv) {
-        return garrisonPlaced_.count(kv.second) || !garrisonLiving(reg, kv.first);
+        if (garrisonLiving(reg, kv.first)) return false;
+        slainSeats_[kv.second.place] |= 1ull << kv.second.seat;
+        return true;
     });
-    for (const auto& kv : roomOf_) garrisonPlaced_.insert(kv.second);
+}
+
+void Spawner::setGarrisons(std::vector<u64> cleared, std::vector<std::pair<u64, u64>> slain,
+                           ecs::Registry& reg) {
+    garrisonPlaced_.clear();
+    garrisonPlaced_.insert(cleared.begin(), cleared.end());
+    slainSeats_.clear();
+    for (const auto& [place, mask] : slain)
+        if (mask) slainSeats_[place] = mask;
+    // Сохранение — правда. Тварь нынешнего реестра с места, вычищенного
+    // в сохранении, или с сиденья, павшего в нём, уходит: иначе она
+    // стояла бы никем не учтённой и уходила по despawnRadius(), то есть
+    // по тумблеру «Шире живой мир» (Р23; проверяющий PR #198). Павший
+    // (тело лежит) места не держит: иначе гарнизон, живой в сохранении,
+    // не встал бы больше никогда. Прочие живые держат своё место.
+    std::vector<ecs::Entity> gone;
+    std::erase_if(roomOf_, [&](const auto& kv) {
+        if (!garrisonLiving(reg, kv.first)) return true;
+        if (!garrisonPlaced_.count(kv.second.place) && !seatSlain(kv.second.place, kv.second.seat))
+            return false;
+        gone.push_back(ecs::Entity{ (u32)(kv.first & 0xFFFFFFFFu), (u32)(kv.first >> 32) });
+        return true;
+    });
+    for (const ecs::Entity e : gone) reg.destroy(e);
+    for (const auto& kv : roomOf_) garrisonPlaced_.insert(kv.second.place);
 }
 
 void Spawner::setDefeatedBosses(std::vector<u64> keys) {
@@ -985,6 +1029,10 @@ void Spawner::update(world::ChunkManager& world,
     if (despawnTimer_ >= 2.0f) {
         despawnTimer_ = 0.f;
 
+        // Павшие гарнизона — в память места до деспавна: тело, оставшееся
+        // далеко позади, — павший, а не ушедший.
+        recordFallen(reg);
+
         std::vector<ecs::Entity> toRemove;
         auto& pool = reg.pool<MobAI>();
         // Босс живёт в своём подземелье независимо от того, где игрок:
@@ -1009,20 +1057,19 @@ void Spawner::update(world::ChunkManager& world,
             // когда ушёл последний живой из него, иначе второй гарнизон
             // встал бы поверх оставшихся.
             if (const auto it = roomOf_.find(entityKey(e)); it != roomOf_.end()) {
-                const u64 place = it->second;
+                const u64 place = it->second.place;
                 roomOf_.erase(it);
                 const bool others = std::any_of(roomOf_.begin(), roomOf_.end(), [&](const auto& kv) {
-                    return kv.second == place &&
+                    return kv.second.place == place &&
                            reg.alive(ecs::Entity{ (u32)(kv.first & 0xFFFFFFFFu), (u32)(kv.first >> 32) });
                 });
                 if (!others) garrisonPlaced_.erase(place);
             }
             reg.destroy(e);
         }
-        // Павших из гарнизона забыть: их комната помечена и остаётся.
-        std::erase_if(roomOf_, [&](const auto& kv) {
-            return !reg.alive(ecs::Entity{ (u32)(kv.first & 0xFFFFFFFFu), (u32)(kv.first >> 32) });
-        });
+        // Павших из гарнизона — в память места: их комната помечена и
+        // остаётся, а на возвращении они не встанут.
+        recordFallen(reg);
 
         // Счёт по чанкам забывается там, где нет никого: дальше десяти
         // чанков от всех участников.

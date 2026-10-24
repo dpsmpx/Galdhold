@@ -23,8 +23,9 @@ enum Ability : u8 {
     ABILITY_GUARD    = 1u << 0,
     /// Парирование: учит страж. До этого защита только принимает удар.
     ABILITY_PARRY    = 1u << 1,
-    /// Финишер: когда шкала Резонанса впервые полна — пока задача
-    /// «Резонанс» не построит полный путь открытия.
+    /// Финишер: открывает кузнец, объяснив Резонанс, — его «Попробую»
+    /// (ROADMAP 3.4.1, раздел 5, фаза 4; ответ автора 24 октября 2026).
+    /// До этого полная шкала только звенит.
     ABILITY_FINISHER = 1u << 2,
     /// Рывок: награда главы «Старая сторожевая башня»; прокачка — после
     /// выпуска.
@@ -40,6 +41,9 @@ struct Abilities {
     /// Кузнец уже объяснил, что это было (ROADMAP 3.4.1, раздел 5, фазы
     /// 2–4; решение автора 18 октября 2026): второй раз не объясняет.
     bool resonanceTaught = false;
+    /// Первый настоящий финишер уже был (3.4.1, фаза 5): следующие —
+    /// обычные, без мига остановки и своего аккорда.
+    bool firstFinisherDone = false;
 
     /// Получено, но игроку ещё не сказано; всплеск, ещё не показанный.
     /// Забирает представление (takeFresh, takeAwakening) — симуляция
@@ -47,6 +51,7 @@ struct Abilities {
     /// загрузки, а повторять сказанное незачем.
     u8   fresh = 0;
     bool awakeningFresh = false;
+    bool firstReleaseFresh = false;   ///< первый финишер, ещё не названный
 
     bool has(Ability a) const { return (known & a) != 0; }
     /// Дать способность. true — получена только что.
@@ -64,6 +69,7 @@ struct Abilities {
     }
     u8 takeFresh() { const u8 f = fresh; fresh = 0; return f; }
     bool takeAwakening() { const bool a = awakeningFresh; awakeningFresh = false; return a; }
+    bool takeFirstRelease() { const bool a = firstReleaseFresh; firstReleaseFresh = false; return a; }
 };
 
 /// Имя способности в файлах контента («dash»); nullptr — не способность.

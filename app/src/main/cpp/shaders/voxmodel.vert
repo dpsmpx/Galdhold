@@ -55,6 +55,14 @@ layout(set = 0, binding = 0) uniform CameraUbo {
     mat4 shadowMat[3];   // мир -> карта теней каскада
     vec4 water;          // rgb — цвет верхней грани воды (sRGB), a — её прозрачность
     vec4 clouds;         // xy — снос облаков ветром, блоков, накоплен по кадрам; zw — запас
+    // Живая вода (render/live_water.h): шум — от начала отсчёта у
+    // камеры, большие слагаемые посчитаны на процессоре в double и
+    // свёрнуты по периоду шума (256). highp: во фрагменте блок mediump.
+    highp vec4 waterOrigin;  // xy — начало отсчёта (x, z), целые блоки; zw — запас
+    highp vec4 waterRipple;  // xy, zw — сдвиг двух октав ряби
+    highp vec4 waterFlow;    // струи: xy — первая, zw — вторая (u + k²·v)
+    highp vec4 waterChurn;   // бурление: xy — вдоль (u + k²·v), z — поперёк; w — запас
+    highp vec4 waterAxis[6]; // начало отсчёта вдоль и поперёк течения: A1, B1, A2, B2, CA, CB
 } cam;
 
 layout(location = 0) out vec4 vColor;

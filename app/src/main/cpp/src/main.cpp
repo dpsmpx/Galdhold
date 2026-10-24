@@ -37,6 +37,7 @@
 #include "entity/motion.h"
 
 #include "config/settings.h"
+#include "config/settings_sweep.h"
 #include "config/localization.h"
 #include "config/playtime.h"
 
@@ -770,9 +771,18 @@ struct Engine final : platform::App {
         {
             const auto& st = cfg::settingsConst();
             u64 seed = 0;
-            const bool continuing = save::continueWorld(
+            // Заметность ступеней лестницы снимает каждый раз одну и ту же
+            // сцену — деревню у реки (render::LadderLook): прогоны
+            // сравнимы, только если мир тот же. И мир игрока она не
+            // трогает — переносит героя и ставит часы (applyLadderLookScene):
+            // сеанс замера идёт в своём мире и ничего не сохраняет
+            // (lookSession_; проверяющий 24 октября 2026).
+            lookSession_ = st.graphicsLadderLook;
+            const bool continuing = !lookSession_ && save::continueWorld(
                 saveMgr.slots(), st.lastProfile, st.lastSlot, seed);
-            bootSeed_ = continuing ? seed : world::randomWorldSeed();
+            bootSeed_ = continuing          ? seed
+                      : st.graphicsLadderLook ? LADDER_LOOK_SEED
+                                              : world::randomWorldSeed();
             continueSlot = continuing ? (i32)st.lastProfile : -1;
             // Прошлый мир есть, но эта версия его не открывает (другая
             // версия формата или повреждён): новый мир — не молча
@@ -1237,7 +1247,8 @@ struct Engine final : platform::App {
             // меню поверх него испортило бы замер.
             {
                 const auto& st = cfg::settingsConst();
-                if (resumeInGame_ || st.renderPassSweep || st.graphicsLadderSweep)
+                if (resumeInGame_ || st.renderPassSweep || st.graphicsLadderSweep || st.graphicsLadderLook ||
+                    sweepingSettings())
                     ui->enterGame();
                 else
                     enterMainMenu();
@@ -1285,12 +1296,24 @@ struct Engine final : platform::App {
                          cfg::settingsConst().exitAfterSweep ? "да" : "нет");
                 }
             }
+            if (cfg::settingsConst().graphicsLadderLook && render) {
+                // Снимки меняют цепочку показа: цена мерилась бы не на ней.
+                if (cfg::settingsConst().renderPassSweep || cfg::settingsConst().graphicsLadderSweep) {
+                    LOGW("заметность лестницы не начата: идёт развёртка цены");
+                } else {
+                    lookHome_ = player ? player->controller.state().position : playerSpawn;
+                    render->startLadderLook(LADDER_LOOK_SCENES);
+                    LOGI("заметность лестницы: включена, снимки — в %s/ladder_look, выход по завершении: %s",
+                         internalDataPath.c_str(), cfg::settingsConst().exitAfterSweep ? "да" : "нет");
+                }
+            }
             LOGI("зерно мира: %llu, дальность %d чанков",
                  (unsigned long long)worldSeed, world->viewDistance());
             boot_ = Boot::Off;
             // Развёртки меряют кадр игры: экран загрузки поверх него
             // испортил бы замер.
-            if (cfg::settingsConst().renderPassSweep || cfg::settingsConst().graphicsLadderSweep) {
+            if (cfg::settingsConst().renderPassSweep || cfg::settingsConst().graphicsLadderSweep ||
+                cfg::settingsConst().graphicsLadderLook) {
                 ls.finish(ui::BootStage::Surroundings);
                 ls.beginFade();
             }
@@ -1367,6 +1390,8 @@ struct Engine final : platform::App {
             world::ChunkNeighbors nb;
             nb.nx = p.at(x - 1, z); nb.px = p.at(x + 1, z);
             nb.nz = p.at(x, z - 1); nb.pz = p.at(x, z + 1);
+            nb.nxnz = p.at(x - 1, z - 1); nb.pxnz = p.at(x + 1, z - 1);
+            nb.nxpz = p.at(x - 1, z + 1); nb.pxpz = p.at(x + 1, z + 1);
             p.quads.clear();
             const f64 t0 = dbg::now();
             world::buildGreedyMesh(*p.at(x, z), nb, p.quads);
@@ -1592,6 +1617,8 @@ struct Engine final : platform::App {
         suspended_ = false;
         initialized = true;
         updateRunning();
+        // Время в фоне — не кадр: стражу 30 кадров оно было бы рывком.
+        lastTime = std::chrono::steady_clock::now();
         return true;
     }
 
@@ -1849,6 +1876,10 @@ struct Engine final : platform::App {
     /// молча стирал чей-то мир. Создание мира спрашивает заранее и
     /// приходит сюда уже со слотом.
     void saveWorld() {
+        if (lookSession_) {
+            LOGI("сохранение: сеанс замера заметности лестницы — мир не сохраняется");
+            return;
+        }
         if (!home_.valid) {
             u32 p = 0, s = 0;
             if (!save::firstFreeSlot(saveMgr.slots(), p, s)) {
@@ -1915,7 +1946,7 @@ struct Engine final : platform::App {
     }
 
     void doSave(u32 profile, u32 slot) {
-        if (!player || !world || !npcSpawner) return;
+        if (!player || !world || !npcSpawner || lookSession_) return;
         dbg::Scope saveScope(dbg::SaveMs);
         auto sl = saveMgr.slots().slot(profile, slot);
 
@@ -3286,14 +3317,14 @@ struct Engine final : platform::App {
         lap(dbg::SimCombatMs);
         progression::tickProgression(registry, dt);
 
-        // Своё у каждого участника: отметки «откуда ударили», сроки
-        // заданий и цели «принеси N таких-то».
+        // Своё у каждого участника: отметки «откуда ударили» и цели
+        // «принеси N таких-то». Срока у заданий нет (решение автора
+        // 18 октября 2026).
         for (const sim::ParticipantView& p : participants_) {
             // Отметки гаснут сами: у них своё время жизни, не
             // привязанное ни к бою, ни к здоровью.
             if (auto* hm = registry.get<combat::HurtMarks>(p.entity))
                 combat::tickHurtMarks(*hm, dt);
-            quests::tickQuestTime(registry, (u32)p.entity, dt);
             // Цели «принеси N таких-то» считаются по сумке, а не по
             // событиям подбора: потратил принесённое — цель снова не
             // выполнена.
@@ -3524,6 +3555,10 @@ struct Engine final : platform::App {
                     if (ab->takeAwakening())
                         ui->notify(cfg::tr("Something answered your strike: Resonance woke."),
                                    ui::theme::NoticeKind::Good);
+                    // Первый настоящий финишер — голосом мира, а не «способность
+                    // открыта» (3.4.1, фаза 5; ответ автора 24 октября 2026).
+                    if (ab->takeFirstRelease())
+                        ui->notify(cfg::tr("The steel answered."), ui::theme::NoticeKind::Good);
                     const u8 fresh = ab->takeFresh();
                     struct Said { progression::Ability a; const char* text; };
                     static constexpr Said SAID[] = {
@@ -3532,7 +3567,7 @@ struct Engine final : platform::App {
                         { progression::ABILITY_PARRY,
                           "Parry learned: raise the guard just as the blow lands." },
                         { progression::ABILITY_FINISHER,
-                          "Resonance peaked: a finisher is ready." },
+                          "Finisher: when the steel rings at its full, let it go." },
                         { progression::ABILITY_DASH,
                           "Dash learned: burst aside out of harm's way." },
                     };
@@ -4065,11 +4100,15 @@ struct Engine final : platform::App {
             entityLayer_.setParticles(particleInstances.data(), (u32)particleInstances.size(),
                                       material);
             render->setOutline(render::aimOutline(P.world(), P.target(), &P.hero()));
-            render::gameLights(&P.hero(), gameLights_);
+            {
+                // В ролике участник с телом — его герой.
+                const sim::ParticipantView hero{ P.hero().entity(), P.hero().controller.state().position };
+                render::gameLights(P.registry(), sim::one(hero), gameLights_);
+            }
             render->setTransientLights(gameLights_.data(), (u32)gameLights_.size());
             overlayPlayer_ = &P.hero();
             overlayWorld_  = &P.world();
-            render->prepareFrame(vk, P.world(), P.registry(), t, dt);
+            render->prepareFrame(vk, P.world(), P.registry(), t, dt, P.drawAlpha());
             if (render->takeTuneChange()) cfg::settings().save(settingsPath);
             // Ролику уведомления поверх кадра не нужны.
             (void)render->takeTuneNotice();
@@ -4121,12 +4160,17 @@ struct Engine final : platform::App {
                      : registry.get<ecs::EnemyTag>(look.entity) ? render::OutlineKind::Enemy
                      : render::OutlineKind::Neutral;
             entityLayer_.setOutline(look.entity, kind);
+            // Камера в глазах — в глазах этого участника; прибитая
+            // отладочная — ничьих (EntityLayer::setEyes).
+            entityLayer_.setEyes(render->camera().debugCamera() ? ecs::Entity{} : player->entity());
             render->setOutline(render::aimOutline(*world, beingFirst ? physics::RayHit{} : hit,
                                                   player.get(), aimFrame));
-            render::gameLights(player.get(), gameLights_);
+            // Свет в руке и на поясе — у каждого участника с телом (Р3).
+            render::gameLights(registry, participants_, gameLights_);
             render->setTransientLights(gameLights_.data(), (u32)gameLights_.size());
             overlayPlayer_ = player.get();
             overlayWorld_  = world.get();
+            render->setFrameInterval(frameInterval_);
             render->prepareFrame(vk, *world, registry, timeSec, dt, drawAlpha_);
             // Автонастройка сменила глубину по замеру — настройки
             // поменялись сами и должны пережить перезапуск; игроку —
@@ -4580,6 +4624,74 @@ struct Engine final : platform::App {
     // ломался цикл дня и ночи и анимация в шейдерах.
     const std::chrono::steady_clock::time_point startTime = std::chrono::steady_clock::now();
     std::chrono::steady_clock::time_point lastTime = startTime;
+    /// Настоящий интервал последнего кадра, секунд (до обрезки dt).
+    f32 frameInterval_ = 0.f;
+    /// Часы мира, на которых он стоит, пока снимается заметность
+    /// ступеней лестницы (render::LadderLook).
+    f32 lookTimeSec_ = 0.f;
+    /// Сцены заметности (ответ автора 24 октября 2026): зерно мира —
+    /// деревня у реки, вид из-за спины героя; день, вечер с длинными
+    /// тенями, ночь с факелами и дождём, лес. Час — доля суток (0,5 —
+    /// полдень).
+    static constexpr u64 LADDER_LOOK_SEED = 15540598626978682403ull;
+    static constexpr u32 LADDER_LOOK_SCENES = 4;
+    glm::vec3 lookHome_{0.f};
+    /// Запуск с замером заметности (graphics_ladder_look): весь сеанс —
+    /// в своём мире, без сохранений (saveWorld), и после конца замера
+    /// тоже — его мир переставлен сценами.
+    bool lookSession_ = false;
+    /// Идёт развёртка настроек (только сборка без окна для проверок).
+    bool sweepingSettings() const {
+#ifdef VOXEL_TEST_HOOKS
+        return settingsSweep && !settingsSweepDone;
+#else
+        return false;
+#endif
+    }
+
+    /// Поставить сцену заметности `scene`: место героя, час и погода.
+    /// Мир потом идёт LadderLook::WARM_SEC — дождь набирает капли, —
+    /// и встаёт на время снимков.
+    void applyLadderLookScene(u32 scene) {
+        if (!world || !player) return;
+        static constexpr const char* NAMES[] = { "день у деревни", "вечер, длинные тени",
+                                                 "ночь, факелы и дождь", "лес" };
+        static constexpr f32 HOURS[] = { 0.35f, 0.72f, 0.92f, 0.40f };
+        const u32 s = std::min(scene, LADDER_LOOK_SCENES - 1);
+        const world::TerrainGenerator& terrain = world->generator();
+        glm::vec3 at = lookHome_;
+        if (s == 3) {
+            // Лес — ближайший к деревне по кольцам.
+            bool found = false;
+            for (i32 r = 48; r <= 640 && !found; r += 32)
+                for (u32 k = 0; k < 24 && !found; ++k) {
+                    const f32 a = (f32)k * 6.2831853f / 24.f;
+                    const i32 x = (i32)std::lround(lookHome_.x + std::cos(a) * (f32)r);
+                    const i32 z = (i32)std::lround(lookHome_.z + std::sin(a) * (f32)r);
+                    if (terrain.biomeAt(x, z) != world::BiomeId::Forest) continue;
+                    at = { (f32)x + 0.5f, (f32)terrain.surfaceHeight(x, z) + 1.f, (f32)z + 0.5f };
+                    found = true;
+                }
+            if (!found) LOGW("заметность лестницы: леса у деревни нет — сцена леса у деревни");
+        }
+        // Сутки, в которые в этот час у места идёт дождь (ночью) или ясно
+        // (остальные сцены): погода — чистая функция места и времени.
+        const bool wantRain = s == 2;
+        u32 day = dayCycle.day();
+        for (u32 d = day; d < day + 4000; ++d) {
+            const f64 t = ((f64)d + (f64)HOURS[s]) * (f64)world::DayCycle::DAY_LENGTH_SEC;
+            const world::WeatherSample w = weather.field().at(terrain, (i32)at.x, (i32)at.z, t);
+            if (wantRain ? (w.precip >= 0.5f && !w.snow) : (w.precip < 0.05f && w.cloud < 0.3f)) {
+                day = d;
+                break;
+            }
+        }
+        player->controller.setPosition(at);
+        dayCycle.setRaw(HOURS[s], day);
+        weather.snap(terrain, at, dayCycle.worldSeconds());
+        LOGI("заметность лестницы: сцена %u — %s (час %.2f, сутки %u, место %.0f %.0f %.0f)", s + 1,
+             NAMES[s], (double)HOURS[s], day, (double)at.x, (double)at.y, (double)at.z);
+    }
     // Окно сводки измеряется НАСТОЯЩИМИ часами, а не накопленным dt:
     // dt обрезается сверху (0.1 с), и «кадров в секунду» из него
     // врало бы ровно там, где кадры идут хуже всего.
@@ -4651,6 +4763,66 @@ struct Engine final : platform::App {
     /// проверок — в выпуске такого входа нет.
     u32 loseDeviceAtFrame = 0;
     u32 testFrames_ = 0;
+    /// Развёртка настроек (hostcheck, прогон без окна; ROADMAP 4.2,
+    /// шаги 3, 4, 8): сочетания попарно, пресеты и крайности туда-обратно
+    /// тем же путём, что меню (правка настроек и notifySettingsChanged),
+    /// по SettingsSweep::HOLD_FRAMES кадров на шаг; дважды подряд —
+    /// рост памяти процесса от второго прохода назван утечкой.
+    bool settingsSweep = false;
+    bool settingsSweepDone = false;
+    std::vector<cfg::SettingsSweep::Step> sweepSteps_;
+    u32 sweepStep_ = 0, sweepFrames_ = 0;
+    std::vector<i64> sweepRss_;
+
+    void settingsSweepTick() {
+        if (!settingsSweep || settingsSweepDone || !ui) return;
+        if (sweepSteps_.empty()) {
+            sweepSteps_ = cfg::SettingsSweep::plan(cfg::settingsConst());
+            LOGI("развёртка настроек: шагов %zu, по %u кадров", sweepSteps_.size(),
+                 cfg::SettingsSweep::HOLD_FRAMES);
+            sweepStep_ = 0;
+            sweepFrames_ = 0;
+            applySweepStep();
+            return;
+        }
+        if (++sweepFrames_ < cfg::SettingsSweep::HOLD_FRAMES) return;
+        // Шаг отстоял: точка замера — память процесса.
+        if (sweepSteps_[sweepStep_].checkpoint) {
+            platform::MemoryInfo mi;
+            platform::readOsMemory(mi);
+            sweepRss_.push_back(mi.rssBytes);
+            LOGI("развёртка настроек: %s — память процесса %lld МБ", sweepSteps_[sweepStep_].name.c_str(),
+                 (long long)(mi.rssBytes >> 20));
+        }
+        if (++sweepStep_ >= sweepSteps_.size()) {
+            settingsSweepDone = true;
+            const bool measured = sweepRss_.size() == 3 && sweepRss_[1] > 0 && sweepRss_[2] > 0;
+            const i64 growMb = measured ? (sweepRss_[2] - sweepRss_[1]) >> 20 : 0;
+            // Не измерено — тоже провал: иначе сломанный замер молча
+            // выключил бы поиск утечки (проверяющий 24 октября 2026).
+            if (!measured)
+                LOGE("развёртка настроек: ПРОВАЛ — память процесса не измерена");
+            else if (growMb > cfg::SettingsSweep::LEAK_MB)
+                LOGE("развёртка настроек: ПРОВАЛ — второй проход прибавил %lld МБ памяти (предел %lld)",
+                     (long long)growMb, (long long)cfg::SettingsSweep::LEAK_MB);
+            else
+                LOGI("развёртка настроек: шагов %zu пройдено, второй проход прибавил %lld МБ памяти "
+                     "(предел %lld)", sweepSteps_.size(), (long long)growMb,
+                     (long long)cfg::SettingsSweep::LEAK_MB);
+            wantQuit = true;
+            return;
+        }
+        sweepFrames_ = 0;
+        applySweepStep();
+    }
+    void applySweepStep() {
+        const cfg::SettingsSweep::Step& st = sweepSteps_[sweepStep_];
+        LOGI("развёртка настроек: шаг %u из %zu — %s", sweepStep_ + 1, sweepSteps_.size(), st.name.c_str());
+        cfg::Settings next = st.s;
+        cfg::SettingsSweep::keepService(cfg::settingsConst(), next);
+        cfg::settings() = next;
+        ui->settingsChangedOutside();
+    }
 #endif
 
     void frame() override {
@@ -4674,11 +4846,17 @@ struct Engine final : platform::App {
         // монитор, телефон сменил режим экрана — цель кадра другая.
         if (window_.refreshRate() != pacingRefreshHz_) applyFrameRate();
         if (boot_ != Boot::Off) { bootFrame(); return; }
+#ifdef VOXEL_TEST_HOOKS
+        settingsSweepTick();
+#endif
         updateMouseCapture();
         injectSticks();
         const auto now = std::chrono::steady_clock::now();
         f32 dt = std::chrono::duration<f32>(now - lastTime).count();
         lastTime = now;
+        // Настоящий интервал — стражу 30 кадров, рывок целиком
+        // (RenderSystem::setFrameInterval); миру — обрезанный.
+        frameInterval_ = std::max(dt, 0.f);
         if (dt > 0.1f) dt = 0.1f;
         if (dt < 0.f)  dt = 0.f;
         menuNavTick(dt);
@@ -4686,7 +4864,21 @@ struct Engine final : platform::App {
         // Время отсчитывается от старта приложения: секунды от
         // эпохи (~1.75e9) во float дают шаг дискретизации ~128 с,
         // из-за чего ломался цикл дня и ночи и анимация в шейдерах.
-        const f32 timeSec = std::chrono::duration<f32>(now - startTime).count();
+        f32 timeSec = std::chrono::duration<f32>(now - startTime).count();
+        // Заметность ступеней лестницы снимает неподвижный мир: часы,
+        // ветер, вода и жители стоят — иначе разница кадров была бы от
+        // них, а не от графики (render::LadderLook).
+        // Сцену заметности ставит игра: час, погода, место героя.
+        if (render) {
+            u32 lookScene = 0;
+            if (render->takeLadderLookScene(lookScene)) applyLadderLookScene(lookScene);
+        }
+        if (render && render->ladderLookFrozen()) {
+            dt = 0.f;
+            timeSec = lookTimeSec_;
+        } else {
+            lookTimeSec_ = timeSec;
+        }
 
         // Покадровая раскладка по этапам. Без неё «15 кадров в
         // секунду» ничего не говорит: узкое место может быть в
@@ -4769,6 +4961,26 @@ struct Engine final : platform::App {
         if (render && render->takeLadderSweepDone() && cfg::settingsConst().exitAfterSweep) {
             LOGI("развёртка лестницы закончена — выходим");
             wantQuit = true;
+        }
+        // Снимки заметности — в каталог данных: глазами видно, что
+        // меняет ступень и что кадр снят без интерфейса и в покое.
+        if (render) {
+            std::vector<u8> shot;
+            u32 sw = 0, sh = 0;
+            std::string name;
+            if (render->takeLadderLookShot(shot, sw, sh, name)) {
+                const std::string dir = internalDataPath + "/ladder_look";
+                std::vector<u8> rgb((usize)sw * sh * 3);
+                for (usize i = 0, n = (usize)sw * sh; i < n; ++i)
+                    for (usize c = 0; c < 3; ++c) rgb[i * 3 + c] = shot[i * 4 + c];
+                const std::string path = dir + "/" + name + ".png";
+                if (!sys::makeDirs(dir.c_str()) || !::render::writePngFile(path.c_str(), rgb.data(), sw, sh))
+                    LOGW("заметность лестницы: снимок %s не записан", path.c_str());
+            }
+            if (render->takeLadderLookDone() && cfg::settingsConst().exitAfterSweep) {
+                LOGI("заметность лестницы снята — выходим");
+                wantQuit = true;
+            }
         }
         static_assert(vk::Context::GPU_PASSES == dbg::GpuPassLast - dbg::GpuPass0 + 1 &&
                       vk::Context::GPU_PASSES == dbg::DrawPassLast - dbg::DrawPass0 + 1,
@@ -5257,7 +5469,8 @@ extern "C" void android_main(android_app* app) {
 // этого не нужен, его может выключить настройка.
 // ============================================================
 static int runWithoutWindow(const std::vector<std::string>& assets,
-                            const std::string& data, u32 frames, u32 loseDeviceAt) {
+                            const std::string& data, u32 frames, u32 loseDeviceAt,
+                            bool settingsSweep) {
     sys::makeDir(data.c_str());   // есть — не беда
     platform::HeadlessPlatform platform(assets, data, 1280, 720);
     crash::init("Galdhold", data.c_str(), BUILD_STAMP, BUILD_VERSION);
@@ -5267,8 +5480,10 @@ static int runWithoutWindow(const std::vector<std::string>& assets,
     Engine eng(platform.host());
 #ifdef VOXEL_TEST_HOOKS
     eng.loseDeviceAtFrame = loseDeviceAt;
+    eng.settingsSweep = settingsSweep;
 #else
     (void)loseDeviceAt;
+    (void)settingsSweep;
 #endif
     const u32 played = platform::runHeadless(platform, eng, frames);
     const u32 errors = vk::validationErrorCount();
@@ -5280,7 +5495,11 @@ static int runWithoutWindow(const std::vector<std::string>& assets,
     // это штатный конец; без развёртки exit_after_sweep раньше срока не
     // выводит. Ключ развёртки лестницы к этому месту уже снят, поэтому
     // смотрим только на выход. Итог развёртки — в журнале.
-    const bool sweepExit = cfg::settingsConst().exitAfterSweep;
+    bool sweepExit = cfg::settingsConst().exitAfterSweep;
+#ifdef VOXEL_TEST_HOOKS
+    // Развёртка настроек кончается сама — и это тоже штатный конец.
+    sweepExit = sweepExit || eng.settingsSweepDone;
+#endif
     return (played == frames || (sweepExit && played > 0)) ? 0 : 4;
 }
 
@@ -5299,10 +5518,13 @@ static int runWithoutWindow(const std::vector<std::string>& assets,
 //                                               (VOXEL_TEST_HOOKS):
 //                                               потеря устройства
 //                                               каждые K кадров
+//   … --settings-sweep                        — там же: развёртка
+//                                               настроек (ROADMAP 4.2)
 // ============================================================
 int main(int argc, char** argv) {
     u32 headless = 0;
     u32 loseDeviceAt = 0;
+    bool settingsSweep = false;
     std::vector<std::string> assetDirs;
     std::string dataDir = "build/headless-data";
     for (int i = 1; i < argc; ++i) {
@@ -5315,6 +5537,8 @@ int main(int argc, char** argv) {
 #ifdef VOXEL_TEST_HOOKS
         else if (std::strcmp(argv[i], "--lose-device-at") == 0 && i + 1 < argc)
             loseDeviceAt = (u32)std::max(1, std::atoi(argv[++i]));
+        else if (std::strcmp(argv[i], "--settings-sweep") == 0)
+            settingsSweep = true;
 #endif
         else
             assetDirs.push_back(argv[i]);
@@ -5327,7 +5551,7 @@ int main(int argc, char** argv) {
 #endif
         if (assetDirs.empty()) assetDirs.push_back("build/desktop/assets");
     }
-    if (headless) return runWithoutWindow(assetDirs, dataDir, headless, loseDeviceAt);
+    if (headless) return runWithoutWindow(assetDirs, dataDir, headless, loseDeviceAt, settingsSweep);
 
 #if defined(VOXEL_NO_SDL)
     std::fprintf(stderr, "собрано без SDL3: только --headless N\n");

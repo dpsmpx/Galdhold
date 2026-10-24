@@ -43,6 +43,20 @@ struct RecipeIngredient {
 ///   - unlockNode — узел дерева (Wis_CraftMaster), если требуется
 ///   - tool/toolTier — инструмент, которым работают: он не тратится,
 ///     а изнашивается (доски тешут топором)
+/// Что делают руками — от этого звук работы (ROADMAP 3.3.8): у рецепта
+/// без станка и у починки. Станок звучит своим станком. Поле `work`
+/// в content/recipes.toml, имена — по порядку.
+enum class Work : u8 {
+    Knap = 0,   ///< оббить кремень или камень — первые инструменты
+    Hew,        ///< тесать дерево: палки, доски, рукояти
+    Roast,      ///< жарить на огне
+    Bind,       ///< вязать: волокно, ленты, бинт
+    Whet,       ///< точить сталь бруском
+    Stitch,     ///< латать кожу шилом и нитью
+    Plane,      ///< строгать и подгонять дерево
+    Count
+};
+
 struct Recipe {
     u16 id = 0;
     const char* name = nullptr;
@@ -59,6 +73,8 @@ struct Recipe {
     /// единицу, как за добытый блок.
     world::Tool tool     = world::Tool::None;
     u8          toolTier = 0;
+    /// Работа руками (рецепт без станка) — её и слышно.
+    Work        work     = Work::Knap;
 };
 
 /// Как чинят предмет — запись [[repair]] из content/recipes.toml.
@@ -66,6 +82,8 @@ struct RepairRule {
     u16         material = 0;     ///< чем; ITEM_NONE — не чинится
     u16         fullCost = 0;     ///< сколько на починку совсем сломанного
     StationType station  = StationType::None;
+    /// Как латают — её и слышно: сталь точат, кожу шьют, дерево строгают.
+    Work        work     = Work::Whet;
 };
 
 /// Реестр рецептов. Рецепты — из файла content/recipes.toml

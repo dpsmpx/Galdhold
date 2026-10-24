@@ -222,6 +222,9 @@ vk::PipelineDesc shadowTerrainDesc(VkRenderPass rp, VkDescriptorSetLayout layout
     d.vertName  = "shaders/shadow.vert.spv";
     d.fragName  = nullptr;
     d.depthOnly = true;
+    // Глубина карты теней — прямая (очистка в 1): ортография, и
+    // точность у неё по всей глубине одна (vk::PipelineDesc::depthCompare).
+    d.depthCompare = VK_COMPARE_OP_LESS_OR_EQUAL;
     d.cullMode  = VK_CULL_MODE_FRONT_BIT;
     return d;
 }
@@ -231,6 +234,7 @@ vk::PipelineDesc shadowFloraDesc(VkRenderPass rp, VkDescriptorSetLayout layout, 
     d.vertName  = "shaders/flora_shadow.vert.spv";
     d.fragName  = nullptr;
     d.depthOnly = true;
+    d.depthCompare = VK_COMPARE_OP_LESS_OR_EQUAL;
     d.cullMode  = VK_CULL_MODE_FRONT_BIT;
     // Номер каскада — постоянной: тот же поток экземпляров рисуется в
     // каждый слой, меняется только матрица.
@@ -244,6 +248,7 @@ vk::PipelineDesc shadowModelDesc(VkRenderPass rp, VkDescriptorSetLayout layout, 
     d.vertName  = "shaders/voxmodel_shadow.vert.spv";
     d.fragName  = nullptr;
     d.depthOnly = true;
+    d.depthCompare = VK_COMPARE_OP_LESS_OR_EQUAL;
     d.cullMode  = VK_CULL_MODE_FRONT_BIT;
     d.pushConstantSize  = 16;
     d.pushConstantStage = VK_SHADER_STAGE_VERTEX_BIT;

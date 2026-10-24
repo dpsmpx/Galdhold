@@ -5,6 +5,8 @@
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.
 // ============================================================
 #include "tests_common.h"
+#include "config/settings_sweep.h"
+#include "books/book.h"
 #include "controls/desktop_controls.h"
 #include "controls/bindings.h"
 #include "ui/logo_icon.h"
@@ -1816,8 +1818,10 @@ void testOneLanguageEverywhere() {
                     check(false, m);
                 }
             }
+        // Семь видов заданий (с испытанием кузнеца, Release) на пять
+        // сложностей: новый вид — сперва его текст здесь.
         std::snprintf(m, sizeof(m), "шаблонов собрано %d", checked);
-        check(checked == 30, m);
+        check(checked == 35, m);
         check(latin == 0, "у всякого задания название и описание на языке игрока");
         check(percents == 0, "и ни одной несделанной подстановки");
     }
@@ -4210,13 +4214,14 @@ void testFrameFloorWiring() {
     check(!rs.empty(), "исходник рендера на месте");
     if (rs.empty()) return;
     // Молчит страж только на время развёрток (они меряют кадр при
-    // заданных ими настройках; «развёртка» — ровно две развёртки) и
-    // тяжёлой нагрузки: решает render::frameJudges, его поведение —
-    // testFrameBudgetControllers (движок).
-    const usize sweeps = rs.find("const bool sweeping = passSweep_.active() || ladderSweep_.active();");
+    // заданных ими настройках; «развёртка» — ровно три: проходов, цены
+    // лестницы и её заметности) и тяжёлой нагрузки: решает
+    // render::frameJudges, его поведение — testFrameBudgetControllers
+    // (движок).
+    const usize sweeps = rs.find("const bool sweeping = passSweep_.active() || ladderSweep_.active() || look_.active();");
     const usize judges = rs.find("frameJudges(gs, sweeping, floorOn_)");
     const usize guard = rs.find("if (judges.floor)");
-    const usize call = rs.find("floor_.addFrame(dt * 1000.f, FLOOR_BUDGET_MS");
+    const usize call = rs.find("floor_.addFrame(interval * 1000.f, FLOOR_BUDGET_MS");
     check(sweeps != NONE && judges != NONE && guard != NONE && call != NONE &&
               sweeps < judges && judges < guard && guard < call,
           "страж меряет интервал кадра против 33 мс и спрашивает только frameJudges");
@@ -4451,8 +4456,10 @@ void testHeavyLoadButton() {
 
 // ------------------------------------------------------------
 // Квадраты цены настроек графики (ROADMAP 3.5.1): у каждого пункта,
-// влияющего на производительность, — квадрат слева от строки, в
-// отступе панели; пункты «Максимума» — свои, и каждый включается сам.
+// влияющего на производительность, — квадратики слева от строки, в
+// отступе панели, по одному на ступень цены (аудит новых экранов, Н5:
+// одним цветом красный и зелёный при дальтонизме не различить);
+// пункты «Максимума» — свои, и каждый включается сам.
 // ------------------------------------------------------------
 void testGraphicsCostSquares() {
     group("графика: квадраты цены и пункты «Максимума»");
@@ -4487,8 +4494,9 @@ void testGraphicsCostSquares() {
               ui::gfxRowCost(R::Sky) == ui::GfxCost::Low,
           "сглаживание, тени, разрешение и дальность — красные, небо — зелёное");
 
-    // Где квадрат: слева от своей строки, в отступе панели, по её
-    // середине, ни на одну строку не налезает.
+    // Где квадратики: столбиком слева от своей строки, в отступе
+    // панели, по её середине; их столько, сколько ступеней цены; ни на
+    // одну строку не налезают.
     const ui::GraphicsTabLayout G = rig.sys.graphicsTabLayout();
     const ui::SettingsLayout L = rig.sys.settingsLayout();
     bool placed = true, clear = true;
@@ -4502,7 +4510,10 @@ void testGraphicsCostSquares() {
         }
         ++squares;
         const f32 gap = row.x - (c.x + c.w);
-        placed = placed && c.w > 0.f && c.w == c.h && gap > 0.f && gap < L.pad * 0.5f &&
+        const f32 n = (f32)ui::gfxRowCost((R)r);
+        placed = placed && c.w > 0.f && c.w == G.pip &&
+                 std::fabs(c.h - (n * G.pip + (n - 1.f) * G.pipGap)) < 0.01f &&
+                 gap > 0.f && gap < L.pad * 0.5f &&
                  c.x >= L.panel.x &&
                  std::fabs((c.y + c.h * 0.5f) - (row.y + row.h * 0.5f)) <= 1.f;
         for (u32 o = 0; o < (u32)R::Count; ++o)
@@ -4548,6 +4559,70 @@ void testGraphicsCostSquares() {
 
     config::settings() = savedCfg;
     config::L().setLanguage(savedCfg.language);
+}
+
+// ------------------------------------------------------------
+// Легенда цены под плашкой оценки (аудит новых экранов, Н5): что
+// значат квадратики, на экране нигде не было сказано. Легенда —
+// «Нагрузка: ▪ слабая ▪▪ заметная ▪▪▪ сильная» — видна на всех
+// устройствах аудита, целиком и не мельче Label.
+// ------------------------------------------------------------
+void testGraphicsCostLegend() {
+    group("графика: легенда квадратиков цены — на экране, подписью");
+
+    const config::Settings saved = config::settingsConst();
+    const config::Language savedLang = config::L().language();
+    struct Dev { i32 w, h, dpi; bool pc; };
+    const Dev devs[] = {
+        { 2400, 1080, 420, false }, { 2306, 1080, 440, false }, { 1600, 720, 270, false },
+        { 1280, 720, 320, false },  { 2000, 1200, 240, false }, { 1920, 1080, 160, true },
+        { 1366, 768, 160, true },   { 2560, 1440, 240, true },
+    };
+    using K = config::StrKey;
+    int cases = 0, titled = 0;
+    std::string bad;
+    for (int lang = 0; lang < 2; ++lang)
+    for (const Dev& d : devs) {
+        config::settings() = config::Settings{};
+        config::settings().language = lang ? config::Language::Russian : config::Language::English;
+        config::L().setLanguage(config::settings().language);
+        UiRig rig(d.w, d.h, d.dpi, d.pc);
+        rig.sys.openScreen(ui::Screen::Settings);
+        rig.sys.settingsTab = ui::SettingsTab::Render;
+        rig.frame();
+        std::vector<ui::UiContext::TextRun> runs;
+        rig.sys.setTextRunSink(&runs);
+        rig.frame();
+        rig.sys.setTextRunSink(nullptr);
+        ++cases;
+
+        const ui::GraphicsTabLayout G = rig.sys.graphicsTabLayout();
+        const f32 label = rig.sys.glyphPx(ui::theme::TEXT_LABEL);
+        char where[96];
+        std::snprintf(where, sizeof(where), " %s %dx%d@%d:", lang ? "ru" : "en", d.w, d.h, d.dpi);
+        const ui::Rect& lg = G.legend;
+        if (lg.w <= 0.f || lg.y < G.score.y + G.score.h || lg.y + lg.h > G.view.y + 0.5f)
+            bad += std::string(where) + " легенда не между плашкой и строками;";
+        auto seen = [&](K k) {
+            for (const auto& r : runs)
+                if (r.s == config::T(k) && r.g + 0.01f >= label && r.x >= lg.x - 0.5f &&
+                    r.x + r.w <= lg.x + lg.w + 0.5f && r.y >= lg.y - 0.5f &&
+                    r.y + r.h <= lg.y + lg.h + 0.5f && r.x + r.w <= (f32)d.w)
+                    return true;
+            return false;
+        };
+        for (K k : { K::Gfx_CostLow, K::Gfx_CostNoticeable, K::Gfx_CostHigh })
+            if (!seen(k)) bad += std::string(where) + " нет «" + config::T(k) + "»;";
+        if (seen(K::Gfx_CostTitle)) ++titled;
+    }
+    config::settings() = saved;
+    config::L().setLanguage(savedLang);
+
+    std::string m = "случаев " + std::to_string(cases) + ", со словом «Нагрузка:» — " +
+                    std::to_string(titled);
+    check(cases == (int)std::size(devs) * 2 && titled > 0, m.c_str());
+    m = "легенда целиком, ступенью Label, между плашкой и строками:" + (bad.empty() ? " везде" : bad);
+    check(bad.empty(), m.c_str());
 }
 
 void testDebugWindow() {
@@ -5184,6 +5259,7 @@ void testMenuFocusNavigation() {
         { ui::Screen::GenLayers, -1, "слои" },        { ui::Screen::Legal, -1, "правовая" },
         { ui::Screen::InputBinds, -1, "клавиши" },
         { ui::Screen::Bookshelf, -1, "полка книг" },
+        { ui::Screen::Book, -1, "книга" },
         { ui::Screen::Map, -1, "карта" },
         { ui::Screen::Settings, 0, "настройки: управление" }, { ui::Screen::Settings, 1, "настройки: интерфейс" },
         { ui::Screen::Settings, 2, "настройки: аудио" },      { ui::Screen::Settings, 3, "настройки: игра" },
@@ -5204,6 +5280,7 @@ void testMenuFocusNavigation() {
                 }
             if (sc.s == ui::Screen::MainMenu) rig.sys.enterMainMenu();
             else rig.sys.screen = sc.s;
+            if (sc.s == ui::Screen::Book) rig.sys.openBook(books::BOOK_GUIDE);
             if (sc.tab >= 0) rig.sys.settingsTab = (ui::SettingsTab)sc.tab;
             rig.frame();
             rig.sys.navigate(ND::Down);
@@ -6568,6 +6645,7 @@ void testMenuWidthLimit() {
         { ui::Screen::Legal, -1, "правовая информация" },
         { ui::Screen::InputBinds, -1, "клавиши и кнопки" },
         { ui::Screen::Bookshelf, -1, "полка книг" },
+        { ui::Screen::Book, -1, "книга" },
         { ui::Screen::Map, -1, "карта" },
     };
     struct Sz { i32 w, h, dpi; bool pc; const char* name; };
@@ -6583,6 +6661,7 @@ void testMenuWidthLimit() {
             UiRig rig(sz.w, sz.h, sz.dpi, sz.pc);
             if (auto* inv = rig.pl.inventory()) inv->addItem(items::ITEM_IRON_SWORD, 1);
             rig.sys.screen = sc.s;
+            if (sc.s == ui::Screen::Book) rig.sys.openBook(books::BOOK_GUIDE);
             if (sc.s == ui::Screen::Inventory && sc.tab == 100) rig.sys.selectedInvSlot = 0;
             else if (sc.tab >= 0) rig.sys.settingsTab = (ui::SettingsTab)sc.tab;
             rig.frame();
@@ -6660,6 +6739,7 @@ void testOneLayoutOnEveryScreen() {
         { ui::Screen::Legal, -1, "правовая информация" },
         { ui::Screen::InputBinds, -1, "клавиши и кнопки" }, { ui::Screen::Debug, -1, "окно отладки" },
         { ui::Screen::Bookshelf, -1, "полка книг" },
+        { ui::Screen::Book, -1, "книга" },
         { ui::Screen::Map, -1, "карта" },
     };
     struct Sz { i32 w, h, dpi; bool pc; const char* name; };
@@ -6691,6 +6771,7 @@ void testOneLayoutOnEveryScreen() {
             UiRig rig(sz.w, sz.h, sz.dpi, sz.pc);
             if (auto* inv = rig.pl.inventory()) inv->addItem(items::ITEM_IRON_SWORD, 1);
             rig.sys.screen = sc.s;
+            if (sc.s == ui::Screen::Book) rig.sys.openBook(books::BOOK_GUIDE);
             if (sc.s == ui::Screen::Inventory && sc.tab == 100) rig.sys.selectedInvSlot = 0;
             else if (sc.tab >= 0) rig.sys.settingsTab = (ui::SettingsTab)sc.tab;
             rig.frame();
@@ -8061,6 +8142,7 @@ void testEveryTouchTargetIsBigEnough() {
         { ui::Screen::Legal, -1, "правовая информация" }, { ui::Screen::MainMenu, -1, "главное меню" },
         { ui::Screen::InputBinds, -1, "клавиши и кнопки" },
         { ui::Screen::Bookshelf, -1, "полка книг" },
+        { ui::Screen::Book, -1, "книга" },
         { ui::Screen::Map, -1, "карта" },
     };
 
@@ -8083,6 +8165,7 @@ void testEveryTouchTargetIsBigEnough() {
                     std::snprintf(m.worldName, sizeof(m.worldName), "World %u", p * 3 + s);
                 }
             rig.sys.screen = sc.s;
+            if (sc.s == ui::Screen::Book) rig.sys.openBook(books::BOOK_GUIDE);
             if (sc.s == ui::Screen::Inventory && sc.tab == 100) rig.sys.selectedInvSlot = 0;
             else if (sc.tab >= 0) rig.sys.settingsTab = (ui::SettingsTab)sc.tab;
             rig.frame();
@@ -9969,6 +10052,8 @@ void testSettingsButtonsWork() {
         config::settings().invertX      = true;
         config::settings().showFps      = !config::Settings{}.showFps;   // не по умолчанию
         config::settings().graphics.viewDistance = 12;
+        config::settings().lastProfile = 1;
+        config::settings().lastSlot    = 2;
         const int seen = changes;
         const ui::SettingsLayout L = sys.settingsLayout();
         tap(L.resetAll);
@@ -9982,6 +10067,8 @@ void testSettingsButtonsWork() {
               config::settings().showFps == def.showFps &&
               config::settings().graphics.viewDistance == def.graphics.viewDistance,
               "кнопка сброса возвращает настройки по умолчанию");
+        check(config::settings().lastProfile == 1 && config::settings().lastSlot == 2,
+              "какой мир продолжать — не выбор: сброс его не трогает");
         check(changes > seen, "и игра об этом узнаёт");
     }
 
@@ -11619,6 +11706,153 @@ void testControlIconsReadAtAGlance() {
     }
 }
 
+namespace {
+
+/// Экраны обхода текста: testTextIsReadableAndFits и
+/// testTextInExtremeStates (ROADMAP 4.2).
+struct TextShot { ui::Screen sc; int tab; const char* name; };
+const std::vector<TextShot>& textShots() {
+    static const std::vector<TextShot> v = {
+        { ui::Screen::Hud,        -1, "HUD" },
+        { ui::Screen::PauseMenu,  -1, "пауза" },
+        { ui::Screen::Inventory,  -1, "сумка" },
+        { ui::Screen::SkillTree,  -1, "навыки" },
+        { ui::Screen::Attributes, -1, "атрибуты" },
+        { ui::Screen::QuestLog,   -1, "журнал" },
+        { ui::Screen::Reputation, -1, "репутация" },
+        { ui::Screen::SaveLoad,   -1, "сохранения" },
+        { ui::Screen::Crafting,   -1, "ремесло" },
+        { ui::Screen::Trade,      -1, "торговля" },
+        { ui::Screen::Enchant,    -1, "зачарование" },
+        { ui::Screen::Settings,    0, "настройки: управление" },
+        { ui::Screen::Settings,    1, "настройки: интерфейс" },
+        { ui::Screen::Settings,    2, "настройки: звук" },
+        { ui::Screen::Settings,    3, "настройки: игра" },
+        { ui::Screen::Settings,    4, "настройки: графика" },
+        { ui::Screen::MainMenu,   -1, "главное меню" },
+        { ui::Screen::Worlds,     -1, "миры" },
+        { ui::Screen::NewWorld,   -1, "новый мир" },
+        { ui::Screen::ButtonLayout, -1, "раскладка кнопок" },
+        // Новые экраны (аудит новых экранов, Н8): полка с двумя книгами,
+        // открытая книга, карта и клавиши.
+        { ui::Screen::Bookshelf,  -1, "полка книг" },
+        { ui::Screen::Book,       -1, "книга" },
+        { ui::Screen::Map,        -1, "карта" },
+        { ui::Screen::InputBinds, -1, "клавиши" },
+        // Презентация: загрузка (99) и каждый кадр ролика с его текстом.
+        { ui::Screen::Presentation, 99, "презентация: загрузка" },
+        { ui::Screen::Presentation,  0, "презентация: заставка" },
+        { ui::Screen::Presentation,  1, "презентация: кадр 2" },
+        { ui::Screen::Presentation,  2, "презентация: кадр 3" },
+        { ui::Screen::Presentation,  3, "презентация: кадр 4" },
+        { ui::Screen::Presentation,  4, "презентация: кадр 5" },
+        { ui::Screen::Presentation,  5, "презентация: кадр 6" },
+        { ui::Screen::Presentation,  6, "презентация: кадр 7" },
+        { ui::Screen::Presentation,  7, "презентация: кадр 8" },
+        { ui::Screen::Presentation,  8, "презентация: кадр 9" },
+        { ui::Screen::Presentation,  9, "презентация: кадр 10" },
+        { ui::Screen::Presentation, 10, "презентация: кадр 11" },
+        { ui::Screen::Presentation, 11, "презентация: финал" },
+        { ui::Screen::Presentation, 50, "презентация: выбор этапа" },
+    };
+    return v;
+}
+
+/// Поставить экран обхода `sh` в `sys` перед кадром.
+void openTextShot(ui::UiSystem& sys, const TextShot& sh) {
+    if (sh.sc == ui::Screen::MainMenu) sys.atMainMenu = true;
+    if (sh.sc == ui::Screen::Worlds || sh.sc == ui::Screen::NewWorld) {
+        sys.atMainMenu = true;
+        sys.navStack[0] = ui::Screen::MainMenu;
+        sys.navDepth = 1;
+    }
+    sys.screen = sh.sc;
+    if (sh.sc == ui::Screen::Book) sys.openBook(books::BOOK_GUIDE);
+    if (sh.sc == ui::Screen::Presentation) {
+        sys.atMainMenu = true;
+        presentationView(sys.presentation, sh.tab == 50 ? 4 : sh.tab);
+        sys.presentationPicker = sh.tab == 50;
+    } else if (sh.tab >= 0) {
+        sys.settingsTab = (ui::SettingsTab)sh.tab;
+    }
+}
+
+/// Счёт обхода: строки за краем, вылезшие из кнопок, наехавшие друг на
+/// друга и мельче Caption.
+struct TextAudit {
+    int frames = 0, overflow = 0, collide = 0, offscreen = 0, tiny = 0, reported = 0;
+    bool clean() const { return offscreen == 0 && overflow == 0 && collide == 0 && tiny == 0; }
+};
+
+/// Собранный кадр `sys` на экране scrW x scrH, строки — `runs`: каждая
+/// на экране, в своей кнопке, не наезжает на другую и не мельче Caption
+/// (на поддерживаемых экранах). `where` — подпись кадра в сообщении.
+void auditTextFrame(TextAudit& au, ui::UiSystem& sys, const std::vector<ui::UiContext::TextRun>& runs,
+                    i32 scrW, i32 scrH, const std::string& where) {
+    ++au.frames;
+    const std::vector<ui::Rect> hits = sys.interactiveRects();
+    char m[320];
+    auto say = [&](const char* what, const ui::UiContext::TextRun& r,
+                   const char* extra) {
+        if (au.reported++ >= 40) return;
+        std::snprintf(m, sizeof(m), "%s: «%s» %s (%.0f,%.0f %.0fx%.0f)%s",
+                      where.c_str(), r.s.c_str(), what,
+                      (double)r.x, (double)r.y, (double)r.w, (double)r.h, extra);
+        check(false, m);
+    };
+
+    // Не мельче минимального кегля (UI_DESIGN_SYSTEM.md, §9:
+    // Caption) — на поддерживаемых экранах; 640×360 — нет.
+    if (scrW >= 1280) {
+        const f32 minG = sys.glyphPx(ui::theme::TEXT_CAPTION);
+        for (const auto& a : runs)
+            if (a.w > 0.f && a.g + 0.01f < minG) {
+                char ex[64];
+                std::snprintf(ex, sizeof(ex), " — пиксель шрифта %.0f, мельче Caption (%.0f)",
+                              (double)a.g, (double)minG);
+                ++au.tiny; say("", a, ex);
+            }
+    }
+    for (usize i = 0; i < runs.size(); ++i) {
+        const auto& a = runs[i];
+        if (a.w <= 0.f) continue;
+        if (a.x < -0.5f || a.y < -0.5f ||
+            a.x + a.w > (f32)scrW + 0.5f || a.y + a.h > (f32)scrH + 0.5f) {
+            ++au.offscreen; say("за краем экрана", a, "");
+        }
+        // В своей кнопке: область, в которой середина строки.
+        const f32 cx = a.x + a.w * 0.5f, cy = a.y + a.h * 0.5f;
+        for (const ui::Rect& h : hits) {
+            if (!h.contains(cx, cy)) continue;
+            if (a.x < h.x - 0.5f || a.y < h.y - 0.5f ||
+                a.x + a.w > h.x + h.w + 0.5f || a.y + a.h > h.y + h.h + 0.5f) {
+                char ex[80];
+                std::snprintf(ex, sizeof(ex), " — вылезает из кнопки %.0f,%.0f %.0fx%.0f",
+                              (double)h.x, (double)h.y, (double)h.w, (double)h.h);
+                ++au.overflow; say("", a, ex);
+                break;
+            }
+        }
+        for (usize j = i + 1; j < runs.size(); ++j) {
+            const auto& b = runs[j];
+            if (b.w <= 0.f) continue;
+            const f32 ox = std::min(a.x + a.w, b.x + b.w) - std::max(a.x, b.x);
+            const f32 oy = std::min(a.y + a.h, b.y + b.h) - std::max(a.y, b.y);
+            if (ox <= 0.5f || oy <= 0.5f) continue;
+            // Тень строки — та же строка со сдвигом в пиксель-два.
+            const f32 shadow = std::max(4.f, a.h * 0.1f);
+            if (a.s == b.s && std::fabs(a.x - b.x) <= shadow &&
+                std::fabs(a.y - b.y) <= shadow) continue;
+            char ex[200];
+            std::snprintf(ex, sizeof(ex), " — наезжает на «%s» (%.0f,%.0f %.0fx%.0f)",
+                          b.s.c_str(), (double)b.x, (double)b.y, (double)b.w, (double)b.h);
+            ++au.collide; say("", a, ex);
+        }
+    }
+}
+
+} // namespace
+
 void testTextIsReadableAndFits() {
     group("текст: крупный, ровный и на своём месте");
     char m[260];
@@ -11670,6 +11904,17 @@ void testTextIsReadableAndFits() {
               "влезает — ступень та же");
         check(ctx.glyphPx(ctx.fitScale(s, 1.f, ui::theme::TEXT_BODY)) == 1.f,
               "мельче одного пикселя шрифт не становится");
+        // Перенос: слово, не встающее в строку, не рвётся, а ступень
+        // мельчает — до предела (ROADMAP 4.2; проверяющий 24 октября 2026).
+        const std::string word = "+RESISTANCE";
+        const f32 narrow = ctx.textWidth(word, ui::theme::TEXT_LABEL) - 1.f;
+        const f32 k2 = ctx.fitWrappedScale("+HP, " + word, narrow, 1e9f, ui::theme::TEXT_LABEL,
+                                           ui::theme::TEXT_CAPTION);
+        check(ctx.glyphPx(k2) < ctx.glyphPx(ui::theme::TEXT_LABEL) && ctx.textWidth(word, k2) <= narrow,
+              "перенос: длинное слово не рвётся — ступень мельче, слово целиком");
+        check(ctx.fitWrappedScale("+HP, " + word, 1.f, 1e9f, ui::theme::TEXT_LABEL,
+                                  ui::theme::TEXT_CAPTION) == ui::theme::TEXT_CAPTION,
+              "перенос: не встаёт и на пределе — предел, не мельче");
     }
 
     // ---- 3. Экраны: текст в своих кнопках и не наезжает на текст ----
@@ -11687,47 +11932,7 @@ void testTextIsReadableAndFits() {
         { "1920x1080 @400", 1920, 1080, 400 },
         { "640x360 @240",    640,  360, 240 },
     };
-    struct Shot { ui::Screen sc; int tab; const char* name; };
-    const Shot SHOTS[] = {
-        { ui::Screen::Hud,        -1, "HUD" },
-        { ui::Screen::PauseMenu,  -1, "пауза" },
-        { ui::Screen::Inventory,  -1, "сумка" },
-        { ui::Screen::SkillTree,  -1, "навыки" },
-        { ui::Screen::Attributes, -1, "атрибуты" },
-        { ui::Screen::QuestLog,   -1, "журнал" },
-        { ui::Screen::Reputation, -1, "репутация" },
-        { ui::Screen::SaveLoad,   -1, "сохранения" },
-        { ui::Screen::Crafting,   -1, "ремесло" },
-        { ui::Screen::Trade,      -1, "торговля" },
-        { ui::Screen::Enchant,    -1, "зачарование" },
-        { ui::Screen::Settings,    0, "настройки: управление" },
-        { ui::Screen::Settings,    1, "настройки: интерфейс" },
-        { ui::Screen::Settings,    2, "настройки: звук" },
-        { ui::Screen::Settings,    3, "настройки: игра" },
-        { ui::Screen::Settings,    4, "настройки: графика" },
-        { ui::Screen::MainMenu,   -1, "главное меню" },
-        { ui::Screen::Worlds,     -1, "миры" },
-        { ui::Screen::NewWorld,   -1, "новый мир" },
-        { ui::Screen::ButtonLayout, -1, "раскладка кнопок" },
-        // Презентация: загрузка (99) и каждый кадр ролика с его текстом.
-        { ui::Screen::Presentation, 99, "презентация: загрузка" },
-        { ui::Screen::Presentation,  0, "презентация: заставка" },
-        { ui::Screen::Presentation,  1, "презентация: кадр 2" },
-        { ui::Screen::Presentation,  2, "презентация: кадр 3" },
-        { ui::Screen::Presentation,  3, "презентация: кадр 4" },
-        { ui::Screen::Presentation,  4, "презентация: кадр 5" },
-        { ui::Screen::Presentation,  5, "презентация: кадр 6" },
-        { ui::Screen::Presentation,  6, "презентация: кадр 7" },
-        { ui::Screen::Presentation,  7, "презентация: кадр 8" },
-        { ui::Screen::Presentation,  8, "презентация: кадр 9" },
-        { ui::Screen::Presentation,  9, "презентация: кадр 10" },
-        { ui::Screen::Presentation, 10, "презентация: кадр 11" },
-        { ui::Screen::Presentation, 11, "презентация: финал" },
-        { ui::Screen::Presentation, 50, "презентация: выбор этапа" },
-    };
-
-    int frames = 0, overflow = 0, collide = 0, offscreen = 0;
-    int reported = 0;
+    TextAudit audit;
     for (int lang = 0; lang < 2; ++lang) {
         config::settings() = config::Settings{};
         config::settings().language = lang ? config::Language::Russian
@@ -11744,78 +11949,21 @@ void testTextIsReadableAndFits() {
                 inv->addItem(items::ITEM_POTION_MANA_SMALL, 3);
             }
             if (auto* wal = pl.wallet()) wal->receive(2000);
+            if (auto* lib = reg.get<books::Library>(pl.entity())) lib->add(books::BOOK_RECIPES);
 
-            for (const Shot& sh : SHOTS) {
+            for (const TextShot& sh : textShots()) {
                 ui::UiSystem sys;
                 sys.setDensityDpi(sz.dpi);
                 sys.setScreenSize(sz.w, sz.h);
                 sys.showFps = false;
-                if (sh.sc == ui::Screen::MainMenu) sys.atMainMenu = true;
-                if (sh.sc == ui::Screen::Worlds || sh.sc == ui::Screen::NewWorld) {
-                    sys.atMainMenu = true;
-                    sys.navStack[0] = ui::Screen::MainMenu;
-                    sys.navDepth = 1;
-                }
-                sys.screen = sh.sc;
-                if (sh.sc == ui::Screen::Presentation) {
-                    sys.atMainMenu = true;
-                    presentationView(sys.presentation, sh.tab == 50 ? 4 : sh.tab);
-                    sys.presentationPicker = sh.tab == 50;
-                } else if (sh.tab >= 0) {
-                    sys.settingsTab = (ui::SettingsTab)sh.tab;
-                }
+                openTextShot(sys, sh);
                 std::vector<ui::UiContext::TextRun> runs;
                 sys.setTextRunSink(&runs);
                 sys.tickUi(1.f / 60.f);
                 sys.buildFrame(pl, wd, 60.f);
-                ++frames;
-                const std::vector<ui::Rect> hits = sys.interactiveRects();
-
-                auto say = [&](const char* what, const ui::UiContext::TextRun& r,
-                               const char* extra) {
-                    if (reported++ >= 40) return;
-                    std::snprintf(m, sizeof(m), "%s %s, %s: «%s» %s (%.0f,%.0f %.0fx%.0f)%s",
-                                  lang ? "ru" : "en", sz.name, sh.name, r.s.c_str(), what,
-                                  (double)r.x, (double)r.y, (double)r.w, (double)r.h, extra);
-                    check(false, m);
-                };
-
-                for (usize i = 0; i < runs.size(); ++i) {
-                    const auto& a = runs[i];
-                    if (a.w <= 0.f) continue;
-                    if (a.x < -0.5f || a.y < -0.5f ||
-                        a.x + a.w > (f32)sz.w + 0.5f || a.y + a.h > (f32)sz.h + 0.5f) {
-                        ++offscreen; say("за краем экрана", a, "");
-                    }
-                    // В своей кнопке: область, в которой середина строки.
-                    const f32 cx = a.x + a.w * 0.5f, cy = a.y + a.h * 0.5f;
-                    for (const ui::Rect& h : hits) {
-                        if (!h.contains(cx, cy)) continue;
-                        if (a.x < h.x - 0.5f || a.y < h.y - 0.5f ||
-                            a.x + a.w > h.x + h.w + 0.5f || a.y + a.h > h.y + h.h + 0.5f) {
-                            char ex[80];
-                            std::snprintf(ex, sizeof(ex), " — вылезает из кнопки %.0f,%.0f %.0fx%.0f",
-                                          (double)h.x, (double)h.y, (double)h.w, (double)h.h);
-                            ++overflow; say("", a, ex);
-                            break;
-                        }
-                    }
-                    for (usize j = i + 1; j < runs.size(); ++j) {
-                        const auto& b = runs[j];
-                        if (b.w <= 0.f) continue;
-                        const f32 ox = std::min(a.x + a.w, b.x + b.w) - std::max(a.x, b.x);
-                        const f32 oy = std::min(a.y + a.h, b.y + b.h) - std::max(a.y, b.y);
-                        if (ox <= 0.5f || oy <= 0.5f) continue;
-                        // Тень строки — та же строка со сдвигом в пиксель-два.
-                        const f32 shadow = std::max(4.f, a.h * 0.1f);
-                        if (a.s == b.s && std::fabs(a.x - b.x) <= shadow &&
-                            std::fabs(a.y - b.y) <= shadow) continue;
-                        char ex[200];
-                        std::snprintf(ex, sizeof(ex), " — наезжает на «%s» (%.0f,%.0f %.0fx%.0f)",
-                                      b.s.c_str(), (double)b.x, (double)b.y, (double)b.w, (double)b.h);
-                        ++collide; say("", a, ex);
-                    }
-                }
+                char where[96];
+                std::snprintf(where, sizeof(where), "%s %s, %s", lang ? "ru" : "en", sz.name, sh.name);
+                auditTextFrame(audit, sys, runs, sz.w, sz.h, where);
             }
         }
     }
@@ -11823,8 +11971,9 @@ void testTextIsReadableAndFits() {
     config::L().setLanguage(savedCfg.language);
 
     std::snprintf(m, sizeof(m), "кадров %d: строк за краем %d, вылезших из кнопок %d, "
-                  "наехавших друг на друга %d", frames, offscreen, overflow, collide);
-    check(offscreen == 0 && overflow == 0 && collide == 0, m);
+                  "наехавших друг на друга %d, мельче Caption %d", audit.frames, audit.offscreen,
+                  audit.overflow, audit.collide, audit.tiny);
+    check(audit.clean(), m);
 
     // ---- 4. Значки состояний: подпись в своём квадрате ----
     //
@@ -12323,6 +12472,251 @@ void testMinimapAndMap() {
     config::settings() = savedCfg;
 }
 
+// ------------------------------------------------------------
+// В редакторе раскладки ни одной строки мельче Label
+// (docs/audits/UI_UX_AUDIT_NEW_SCREENS.md, Н3).
+//
+// Подсказка снаружи панели ужималась fitScale до пикселя шрифта и
+// писалась прямо по кадру игры: на тесном телефоне и ноутбуке её было
+// не прочесть. Теперь она переносится по словам на своей подложке.
+// Устройства — те же, что в аудите.
+// ------------------------------------------------------------
+// ------------------------------------------------------------
+// Текст в крайних состояниях (ROADMAP 4.2, шаги 1, 6, 7): тот же
+// обход экранов, что в testTextIsReadableAndFits, но при крайнем
+// масштабе интерфейса, у левши и с тяжёлым содержимым — длинные
+// названия, большие числа, несколько сообщений журнала сразу,
+// подобранное, задания на HUD и длинный разговор. Сочетания —
+// попарно: язык, экран, масштаб и рука — каждая пара значений хоть
+// раз.
+// ------------------------------------------------------------
+void testTextInExtremeStates() {
+    group("текст в крайних состояниях: масштаб, левша, длинное и много сразу");
+    char m[300];
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+    crafting::recipes();
+    world::enchantRecipes();
+    const config::Settings savedCfg = config::settingsConst();
+
+    // Попарно: язык, экран, масштаб интерфейса, рука.
+    struct Row { int lang; i32 w, h, dpi; f32 scale; bool left; };
+    std::vector<Row> ROWS;
+    for (const auto& r : config::pairwiseRows({ 2, 2, 2, 2 }))
+        ROWS.push_back({ r[0], r[1] ? 1280 : 2400, r[1] ? 720 : 1080, r[1] ? 320 : 420,
+                         r[2] ? config::UI_SCALE_MAX : config::UI_SCALE_MIN, r[3] != 0 });
+
+    TextAudit audit;
+    for (const Row& row : ROWS) {
+        config::settings() = config::Settings{};
+        config::settings().language = row.lang ? config::Language::Russian : config::Language::English;
+        config::settings().uiScale = row.scale;
+        config::settings().joystickLeftHanded = row.left;
+        config::L().setLanguage(config::settings().language);
+
+        // Самые длинные на этом языке название предмета и твари.
+        ui::UiSystem probe;
+        probe.setDensityDpi(row.dpi);
+        probe.setScreenSize(row.w, row.h);
+        u16 longItem = items::ITEM_WOOD, longMob = 0;
+        f32 itemW = 0.f, mobW = 0.f;
+        for (u16 id = 1; id < items::ITEM_COUNT; ++id) {
+            const char* n = items::items().name(id);
+            if (!n || !*n) continue;
+            const f32 w = probe.textWidth(n, ui::theme::TEXT_BODY);
+            if (w > itemW) { itemW = w; longItem = id; }
+        }
+        for (u16 id = 0; id < mobs::MOB_COUNT; ++id) {
+            const char* n = mobs::mobRegistry().name(id);
+            if (!n || !*n) continue;
+            const f32 w = probe.textWidth(n, ui::theme::TEXT_BODY);
+            if (w > mobW) { mobW = w; longMob = id; }
+        }
+
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
+        world::ChunkManager wd(0x5C7EEllu, 1);
+        if (auto* inv = pl.inventory())
+            for (u32 i = 0; i < items::INV_MAIN_SLOTS + items::INV_HOTBAR_SLOTS; ++i) {
+                inv->at(i).itemId = longItem;
+                inv->at(i).count  = items::items().maxStack(longItem);
+            }
+        if (auto* wal = pl.wallet()) wal->receive(9999999);
+        if (auto* pr = pl.progression()) { pr->level = 99; pr->xp = 99999999; }
+        if (auto* lib = reg.get<books::Library>(pl.entity())) lib->add(books::BOOK_RECIPES);
+        if (auto* log = pl.questLog()) {
+            auto add = [&](quests::QuestType type, i32 need) {
+                quests::Quest q{};
+                q.id = quests::nextQuestId();
+                q.state = quests::QuestState::Active;
+                q.ownerId = reg.stableId(pl.entity());
+                q.tmpl.type = type;
+                q.tmpl.difficulty = quests::QuestDifficulty::Hard;
+                q.tmpl.targetMobId = longMob;
+                q.tmpl.targetItemId = longItem;
+                q.tmpl.requiredCount = need;
+                q.progress = need - 1;
+                const ecs::Entity qe = reg.create();
+                reg.add(qe, q);
+                log->addActive(qe);
+            };
+            add(quests::QuestType::Collect, 999);
+            add(quests::QuestType::Kill, 99);
+        }
+
+        // Длинный разговор: самая длинная реплика и ответ урока кузнеца.
+        std::string longLine, longAnswer;
+        for (const npc::DialogueNode& n : npc::dialogues().get(npc::BLACKSMITH_RESONANCE_DIALOGUE).nodes) {
+            const std::string t = config::tr(n.text.c_str());
+            if (t.size() > longLine.size()) longLine = t;
+            for (const npc::DialogueChoice& c : n.choices) {
+                const std::string a = config::tr(c.text.c_str());
+                if (a.size() > longAnswer.size()) longAnswer = a;
+            }
+        }
+
+        std::vector<TextShot> shots = textShots();
+        shots.push_back({ ui::Screen::Dialogue, -1, "разговор" });
+        for (const TextShot& sh : shots) {
+            ui::UiSystem sys;
+            sys.setDensityDpi(row.dpi);
+            sys.setScreenSize(row.w, row.h);
+            sys.showFps = false;
+            if (auto* dlg = pl.activeDialogue()) {
+                dlg->active = sh.sc == ui::Screen::Dialogue;
+                if (dlg->active) {
+                    npc::DialogueNode node;
+                    node.id = 1;
+                    node.text = longLine;
+                    for (u32 k = 0; k < 4; ++k) {
+                        npc::DialogueChoice c;
+                        c.text = longAnswer;
+                        c.action = npc::DialogueAction::EndDialogue;
+                        node.choices.push_back(c);
+                    }
+                    dlg->nodes = { node };
+                    dlg->currentNodeId = 1;
+                    dlg->playerEntity = (u32)pl.entity();
+                }
+            }
+            openTextShot(sys, sh);
+            // Журнал и подобранное — несколько сразу, длинные. Только в
+            // игре: под окнами журнал не виден (решение автора 16 октября
+            // 2026), последнее событие окно показывает в своей строке.
+            const char* name = items::items().name(longItem);
+            if (sh.sc == ui::Screen::Hud) {
+                sys.notify(config::trf("Lost %llu gold and %llu XP — the gold waits where you fell",
+                                       9999999ull, 99999999ull),
+                           ui::theme::NoticeKind::Danger);
+                sys.notify(config::trf("%s broke — repair it", name), ui::theme::NoticeKind::Danger);
+                sys.notify(config::trf("Needs %s or better", name), ui::theme::NoticeKind::Info);
+                sys.notify(config::tr("Something answered your strike: Resonance woke."),
+                           ui::theme::NoticeKind::Good);
+                sys.notePickup(longItem, 999);
+                sys.notePickup(items::ITEM_IRON_INGOT, 64);
+            }
+            // Секунда игры: новые строки журнала въезжают на место не
+            // скачком (Notice::lag), а снимок — уже установившийся.
+            for (int k = 0; k < 60; ++k) sys.tickUi(1.f / 60.f);
+            std::vector<ui::UiContext::TextRun> runs;
+            sys.setTextRunSink(&runs);
+            sys.tickUi(1.f / 60.f);
+            sys.buildFrame(pl, wd, 60.f);
+            char where[128];
+            std::snprintf(where, sizeof(where), "%s %dx%d, масштаб %.2f, %s, %s", row.lang ? "ru" : "en",
+                          row.w, row.h, (double)row.scale, row.left ? "левша" : "правша", sh.name);
+            auditTextFrame(audit, sys, runs, row.w, row.h, where);
+        }
+    }
+    config::settings() = savedCfg;
+    config::L().setLanguage(savedCfg.language);
+
+    std::snprintf(m, sizeof(m), "кадров %d: строк за краем %d, вылезших из кнопок %d, "
+                  "наехавших друг на друга %d, мельче Caption %d", audit.frames, audit.offscreen,
+                  audit.overflow, audit.collide, audit.tiny);
+    check(audit.clean(), m);
+}
+
+void testLayoutEditorTextReadable() {
+    group("раскладка интерфейса: подсказка и подписи — не мельче Label");
+
+    const config::Settings saved = config::settingsConst();
+    const config::Language savedLang = config::L().language();
+    struct Dev { i32 w, h, dpi; bool pc; };
+    const Dev devs[] = {
+        { 2400, 1080, 420, false }, { 2306, 1080, 440, false }, { 1600, 720, 270, false },
+        { 1280, 720, 320, false },  { 2000, 1200, 240, false }, { 1920, 1080, 160, true },
+        { 1366, 768, 160, true },   { 2560, 1440, 240, true },
+    };
+    int cases = 0, outside = 0, reported = 0;
+    std::string bad;
+    for (int lang = 0; lang < 2; ++lang) {
+        for (const Dev& d : devs) {
+            config::settings() = config::Settings{};
+            config::settings().language = lang ? config::Language::Russian
+                                               : config::Language::English;
+            config::L().setLanguage(config::settings().language);
+            UiRig rig(d.w, d.h, d.dpi, d.pc);
+            input::TouchInput t;
+            t.setViewport(d.w, d.h);
+            t.setJoystickLeftHanded(config::settingsConst().joystickLeftHanded);
+            for (u32 slot = 0; slot < input::DEFAULT_BUTTON_COUNT; ++slot)
+                t.addButton(input::buttonCenterNdc(rig.sys.layout(), slot),
+                            input::buttonRadiusPx(rig.sys.layout(), slot));
+            if (!d.pc) rig.sys.attachTouch(&t);
+            rig.sys.screen = ui::Screen::Settings;
+            rig.sys.openButtonLayout();
+            std::vector<ui::UiContext::TextRun> runs;
+            rig.sys.setTextRunSink(&runs);
+            rig.frame();
+            rig.sys.setTextRunSink(nullptr);
+            ++cases;
+
+            const ui::ButtonLayoutUi L = rig.sys.buttonLayoutUi();
+            if (!L.hintInside) {
+                ++outside;
+                if (L.hint.y < -0.5f || L.hint.y + L.hint.h > (f32)d.h + 0.5f) {
+                    char where[96];
+                    std::snprintf(where, sizeof(where), " %s %dx%d: подсказка за краем;",
+                                  lang ? "ru" : "en", d.w, d.h);
+                    bad += where;
+                }
+            }
+            // Строки самого редактора — в панели и в подсказке; HUD под
+            // ним (номера ячеек пояса — Caption) проверен аудитом V1.
+            auto mine = [&](const ui::UiContext::TextRun& a) {
+                for (const ui::Rect& r : { L.panel, L.hint })
+                    if (r.w > 0.f && a.x < r.x + r.w && a.x + a.w > r.x &&
+                        a.y < r.y + r.h && a.y + a.h > r.y)
+                        return true;
+                return false;
+            };
+            const f32 minG = rig.sys.glyphPx(ui::theme::TEXT_LABEL);
+            for (const auto& a : runs) {
+                if (a.w <= 0.f || !mine(a) || a.g + 0.01f >= minG) continue;
+                if (reported++ >= 8) continue;
+                char where[192];
+                std::snprintf(where, sizeof(where), " %s %dx%d: «%s» пиксель %.0f < %.0f;",
+                              lang ? "ru" : "en", d.w, d.h, a.s.c_str(), (double)a.g,
+                              (double)minG);
+                bad += where;
+            }
+        }
+    }
+    config::settings() = saved;
+    config::L().setLanguage(savedLang);
+
+    // Снаружи подсказка стоит хотя бы где-то — иначе проверка о ней
+    // ничего не сказала бы.
+    std::string m = "редактор открыт " + std::to_string(cases) + " раз, подсказка снаружи — " +
+                    std::to_string(outside);
+    check(cases == (int)std::size(devs) * 2 && outside > 0, m.c_str());
+    m = "ни одной строки мельче Label, подсказка в экране:" + (bad.empty() ? " везде" : bad);
+    check(bad.empty(), m.c_str());
+}
+
 void testButtonLayoutEditor() {
     group("раскладка кнопок: редактор поверх игры, черновик до «Применить»");
 
@@ -12633,6 +13027,69 @@ void testPickupReadability() {
 }
 
 // ------------------------------------------------------------
+// Подсказка действия не закрывает строку подобранного
+// (docs/audits/UI_UX_AUDIT_NEW_SCREENS.md, Н1).
+//
+// Подсказка стояла над самым поясом, строка подобранного — тоже: на
+// 12 dp они перекрывались, и «Говорить» закрывало середину «+2 палки».
+// Устройства — те же, что в аудите; у телефонов — с экранными
+// кнопками, в обе руки.
+// ------------------------------------------------------------
+void testInteractPromptClearsPickups() {
+    group("подсказка действия — над строкой подобранного, а не на ней");
+
+    const config::Settings saved = config::settingsConst();
+    struct Dev { i32 w, h, dpi; bool pc; };
+    const Dev devs[] = {
+        { 2400, 1080, 420, false }, { 2306, 1080, 440, false }, { 1600, 720, 270, false },
+        { 1280, 720, 320, false },  { 2000, 1200, 240, false }, { 1920, 1080, 160, true },
+        { 1366, 768, 160, true },   { 2560, 1440, 240, true },
+    };
+    int cases = 0, shown = 0;
+    std::string bad;
+    for (const Dev& d : devs) {
+        for (int lefty = 0; lefty < 2; ++lefty) {
+            config::settings() = config::Settings{};
+            config::settings().joystickLeftHanded = lefty == 0;
+            UiRig rig(d.w, d.h, d.dpi, d.pc);
+            input::TouchInput t;
+            t.setViewport(d.w, d.h);
+            t.setJoystickLeftHanded(config::settingsConst().joystickLeftHanded);
+            for (u32 slot = 0; slot < input::DEFAULT_BUTTON_COUNT; ++slot)
+                t.addButton(input::buttonCenterNdc(rig.sys.layout(), slot),
+                            input::buttonRadiusPx(rig.sys.layout(), slot));
+            if (!d.pc) rig.sys.attachTouch(&t);
+            rig.sys.notePickup(items::ITEM_STICK, 2);
+            rig.sys.notePickup(items::ITEM_LEAVES, 4);
+            rig.sys.lookTalk = "Elder";
+            rig.frame();
+            ++cases;
+
+            const ui::Rect p = rig.sys.layout().interactPrompt();
+            const ui::Rect row = rig.sys.layout().pickupRow();
+            const ui::Rect feed = rig.sys.pickupFeedRect();
+            if (feed.w > 0.f) ++shown;
+            auto cross = [](const ui::Rect& a, const ui::Rect& b) {
+                return b.w > 0.f && a.x < b.x + b.w && a.x + a.w > b.x &&
+                       a.y < b.y + b.h && a.y + a.h > b.y;
+            };
+            char where[128];
+            std::snprintf(where, sizeof(where), " %dx%d@%d%s:", d.w, d.h, d.dpi,
+                          lefty ? " левша" : "");
+            if (cross(p, row) || cross(p, feed)) bad += std::string(where) + " наезжает;";
+            if (p.y < -0.5f) bad += std::string(where) + " за верхним краем;";
+        }
+    }
+    config::settings() = saved;
+
+    std::string m = "строка подобранного видна: " + std::to_string(shown) + " из " +
+                    std::to_string(cases);
+    check(shown == cases, m.c_str());
+    m = "подсказка и строка подобранного не пересекаются:" + (bad.empty() ? " везде" : bad);
+    check(bad.empty(), m.c_str());
+}
+
+// ------------------------------------------------------------
 // Рамка блока под прицелом.
 //
 // Рамки не было: конвейер собирает треугольники, а в буфере лежали
@@ -12872,4 +13329,134 @@ void testQuestTrackerGoalLine() {
         std::snprintf(m, sizeof(m), "на тесном экране — одна строка, сторона целиком (строк %u)", inTracker);
         check(inTracker == 1 && whole, m);
     }
+}
+
+// ------------------------------------------------------------
+// Строка цели обычного задания — ступенью Label, без сокращения
+// (docs/audits/UI_UX_AUDIT_NEW_SCREENS.md, Н4).
+//
+// Блок был шириной в столбец ресурсов: «Сбор: дерево — 5/8» на
+// телефоне 1280x720 читалось «Сбор: де.. — 5/8», а справа до середины
+// экрана было пусто. Теперь блок растёт по строке — до полутора ширин
+// столбца, не заходя в свободный центр (UI_DESIGN_SYSTEM.md, «Центр
+// свободен от постоянного») и на экранные кнопки. Где полная строка
+// встаёт в этот предел — она целиком и ступенью Label; не встаёт —
+// без слова-типа, «Дерево — 5/8», и тоже ступенью Label (решение
+// автора 23 октября 2026). Не встаёт и так — только у длинных
+// английских имён; их длина — дело вычитки текстов (ROADMAP 4.4).
+// Устройства — те же, что в аудите; обе руки, оба языка.
+// ------------------------------------------------------------
+void testQuestTrackerWidensForLine() {
+    group("HUD: строка цели — по своей ширине, ступенью Label");
+
+    const config::Settings saved = config::settingsConst();
+    const config::Language savedLang = config::L().language();
+    struct Dev { i32 w, h, dpi; bool pc; };
+    const Dev devs[] = {
+        { 2400, 1080, 420, false }, { 2306, 1080, 440, false }, { 1600, 720, 270, false },
+        { 1280, 720, 320, false },  { 2000, 1200, 240, false }, { 1920, 1080, 160, true },
+        { 1366, 768, 160, true },   { 2560, 1440, 240, true },
+    };
+    const quests::QuestType types[] = { quests::QuestType::Collect, quests::QuestType::Kill };
+    int cases = 0, wider = 0, reported = 0, longEn = 0, briefs = 0;
+    std::string bad;
+    for (int lang = 0; lang < 2; ++lang)
+    for (const Dev& d : devs)
+    for (int lefty = 0; lefty < 2; ++lefty)
+    for (const quests::QuestType type : types) {
+        config::settings() = config::Settings{};
+        config::settings().language = lang ? config::Language::Russian : config::Language::English;
+        config::settings().joystickLeftHanded = lefty == 0;
+        config::L().setLanguage(config::settings().language);
+        UiRig rig(d.w, d.h, d.dpi, d.pc);
+        input::TouchInput t;
+        t.setViewport(d.w, d.h);
+        t.setJoystickLeftHanded(config::settingsConst().joystickLeftHanded);
+        for (u32 slot = 0; slot < input::DEFAULT_BUTTON_COUNT; ++slot)
+            t.addButton(input::buttonCenterNdc(rig.sys.layout(), slot),
+                        input::buttonRadiusPx(rig.sys.layout(), slot));
+        if (!d.pc) rig.sys.attachTouch(&t);
+        rig.sys.enterGame();
+        const ecs::Entity pe = rig.pl.entity();
+        if (!rig.reg.get<quests::QuestLog>(pe)) rig.reg.add(pe, quests::QuestLog{});
+        quests::Quest q{};
+        q.tmpl.type = type;
+        q.tmpl.difficulty = quests::QuestDifficulty::Easy;
+        q.tmpl.targetBlockId = world::WOOD;
+        q.tmpl.targetMobId = mobs::MOB_WOLF;
+        q.tmpl.requiredCount = 8;
+        q.progress = 5;
+        q.state = quests::QuestState::Active;
+        const ecs::Entity qe = rig.reg.create();
+        rig.reg.add(qe, q);
+        rig.reg.get<quests::QuestLog>(pe)->addActive(qe);
+
+        std::vector<ui::UiContext::TextRun> runs;
+        rig.sys.setTextRunSink(&runs);
+        rig.frame();
+        rig.sys.setTextRunSink(nullptr);
+        if (rig.sys.layout().questOnTop()) continue;   // своя полоса наверху
+        ++cases;
+
+        const ui::Rect tr = rig.sys.questTrackerRect();
+        const ui::Rect col = rig.sys.layout().questTracker();
+        if (tr.w > col.w + 0.5f) ++wider;
+        const std::string title = quests::questTitle(q);
+        const f32 label = rig.sys.glyphPx(ui::theme::TEXT_LABEL);
+        const f32 pad = rig.sys.layout().dp(ui::theme::SPACE_S_DP);
+        const f32 reach = rig.sys.layout().questTrackerReach().w;
+        auto fits = [&](const std::string& t) {
+            return rig.sys.textWidth(t + " — 5/8", ui::theme::TEXT_LABEL) + pad * 2.f + 1.f <=
+                   reach + 0.5f;
+        };
+        const std::string brief = quests::questShortTitle(q);
+        const std::string want = fits(title) ? title : brief;
+        char where[96];
+        std::snprintf(where, sizeof(where), " %s %dx%d@%d%s:", lang ? "ru" : "en", d.w, d.h,
+                      d.dpi, lefty ? " левша" : "");
+        const bool any = fits(want);
+        if (!any) {
+            if (lang) bad += std::string(where) + " «" + brief + "» не встаёт в предел;";
+            else ++longEn;
+        }
+        if (want != title) ++briefs;
+        u32 inTracker = 0;
+        for (const auto& r : runs) {
+            if (!tr.contains(r.x + r.w * 0.5f, r.y + r.h * 0.5f)) continue;
+            ++inTracker;
+            const bool whole = r.s == want + " — 5/8" && r.g + 0.01f >= label &&
+                               r.x + r.w <= tr.x + tr.w + 0.5f;
+            if (any && !whole && reported++ < 6)
+                bad += std::string(where) + " «" + r.s + "» пиксель " +
+                       std::to_string((int)r.g) + ";";
+        }
+        if (inTracker != 1) bad += std::string(where) + " строк в блоке " + std::to_string(inTracker) + ";";
+        const ui::Rect c = rig.sys.layout().clearCenter();
+        if (tr.x < c.x + c.w && tr.x + tr.w > c.x && tr.y < c.y + c.h && tr.y + tr.h > c.y)
+            bad += std::string(where) + " блок в свободном центре;";
+        if (!d.pc) {
+            for (const auto& b : t.buttons()) {
+                if (!b.visible) continue;
+                const glm::vec2 bc = t.buttonCenterPx(b.id);
+                const f32 br = t.buttonRadiusPx(b.id);
+                const f32 nx = std::clamp(bc.x, tr.x, tr.x + tr.w);
+                const f32 ny = std::clamp(bc.y, tr.y, tr.y + tr.h);
+                const f32 dx = bc.x - nx, dy = bc.y - ny;
+                // На кнопку не залезает то, что блок добавил к столбцу.
+                if (dx * dx + dy * dy < br * br && (bc.x < col.x || bc.x > col.x + col.w))
+                    bad += std::string(where) + " блок на кнопке;";
+            }
+        }
+    }
+    config::settings() = saved;
+    config::L().setLanguage(savedLang);
+
+    std::string m = "случаев " + std::to_string(cases) + ", блок шире столбца в " +
+                    std::to_string(wider) + ", без слова-типа — " + std::to_string(briefs) +
+                    "; длинных английских, что не встают и так, — " + std::to_string(longEn) +
+                    " (вычитка, 4.4)";
+    check(cases > 0 && wider > 0 && briefs > 0, m.c_str());
+    m = "строка цели целиком, ступенью Label, блок не в центре и не на кнопках:" +
+        (bad.empty() ? " везде" : bad);
+    check(bad.empty(), m.c_str());
 }

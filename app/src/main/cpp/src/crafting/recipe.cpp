@@ -35,6 +35,12 @@ StationType readStation(data::Table& t, data::Errors& err) {
                                  (u32)StationType::None, err);
 }
 
+/// Работа — поле `work`: имена — по порядку Work.
+Work readWork(data::Table& t, Work fallback, data::Errors& err) {
+    return (Work)t.choice("work", { "knap", "hew", "roast", "bind", "whet", "stitch", "plane" },
+                          (u32)fallback, err);
+}
+
 /// Один рецепт из файла.
 Recipe readRecipe(data::Table& t, std::string& name, data::Errors& err) {
     Recipe r;
@@ -77,6 +83,10 @@ Recipe readRecipe(data::Table& t, std::string& name, data::Errors& err) {
     r.toolTier = (u8)t.integer("tool_tier", 0, err);
     if ((r.tool != world::Tool::None) != (r.toolTier > 0))
         t.fail(err, "tool_tier", "ступень задаётся вместе с инструментом, от 1 до 3");
+    // Работа руками — у рецепта без станка: у станка слышен станок.
+    r.work = readWork(t, Work::Knap, err);
+    if (r.station != StationType::None && t.has("work"))
+        t.fail(err, "work", "у станка слышен станок — работа руками только без него");
     t.finish(err);
     return r;
 }
@@ -96,6 +106,7 @@ RepairRule readRepair(data::Table& t, u16& item, data::Errors& err) {
     if (cost < 1 || cost > 64) t.fail(err, "cost", "от одной до 64 штук");
     r.fullCost = (u16)std::clamp<i64>(cost, 1, 64);
     r.station = readStation(t, err);
+    r.work = readWork(t, Work::Whet, err);
     t.finish(err);
     return r;
 }

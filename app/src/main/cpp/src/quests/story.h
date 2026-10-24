@@ -99,6 +99,12 @@ u8 storyChapterCount();
 /// Глава по номеру. Номер за пределами цепочки — последняя.
 const StoryChapter& storyChapter(u8 index);
 
+/// Глава «нужда» (StoryGoal::Need); nullptr — её в цепочке нет. Что
+/// раздатчик вправе попросить принести (needItems), сколько (needBase,
+/// needPerLevel) и сколько зверей перебить (needBeasts) — общее у неё и
+/// у побочных поручений о нужде (quests::generateQuest): одно правило.
+const StoryChapter* storyNeedChapter();
+
 /// Создать задание очередной главы.
 ///
 /// Цель берётся ИЗ МИРА: деревня, Чёрный лес, замок, тайник и логово
@@ -131,7 +137,7 @@ ecs::Entity offerStoryChapter(ecs::Registry& reg,
 /// оно ещё лежит, уничтожается.
 ///
 /// @return номер уничтоженной сущности предложения (0 — её не было):
-///         тот, кто её предлагал (npc::NpcAI::offeredQuest), должен
+///         тот, кто её предлагал (npc::NpcAI::offers), должен
 ///         её забыть
 u32 releaseStoryOffer(ecs::Registry& reg, ecs::Entity player);
 
@@ -160,6 +166,14 @@ ecs::Entity offerFirstSteps(ecs::Registry& reg,
                             world::ChunkManager& world,
                             ecs::Entity player,
                             const glm::ivec3& around);
+
+/// Испытание кузнеца (ROADMAP 3.4.1, раздел 5, фаза 4; ответ автора
+/// 24 октября 2026): объяснив Резонанс, кузнец велит наполнить сталь и
+/// отпустить — одно поручение, не цепочка, сразу взятое, без награды.
+/// Сдаётся ему же (`giver` — его устойчивый номер). Второе не выдаётся.
+///
+/// @return сущность задания или недействительная, если оно уже было
+ecs::Entity offerResonanceTrial(ecs::Registry& reg, ecs::Entity player, u64 giver);
 
 /// Вся ли цепочка пройдена.
 bool storyFinished(ecs::Registry& reg, ecs::Entity player);

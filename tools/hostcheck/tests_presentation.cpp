@@ -5,6 +5,8 @@
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.
 // ============================================================
 #include "tests_common.h"
+#include <map>
+#include "present/director.h"
 
 
 // ============================================================
@@ -165,6 +167,7 @@ void testPresentationScript() {
 void testPresentationEdits() {
     group("презентация: площадки сцены в мире ролика");
     world::blocks();
+    char m[200];
     world::TerrainGenerator gen(present::SCENE_SEED);
     const present::Edits ed = present::buildEdits();
 
@@ -183,8 +186,9 @@ void testPresentationEdits() {
     };
     const auto rock  = build(0, 0, true);
     // Стол может лечь на два чанка: каждый столбец — из своего.
-    const i32 benchCz = (i32)std::floor((f32)present::BENCH_Z / (f32)world::CHUNK_SIZE);
-    const i32 benchCx0 = (i32)std::floor((f32)present::BENCH_X0 / (f32)world::CHUNK_SIZE);
+    const present::BenchSite& bench = present::benchSite();
+    const i32 benchCz = (i32)std::floor((f32)bench.z / (f32)world::CHUNK_SIZE);
+    const i32 benchCx0 = (i32)std::floor((f32)bench.x0 / (f32)world::CHUNK_SIZE);
     const auto bench0 = build(benchCx0, benchCz, true);
     const auto bench1 = build(benchCx0 + 1, benchCz, true);
     auto benchAt = [&](i32 x, i32 y, i32 z) {
@@ -213,9 +217,41 @@ void testPresentationEdits() {
 
     // Стол предметов: столешница во всю длину.
     bool plank = true;
-    for (i32 x = present::BENCH_X0; x <= present::BENCH_X1; ++x)
-        plank &= benchAt(x, present::BENCH_Y, present::BENCH_Z) == world::PLANK;
+    for (i32 x = bench.x0; x <= bench.x1(); ++x)
+        plank &= benchAt(x, bench.y, bench.z) == world::PLANK;
     check(plank, "стол предметов собран из досок во всю длину");
+    // Место стола нашлось по миру ролика, и над землёй у стола пусто:
+    // ни угла дома, ни забора, ни ствола — на строке стола, на строке,
+    // где герой их выкладывает, и между ними (решение автора 22 октября
+    // 2026; прежде угол дома стоял внутри расчистки, и герой упирался в
+    // него на девятом предмете).
+    {
+        // Чанки вокруг стола — по одному на клетку, сколько их задето.
+        std::map<std::pair<i32, i32>, std::unique_ptr<world::Chunk>> around;
+        auto voxel = [&](i32 x, i32 y, i32 z) {
+            const i32 cx = (i32)std::floor((f32)x / (f32)world::CHUNK_SIZE);
+            const i32 cz = (i32)std::floor((f32)z / (f32)world::CHUNK_SIZE);
+            auto& c = around[{ cx, cz }];
+            if (!c) c = build(cx, cz, true);
+            return at(*c, x, y, z);
+        };
+        u32 solid = 0;
+        char where[64] = "";
+        // Над землёй — над своим столбцом (луг гуляет на блок), до
+        // четырёх блоков над столом: выше стоящий герой не заденет.
+        for (i32 z = bench.z - 1; z <= bench.z + 3; ++z)
+            for (i32 x = bench.x0 - 1; x <= bench.x1() + 1; ++x)
+                for (i32 y = std::max(gen.surfaceHeight(x, z), bench.y) +
+                             (z == bench.z && x >= bench.x0 && x <= bench.x1() ? 1 : 0);
+                     y <= bench.y + 4; ++y) {
+                    if (!reg.isSolid(voxel(x, y, z))) continue;
+                    if (!solid) std::snprintf(where, sizeof(where), "(%d, %d, %d)", x, y, z);
+                    ++solid;
+                }
+        std::snprintf(m, sizeof(m), "место стола нашлось (%d) у (%d, %d), над землёй у стола твёрдого: %u %s",
+                      bench.found, bench.x0, bench.z, solid, where);
+        check(bench.found && solid == 0, m);
+    }
 
     // Расчистка: ни одного ствола на площадке скалы.
     bool clear = true;
@@ -401,7 +437,17 @@ void testPresentationRuns() {
             // Днём: ночью жители по распорядку спят дома.
             P.go((u32)present::Beat::Village);
             arrive();
-            live(2.f);
+            // Мир ролика живёт тактом, а не шагом кадра (Р22, «тем же
+            // тактом»): за две секунды — 120 тактов по 1/60 с, сколько бы
+            // кадров их ни разбили; кадр в 1/30 с — два такта.
+            {
+                const u64 before = P.registry().sim().tick;
+                live(2.f);
+                const u64 ticks = P.registry().sim().tick - before;
+                std::snprintf(m, sizeof(m), "мир ролика — тактом: за 2 с кадрами по 1/30 — %llu тактов",
+                              (unsigned long long)ticks);
+                check(ticks >= 119 && ticks <= 121, m);
+            }
             auto& npcs = reg.pool<npc::NpcAI>();
             std::vector<std::pair<ecs::Entity, glm::vec3>> was;
             for (usize i = 0; i < npcs.size(); ++i) {
@@ -470,19 +516,21 @@ void testPresentationRuns() {
                     // На самой столешнице, а не под ногами у героя: брошенное
                     // о край стола падало вниз, и прежний счёт «в шести
                     // блоках от стола» засчитывал и его.
-                    if (tf && tf->position.x > present::BENCH_X0 - 0.2f &&
-                        tf->position.x < present::BENCH_X1 + 1.2f &&
-                        tf->position.z > present::BENCH_Z - 0.2f && tf->position.z < present::BENCH_Z + 1.2f &&
-                        tf->position.y > present::BENCH_Y + 0.8f)
+                    const present::BenchSite& b = present::benchSite();
+                    if (tf && tf->position.x > (f32)b.x0 - 0.2f &&
+                        tf->position.x < (f32)b.x1() + 1.2f &&
+                        tf->position.z > (f32)b.z - 0.2f && tf->position.z < (f32)b.z + 1.2f &&
+                        tf->position.y > (f32)b.y + 0.8f)
                         ++lying;
                 }
             }
             std::snprintf(m, sizeof(m), "на столе лежит предметов: %u (всего лежит %u; для стола в сумке было %u, стало %u)",
                           lying, anywhere, bagBefore, benchInBag());
-            // У стола ложатся восемь (файл задачи, шаг 2); запас — один
-            // предмет, а не пять: иначе проверка пропустила бы стол, с
-            // которого скатилась половина.
-            check(lying >= 7, m);
+            // У стола на свободном месте ложатся все тринадцать (прежде —
+            // восемь: на девятом герой упирался в угол дома); запас —
+            // один предмет: иначе проверка пропустила бы стол, с которого
+            // скатилась половина.
+            check(lying + 1 >= present::BENCH_COUNT, m);
 
             // ---- Бой: тварь пришла сама, герой бьётся ----
             P.go((u32)present::Beat::Combat);
@@ -573,6 +621,44 @@ void testPresentationRuns() {
     }
     world::particles().reset();
     jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+// Подъём заслонённой камеры ролика: вниз — не быстрее предела по дуге.
+//
+// Подъём на длинной стреле был ограничен линейной скоростью, а спуск шёл
+// долей пути за кадр: на стреле длиннее ~31 блока (MAX_PULL такое
+// допускает) шаг глаза в кадр переходил порог testPresentationRuns — 1,6
+// блока (проверяющий PR #198). Здесь — сам шаг, без мира ролика.
+// ------------------------------------------------------------
+void testCameraRiseIsBounded() {
+    group("ролик: заслонённая камера поднимается и опускается без скачка");
+    char m[200];
+    f32 worst = 0.f, worstLen = 0.f;
+    bool reaches = true, climbs = true;
+    for (const f32 len : { 8.f, 20.f, 31.f, 40.f, 60.f, 90.f })
+        for (const f32 dt : { 1.f / 60.f, 1.f / 30.f, 0.1f }) {
+            // Вниз с самого верха до рисунка сценария.
+            f32 rise = 1.05f;
+            for (int k = 0; k < (int)(20.f / dt) && rise > 1e-3f; ++k) {
+                const f32 next = present::riseToward(rise, 0.f, len, dt);
+                const f32 arc = std::fabs(next - rise) * len;
+                // Порог шага — на кадр в 30 Гц: шаг длиннее кадра длиннее.
+                const f32 perFrame = arc * (1.f / 30.f) / dt;
+                if (perFrame > worst) { worst = perFrame; worstLen = len; }
+                climbs = climbs && next <= rise;
+                rise = next;
+            }
+            reaches = reaches && rise < 0.01f;
+            // Вверх — к цели и не дальше неё.
+            const f32 up = present::riseToward(0.f, 0.3f, len, dt);
+            climbs = climbs && up > 0.f && up <= 0.3f;
+        }
+    std::snprintf(m, sizeof(m), "спуск: самый длинный шаг глаза %.2f блока за кадр 30 Гц (стрела %.0f) — "
+                  "меньше 1,6", (double)worst, (double)worstLen);
+    check(worst < 1.6f, m);
+    check(reaches, "и спуск доходит до рисунка сценария за 20 с на любой стреле");
+    check(climbs, "спуск не поднимает камеру, подъём идёт к цели и не дальше");
 }
 
 void testPresentationScreen() {

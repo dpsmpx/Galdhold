@@ -213,6 +213,27 @@ float UiContext::fitScale(const std::string& s, float maxW, float scale,
     return g == glyphPx(scale) ? scale : g / textUnitPx_;
 }
 
+float UiContext::fitWrappedScale(const std::string& s, float maxW, float maxH, float scale,
+                                 float floor) const {
+    const float top = glyphPx(scale), low = glyphPx(floor);
+    for (float g = top; g >= low; g -= 1.f) {
+        const float k = g == top ? scale : g / textUnitPx_;
+        if (wrappedHeight(s, maxW, k) > maxH) continue;
+        // Слово длиннее строки перенос рвёт сам (wrapLines), и строки
+        // всегда в ширину: годится только ступень, при которой каждое
+        // слово встаёт целиком (проверяющий 24 октября 2026).
+        bool fits = true;
+        for (usize at = 0; fits && at <= s.size();) {
+            usize end = s.find_first_of(" \n", at);
+            if (end == std::string::npos) end = s.size();
+            fits = textWidth(s.substr(at, end - at), k) <= maxW;
+            at = end + 1;
+        }
+        if (fits) return k;
+    }
+    return floor;
+}
+
 void UiContext::text(const std::string& s, float x, float y, float scale, UiColor c) {
     const float g = glyphPx(scale);
     // Строка начинается с целого пикселя: иначе при ровном размере
@@ -245,7 +266,7 @@ void UiContext::text(const std::string& s, float x, float y, float scale, UiColo
             rx = x0; ry = y0; rw = x1 - x0; rh = y1 - y0;
         }
         if (seen && textSink_) textSink_->push_back(s);
-        if (seen && runSink_)  runSink_->push_back({ s, rx, ry, rw, rh });
+        if (seen && runSink_)  runSink_->push_back({ s, rx, ry, rw, rh, g });
     }
     if (!r_) return;
     float cx = x;

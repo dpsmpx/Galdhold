@@ -315,7 +315,7 @@ choices = [
 
 [[blacksmith_resonance.node]]
 id = 3
-text = "Then let it out, and the steel answers in its own way: a sword sweeps wide, an axe breaks the ground, a spear drives far, a dagger bites three times, a bow or a staff bursts all around."
+text = "Then let it out, and the steel answers in its own way: a sword sweeps wide, an axe breaks the ground, a spear drives far, a dagger bites three times, a bow or a staff bursts all around. Fill it to the brim, let it go, and come tell me how it answered."
 choices = [
     { text = "I'll try it.", action = "learn_resonance" },
 ]

@@ -14,6 +14,7 @@
 #include "../world/voxel_world.h"
 #include "camera.h"
 #include "lights.h"
+#include "ladder_look.h"
 #include "ladder_sweep.h"
 #include "pass_sweep.h"
 #include "chunk_renderer.h"
@@ -28,6 +29,7 @@
 #include "../config/engine_settings.h"
 #include "../platform/assets.h"
 #include <functional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -47,6 +49,12 @@ public:
     bool init(vk::Context& ctx, const platform::Assets* mgr,
               config::EngineSettings& settings, SceneLayer* layer = nullptr);
     void shutdown();
+
+    /// Настоящий интервал показанного кадра, секунд, — до prepareFrame.
+    /// Игра обрезает dt для мира (рывок не должен телепортировать), а
+    /// стражу 30 кадров рывок нужен целиком (AutoTune::SHARE_DOWN). Не
+    /// задан — страж берёт dt кадра.
+    void setFrameInterval(f32 seconds) { frameInterval_ = seconds; }
 
     /// alpha — доля между тактами симуляции: слой рисует свои модели
     /// между прошлым и текущим тактом (ecs/interpolation.h). 1 —
@@ -116,6 +124,32 @@ public:
     const LadderSweep& ladderSweep() const { return ladderSweep_; }
     /// Развёртка лестницы закончилась в этом кадре — таблица в журнале.
     bool takeLadderSweepDone() { const bool d = ladderSweepDone_; ladderSweepDone_ = false; return d; }
+    /// Заметность ступеней лестницы (render::LadderLook) в `scenes`
+    /// сценах: начинается со следующего кадра. Сцену ставит игра
+    /// (takeLadderLookScene), мир на время снимков стоит — это делает
+    /// главный цикл по ladderLookFrozen(), — интерфейс не рисуется.
+    void startLadderLook(u32 scenes) { lookPending_ = true; lookScenes_ = scenes; }
+    const LadderLook& ladderLook() const { return look_; }
+    bool ladderLookFrozen() const { return look_.worldFrozen(); }
+    /// Началась сцена `scene` — её ставит игра; true один раз.
+    bool takeLadderLookScene(u32& scene) {
+        if (!look_.active() || !look_.takeSceneStart()) return false;
+        scene = look_.scene();
+        return true;
+    }
+    /// Заметность снята в этом кадре — таблица в журнале.
+    bool takeLadderLookDone() { const bool d = lookDone_; lookDone_ = false; return d; }
+    /// Снимок, сделанный в этом кадре, — забрать (RGBA, строки сверху
+    /// вниз): главный цикл пишет его в каталог данных.
+    bool takeLadderLookShot(std::vector<u8>& rgba, u32& w, u32& h, std::string& name) {
+        if (lookShot_.empty()) return false;
+        rgba.swap(lookShot_);
+        lookShot_.clear();
+        w = lookShotW_;
+        h = lookShotH_;
+        name = lookShotName_;
+        return true;
+    }
     /// Номер картинки сцены, на которую смотрит сведение (0 — ни на
     /// какую). Проверки сверяют его с vk::SceneTarget::generation.
     u64 compositeSceneGeneration() const { return compositeSceneGen_; }
@@ -242,6 +276,7 @@ private:
     /// Страж 30 кадров (Р15): та же лестница, свой замер — интервал
     /// показанных кадров. Глубина в настройки не пишется.
     AutoTune              floor_{AutoTune::FloorRule{}};
+    f32                   frameInterval_ = 0.f;   ///< setFrameInterval, на один кадр
     u32                   floorDepth_ = 0;
     i32                   floorNotice_ = 0;
     bool                  floorOn_ = true;
@@ -258,6 +293,16 @@ private:
     LadderSweep           ladderSweep_{};
     bool                  ladderSweepPending_ = false;
     bool                  ladderSweepDone_ = false;
+    LadderLook            look_{};
+    bool                  lookPending_ = false;
+    u32                   lookScenes_ = 1;
+    bool                  lookStreaming_ = false;   ///< мир догружается — не покой
+    bool                  lookDone_ = false;
+    bool                  lookAsked_ = false;    ///< снимок запрошен, ждём кадр
+    u32                   lookNoCapture_ = 0;    ///< кадров, когда цепочка не дала снимка
+    std::vector<u8>       lookShot_;
+    u32                   lookShotW_ = 0, lookShotH_ = 0;
+    std::string           lookShotName_;
 
     VkDevice              dev_ = VK_NULL_HANDLE;
 };

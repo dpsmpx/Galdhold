@@ -5,6 +5,7 @@
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.
 // ============================================================
 #include "tests_common.h"
+#include "config/settings_sweep.h"
 #include <fstream>
 #include <iterator>
 
@@ -154,6 +155,220 @@ void testResumeLeavesNoGhosts() {
         check(a.temperature == b.temperature && a.humidity == b.humidity,
               "поле биомов пересоздаётся с тем же результатом");
     }
+}
+
+// ------------------------------------------------------------
+// Каждый ключ settings.cfg (ROADMAP 4.2, шаги 2 и 9): мусор в значении
+// не проходит дальше чтения, умолчания — в своих пределах, и всё, что
+// пишется, читается обратно. Ключи берутся из самого записанного
+// файла: новый ключ попадает под проверку без правки её текста.
+// ------------------------------------------------------------
+void testSettingsEveryKey() {
+    group("настройки: каждый ключ файла — мусор не проходит, запись и чтение");
+
+    const std::string path = "build/hostcheck/settings_keys.cfg";
+    auto text = [&](const config::Settings& s) {
+        s.save(path);
+        std::ifstream in(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    };
+    auto pairs = [](const std::string& t) {
+        std::vector<std::pair<std::string, std::string>> kv;
+        usize at = 0;
+        while (at < t.size()) {
+            usize end = t.find('\n', at);
+            if (end == std::string::npos) end = t.size();
+            const std::string line = t.substr(at, end - at);
+            at = end + 1;
+            const usize eq = line.find('=');
+            if (line.empty() || line[0] == '#' || line[0] == '[' || eq == std::string::npos) continue;
+            kv.emplace_back(line.substr(0, eq), line.substr(eq + 1));
+        }
+        return kv;
+    };
+    char m[256];
+
+    // ---- 1. Умолчания первого запуска — в пределах, clamp их не трогает ----
+    config::Settings first;
+    config::applyPreset(first.graphics);
+    config::Settings clamped = first;
+    clamped.clamp();
+    const std::string firstText = text(first);
+    check(first.isValid() && text(clamped) == firstText,
+          "умолчания первого запуска в пределах, clamp их не меняет");
+    static_assert(save::SaveSlotManager::NUM_PROFILES == 3 && save::SaveSlotManager::NUM_SLOTS == 3,
+                  "слот прошлого мира в настройках — те же три на три (LAST_SLOTS)");
+    static_assert(config::UI_SCALE_MIN == ui::theme::USER_SCALE_MIN &&
+                      config::UI_SCALE_MAX == ui::theme::USER_SCALE_MAX,
+                  "пределы масштаба интерфейса в настройках — те же, что у темы");
+
+    // ---- 2. Мусор в значении любого ключа ----
+    const auto keys = pairs(firstText);
+    const char* JUNK[] = { "nan", "-nan", "inf", "-inf", "1e30", "-1e30", "99999999999",
+                           "-99999999999", "", "abc", "nan,nan", "inf,-inf", "1e30,-1e30" };
+    u32 tried = 0, bad = 0;
+    for (const auto& [key, def] : keys) {
+        for (const char* junk : JUNK) {
+            if (std::FILE* f = std::fopen(path.c_str(), "wb")) {
+                std::fprintf(f, "%s=%s\n", key.c_str(), junk);
+                std::fclose(f);
+            }
+            config::Settings s;
+            s.load(path);
+            ++tried;
+            const std::string out = text(s);
+            if (s.isValid() && out.find("nan") == std::string::npos &&
+                out.find("inf") == std::string::npos)
+                continue;
+            if (bad++ < 6) {
+                std::snprintf(m, sizeof(m), "«%s=%s» — после чтения настройки вне пределов",
+                              key.c_str(), junk);
+                check(false, m);
+            }
+        }
+    }
+    std::snprintf(m, sizeof(m), "мусор в значении: ключей %zu, вариантов %u — все прочитаны в пределах",
+                  keys.size(), tried);
+    check(bad == 0 && keys.size() >= 60, m);
+
+    // ---- 3. Каждый ключ — не по умолчанию, и всё читается обратно ----
+    config::Settings s;
+    s.cameraSensitivity = 2.5f; s.cameraDistance = 8.f; s.invertX = true; s.invertY = true;
+    s.joystickLeftHanded = !s.joystickLeftHanded; s.joystickRadius = 200.f;
+    s.joystickDeadzone = 0.3f; s.joystickOpacity = 0.9f; s.buttonScale = 1.4f; s.buttonOpacity = 0.5f;
+    for (u32 i = 0; i < config::Settings::BUTTON_SLOTS; ++i) {
+        s.buttonOffsetX[i] = 0.01f * (f32)(i + 1);
+        s.buttonOffsetY[i] = -0.02f * (f32)(i + 1);
+        s.buttonSize[i] = 1.2f;
+    }
+    for (u32 i = 0; i < config::Settings::HUD_ITEMS; ++i) {
+        s.hudItemX[i] = 12.5f + (f32)i; s.hudItemY[i] = -7.25f - (f32)i; s.hudItemSize[i] = 0.8f;
+    }
+    s.uiScale = 1.2f; s.uiOpacity = 0.7f; s.showFps = true; s.showCoordinates = true;
+    s.showMinimap = false; s.showTargetOutline = false; s.fullscreen = true;
+    s.windowW = 1600; s.windowH = 900; s.hudHintsSeen = 5;
+    s.masterVolume = 0.5f; s.musicVolume = 0.3f; s.sfxVolume = 0.4f;
+    s.language = config::Language::Russian; s.autosaveEnabled = false; s.autosaveInterval = 600.f;
+    s.logEnabled = true; s.heavyWideWorld = false; s.lastProfile = 1; s.lastSlot = 2;
+    config::GraphicsSettings& g = s.graphics;
+    g.preset = config::GraphicsPreset::Custom;
+    const config::GraphicsSettings& f0 = first.graphics;
+    g.autoTune = !f0.autoTune; g.heavyLoad = !f0.heavyLoad; g.heavyFarView = !f0.heavyFarView;
+    g.heavyFullDetail = !f0.heavyFullDetail; g.heavyLiveWater = !f0.heavyLiveWater;
+    g.tuneDepth = 4; g.fov = 90.f; g.renderScale = 75;
+    g.viewDistance = f0.viewDistance + 2; g.vsync = !f0.vsync; g.brightness = 1.2f;
+    g.dynamicRes = f0.dynamicRes == config::DynamicResolution::Off ? config::DynamicResolution::Balanced
+                                                                   : config::DynamicResolution::Off;
+    g.vegetation = config::VegetationQuality::Low; g.vegetationAnim = false;
+    g.sky = config::SkyQuality::Low; g.particles = config::ParticleQuality::Off;
+    g.ao = config::AoQuality::Off; g.lights = config::LightQuality::Off;
+    g.shadows = config::ShadowQuality::Off; g.antiAliasing = config::AntiAliasing::Fxaa;
+    g.entityDistance = config::EntityDistance::Short; g.objectDetail = config::ObjectDetail::Low;
+    g.floraFar = true; g.shadowFlora = true; g.lodDistance = config::LOD_DISTANCE_MIN;
+    g.viewDistanceLimit = 20; g.worldMemoryMb = 640; g.viewDistanceFarLimit = 30;
+    g.worldMemoryFarMb = 1200;
+    s.debugShading = 3; s.renderPasses = 0x1F; s.gpuPassTiming = true; s.renderPassSweep = true;
+    s.graphicsLadderSweep = true; s.graphicsLadderLook = true; s.exitAfterSweep = true;
+    s.inputBinds.emplace_back("bind_key_jump", "Space");
+    check(s.isValid(), "настройки «всё не по умолчанию» — в пределах");
+    const std::string allText = text(s);
+    std::string same;
+    u32 sameCount = 0;
+    for (const auto& [key, def] : keys)
+        for (const auto& [k2, v2] : pairs(allText))
+            if (k2 == key && v2 == def) {
+                if (sameCount++ < 8) same += " " + key;
+            }
+    std::snprintf(m, sizeof(m), "каждый ключ взят не по умолчанию (совпали:%s)", same.empty() ? " нет" : same.c_str());
+    check(sameCount == 0, m);
+    config::Settings back;
+    back.load(path);
+    const std::string backText = text(back);
+    std::string lost;
+    const auto want = pairs(allText), got = pairs(backText);
+    for (usize i = 0; i < want.size(); ++i) {
+        bool found = false;
+        for (const auto& kv : got) found = found || kv == want[i];
+        if (!found && lost.size() < 120) lost += " " + want[i].first;
+    }
+    std::snprintf(m, sizeof(m), "всё записанное прочитано обратно тем же (не прочитаны:%s)",
+                  lost.empty() ? " нет" : lost.c_str());
+    check(lost.empty() && backText == allText, m);
+    std::remove(path.c_str());
+}
+
+// ------------------------------------------------------------
+// План развёртки настроек (ROADMAP 4.2, шаги 3, 4): каждая пара
+// значений каждых двух факторов — хоть в одной строке, каждый шаг — в
+// пределах, проход повторён, исходные — между проходами. Саму развёртку
+// гоняет hostcheck в игре без окна (шаг «Сочетания настроек»).
+// ------------------------------------------------------------
+void testSettingsSweepPlan() {
+    group("развёртка настроек: каждая пара значений, шаги в пределах");
+    char m[200];
+    {
+        const std::vector<u8> lv = { 3, 2, 4 };
+        const auto rows = config::pairwiseRows(lv);
+        u32 missing = 0;
+        for (usize i = 0; i < lv.size(); ++i)
+            for (usize j = i + 1; j < lv.size(); ++j)
+                for (u8 a = 0; a < lv[i]; ++a)
+                    for (u8 b = 0; b < lv[j]; ++b) {
+                        bool seen = false;
+                        for (const auto& r : rows) seen = seen || (r[i] == a && r[j] == b);
+                        if (!seen) ++missing;
+                    }
+        std::snprintf(m, sizeof(m), "три фактора 3x2x4: строк %zu (полный перебор — 24), пропущено пар %u",
+                      rows.size(), missing);
+        check(missing == 0 && rows.size() >= 12 && rows.size() < 24, m);
+    }
+    const std::vector<u8> lv = config::SettingsSweep::factorLevels();
+    const auto rows = config::pairwiseRows(lv);
+    usize pairs = 0, full = 1;
+    u32 missing = 0;
+    for (usize i = 0; i < lv.size(); ++i) {
+        full = std::min<usize>(full * lv[i], 1u << 30);
+        for (usize j = i + 1; j < lv.size(); ++j)
+            for (u8 a = 0; a < lv[i]; ++a)
+                for (u8 b = 0; b < lv[j]; ++b) {
+                    ++pairs;
+                    bool seen = false;
+                    for (const auto& r : rows) seen = seen || (r[i] == a && r[j] == b);
+                    if (!seen) ++missing;
+                }
+    }
+    std::snprintf(m, sizeof(m), "факторов %zu, пар значений %zu — строк %zu (полный перебор — %zu+), пропущено %u",
+                  lv.size(), pairs, rows.size(), full, missing);
+    check(missing == 0 && rows.size() <= 40, m);
+    check(config::pairwiseRows(lv) == rows, "покрытие детерминировано");
+
+    config::Settings base;
+    config::applyPreset(base.graphics);
+    const auto steps = config::SettingsSweep::plan(base);
+    u32 invalid = 0, checkpoints = 0;
+    for (const auto& st : steps) {
+        if (!st.s.isValid()) ++invalid;
+        if (st.checkpoint) ++checkpoints;
+    }
+    std::snprintf(m, sizeof(m), "шагов %zu: вне пределов %u, точек замера памяти %u", steps.size(), invalid,
+                  checkpoints);
+    check(invalid == 0 && checkpoints == 3 && steps.front().checkpoint && steps.back().checkpoint, m);
+    bool rowsApplied = true;
+    for (usize i = 0; i < rows.size() && i < 3; ++i) {
+        const config::Settings s = config::SettingsSweep::applyRow(base, rows[i]);
+        rowsApplied = rowsApplied && s.graphics.preset == config::GraphicsPreset::Custom;
+    }
+    check(rowsApplied, "строка попарного перебора — свои настройки, не пресет");
+    config::Settings live = base;
+    live.lastProfile = 2; live.lastSlot = 1; live.hudHintsSeen = 7; live.graphics.tuneDepth = 3;
+    live.graphics.viewDistanceLimit = 20;
+    live.inputBinds.emplace_back("bind_key_jump", "Space");
+    config::Settings next = steps[1].s;
+    config::SettingsSweep::keepService(live, next);
+    check(next.lastProfile == 2 && next.lastSlot == 1 && next.hudHintsSeen == 7 &&
+              next.graphics.tuneDepth == 3 && next.graphics.viewDistanceLimit == 20 &&
+              next.inputBinds == live.inputBinds && next.graphics.preset == steps[1].s.graphics.preset,
+          "шаг меняет только факторы: прошлый мир, подсказки, замер и клавиши — живые");
 }
 
 // ------------------------------------------------------------
@@ -2167,7 +2382,6 @@ void testPlayerSaveRoundTrip() {
     quests::Quest q{};
     q.id = 555;
     q.progress = 3;
-    q.timeRemaining = 61.5f;
     q.rewards.xp = 900;
     q.rewards.gold = 250;
     q.textSource = quests::QuestTextSource::Story;

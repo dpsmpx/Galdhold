@@ -61,7 +61,7 @@ bool placeOf(Beat b, const glm::vec3& well, glm::vec2& out) {
     switch (b) {
         case Beat::Mining:   out = MINE_STAND;  return true;
         case Beat::Crafting: out = CRAFT_STAND; return true;
-        case Beat::Items:    out = ITEMS_STAND; return true;
+        case Beat::Items:    out = itemsStand(); return true;
         case Beat::Combat:   out = DUEL_HERO;   return true;
         // У колодца, у края его площадки: факелы встают вокруг героя.
         case Beat::Night:    out = { well.x - 3.5f, well.z - 2.5f }; return true;
@@ -88,6 +88,27 @@ u32 inBag(const items::Inventory& inv, u16 item) {
     for (u32 i = 0; i < items::INV_HOTBAR_OFFSET; ++i)
         if (inv.at(i).itemId == item) n += inv.at(i).count;
     return n;
+}
+
+/// Тварь, что напала на героя: враждебная, в бою с ним и рядом.
+ecs::Entity attackerOf(ecs::Registry& reg, const player::Player& hero) {
+    constexpr f32 NEAR = 5.f;
+    const glm::vec3 p = hero.controller.state().position;
+    ecs::Entity best{};
+    f32 bestD2 = NEAR * NEAR;
+    auto& pool = reg.pool<mobs::MobAI>();
+    for (usize i = 0; i < pool.size(); ++i) {
+        const ecs::Entity e = pool.entityAt((u32)i);
+        const mobs::MobAI* ai = pool.get(e);
+        const auto* ag = reg.get<ecs::AIAgent>(e);
+        const auto* tf = reg.get<ecs::Transform>(e);
+        if (!ai || !ag || !tf || ai->target != hero.entity()) continue;
+        if (ag->state != ecs::AIAgent::Chase && ag->state != ecs::AIAgent::Attack) continue;
+        const glm::vec3 d = tf->position - p;
+        const f32 d2 = d.x * d.x + d.z * d.z;
+        if (d2 < bestD2) { bestD2 = d2; best = e; }
+    }
+    return best;
 }
 
 } // namespace
@@ -247,6 +268,13 @@ void Autopilot::think(world::ChunkManager& world, ecs::Registry& reg, player::Pl
         duel(world, reg, hero, local, dt, out);
         return;
     }
+    // Напали — отбиться, как отбился бы игрок: мир ролика живёт сам
+    // (Р22), и волк из леса не ждёт кадра «Бой». Отбился — к делу.
+    if (const ecs::Entity attacker = attackerOf(reg, hero); attacker.valid()) {
+        select(hero, SLOT_SWORD, out);
+        fight(world, reg, hero, attacker, dt, out);
+        return;
+    }
     if (!walkTo(world, hero, goal, dt, out.cmd)) return;
     if (task != beat) return;   // пришёл заранее — ждёт своего кадра
 
@@ -336,7 +364,7 @@ void Autopilot::lay(player::Player& hero, f32 dt, PilotOutput& out) {
     // приподнят), и вплотную к столу: брошенное тормозит и в воздухе и
     // летит от силы полтора блока.
     const glm::vec3 p = hero.controller.state().position;
-    const f32 mid = (f32)BENCH_Z + 0.5f;
+    const f32 mid = (f32)benchSite().z + 0.5f;
     const f32 side = p.z > mid ? 1.f : -1.f;
     const f32 yaw = std::atan2(0.f, mid - p.z);
     out.cmd.yaw = yaw;
@@ -344,12 +372,12 @@ void Autopilot::lay(player::Player& hero, f32 dt, PilotOutput& out) {
     timer_ += dt;
     // Рядком вдоль стола: с каждым предметом — на шаг дальше, и камера,
     // проезжая вдоль стола, видит их по одному, а не кучей.
-    const glm::vec2 to{ ITEMS_STAND.x + (f32)spots_ * LAY_STEP - p.x, mid + side * LAY_REACH - p.z };
+    const glm::vec2 to{ itemsStand().x + (f32)spots_ * LAY_STEP - p.x, mid + side * LAY_REACH - p.z };
     const f32 off = glm::length(to);
     // Срока «не дольше 2 с к месту» нет: с ним герой, упёршись в угол
-    // дома у стола (TODO.md, «Ролик: дом у стола предметов»), бросал
-    // дальше и обходил угол, взгляд камеры уходил в дом и рывком
-    // поднимался на крышу (полный прогон 16 октября 2026).
+    // дома у стола, бросал дальше и обходил угол, взгляд камеры уходил
+    // в дом и рывком поднимался на крышу (полный прогон 16 октября
+    // 2026). Теперь стол — на месте без построек (benchSite).
     if (off > 0.2f) {
         // Шаг в осях взгляда: вправо (−cos, sin), вперёд (sin, cos).
         const f32 cy = std::cos(yaw), sy = std::sin(yaw);
@@ -409,7 +437,12 @@ void Autopilot::duel(world::ChunkManager& world, ecs::Registry& reg, player::Pla
         walkTo(world, hero, DUEL_HERO, dt, out.cmd);
         return;
     }
-    const auto* tf = reg.get<ecs::Transform>(foe_);
+    fight(world, reg, hero, foe_, dt, out);
+}
+
+void Autopilot::fight(world::ChunkManager& world, ecs::Registry& reg, player::Player& hero, ecs::Entity foe,
+                      f32 dt, PilotOutput& out) {
+    const auto* tf = reg.get<ecs::Transform>(foe);
     if (!tf) return;
     const glm::vec3 p = hero.controller.state().position;
     const glm::vec2 d{ tf->position.x - p.x, tf->position.z - p.z };
@@ -420,14 +453,14 @@ void Autopilot::duel(world::ChunkManager& world, ecs::Registry& reg, player::Pla
     // конусом вдоль прицела, и прицел из точки камеры уводил бы его
     // мимо.
     {
-        const auto* col = reg.get<ecs::Collider>(foe_);
+        const auto* col = reg.get<ecs::Collider>(foe);
         const glm::vec3 center = tf->position + glm::vec3(0.f, col ? col->halfExtents.y : 0.9f, 0.f);
         const glm::vec3 d3 = center - (p + glm::vec3(0.f, 1.3f, 0.f));
         out.cmd.yaw = std::atan2(d3.x, d3.z);
         out.cmd.pitch = std::atan2(d3.y, std::sqrt(d3.x * d3.x + d3.z * d3.z));
     }
     // Тварь замахнулась — закрыться; иначе — бить, когда достаёт.
-    const auto* ai = reg.get<mobs::MobAI>(foe_);
+    const auto* ai = reg.get<mobs::MobAI>(foe);
     const bool threat = ai && ai->swing.windupLeft > 0.f && dist < 3.5f;
     timer_ += dt;
     if (threat) {

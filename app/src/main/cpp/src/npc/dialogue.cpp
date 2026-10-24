@@ -263,8 +263,7 @@ ecs::Entity offerNextChapter(ecs::Registry& reg, world::ChunkManager& world,
     if (const u32 dropped = quests::releaseStoryOffer(reg, player)) {
         auto& ais = reg.pool<NpcAI>();
         for (usize i = 0; i < ais.size(); ++i)
-            if (auto* other = reg.get<NpcAI>(ais.entityAt((u32)i)); other && other->offeredQuest == dropped)
-                other->offeredQuest = 0;
+            if (auto* other = reg.get<NpcAI>(ais.entityAt((u32)i))) other->forgetOffer(dropped);
     }
     const auto* tag = reg.get<NpcTag>(npcEntity);
     return quests::offerStoryChapter(reg, world, player, npcPos,
@@ -322,6 +321,20 @@ void fillOfferNode(ecs::Registry& reg, world::ChunkManager& world, u32 playerEnt
     if (!way.empty()) node.text += "\n" + way;
 }
 
+/// Сдаётся ли задание `q` жителю `npcEntity` (устойчивый номер
+/// `speaker`). Испытание стали — любому кузнецу: житель смертен, а
+/// отказаться от испытания нельзя, и у погибшего оно бы застряло в
+/// журнале (проверяющий 24 октября 2026). Прочее — quests::turnsInWith.
+bool turnsInHere(ecs::Registry& reg, const quests::Quest& q, u32 npcEntity, u64 speaker,
+                 const items::Inventory* inv) {
+    if (q.tmpl.type == quests::QuestType::Release) {
+        const auto* tag = reg.get<NpcTag>(npcEntity);
+        return q.state == quests::QuestState::Completed && tag &&
+               npcRegistry().get(tag->id).role == NpcRole::Blacksmith;
+    }
+    return quests::turnsInWith(q, speaker, inv);
+}
+
 } // namespace
 
 // ============================================================
@@ -372,11 +385,14 @@ bool startDialogue(ecs::Registry& reg,
     // После первого проявления — пока не объяснил: сталь звенела сама, и
     // кузнец это слышал. Тоже разговор, а не место: так же скажет кузнец
     // любой деревни. Заговаривает раз за запуск: «не сейчас» — и дальше
-    // с ним обычный разговор, ремесло и задания урока не ждут.
+    // с ним обычный разговор, ремесло и задания урока не ждут. Урок
+    // открывает финишер, поэтому ждёт, когда первый бой позади — защита
+    // от стража уже есть (решение автора 8 октября 2026: в первом бою —
+    // только всплеск; проверяющий 24 октября 2026).
     if (auto* tag = reg.get<NpcTag>(npcEntity);
         tag && npcRegistry().get(tag->id).role == NpcRole::Blacksmith && !active->resonanceOffered)
         if (const auto* ab = reg.get<progression::Abilities>(playerEntity);
-            ab && ab->resonanceAwoken && !ab->resonanceTaught) {
+            ab && ab->resonanceAwoken && !ab->resonanceTaught && ab->has(progression::ABILITY_GUARD)) {
             dialogueRoot = BLACKSMITH_RESONANCE_DIALOGUE;
             active->resonanceOffered = true;
         }
@@ -490,9 +506,10 @@ bool startDialogue(ecs::Registry& reg,
     auto* ai = reg.get<NpcAI>(npcEntity);
     auto* npcTag = reg.get<NpcTag>(npcEntity);
     if (ai && npcTag && npcTag->id == NPC_QUEST_GIVER) {
-        // Если уже есть предложенный квест — обновляем опции
-        // Если нет — генерируем квест
-        if (ai->offeredQuest == 0) {
+        // Предложение — своё у каждого участника (Р3): есть — обновляем
+        // опции, нет — генерируем по его знанию и его уровню.
+        const u64 asker = reg.stableId(reg.fromId(playerEntity));
+        if (ai->offeredTo(asker) == 0) {
             // Найдём позицию NPC
             glm::ivec3 npcPos{0};
             if (auto* tf = reg.get<ecs::Transform>(npcEntity)) {
@@ -557,12 +574,12 @@ bool startDialogue(ecs::Registry& reg,
                 if (auto* q = reg.get<quests::Quest>(qe))
                     q->giverId = opts.giverId;
             }
-            ai->offeredQuest = (u32)qe;
+            ai->offerTo(asker, (u32)qe);
         }
 
         // Обновляем узел 2 — опции про квест
         if (auto* node = active->findNode(2))
-            fillOfferNode(reg, world, playerEntity, *node, ai->offeredQuest);
+            fillOfferNode(reg, world, playerEntity, *node, ai->offeredTo(asker));
     }
 
     // CompleteQuest — всегда добавляем опцию «сдать квест», если есть готовые
@@ -574,7 +591,7 @@ bool startDialogue(ecs::Registry& reg,
             const auto* inv = reg.get<items::Inventory>(playerEntity);
             for (auto qe : log->activeQuests) {
                 auto* q = reg.get<quests::Quest>(qe);
-                if (q && quests::turnsInWith(*q, speaker, inv)) { anyReady = true; break; }
+                if (q && turnsInHere(reg, *q, npcEntity, speaker, inv)) { anyReady = true; break; }
             }
             if (anyReady) {
                 // Добавляем к корневому узлу вариант «сдать квест»
@@ -667,7 +684,9 @@ bool applyChoice(ecs::Registry& reg,
     case DialogueAction::AcceptQuest: {
         auto* ai = reg.get<NpcAI>(dlg.npcEntity);
         if (!ai) { dlg.active = false; return false; }
-        auto* q = reg.get<quests::Quest>(ai->offeredQuest);
+        const u64 asker = reg.stableId(reg.fromId(dlg.playerEntity));
+        const u32 offered = ai->offeredTo(asker);
+        auto* q = reg.get<quests::Quest>(offered);
         if (!q) { dlg.active = false; return false; }
         if (q->state != quests::QuestState::Available) {
             dlg.active = false; return false;
@@ -709,11 +728,11 @@ bool applyChoice(ecs::Registry& reg,
         // Добавляем в журнал игрока
         auto* log = reg.get<quests::QuestLog>(dlg.playerEntity);
         if (log) {
-            log->addActive(reg.fromId(ai->offeredQuest));
+            log->addActive(reg.fromId(offered));
         }
 
-        // Очищаем offeredQuest — NPC будет предлагать новый квест
-        ai->offeredQuest = 0;
+        // Предложение снято — этому участнику житель предложит новое.
+        ai->offerTo(asker, 0);
         ai->offerCooldown = 5.f;
 
         LOGI("Quest accepted: %s (id=%u)", quests::questTitle(*q).c_str(), q->id);
@@ -732,9 +751,21 @@ bool applyChoice(ecs::Registry& reg,
         const u64 speaker = reg.stableId(reg.fromId(dlg.npcEntity));
         const auto* inv = reg.get<items::Inventory>(dlg.playerEntity);
         const char* storyReply = nullptr;
+        bool trialDone = false;
         for (auto qe : log->activeQuests) {
             auto* q = reg.get<quests::Quest>(qe);
-            if (!q || !quests::turnsInWith(*q, speaker, inv)) continue;
+            if (!q || !turnsInHere(reg, *q, dlg.npcEntity, speaker, inv)) continue;
+            // Испытание стали — не дело деревни: ни склада, ни казны, ни
+            // факела; кузнец отмечает его словом (3.4.1, фаза 5).
+            if (q->tmpl.type == quests::QuestType::Release) {
+                trialDone = true;
+                q->state = quests::QuestState::TurnedIn;
+                log->addHistory(*q);
+                log->removeActive(qe);
+                LOGI("Quest turned in: %s", quests::questTitle(*q).c_str());
+                reg.destroy(qe);
+                break;
+            }
 
             // «Принеси» — это обмен: сперва отдать, потом получить.
             // Не хватило принесённого — квест не сдаётся, и игрок
@@ -765,6 +796,16 @@ bool applyChoice(ecs::Registry& reg,
                     home->take(items::ITEM_GOLD_COIN, (u32)std::min<u64>(got.gold, 0xFFFFFFFFull));
                 home->touched = true;
             }
+
+            // Поручение о беде — ответ в журнал деревни (3.2.1, шаг 9):
+            // за убитого ответили, дорогу очистили, звери притихли — угрозой
+            // это больше не считается (settlement::situationOf), и стража
+            // уходит с околицы. Нужда уходит сама: принесённое — на складе.
+            if (q->cause == quests::QuestCause::Beasts || q->cause == quests::QuestCause::Violence ||
+                q->cause == quests::QuestCause::Roads)
+                if (auto* all = reg.service<settlement::Settlements>())
+                    all->answer(q->villageId, q->ownerId, q->causeKey,
+                                q->cause == quests::QuestCause::Beasts ? 0 : q->causeKey);
 
             // Сюжет двигается ТОЛЬКО сдачей: дойти до места мало,
             // надо вернуться и рассказать. Иначе следующая глава
@@ -816,36 +857,57 @@ bool applyChoice(ecs::Registry& reg,
             break;
         }
 
+        // Кузнец отмечает первый настоящий финишер одной репликой (3.4.1,
+        // фаза 5; ответ автора 24 октября 2026): без наград и без «новой
+        // способности» — достижение, а не открытая кнопка.
+        if (trialDone) {
+            DialogueNode reply{};
+            reply.id = STORY_REPLY_NODE;
+            reply.text = config::tr("I heard it from the forge: the steel answered you. Now it will "
+                                    "answer every time you earn it.");
+            DialogueChoice bye{};
+            bye.text = config::tr("Farewell.");
+            bye.action = DialogueAction::EndDialogue;
+            reply.choices.push_back(bye);
+            std::erase_if(dlg.nodes, [](const DialogueNode& n) { return n.id == STORY_REPLY_NODE; });
+            dlg.nodes.push_back(std::move(reply));
+            dlg.currentNodeId = STORY_REPLY_NODE;
+            dlg.highlightedChoice = -1;
+            return true;
+        }
+
         // Раздатчик отвечает на сданную главу и даёт следующую (С3,
         // решение автора 18 октября 2026): вернулся к нему — он говорит,
         // чем кончилось, и что дальше.
         if (storyReply) {
             auto* ai = reg.get<NpcAI>(dlg.npcEntity);
-            if (ai && ai->offeredQuest != 0) {
+            const u64 asker = reg.stableId(reg.fromId(dlg.playerEntity));
+            if (ai && ai->offeredTo(asker) != 0) {
                 // Поручение, предложенное, пока глава была на руках,
                 // уступает место следующей главе.
-                const auto* off = reg.get<quests::Quest>(ai->offeredQuest);
+                const u32 had = ai->offeredTo(asker);
+                const auto* off = reg.get<quests::Quest>(had);
                 if (!off || (off->state == quests::QuestState::Available && !off->isStory())) {
-                    if (off) reg.destroy(reg.fromId(ai->offeredQuest));
-                    ai->offeredQuest = 0;
+                    if (off) reg.destroy(reg.fromId(had));
+                    ai->offerTo(asker, 0);
                 }
             }
-            if (ai && ai->offeredQuest == 0) {
+            if (ai && ai->offeredTo(asker) == 0) {
                 glm::ivec3 npcPos{ 0 };
                 if (auto* tf = reg.get<ecs::Transform>(dlg.npcEntity))
                     npcPos = { (i32)tf->position.x, (i32)tf->position.y, (i32)tf->position.z };
                 const ecs::Entity next = offerNextChapter(reg, world, dlg.playerEntity, dlg.npcEntity, npcPos);
                 if (auto* nq = reg.get<quests::Quest>(next)) {
                     nq->giverId = speaker;
-                    ai->offeredQuest = next.id;
+                    ai->offerTo(asker, next.id);
                 }
             }
             DialogueNode reply{};
             reply.id = STORY_REPLY_NODE;
             reply.text = config::tr(storyReply);
             DialogueNode* offerNode = dlg.findNode(2);
-            if (ai && ai->offeredQuest != 0 && offerNode) {
-                fillOfferNode(reg, world, dlg.playerEntity, *offerNode, ai->offeredQuest);
+            if (ai && ai->offeredTo(asker) != 0 && offerNode) {
+                fillOfferNode(reg, world, dlg.playerEntity, *offerNode, ai->offeredTo(asker));
                 if (!offerNode->choices.empty()) {
                     DialogueChoice next{};
                     next.text = config::tr("What next?");
@@ -933,8 +995,16 @@ bool applyChoice(ecs::Registry& reg,
 
     // ---- Кузнец объяснил Резонанс ----
     case DialogueAction::LearnResonance: {
-        if (auto* ab = reg.get<progression::Abilities>(dlg.playerEntity))
+        // «Попробую» (3.4.1, фаза 4; ответ автора 24 октября 2026):
+        // финишер открыт с этой минуты, и кузнец велит испытать сталь —
+        // одно поручение в журнале, сдать ему же. До разговора полная
+        // шкала только звенела.
+        if (auto* ab = reg.get<progression::Abilities>(dlg.playerEntity)) {
             ab->resonanceTaught = true;
+            ab->grant(progression::ABILITY_FINISHER);
+        }
+        quests::offerResonanceTrial(reg, reg.fromId(dlg.playerEntity),
+                                    reg.stableId(reg.fromId(dlg.npcEntity)));
         if (choice.nextNodeId != 0 && dlg.findNode(choice.nextNodeId)) {
             dlg.currentNodeId = choice.nextNodeId;
             dlg.highlightedChoice = -1;

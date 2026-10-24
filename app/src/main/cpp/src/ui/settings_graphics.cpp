@@ -70,6 +70,12 @@ GfxCost gfxRowCost(GfxRow row) {
     }
 }
 
+UiColor gfxCostColor(GfxCost k) {
+    return k == GfxCost::High       ? theme::PerfCritical
+         : k == GfxCost::Noticeable ? theme::PerfBad
+                                    : theme::PerfExcellent;
+}
+
 bool gfxRowShown(GfxRow row, const cfg::GraphicsSettings& g) {
     // Строки под кнопкой тяжёлой нагрузки появляются, только когда она
     // включена (ROADMAP «Тяжёлая нагрузка», шаг 3).
@@ -93,8 +99,10 @@ GraphicsTabLayout graphicsTabLayoutFor(const SettingsLayout& L) {
         const u32 used = std::min(cols, GROUP_COUNT);
         const f32 w = std::min(L.view.w, (f32)used * L.colW + (f32)(used - 1) * L.colGap);
         const f32 scoreH = std::round(L.rowH * 0.75f);
+        const f32 legendH = std::round(L.rowH * 0.5f);
         G.score  = { L.view.x, L.view.y, w, scoreH };
-        G.fixedH = scoreH + L.rowGap;
+        G.legend = { L.view.x, L.view.y + scoreH + L.rowGap, w, legendH };
+        G.fixedH = scoreH + L.rowGap + legendH + L.rowGap;
         G.view   = { L.view.x, L.view.y + G.fixedH, L.view.w, std::max(0.f, L.view.h - G.fixedH) };
     }
 
@@ -138,6 +146,8 @@ GraphicsTabLayout graphicsTabLayoutFor(const SettingsLayout& L) {
     };
     search(search, 0, 0);
 
+    G.pip    = std::max(2.f, std::round(L.pad * (5.f / 16.f)));
+    G.pipGap = std::max(1.f, std::round(G.pip * 0.4f));
     f32 colY[GROUP_COUNT] = {};
     const f32 top = G.view.y - L.scroll;
     for (u32 g = 0; g < GROUP_COUNT; ++g) {
@@ -149,13 +159,15 @@ GraphicsTabLayout graphicsTabLayoutFor(const SettingsLayout& L) {
         for (u32 r = (u32)GROUPS[g].first; r <= (u32)GROUPS[g].last; ++r) {
             if (!gfxRowShown((GfxRow)r, gs)) { G.rows[r] = {}; G.cost[r] = {}; continue; }
             G.rows[r] = { x, y, L.colW, L.rowH };
-            // Квадрат цены — в отступе слева от строки (отступ панели и
-            // промежуток колонок — по 16 точек): 5 точек, в 3 от своей
-            // строки, и до соседней колонки остаётся 8 — видно, чей он.
-            if (gfxRowCost((GfxRow)r) != GfxCost::None) {
-                const f32 side = std::max(2.f, std::round(L.pad * (5.f / 16.f)));
-                const f32 gap  = std::max(1.f, std::round(L.pad * (3.f / 16.f)));
-                G.cost[r] = { x - gap - side, std::round(y + (L.rowH - side) * 0.5f), side, side };
+            // Квадратики цены — в отступе слева от строки (отступ панели
+            // и промежуток колонок — по 16 точек): 5 точек, в 3 от своей
+            // строки, и до соседней колонки остаётся 8 — видно, чьи они.
+            // Сколько ступеней цены, столько и квадратиков — столбиком
+            // по середине строки.
+            if (const u32 n = (u32)gfxRowCost((GfxRow)r); n > 0) {
+                const f32 h = (f32)n * G.pip + (f32)(n - 1) * G.pipGap;
+                const f32 gap = std::max(1.f, std::round(L.pad * (3.f / 16.f)));
+                G.cost[r] = { x - gap - G.pip, std::round(y + (L.rowH - h) * 0.5f), G.pip, h };
             } else {
                 G.cost[r] = {};
             }
@@ -194,16 +206,15 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
                  theme::Stroke);
     }
 
-    // Квадраты цены (ROADMAP 3.5.1) — у видимых строк, цветами общей
-    // оценки производительности: зелёный, оранжевый, красный.
+    // Квадратики цены (ROADMAP 3.5.1) — у видимых строк, цветами общей
+    // оценки производительности: зелёный, оранжевый, красный; и числом
+    // — один, два, три (Н5).
     for (u32 r = 0; r < (u32)GfxRow::Count; ++r) {
         const Rect& c = G.cost[r];
         if (c.w <= 0.f || !shown(G.rows[r])) continue;
         const GfxCost k = gfxRowCost((GfxRow)r);
-        const UiColor col = k == GfxCost::High       ? theme::PerfCritical
-                          : k == GfxCost::Noticeable ? theme::PerfBad
-                                                     : theme::PerfExcellent;
-        ui_.rect(c.x, c.y, c.w, c.h, col);
+        for (u32 i = 0; i < (u32)k; ++i)
+            ui_.rect(c.x, c.y + (f32)i * (G.pip + G.pipGap), G.pip, G.pip, gfxCostColor(k));
     }
 
     // Параметр пресета поменяли руками — набор становится своим.
@@ -498,6 +509,45 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
             const Rect r = G.rows[(u32)l.row];
             if (shown(r)) laterWidget(ui_, r, T(l.label), T(StrKey::Gfx_Later));
         }
+    }
+}
+
+void UiSystem::drawGraphicsCostLegend(const GraphicsTabLayout& G) {
+    // «Нагрузка: ▪ слабая ▪▪ заметная ▪▪▪ сильная». Подписью: её читают,
+    // чтобы понять квадратики, — не мельче Label. Не встаёт — сперва
+    // уходит «Нагрузка:», квадратики и слова остаются.
+    const Rect& r = G.legend;
+    if (r.w <= 0.f) return;
+    static constexpr GfxCost LEVELS[3] = { GfxCost::Low, GfxCost::Noticeable, GfxCost::High };
+    static constexpr StrKey WORDS[3] = { StrKey::Gfx_CostLow, StrKey::Gfx_CostNoticeable,
+                                         StrKey::Gfx_CostHigh };
+    const f32 s = theme::TEXT_LABEL;
+    const f32 inner = layout_.dp(theme::SPACE_XS_DP);
+    const f32 gap = layout_.dp(theme::SPACE_L_DP);
+    const char* title = T(StrKey::Gfx_CostTitle);
+    auto width = [&](bool withTitle) {
+        f32 w = withTitle ? ui_.textWidth(title, s) + gap : 0.f;
+        for (u32 i = 0; i < 3; ++i)
+            w += (f32)(i + 1) * (G.pip + G.pipGap) + inner + ui_.textWidth(T(WORDS[i]), s) +
+                 (i < 2 ? gap : 0.f);
+        return w;
+    };
+    const bool withTitle = width(true) <= r.w;
+    f32 x = r.x;
+    const f32 ty = r.y + (r.h - ui_.textHeight(s)) * 0.5f;
+    const f32 py = std::round(r.y + (r.h - G.pip) * 0.5f);
+    if (withTitle) {
+        ui_.text(title, x, ty, s, theme::TextSecondary);
+        x += ui_.textWidth(title, s) + gap;
+    }
+    for (u32 i = 0; i < 3; ++i) {
+        for (u32 k = 0; k <= i; ++k) {
+            ui_.rect(x, py, G.pip, G.pip, gfxCostColor(LEVELS[i]));
+            x += G.pip + G.pipGap;
+        }
+        x += inner;
+        ui_.text(T(WORDS[i]), x, ty, s, theme::TextSecondary);
+        x += ui_.textWidth(T(WORDS[i]), s) + gap;
     }
 }
 

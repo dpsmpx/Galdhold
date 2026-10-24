@@ -26,6 +26,10 @@ enum class QuestType : u8 {
     /// настоящий клад, который в мире действительно лежит. Смешать
     /// их значило бы отправить игрока копать там, где ничего нет.
     Treasure,
+    /// Выпустить Резонанс финишером N раз — испытание кузнеца (ROADMAP
+    /// 3.4.1, раздел 5, фаза 4; ответ автора 24 октября 2026): первое
+    /// осознанное использование механики, которую он объяснил.
+    Release,
     Count
 };
 
@@ -50,6 +54,18 @@ enum class QuestTextSource : u8 {
     Story,
     FirstStepVillage,
     FirstStepWood,
+};
+
+/// Причина поручения — что в деревне раздатчика случилось
+/// (settlement::situationOf; ROADMAP 3.2.1, шаг 9). None — обычное
+/// поручение: у него причины в мире нет, и рассказ о ней не врёт.
+enum class QuestCause : u8 {
+    None = 0,
+    Need,       ///< нехватка еды или товара: принести
+    Beasts,     ///< звери из логова по соседству: перебить
+    Violence,   ///< убили жителя: «защити» работника
+    Roads,      ///< пропал караван: очистить дорогу к соседу
+    Count
 };
 
 /// Состояние квеста.
@@ -87,7 +103,6 @@ struct QuestTemplate {
     glm::ivec3      targetLocation {0};       // для Explore / Defend
     i32             targetRadius   = 0;
     i32             requiredCount  = 0;
-    f32             timeLimit      = 0.f;     // 0 = без ограничения
     factions::FactionId giverFaction = factions::FactionId::None;
 };
 
@@ -98,7 +113,6 @@ struct Quest {
     QuestTemplate  tmpl{};
     QuestState     state         = QuestState::Available;
     i32            progress      = 0;
-    f32            timeRemaining = 0.f;
 
     /// Откуда берётся текст задания.
     ///
@@ -137,6 +151,14 @@ struct Quest {
     /// секунд.
     u8             defendStage   = 0;
     f32            defendTimer   = 0.f;
+
+    /// Причина поручения и её ключ (ROADMAP 3.2.1, шаг 9): у насилия и
+    /// дорог — номер события журнала деревни (settlement::Event::id), у
+    /// зверей — ячейка логова (settlement::settlementId её сетки), у
+    /// нужды — предмет нужды. По ключу одна причина не даёт двух
+    /// поручений, и на него же отвечает сдача (EventType::Answered).
+    QuestCause     cause         = QuestCause::None;
+    u64            causeKey      = 0;
 
     /// Награда (уже скалькулирована при генерации)
     QuestRewards   rewards{};
@@ -214,6 +236,12 @@ inline const QuestTemplateRegistry& questTemplates() {
 /// журнал, и строку текущего задания, и историю — без перевыдачи
 /// заданий и без правки сохранения.
 std::string questTitle(const Quest& q);
+
+/// Название без слова-типа — одно имя цели: «Дерево», «Волк». Для
+/// строки цели на тесном экране (решение автора 23 октября 2026):
+/// полное название не встаёт — сперва уходит «Поставка:». У заданий,
+/// где имени цели в названии нет, — полное название.
+std::string questShortTitle(const Quest& q);
 
 /// Описание задания на языке игрока. См. questTitle().
 ///

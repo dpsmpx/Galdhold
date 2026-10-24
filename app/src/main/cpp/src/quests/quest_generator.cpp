@@ -21,7 +21,11 @@
 #include "../mobs/spawner.h"
 #include "../settlement/settlement.h"
 #include "../settlement/profession.h"
+#include "../settlement/situation.h"
 #include "../world/features.h"
+#include "../content/random_streams.h"
+#include "../sim/keyed_random.h"
+#include "story.h"
 #include "../core/log.h"
 #include <algorithm>
 #include <cmath>
@@ -33,37 +37,27 @@ namespace quests {
 
 namespace {
 
-// Детерминированный PRNG (xorshift64*)
-struct GenRng {
-    u64 s;
-    explicit GenRng(u64 seed) : s(seed ? seed : 0x9E3779B97F4A7C15ULL) {}
-    u32 next() {
-        s ^= s >> 12;
-        s ^= s << 25;
-        s ^= s >> 27;
-        return (u32)((s * 0x2545F4914F6CDD1DULL) >> 32);
-    }
-    u32 range(u32 lo, u32 hi) {
-        if (hi <= lo) return lo;
-        return lo + (next() % (hi - lo + 1));
-    }
-    i32 rangeI(i32 lo, i32 hi) {
-        if (hi <= lo) return lo;
-        return lo + (i32)(next() % (u32)(hi - lo + 1));
-    }
-    f32 f01() { return (f32)(next() & 0xFFFFFF) / (f32)0x1000000; }
-};
+// Случайность поручения — по ключу (sim/keyed_random.h; ROADMAP 3.2.1,
+// шаг 9), а не общим генератором: ключ поручения — от зерна мира,
+// раздатчика и уровня (questKey), и каждое решение — своим номером
+// `what` от него. Прежде здесь стоял свой xorshift, засеянный тем же
+// числом, — результат был тот же при том же порядке вызовов, а теперь
+// он от порядка не зависит вовсе.
+u64 decide(u64 key, u64 what) { return sim::subKey(key, what); }
+
+/// Ключ поручения: мир, раздатчик и уровень (QuestGenOptions::seed).
+u64 questKey(const world::ChunkManager& world, const QuestGenOptions& o, u64 when = 0) {
+    return sim::randomKey(world.seed(), content::RAND_QUEST_GEN, o.seed, when);
+}
 
 } // namespace
 
 QuestDifficulty pickDifficulty(u32 playerLevel, u64 seed) {
-    GenRng rng(seed ^ 0xD1FF1C);
-
     // Уровень 1-3  → Trivial / Easy
     // Уровень 4-8  → Easy / Normal
     // Уровень 9-20 → Normal / Hard
     // Уровень 21+  → Hard / Epic
-    u32 roll = rng.next() % 100;
+    const u32 roll = sim::belowOf(decide(seed, 0xD1FF1C), 100);
 
     if (playerLevel <= 3) {
         return (roll < 60) ? QuestDifficulty::Trivial : QuestDifficulty::Easy;
@@ -114,8 +108,7 @@ QuestType pickType(const QuestGenOptions& o, u64 seed) {
     u32 total = 0;
     for (u32 i = 0; i < n; ++i) total += list[i].weight;
 
-    GenRng rng(seed ^ 0xABCDEF);
-    u32 roll = rng.next() % total;
+    const u32 roll = sim::belowOf(decide(seed, 0xABCDEF), total);
 
     u32 acc = 0;
     for (u32 i = 0; i < n; ++i) {
@@ -198,8 +191,7 @@ u16 pickMobId(world::ChunkManager& world,
 
     if (n == 0) return MOB_SHEEP;
 
-    GenRng rng(seed ^ 0xBEEF);
-    return pool[rng.next() % n];
+    return pool[sim::belowOf(decide(seed, 0xBEEF), n)];
 }
 
 u16 pickBlockId(world::ChunkManager& world,
@@ -261,8 +253,7 @@ u16 pickBlockId(world::ChunkManager& world,
 
     if (n == 0) return STONE;
 
-    GenRng rng(seed ^ 0xC0DE);
-    return pool[rng.next() % n];
+    return pool[sim::belowOf(decide(seed, 0xC0DE), n)];
 }
 
 u16 pickGatherItem(world::ChunkManager& world, const glm::ivec3& giverPos, u64 seed) {
@@ -280,16 +271,13 @@ u16 pickGatherItem(world::ChunkManager& world, const glm::ivec3& giverPos, u64 s
     }
     if (p.grass >= 0.1f) pool[n++] = items::ITEM_FIBER;
     if (n == 0) return items::ITEM_NONE;
-    GenRng rng(seed ^ 0x6A7E5ull);
-    return pool[rng.next() % n];
+    return pool[sim::belowOf(decide(seed, 0x6A7E5ull), n)];
 }
 
 glm::ivec3 pickExploreLocation(world::ChunkManager& world,
                                const glm::ivec3& giverPos,
                                QuestDifficulty diff, u64 seed)
 {
-    GenRng rng(seed ^ 0xE7F10DE);
-
     // Радиус поиска зависит от сложности
     i32 minR = 40, maxR = 80;
     switch (diff) {
@@ -302,8 +290,8 @@ glm::ivec3 pickExploreLocation(world::ChunkManager& world,
     }
 
     // Угол
-    f32 angle = rng.f01() * 6.2831853f;
-    i32 r = rng.rangeI(minR, maxR);
+    f32 angle = sim::unitOf(decide(seed, 0xE7F10DE)) * 6.2831853f;
+    i32 r = sim::betweenOf(decide(seed, 0xE7F10DF), minR, maxR);
 
     i32 dx = (i32)(std::cos(angle) * (f32)r);
     i32 dz = (i32)(std::sin(angle) * (f32)r);
@@ -391,8 +379,7 @@ bool pickDelivery(const settlement::Settlement& v, u64 giverKey, u64 seed, Erran
         if (e.itemId != items::ITEM_NONE) cand.push_back(e);
     }
     if (cand.empty()) return false;
-    GenRng rng(seed ^ 0xDE11Eull);
-    out = cand[rng.next() % (u32)cand.size()];
+    out = cand[sim::belowOf(decide(seed, 0xDE11Eull), (u32)cand.size())];
     return true;
 }
 
@@ -411,8 +398,7 @@ bool pickGuardedWorker(const settlement::Settlement& v, u64 giverKey, u64 seed, 
         cand.push_back(e);
     }
     if (cand.empty()) return false;
-    GenRng rng(seed ^ 0xDEFE4Dull);
-    out = cand[rng.next() % (u32)cand.size()];
+    out = cand[sim::belowOf(decide(seed, 0xDEFE4Dull), (u32)cand.size())];
     return true;
 }
 
@@ -434,8 +420,8 @@ u16 pickDefendMob(world::ChunkManager& world, const glm::ivec3& at, u64 seed) {
         const u16 id = mobs::Spawner::lairMobId(kind);
         if (id != mobs::MOB_NONE) return id;
     }
-    GenRng rng(seed ^ 0x9ACCull);
-    return mobs::mobIdForBiome(gen.biomeAt(at.x, at.z), true, rng.next());
+    return mobs::mobIdForBiome(gen.biomeAt(at.x, at.z), true,
+                               (u32)(decide(seed, 0x9ACCull) >> 32));
 }
 
 void finalizeQuest(Quest& q,
@@ -443,11 +429,10 @@ void finalizeQuest(Quest& q,
                    world::ChunkManager& world)
 {
     const auto& tmplDef = questTemplates().get(q.tmpl.type, q.tmpl.difficulty);
-
-    GenRng rng(options.seed ^ 0x0F1A1);
+    const u64 key = questKey(world, options);
 
     // --- Количество ---
-    i32 count = rng.rangeI(tmplDef.minCount, tmplDef.maxCount);
+    i32 count = sim::betweenOf(decide(key, 0x0F1A1), tmplDef.minCount, tmplDef.maxCount);
     q.tmpl.requiredCount = count;
 
     // --- Время ---
@@ -474,15 +459,210 @@ void finalizeQuest(Quest& q,
     // Предметы как награда — Phase 12 (инвентарь). Пока — блок.
     if (q.tmpl.difficulty >= QuestDifficulty::Hard) {
         q.rewards.itemBlockId = world::IRON_ORE;
-        q.rewards.itemCount   = 1 + (u8)(rng.next() % 3);
+        q.rewards.itemCount   = 1 + (u8)sim::belowOf(decide(key, 0x0F1A2), 3);
     }
+}
+
+namespace {
+
+/// Причина уже в работе — поручение о ней предложено, взято или
+/// выполнено и ждёт сдачи: одна причина — одно поручение (ROADMAP
+/// 3.2.1, шаг 9). Отвеченное отсеивает выбор причины.
+bool causeTaken(ecs::Registry& reg, const settlement::Settlement& v, QuestCause c, u64 key) {
+    auto& pool = reg.pool<Quest>();
+    for (usize i = 0; i < pool.size(); ++i) {
+        const Quest* q = pool.get(pool.entityAt((u32)i));
+        if (q && !q->isDone() && q->villageId == v.id && q->cause == c && q->causeKey == key)
+            return true;
+    }
+    return false;
+}
+
+/// Свежее событие беды `type`, на которое не ответили и о котором нет
+/// поручения; nullptr — такого нет. Свежее — то, что считает угрозой
+/// situationOf: не старше SITUATION_RECENT_DAYS и не до освобождения.
+const settlement::Event* openTrouble(ecs::Registry& reg, const settlement::Settlement& v,
+                                     settlement::EventType type, QuestCause c) {
+    const u64 today = settlement::dayOf(v.simulatedTo);
+    const u64 since = today > settlement::SITUATION_RECENT_DAYS
+                    ? today - settlement::SITUATION_RECENT_DAYS : 0;
+    const settlement::Event* best = nullptr;
+    for (const settlement::Event& e : v.journal) {
+        if (e.type != type || e.day < since || (v.freed != 0 && e.day < v.freed)) continue;
+        if (settlement::answered(v, e.id) || causeTaken(reg, v, c, e.id)) continue;
+        // Свежее; при равных сутках — больший номер: ответ один при любом
+        // порядке журнала.
+        if (!best || e.day > best->day || (e.day == best->day && e.id > best->id)) best = &e;
+    }
+    return best;
+}
+
+/// Сколько тварей перебить по беде — как в главе «нужда» (story.toml).
+i32 troubleCount(const StoryChapter* need) {
+    return need && need->needBeasts > 0 ? need->needBeasts : 4;
+}
+
+/// Поручение об угрозе деревни (situationOf): насилие — «защити»
+/// работника, дороги — перебить тварей у середины дороги к соседу,
+/// звери — тех, кто водится в логове по соседству.
+bool threatErrand(ecs::Registry& reg, world::ChunkManager& world, const QuestGenOptions& o,
+                  const settlement::Situation& sit, u64 key, Quest& q) {
+    const settlement::Settlement& v = *o.village;
+    const StoryChapter* need = storyNeedChapter();
+    const auto& gen = world.generator();
+    // Вид поручения — из тех, что раздатчику разрешены (QuestGenOptions):
+    // кто не даёт «перебей», тот не зовёт ни на зверей, ни на дорогу.
+    switch (sit.threat) {
+        case settlement::Threat::Violence: {
+            if (!o.allowDefend) return false;
+            const settlement::Event* ev =
+                openTrouble(reg, v, settlement::EventType::ResidentKilled, QuestCause::Violence);
+            Errand e;
+            if (!ev || !pickGuardedWorker(v, o.giverKey, decide(key, 0xCA1), e)) return false;
+            const u16 mob = pickDefendMob(world, e.at, decide(key, 0xCA2));
+            if (mob == mobs::MOB_NONE) return false;
+            q.tmpl.type           = QuestType::Defend;
+            q.partnerKey          = e.partnerKey;
+            q.partnerJob          = e.partnerJob;
+            q.tmpl.targetLocation = e.at;
+            q.tmpl.targetRadius   = DEFEND_RADIUS;
+            q.tmpl.targetMobId    = mob;
+            q.cause    = QuestCause::Violence;
+            q.causeKey = ev->id;
+            return true;
+        }
+        case settlement::Threat::Roads: {
+            if (!o.allowKill) return false;
+            const settlement::Event* ev =
+                openTrouble(reg, v, settlement::EventType::CaravanLost, QuestCause::Roads);
+            if (!ev) return false;
+            // Середина дороги к соседу, куда шёл караван (target).
+            const world::VillageSite a = world::villageAt(v.sx, v.sz, world.seed(), &gen);
+            const world::VillageSite b = world::villageAt(settlement::settlementX(ev->target),
+                                                          settlement::settlementZ(ev->target),
+                                                          world.seed(), &gen);
+            if (!a.exists || !b.exists) return false;
+            glm::ivec3 mid = (a.center + b.center) / 2;
+            mid.y = gen.surfaceHeight(mid.x, mid.z);
+            const u16 mob = pickDefendMob(world, mid, decide(key, 0xCA3));
+            if (mob == mobs::MOB_NONE) return false;
+            q.tmpl.type           = QuestType::Kill;
+            q.tmpl.targetMobId    = mob;
+            q.tmpl.targetLocation = mid;
+            q.tmpl.requiredCount  = troubleCount(need);
+            q.cause    = QuestCause::Roads;
+            q.causeKey = ev->id;
+            return true;
+        }
+        case settlement::Threat::Beasts: {
+            if (!o.allowKill) return false;
+            // Логово по соседству, на зверей которого ещё не отвечали, —
+            // ближайшее к колодцу. Ключ — его ячейка.
+            const u64 today = settlement::dayOf(v.simulatedTo);
+            const u64 since = today > settlement::SITUATION_RECENT_DAYS
+                            ? today - settlement::SITUATION_RECENT_DAYS : 0;
+            const world::VillageSite home = world::villageAt(v.sx, v.sz, world.seed(), &gen);
+            i64 best = -1;
+            for (i32 dz = -1; dz <= 1; ++dz)
+                for (i32 dx = -1; dx <= 1; ++dx) {
+                    if (!dx && !dz) continue;
+                    const u64 cell = settlement::settlementId(v.sx + dx, v.sz + dz);
+                    const world::LairSite l = world::lairAt(v.sx + dx, v.sz + dz, world.seed(), &gen);
+                    const u16 mob = l.exists ? mobs::Spawner::lairMobId(l.kind) : mobs::MOB_NONE;
+                    if (mob == mobs::MOB_NONE || settlement::answered(v, cell, since) ||
+                        causeTaken(reg, v, QuestCause::Beasts, cell)) continue;
+                    const i64 ex = l.center.x - home.center.x, ez = l.center.z - home.center.z;
+                    const i64 d2 = ex * ex + ez * ez;
+                    if (best >= 0 && d2 >= best) continue;
+                    best = d2;
+                    q.tmpl.type           = QuestType::Kill;
+                    q.tmpl.targetMobId    = mob;
+                    q.tmpl.targetLocation = l.center;
+                    q.tmpl.requiredCount  = troubleCount(need);
+                    q.cause    = QuestCause::Beasts;
+                    q.causeKey = cell;
+                }
+            return best >= 0;
+        }
+        default:
+            return false;
+    }
+}
+
+/// Поручение о нужде деревни (situationOf): принести еду или товар —
+/// только то, что участник может добыть сам (список главы «нужда»).
+bool needErrand(ecs::Registry& reg, const QuestGenOptions& o, const settlement::Situation& sit,
+                Quest& q) {
+    const settlement::Settlement& v = *o.village;
+    const StoryChapter* need = storyNeedChapter();
+    if (!need || !o.allowCollect) return false;
+    u16 ask = items::ITEM_NONE;
+    if (sit.need == settlement::Need::Food) {
+        // Еда — любая: жители едят то, чего больше. Просят ту, которой
+        // меньше всего, — как глава «нужда».
+        u32 least = ~0u;
+        for (const u16 id : need->needItems)
+            if (items::items().isFood(id) && v.stockOf(id) < least) { least = v.stockOf(id); ask = id; }
+    } else if (sit.need == settlement::Need::Goods &&
+               std::find(need->needItems.begin(), need->needItems.end(), sit.needItem) !=
+                   need->needItems.end()) {
+        ask = sit.needItem;
+    }
+    if (ask == items::ITEM_NONE || causeTaken(reg, v, QuestCause::Need, ask)) return false;
+    q.tmpl.type          = QuestType::Collect;
+    q.tmpl.targetItemId  = ask;
+    q.tmpl.targetBlockId = 0;
+    q.tmpl.requiredCount = std::max<i32>(1, need->needBase + need->needPerLevel *
+                                                std::max<i32>(1, sit.needLevel));
+    q.cause    = QuestCause::Need;
+    q.causeKey = ask;
+    return true;
+}
+
+/// Насколько вероятно, что раздатчик заговорит о беде, по её силе:
+/// «заметно», «сильно», «беда». В беду — всегда; бросок — по ключу
+/// раздатчика и суткам: назавтра он может заговорить о другом.
+constexpr f32 CAUSE_CHANCE[4] = { 0.f, 0.35f, 0.65f, 1.f };
+
+} // namespace
+
+bool causeErrand(ecs::Registry& reg, world::ChunkManager& world, const QuestGenOptions& o,
+                 Quest& q) {
+    if (!o.village) return false;
+    const settlement::Settlement& v = *o.village;
+    const settlement::Situation sit = settlement::situationOf(v, &world.generator());
+    const u8 threat = sit.threat != settlement::Threat::None ? sit.threatLevel : 0;
+    const u8 needLvl = sit.need == settlement::Need::Food || sit.need == settlement::Need::Goods
+                     ? std::max<u8>(1, sit.needLevel) : 0;
+    if (threat == 0 && needLvl == 0) return false;   // без беды — нет поручения о ней
+
+    // Сильнейшая беда — первой; при равной — угроза прежде нужды. Нет
+    // для неё поручения (взято, не о чем, некого) — вторая.
+    const u64 key = questKey(world, o);
+    Quest c = q;
+    u8 level = 0;
+    const bool threatFirst = threat >= needLvl;
+    for (int pass = 0; pass < 2 && level == 0; ++pass) {
+        const bool threatTurn = (pass == 0) == threatFirst;
+        c = q;
+        if (threatTurn ? (threat && threatErrand(reg, world, o, sit, key, c))
+                       : (needLvl && needErrand(reg, o, sit, c)))
+            level = threatTurn ? threat : needLvl;
+    }
+    if (level == 0) return false;
+    const u64 day = settlement::dayOf(v.simulatedTo);
+    if (!sim::chanceOf(decide(questKey(world, o, day + 1), 0xCA5E), CAUSE_CHANCE[std::min<u8>(level, 3)]))
+        return false;
+    c.villageId = v.id;
+    q = c;
+    return true;
 }
 
 ecs::Entity generateQuest(ecs::Registry& reg,
                           world::ChunkManager& world,
                           const QuestGenOptions& options)
 {
-    GenRng rng(options.seed ^ 0x5A17E);
+    const u64 key = questKey(world, options);
 
     Quest q{};
     q.id             = nextQuestId();
@@ -491,18 +671,26 @@ ecs::Entity generateQuest(ecs::Registry& reg,
     q.ownerId        = options.ownerId;
     q.state          = QuestState::Available;
 
-    q.tmpl.difficulty = pickDifficulty(options.playerLevel, rng.next());
-    q.tmpl.type       = pickType(options, rng.next());
+    q.tmpl.difficulty = pickDifficulty(options.playerLevel, decide(key, 1));
     u32 deliverCount  = 0;
 
+    // ---- Причина в мире (ROADMAP 3.2.1, шаг 9) ----
+    //
+    // Беда деревни раздатчика — нужда, звери, убитый житель, пропавший
+    // караван — даёт поручение о ней; без беды, или когда о ней уже есть
+    // поручение, — обычное: у него причины нет, и рассказ о ней не врёт.
+    const bool caused = causeErrand(reg, world, options, q);
+    const i32 causeCount = q.tmpl.requiredCount;
+    if (!caused) q.tmpl.type = pickType(options, decide(key, 2));
+
     // --- Заполняем специфичные поля шаблона ---
-    switch (q.tmpl.type) {
+    if (!caused) switch (q.tmpl.type) {
         case QuestType::Kill: {
-            u16 mobId = pickMobId(world, options.giverPos, options, rng.next());
+            u16 mobId = pickMobId(world, options.giverPos, options, decide(key, 3));
             if (mobId == mobs::MOB_NONE) {
                 // Fallback — сделать Collect
                 q.tmpl.type = QuestType::Collect;
-                q.tmpl.targetBlockId = pickBlockId(world, options.giverPos, rng.next());
+                q.tmpl.targetBlockId = pickBlockId(world, options.giverPos, decide(key, 4));
             } else {
                 q.tmpl.targetMobId = mobId;
             }
@@ -512,10 +700,10 @@ ecs::Entity generateQuest(ecs::Registry& reg,
             // Староста просит и собранное (ROADMAP 3.4.14) — в малых
             // поручениях: сотня ягод — уже не поручение, а каторга.
             if (options.allowGather && q.tmpl.difficulty <= QuestDifficulty::Easy &&
-                rng.next() % 2u == 0u)
-                q.tmpl.targetItemId = pickGatherItem(world, options.giverPos, rng.next());
+                sim::chanceOf(decide(key, 5), 0.5f))
+                q.tmpl.targetItemId = pickGatherItem(world, options.giverPos, decide(key, 6));
             if (q.tmpl.targetItemId == items::ITEM_NONE)
-                q.tmpl.targetBlockId = pickBlockId(world, options.giverPos, rng.next());
+                q.tmpl.targetBlockId = pickBlockId(world, options.giverPos, decide(key, 7));
             break;
         }
         case QuestType::Explore: {
@@ -524,7 +712,7 @@ ecs::Entity generateQuest(ecs::Registry& reg,
             if (!pickExplorePlace(world, options.giverPos, q.tmpl.difficulty, options.known,
                                   q.tmpl.targetLocation, q.tmpl.targetRadius)) {
                 q.tmpl.type = QuestType::Collect;
-                q.tmpl.targetBlockId = pickBlockId(world, options.giverPos, rng.next());
+                q.tmpl.targetBlockId = pickBlockId(world, options.giverPos, decide(key, 8));
             }
             break;
         }
@@ -545,7 +733,7 @@ ecs::Entity generateQuest(ecs::Registry& reg,
                 q.tmpl.type = QuestType::Explore;
             } else {
                 q.tmpl.type = QuestType::Collect;
-                q.tmpl.targetBlockId = pickBlockId(world, options.giverPos, rng.next());
+                q.tmpl.targetBlockId = pickBlockId(world, options.giverPos, decide(key, 9));
             }
             break;
         }
@@ -554,8 +742,8 @@ ecs::Entity generateQuest(ecs::Registry& reg,
         case QuestType::Defend: {
             Errand e;
             u16 mob = mobs::MOB_NONE;
-            if (options.village && pickGuardedWorker(*options.village, options.giverKey, rng.next(), e))
-                mob = pickDefendMob(world, e.at, rng.next());
+            if (options.village && pickGuardedWorker(*options.village, options.giverKey, decide(key, 10), e))
+                mob = pickDefendMob(world, e.at, decide(key, 11));
             if (mob != mobs::MOB_NONE) {
                 q.villageId  = options.village->id;
                 q.partnerKey = e.partnerKey;
@@ -565,13 +753,13 @@ ecs::Entity generateQuest(ecs::Registry& reg,
                 q.tmpl.targetMobId    = mob;
             } else {
                 q.tmpl.type = QuestType::Collect;
-                q.tmpl.targetBlockId = pickBlockId(world, options.giverPos, rng.next());
+                q.tmpl.targetBlockId = pickBlockId(world, options.giverPos, decide(key, 12));
             }
             break;
         }
         case QuestType::Deliver: {
             Errand e;
-            if (options.village && pickDelivery(*options.village, options.giverKey, rng.next(), e)) {
+            if (options.village && pickDelivery(*options.village, options.giverKey, decide(key, 13), e)) {
                 q.villageId  = options.village->id;
                 q.partnerKey = e.partnerKey;
                 q.partnerJob = e.partnerJob;
@@ -581,7 +769,7 @@ ecs::Entity generateQuest(ecs::Registry& reg,
                 deliverCount = e.count;
             } else {
                 q.tmpl.type = QuestType::Collect;
-                q.tmpl.targetBlockId = pickBlockId(world, options.giverPos, rng.next());
+                q.tmpl.targetBlockId = pickBlockId(world, options.giverPos, decide(key, 14));
             }
             break;
         }
@@ -591,6 +779,9 @@ ecs::Entity generateQuest(ecs::Registry& reg,
     finalizeQuest(q, options, world);
     // Нести — сколько взято со склада, а не число шаблона.
     if (q.tmpl.type == QuestType::Deliver) q.tmpl.requiredCount = (i32)deliverCount;
+    // Поручение о беде — столько, сколько просит беда (у «защити» — срок
+    // шаблона: держаться, пока стая не уйдёт).
+    if (caused && q.tmpl.type != QuestType::Defend) q.tmpl.requiredCount = causeCount;
 
     // --- Создаём ECS-сущность ---
     ecs::Entity e = reg.create();
