@@ -22,8 +22,9 @@ f32 median(std::vector<f32> v) {
     return v[mid];
 }
 
-/// Что ставит ступень: «тени low», «разрешение 80%».
-std::string stepText(const config::TuneStep& s) {
+} // namespace
+
+std::string ladderStepText(const config::TuneStep& s) {
     using namespace config;
     char buf[48];
     const char* v = "";
@@ -46,8 +47,6 @@ std::string stepText(const config::TuneStep& s) {
     }
     return std::string(tuneKnobName(s.knob)) + " " + v;
 }
-
-} // namespace
 
 void LadderSweep::start(u32 steps) {
     active_   = true;
@@ -162,7 +161,7 @@ void LadderSweep::report(const std::vector<config::TuneStep>& ladder) const {
     for (u32 d = 1; d <= steps_ && d <= (u32)ladder.size(); ++d) {
         const f32 cur = medianMs(d), prev = medianMs(d - 1);
         LOGI("  %2u  %-24s %7.2f мс   %+6.2f к предыдущей, %3.0f%% выбранной (кадров %u, круги %s)",
-             d, stepText(ladder[d - 1]).c_str(), (double)cur, (double)(cur - prev),
+             d, ladderStepText(ladder[d - 1]).c_str(), (double)cur, (double)(cur - prev),
              base > 0.f ? (double)(cur / base * 100.f) : 0.0, samples(d), rounds(d).c_str());
     }
     if (passed()) {
@@ -176,7 +175,7 @@ void LadderSweep::report(const std::vector<config::TuneStep>& ladder) const {
             if (!list.empty()) list += ", ";
             list += std::to_string(d) + " (" +
                     (d == 0 || d > (u32)ladder.size() ? std::string("выбранная графика")
-                                                      : stepText(ladder[d - 1])) + ")";
+                                                      : ladderStepText(ladder[d - 1])) + ")";
         }
         return list;
     };

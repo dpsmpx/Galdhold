@@ -311,6 +311,7 @@ bool Settings::save(const std::string& path) const {
     wb("gpu_pass_timing",    gpuPassTiming);
     wb("render_pass_sweep",  renderPassSweep);
     wb("graphics_ladder_sweep", graphicsLadderSweep);
+    wb("graphics_ladder_look", graphicsLadderLook);
     wb("exit_after_sweep",   exitAfterSweep);
 
     const bool written = std::ferror(f) == 0;
@@ -494,6 +495,8 @@ bool Settings::load(const std::string& path) {
             renderPassSweep = readBool(kv.value, renderPassSweep);
         else if (std::strcmp(kv.key, "graphics_ladder_sweep") == 0)
             graphicsLadderSweep = readBool(kv.value, graphicsLadderSweep);
+        else if (std::strcmp(kv.key, "graphics_ladder_look") == 0)
+            graphicsLadderLook = readBool(kv.value, graphicsLadderLook);
         else if (std::strcmp(kv.key, "exit_after_sweep") == 0)
             exitAfterSweep = readBool(kv.value, exitAfterSweep);
     }

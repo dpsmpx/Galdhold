@@ -76,6 +76,7 @@ set(VOXEL_ENGINE_SOURCES
     src/render/iso_projection.cpp
     src/render/iso_save.cpp
     src/render/iso_snapshot.cpp
+    src/render/ladder_look.cpp
     src/render/ladder_sweep.cpp
     src/render/lights.cpp
     src/render/mesh_builder.cpp

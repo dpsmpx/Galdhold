@@ -342,7 +342,9 @@ void RenderSystem::render(vk::Context& ctx) {
                         g.antiAliasing == config::AntiAliasing::Fxaa);
     }
 
-    if (on(Pass::Ui) && overlay_)
+    // Снимки заметности — без интерфейса: он не от графики, а цифры
+    // в нём меняются от кадра к кадру.
+    if (on(Pass::Ui) && overlay_ && !look_.active())
         stats_.drawCalls[(u32)Pass::Ui] = overlay_(ctx);
     ctx.markPass(Pass::Ui);
 }
@@ -392,6 +394,15 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
         tunedFrom_ = gs;
         tuneStarted_ = true;
     }
+    if (lookPending_) {
+        lookPending_ = false;
+        lookAsked_ = false;
+        lookNoCapture_ = 0;
+        ctx.setFrameCapture(true);
+        look_.start(ladder_);
+        LOGI("заметность лестницы: ступеней в лестнице: %zu, снимков: %u; мир стоит, интерфейса нет",
+             ladder_.size(), look_.shots());
+    }
     if (ladderSweepPending_) {
         ladderSweepPending_ = false;
         ladderSweep_.start((u32)ladder_.size());
@@ -403,7 +414,7 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
     // нагрузка (исключение Р15) держит ровно выбранное: автонастройка и
     // страж на это время молчат (frameJudges; автонастройка при
     // тяжёлой нагрузке — временный выбор, TODO.md).
-    const bool sweeping = passSweep_.active() || ladderSweep_.active();
+    const bool sweeping = passSweep_.active() || ladderSweep_.active() || look_.active();
     const FrameJudges judges = frameJudges(gs, sweeping, floorOn_);
     if (judges.tune) {
         const f32 budget = frameBudgetMs(targetFps_);
@@ -486,6 +497,38 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
         depth = ladderSweep_.active() ? ladderSweep_.depth() : 0u;
     }
     effective_ = config::tuned(gs, ladder_, depth);
+    // ---- Заметность ступеней (ROADMAP 3.5.2) ----
+    //
+    // Снимок, запрошенный прошлым кадром, — забрать; снимок готов —
+    // следующая ступень рисуется уже этим кадром. Кадр покоя — снять.
+    if (look_.active()) {
+        vk::Context::FrameCapture cap;
+        if (lookAsked_ && ctx.takeFrameCapture(cap)) {
+            lookAsked_ = false;
+            lookShotName_ = look_.shotName(look_.shot());
+            if (look_.addShot(cap.rgba, cap.width, cap.height)) {
+                look_.report();
+                lookDone_ = true;
+                settings_->graphicsLadderLook = false;
+                tuneChanged_ = true;   // ключ снят — main сохранит
+                ctx.setFrameCapture(false);
+            }
+            lookShot_ = std::move(cap.rgba);
+            lookShotW_ = cap.width;
+            lookShotH_ = cap.height;
+        } else if (!lookAsked_ && look_.wantShot(interval, uploading)) {
+            // Цепочку со снимками пересоздают — первые кадры она их не даёт.
+            if (ctx.requestFrameCapture()) lookAsked_ = true;
+            else if (++lookNoCapture_ > LadderLook::NO_CAPTURE_FRAMES) {
+                look_.fail("цепочка показа не даёт снимков кадра");
+                lookDone_ = true;
+                settings_->graphicsLadderLook = false;
+                tuneChanged_ = true;   // ключ снят — main сохранит
+                ctx.setFrameCapture(false);
+            }
+        }
+        if (look_.active()) effective_ = look_.settings(gs);
+    }
     gfx_.tuneDepth = tuneDepth;
     gfx_.floorDepth = floorDepth_;
     gfx_.tuneSteps = (u32)ladder_.size();

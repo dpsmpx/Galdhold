@@ -8,9 +8,14 @@
 #include "../core/types.h"
 #include "../vk/vk_context.h"
 #include <array>
+#include <string>
 #include <vector>
 
 namespace render {
+
+/// Что ставит ступень: «shadows low», «render_scale 80%» — для таблиц
+/// развёрток цены и заметности.
+std::string ladderStepText(const config::TuneStep& s);
 
 /// Развёртка лестницы (config::tuneLadder): сколько стоит кадр на
 /// каждой глубине снижения — от выбранной графики (глубина 0) до

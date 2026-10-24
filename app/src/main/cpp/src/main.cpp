@@ -772,7 +772,12 @@ struct Engine final : platform::App {
             u64 seed = 0;
             const bool continuing = save::continueWorld(
                 saveMgr.slots(), st.lastProfile, st.lastSlot, seed);
-            bootSeed_ = continuing ? seed : world::randomWorldSeed();
+            // Заметность ступеней лестницы снимает каждый раз одну и ту же
+            // сцену — деревню у реки днём (render::LadderLook): прогоны
+            // сравнимы, только если мир тот же.
+            bootSeed_ = continuing          ? seed
+                      : st.graphicsLadderLook ? LADDER_LOOK_SEED
+                                              : world::randomWorldSeed();
             continueSlot = continuing ? (i32)st.lastProfile : -1;
             // Прошлый мир есть, но эта версия его не открывает (другая
             // версия формата или повреждён): новый мир — не молча
@@ -1237,7 +1242,7 @@ struct Engine final : platform::App {
             // меню поверх него испортило бы замер.
             {
                 const auto& st = cfg::settingsConst();
-                if (resumeInGame_ || st.renderPassSweep || st.graphicsLadderSweep)
+                if (resumeInGame_ || st.renderPassSweep || st.graphicsLadderSweep || st.graphicsLadderLook)
                     ui->enterGame();
                 else
                     enterMainMenu();
@@ -1285,12 +1290,26 @@ struct Engine final : platform::App {
                          cfg::settingsConst().exitAfterSweep ? "да" : "нет");
                 }
             }
+            if (cfg::settingsConst().graphicsLadderLook && render) {
+                // Снимки меняют цепочку показа: цена мерилась бы не на ней.
+                if (cfg::settingsConst().renderPassSweep || cfg::settingsConst().graphicsLadderSweep) {
+                    LOGW("заметность лестницы не начата: идёт развёртка цены");
+                } else {
+                    // Час — тоже свой: тени и небо от солнца, а загрузка идёт
+                    // каждый раз разное время.
+                    dayCycle.setRaw(LADDER_LOOK_TIME_OF_DAY, dayCycle.day());
+                    render->startLadderLook();
+                    LOGI("заметность лестницы: включена, снимки — в %s/ladder_look, выход по завершении: %s",
+                         internalDataPath.c_str(), cfg::settingsConst().exitAfterSweep ? "да" : "нет");
+                }
+            }
             LOGI("зерно мира: %llu, дальность %d чанков",
                  (unsigned long long)worldSeed, world->viewDistance());
             boot_ = Boot::Off;
             // Развёртки меряют кадр игры: экран загрузки поверх него
             // испортил бы замер.
-            if (cfg::settingsConst().renderPassSweep || cfg::settingsConst().graphicsLadderSweep) {
+            if (cfg::settingsConst().renderPassSweep || cfg::settingsConst().graphicsLadderSweep ||
+                cfg::settingsConst().graphicsLadderLook) {
                 ls.finish(ui::BootStage::Surroundings);
                 ls.beginFade();
             }
@@ -4595,6 +4614,13 @@ struct Engine final : platform::App {
     std::chrono::steady_clock::time_point lastTime = startTime;
     /// Настоящий интервал последнего кадра, секунд (до обрезки dt).
     f32 frameInterval_ = 0.f;
+    /// Часы мира, на которых он стоит, пока снимается заметность
+    /// ступеней лестницы (render::LadderLook).
+    f32 lookTimeSec_ = 0.f;
+    /// Сцена заметности: зерно мира (деревня у реки, вид из-за спины
+    /// героя) и час дня — тени длинные, но день.
+    static constexpr u64 LADDER_LOOK_SEED = 15540598626978682403ull;
+    static constexpr f32 LADDER_LOOK_TIME_OF_DAY = 0.35f;
     // Окно сводки измеряется НАСТОЯЩИМИ часами, а не накопленным dt:
     // dt обрезается сверху (0.1 с), и «кадров в секунду» из него
     // врало бы ровно там, где кадры идут хуже всего.
@@ -4704,7 +4730,16 @@ struct Engine final : platform::App {
         // Время отсчитывается от старта приложения: секунды от
         // эпохи (~1.75e9) во float дают шаг дискретизации ~128 с,
         // из-за чего ломался цикл дня и ночи и анимация в шейдерах.
-        const f32 timeSec = std::chrono::duration<f32>(now - startTime).count();
+        f32 timeSec = std::chrono::duration<f32>(now - startTime).count();
+        // Заметность ступеней лестницы снимает неподвижный мир: часы,
+        // ветер, вода и жители стоят — иначе разница кадров была бы от
+        // них, а не от графики (render::LadderLook).
+        if (render && render->ladderLookActive()) {
+            dt = 0.f;
+            timeSec = lookTimeSec_;
+        } else {
+            lookTimeSec_ = timeSec;
+        }
 
         // Покадровая раскладка по этапам. Без неё «15 кадров в
         // секунду» ничего не говорит: узкое место может быть в
@@ -4787,6 +4822,26 @@ struct Engine final : platform::App {
         if (render && render->takeLadderSweepDone() && cfg::settingsConst().exitAfterSweep) {
             LOGI("развёртка лестницы закончена — выходим");
             wantQuit = true;
+        }
+        // Снимки заметности — в каталог данных: глазами видно, что
+        // меняет ступень и что кадр снят без интерфейса и в покое.
+        if (render) {
+            std::vector<u8> shot;
+            u32 sw = 0, sh = 0;
+            std::string name;
+            if (render->takeLadderLookShot(shot, sw, sh, name)) {
+                const std::string dir = internalDataPath + "/ladder_look";
+                std::vector<u8> rgb((usize)sw * sh * 3);
+                for (usize i = 0, n = (usize)sw * sh; i < n; ++i)
+                    for (usize c = 0; c < 3; ++c) rgb[i * 3 + c] = shot[i * 4 + c];
+                const std::string path = dir + "/" + name + ".png";
+                if (!sys::makeDirs(dir.c_str()) || !::render::writePngFile(path.c_str(), rgb.data(), sw, sh))
+                    LOGW("заметность лестницы: снимок %s не записан", path.c_str());
+            }
+            if (render->takeLadderLookDone() && cfg::settingsConst().exitAfterSweep) {
+                LOGI("заметность лестницы снята — выходим");
+                wantQuit = true;
+            }
         }
         static_assert(vk::Context::GPU_PASSES == dbg::GpuPassLast - dbg::GpuPass0 + 1 &&
                       vk::Context::GPU_PASSES == dbg::DrawPassLast - dbg::DrawPass0 + 1,

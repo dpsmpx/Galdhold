@@ -57,7 +57,7 @@ ENGINE = [
     "render/live_water.h",
     "render/iso_*", "render/lights.*", "render/mesh_builder.*",
     "render/mesh_table.*", "render/outline_mesh.*", "render/pass_sweep.*",
-    "render/ladder_sweep.*",
+    "render/ladder_look.*", "render/ladder_sweep.*",
     "render/precip_instances.*", "render/shadow_*", "render/skybox.*",
     "render/voxel_model*", "render/voxel_pipeline.*",
     "world/block.h", "world/block.cpp", "world/flora_kinds.*",
