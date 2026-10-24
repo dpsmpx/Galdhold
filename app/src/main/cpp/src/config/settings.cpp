@@ -135,7 +135,7 @@ constexpr FloatRange FLOAT_RANGES[] = {
     { &Settings::joystickOpacity,   0.2f,  1.0f },
     { &Settings::buttonScale,       0.6f,  1.6f },
     { &Settings::buttonOpacity,     0.2f,  1.0f },
-    { &Settings::uiScale,           0.85f, 1.30f },   // ui::theme::USER_SCALE_*
+    { &Settings::uiScale,           UI_SCALE_MIN, UI_SCALE_MAX },
     { &Settings::uiOpacity,         0.4f,  1.0f },
     { &Settings::masterVolume,      0.f,   1.f },
     { &Settings::musicVolume,       0.f,   1.f },

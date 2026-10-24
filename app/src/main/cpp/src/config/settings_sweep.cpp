@@ -78,7 +78,8 @@ struct Factor {
 /// растения, тяжёлая нагрузка; интерфейс — масштаб, язык, рука.
 /// Значения — крайние и середина.
 const Factor FACTORS[] = {
-    { "render_scale", 3, [](Settings& s, u8 v) { s.graphics.renderScale = v == 0 ? 50 : v == 1 ? 75 : 100; } },
+    { "render_scale", 3, [](Settings& s, u8 v) {
+          s.graphics.renderScale = v == 0 ? RENDER_SCALE_MIN : v == 1 ? 75 : RENDER_SCALE_MAX; } },
     { "view_distance", 3, [](Settings& s, u8 v) {
           s.graphics.viewDistance = v == 0 ? VIEW_DISTANCE_MIN : v == 1 ? 8 : VIEW_DISTANCE_SAFE; } },
     { "vsync", 2, [](Settings& s, u8 v) { s.graphics.vsync = v != 0; } },
@@ -101,7 +102,7 @@ const Factor FACTORS[] = {
           s.graphics.heavyLiveWater = v != 0; } },
     { "brightness", 2, [](Settings& s, u8 v) { s.graphics.brightness = v ? BRIGHTNESS_MAX : BRIGHTNESS_MIN; } },
     { "fov", 2, [](Settings& s, u8 v) { s.graphics.fov = v ? FOV_MAX : FOV_MIN; } },
-    { "ui_scale", 3, [](Settings& s, u8 v) { s.uiScale = v == 0 ? 0.85f : v == 1 ? 1.f : 1.30f; } },
+    { "ui_scale", 3, [](Settings& s, u8 v) { s.uiScale = v == 0 ? UI_SCALE_MIN : v == 1 ? 1.f : UI_SCALE_MAX; } },
     { "language", 2, [](Settings& s, u8 v) { s.language = (Language)v; } },
     { "joystick_left", 2, [](Settings& s, u8 v) { s.joystickLeftHanded = v != 0; } },
     { "show_minimap", 2, [](Settings& s, u8 v) { s.showMinimap = v != 0; } },
@@ -123,6 +124,18 @@ Settings SettingsSweep::applyRow(const Settings& base, const std::vector<u8>& ro
     for (usize i = 0; i < FACTOR_COUNT && i < row.size(); ++i) FACTORS[i].apply(s, row[i]);
     s.clamp();
     return s;
+}
+
+void SettingsSweep::keepService(const Settings& live, Settings& next) {
+    next.lastProfile = live.lastProfile;
+    next.lastSlot    = live.lastSlot;
+    next.hudHintsSeen = live.hudHintsSeen;
+    next.inputBinds  = live.inputBinds;
+    next.graphics.tuneDepth            = live.graphics.tuneDepth;
+    next.graphics.viewDistanceLimit    = live.graphics.viewDistanceLimit;
+    next.graphics.worldMemoryMb        = live.graphics.worldMemoryMb;
+    next.graphics.viewDistanceFarLimit = live.graphics.viewDistanceFarLimit;
+    next.graphics.worldMemoryFarMb     = live.graphics.worldMemoryFarMb;
 }
 
 std::vector<SettingsSweep::Step> SettingsSweep::plan(const Settings& base) {

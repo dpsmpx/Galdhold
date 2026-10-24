@@ -1218,6 +1218,24 @@ if [ -f /usr/share/vulkan/icd.d/lvp_icd.json ] || [ -n "${VK_ICD_FILENAMES:-}" ]
             exit 1
         fi
         echo "✓ $(grep -oE "развёртка настроек: шагов [0-9]+ пройдено.*" "$SWEEP/galdhold.log" | head -1); $(grep -E '^без окна:' "$OUT/game-settings.log" | sed 's/^без окна: //')"
+        # Перезапуск (шаг 4): тот же каталог — мир, сохранённый при выходе
+        # из развёртки, и настройки не по умолчанию поверх записанных
+        # (позже в файле — прав). Игра обязана продолжить мир, прочитать
+        # и применить настройки, и слой проверки молчит.
+        printf 'ui_scale=1.3000\nlanguage=ru\njoystick_left=0\ngraphics_preset=custom\nanti_aliasing=msaa4\nshadows=off\nview_distance=6\n' \
+            >> "$SWEEP/settings.cfg"
+        VK_ICD_FILENAMES="${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/lvp_icd.json}" \
+            "$GAME_BUILD/galdhold" --headless 120 --assets "$OUT" \
+            --assets "$PROJ/app/src/main/data" --data "$SWEEP" > "$OUT/game-settings2.log" 2>&1
+        SWEEP_CODE=$?
+        if [ "$SWEEP_CODE" -ne 0 ] || ! grep -q "Load OK" "$OUT/game-settings2.log" ||
+           ! grep -qE "графика: пресет custom.*сглаживание msaa4.*тени off" "$OUT/game-settings2.log" ||
+           ! grep -qE "^без окна:.*ошибок слоя проверки 0" "$OUT/game-settings2.log"; then
+            echo "✗ Перезапуск с прежними настройками: код $SWEEP_CODE"
+            grep -E "^без окна:|Load|Settings" "$OUT/game-settings2.log" | head -5 | sed 's/^/    /'
+            exit 1
+        fi
+        echo "✓ перезапуск: мир продолжен, настройки прочитаны и применены; $(grep -E '^без окна:' "$OUT/game-settings2.log" | sed 's/^без окна: //')"
 
         # ---- Лестница графики на lavapipe ----
         #

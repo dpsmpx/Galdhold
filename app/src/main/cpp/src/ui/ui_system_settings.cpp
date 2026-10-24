@@ -23,6 +23,7 @@ constexpr StrKey SETTINGS_LABELS[] = {
     StrKey::Binds_Title,
     StrKey::Settings_UiScale,      StrKey::Settings_UiOpacity,
     StrKey::Settings_ShowFps,      StrKey::Settings_ShowCoordinates,
+    StrKey::Settings_ShowTargetOutline, StrKey::Settings_Fullscreen,
     StrKey::Settings_Minimap,
     StrKey::Settings_Master,       StrKey::Settings_Music,
     StrKey::Settings_Sfx,          StrKey::Settings_Language,
@@ -38,6 +39,10 @@ constexpr StrKey SETTINGS_LABELS[] = {
     StrKey::Gfx_Shadows,           StrKey::Gfx_AntiAliasing,
     StrKey::Gfx_EntityDistance,    StrKey::Gfx_ObjectDetail,
     StrKey::Gfx_FloraFar,          StrKey::Gfx_ShadowFlora,
+    StrKey::Gfx_LodDistance,       StrKey::Gfx_HeavyLoad,
+    StrKey::Gfx_HeavyLoadOn,       StrKey::Gfx_HeavyFarView,
+    StrKey::Gfx_HeavyFullDetail,   StrKey::Gfx_HeavyLiveWater,
+    StrKey::Gfx_HeavyWideWorld,
 };
 
 } // namespace
@@ -518,6 +523,11 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
             def.graphics.worldMemoryMb     = cfg::settingsConst().graphics.worldMemoryMb;
             def.graphics.viewDistanceFarLimit = cfg::settingsConst().graphics.viewDistanceFarLimit;
             def.graphics.worldMemoryFarMb  = cfg::settingsConst().graphics.worldMemoryFarMb;
+            // Какой мир продолжать — тоже не выбор: сброшенный, он до
+            // ближайшего сохранения отдавал падению случайный новый мир
+            // вместо прошлого (проверяющий 24 октября 2026).
+            def.lastProfile = cfg::settingsConst().lastProfile;
+            def.lastSlot    = cfg::settingsConst().lastSlot;
             cfg::settings() = def;
             cfg::L().setLanguage(cfg::settings().language);
             // Через общий путь: он пересобирает раскладку. Сброс звал

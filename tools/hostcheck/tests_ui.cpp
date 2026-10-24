@@ -5,6 +5,7 @@
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.
 // ============================================================
 #include "tests_common.h"
+#include "config/settings_sweep.h"
 #include "books/book.h"
 #include "controls/desktop_controls.h"
 #include "controls/bindings.h"
@@ -10049,6 +10050,8 @@ void testSettingsButtonsWork() {
         config::settings().invertX      = true;
         config::settings().showFps      = !config::Settings{}.showFps;   // не по умолчанию
         config::settings().graphics.viewDistance = 12;
+        config::settings().lastProfile = 1;
+        config::settings().lastSlot    = 2;
         const int seen = changes;
         const ui::SettingsLayout L = sys.settingsLayout();
         tap(L.resetAll);
@@ -10062,6 +10065,8 @@ void testSettingsButtonsWork() {
               config::settings().showFps == def.showFps &&
               config::settings().graphics.viewDistance == def.graphics.viewDistance,
               "кнопка сброса возвращает настройки по умолчанию");
+        check(config::settings().lastProfile == 1 && config::settings().lastSlot == 2,
+              "какой мир продолжать — не выбор: сброс его не трогает");
         check(changes > seen, "и игра об этом узнаёт");
     }
 
@@ -11897,6 +11902,17 @@ void testTextIsReadableAndFits() {
               "влезает — ступень та же");
         check(ctx.glyphPx(ctx.fitScale(s, 1.f, ui::theme::TEXT_BODY)) == 1.f,
               "мельче одного пикселя шрифт не становится");
+        // Перенос: слово, не встающее в строку, не рвётся, а ступень
+        // мельчает — до предела (ROADMAP 4.2; проверяющий 24 октября 2026).
+        const std::string word = "+RESISTANCE";
+        const f32 narrow = ctx.textWidth(word, ui::theme::TEXT_LABEL) - 1.f;
+        const f32 k2 = ctx.fitWrappedScale("+HP, " + word, narrow, 1e9f, ui::theme::TEXT_LABEL,
+                                           ui::theme::TEXT_CAPTION);
+        check(ctx.glyphPx(k2) < ctx.glyphPx(ui::theme::TEXT_LABEL) && ctx.textWidth(word, k2) <= narrow,
+              "перенос: длинное слово не рвётся — ступень мельче, слово целиком");
+        check(ctx.fitWrappedScale("+HP, " + word, 1.f, 1e9f, ui::theme::TEXT_LABEL,
+                                  ui::theme::TEXT_CAPTION) == ui::theme::TEXT_CAPTION,
+              "перенос: не встаёт и на пределе — предел, не мельче");
     }
 
     // ---- 3. Экраны: текст в своих кнопках и не наезжает на текст ----
@@ -12482,15 +12498,12 @@ void testTextInExtremeStates() {
     world::enchantRecipes();
     const config::Settings savedCfg = config::settingsConst();
 
+    // Попарно: язык, экран, масштаб интерфейса, рука.
     struct Row { int lang; i32 w, h, dpi; f32 scale; bool left; };
-    const Row ROWS[] = {
-        { 0, 2400, 1080, 420, 0.85f, false },
-        { 0, 1280,  720, 320, 1.30f, true  },
-        { 1, 2400, 1080, 420, 1.30f, false },
-        { 1, 1280,  720, 320, 0.85f, true  },
-        { 1, 2400, 1080, 420, 0.85f, true  },
-        { 0, 1280,  720, 320, 0.85f, false },
-    };
+    std::vector<Row> ROWS;
+    for (const auto& r : config::pairwiseRows({ 2, 2, 2, 2 }))
+        ROWS.push_back({ r[0], r[1] ? 1280 : 2400, r[1] ? 720 : 1080, r[1] ? 320 : 420,
+                         r[2] ? config::UI_SCALE_MAX : config::UI_SCALE_MIN, r[3] != 0 });
 
     TextAudit audit;
     for (const Row& row : ROWS) {

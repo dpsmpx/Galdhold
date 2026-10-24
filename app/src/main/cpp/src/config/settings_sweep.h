@@ -42,6 +42,11 @@ struct SettingsSweep {
     static Settings applyRow(const Settings& base, const std::vector<u8>& row);
     /// Все шаги развёртки от настроек игрока `base`.
     static std::vector<Step> plan(const Settings& base);
+    /// Шаг меняет только факторы: служебное — прошлый мир, пройденные
+    /// подсказки, итог мини-замера, глубина автонастройки, клавиши —
+    /// переносится в `next` из живых настроек `live` (проверяющий
+    /// 24 октября 2026: шаг возвращал их к значениям на момент плана).
+    static void keepService(const Settings& live, Settings& next);
 };
 
 } // namespace config

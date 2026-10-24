@@ -219,8 +219,16 @@ float UiContext::fitWrappedScale(const std::string& s, float maxW, float maxH, f
     for (float g = top; g >= low; g -= 1.f) {
         const float k = g == top ? scale : g / textUnitPx_;
         if (wrappedHeight(s, maxW, k) > maxH) continue;
+        // Слово длиннее строки перенос рвёт сам (wrapLines), и строки
+        // всегда в ширину: годится только ступень, при которой каждое
+        // слово встаёт целиком (проверяющий 24 октября 2026).
         bool fits = true;
-        for (const std::string& line : wrappedLines(s, maxW, k)) fits = fits && textWidth(line, k) <= maxW;
+        for (usize at = 0; fits && at <= s.size();) {
+            usize end = s.find_first_of(" \n", at);
+            if (end == std::string::npos) end = s.size();
+            fits = textWidth(s.substr(at, end - at), k) <= maxW;
+            at = end + 1;
+        }
         if (fits) return k;
     }
     return floor;

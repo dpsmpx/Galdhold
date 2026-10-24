@@ -4798,13 +4798,17 @@ struct Engine final : platform::App {
             settingsSweepDone = true;
             const bool measured = sweepRss_.size() == 3 && sweepRss_[1] > 0 && sweepRss_[2] > 0;
             const i64 growMb = measured ? (sweepRss_[2] - sweepRss_[1]) >> 20 : 0;
-            if (measured && growMb > cfg::SettingsSweep::LEAK_MB)
+            // Не измерено — тоже провал: иначе сломанный замер молча
+            // выключил бы поиск утечки (проверяющий 24 октября 2026).
+            if (!measured)
+                LOGE("развёртка настроек: ПРОВАЛ — память процесса не измерена");
+            else if (growMb > cfg::SettingsSweep::LEAK_MB)
                 LOGE("развёртка настроек: ПРОВАЛ — второй проход прибавил %lld МБ памяти (предел %lld)",
                      (long long)growMb, (long long)cfg::SettingsSweep::LEAK_MB);
             else
                 LOGI("развёртка настроек: шагов %zu пройдено, второй проход прибавил %lld МБ памяти "
-                     "(предел %lld)%s", sweepSteps_.size(), (long long)growMb,
-                     (long long)cfg::SettingsSweep::LEAK_MB, measured ? "" : ", память не измерена");
+                     "(предел %lld)", sweepSteps_.size(), (long long)growMb,
+                     (long long)cfg::SettingsSweep::LEAK_MB);
             wantQuit = true;
             return;
         }
@@ -4814,7 +4818,9 @@ struct Engine final : platform::App {
     void applySweepStep() {
         const cfg::SettingsSweep::Step& st = sweepSteps_[sweepStep_];
         LOGI("развёртка настроек: шаг %u из %zu — %s", sweepStep_ + 1, sweepSteps_.size(), st.name.c_str());
-        cfg::settings() = st.s;
+        cfg::Settings next = st.s;
+        cfg::SettingsSweep::keepService(cfg::settingsConst(), next);
+        cfg::settings() = next;
         ui->settingsChangedOutside();
     }
 #endif

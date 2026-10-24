@@ -198,6 +198,9 @@ void testSettingsEveryKey() {
           "умолчания первого запуска в пределах, clamp их не меняет");
     static_assert(save::SaveSlotManager::NUM_PROFILES == 3 && save::SaveSlotManager::NUM_SLOTS == 3,
                   "слот прошлого мира в настройках — те же три на три (LAST_SLOTS)");
+    static_assert(config::UI_SCALE_MIN == ui::theme::USER_SCALE_MIN &&
+                      config::UI_SCALE_MAX == ui::theme::USER_SCALE_MAX,
+                  "пределы масштаба интерфейса в настройках — те же, что у темы");
 
     // ---- 2. Мусор в значении любого ключа ----
     const auto keys = pairs(firstText);
@@ -356,6 +359,16 @@ void testSettingsSweepPlan() {
         rowsApplied = rowsApplied && s.graphics.preset == config::GraphicsPreset::Custom;
     }
     check(rowsApplied, "строка попарного перебора — свои настройки, не пресет");
+    config::Settings live = base;
+    live.lastProfile = 2; live.lastSlot = 1; live.hudHintsSeen = 7; live.graphics.tuneDepth = 3;
+    live.graphics.viewDistanceLimit = 20;
+    live.inputBinds.emplace_back("bind_key_jump", "Space");
+    config::Settings next = steps[1].s;
+    config::SettingsSweep::keepService(live, next);
+    check(next.lastProfile == 2 && next.lastSlot == 1 && next.hudHintsSeen == 7 &&
+              next.graphics.tuneDepth == 3 && next.graphics.viewDistanceLimit == 20 &&
+              next.inputBinds == live.inputBinds && next.graphics.preset == steps[1].s.graphics.preset,
+          "шаг меняет только факторы: прошлый мир, подсказки, замер и клавиши — живые");
 }
 
 // ------------------------------------------------------------

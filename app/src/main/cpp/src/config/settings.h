@@ -58,6 +58,11 @@ const char* languageCode(Language l);
 /// Название языка на нём самом — для списка в настройках.
 const char* languageName(Language l);
 
+/// Пределы масштаба интерфейса — те же, что ui::theme::USER_SCALE_*
+/// (настройки игры не знают темы движка; совпадение проверяет
+/// testSettingsEveryKey).
+constexpr f32 UI_SCALE_MIN = 0.85f, UI_SCALE_MAX = 1.30f;
+
 /// Настройки игрока. Живут вне ECS — сохраняются отдельно
 /// в файле settings.cfg, чтобы не зависеть от слота.
 
