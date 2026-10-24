@@ -63,15 +63,25 @@ def prs(ref):
     return out
 
 
+def num(x):
+    """Число с запятой, как в документах."""
+    return f"{x:.2f}".replace(".", ",")
+
+
 def summary(rows):
     if not rows:
         return "нет PR"
     rw = [r["rework"] for r in rows]
     cm = [r["commits"] for r in rows]
     heavy = sum(1 for x in rw if x >= 1.5)
-    return (f"PR {len(rows)}: переделка — медиана {statistics.median(rw):.2f}, "
-            f"среднее {statistics.mean(rw):.2f}; PR с переделкой ≥ 1,5 — {heavy} "
+    return (f"PR {len(rows)}: переделка — медиана {num(statistics.median(rw))}, "
+            f"среднее {num(statistics.mean(rw))}; PR с переделкой ≥ 1,5 — {heavy} "
             f"({100 * heavy / len(rows):.0f}%); коммитов на PR — медиана {statistics.median(cm):.0f}")
+
+
+# Группы по числу коммитов: крупный PR переделывается больше сам по себе,
+# сравнивать до и после — внутри группы.
+SIZES = [(1, 2), (3, 5), (6, 15), (16, None)]
 
 
 def main():
@@ -88,11 +98,21 @@ def main():
     if git("rev-parse", "--is-shallow-repository").strip() == "true":
         print("pr_stats: клон неглубокий — сперва git fetch --unshallow")
         return 2
+    if not git("rev-parse", "--verify", "--quiet", ref + "^{commit}").strip():
+        print(f"pr_stats: {ref} не найден в Git")
+        return 2
     rows = prs(ref)
     before = [r for r in rows if r["date"] < split]
     after = [r for r in rows if r["date"] >= split]
     print(f"до {split}: {summary(before)}")
     print(f"с {split}: {summary(after)}")
+    for lo, hi in SIZES:
+        fits = lambda r: r["commits"] >= lo and (hi is None or r["commits"] <= hi)
+        b = [r["rework"] for r in before if fits(r)]
+        a = [r["rework"] for r in after if fits(r)]
+        size = f"{lo}–{hi}" if hi else f"{lo} и больше"
+        med = lambda xs: num(statistics.median(xs)) if xs else "—"
+        print(f"  коммитов {size}: медиана {med(b)} (PR {len(b)}) → {med(a)} (PR {len(a)})")
     return 0
 
 
