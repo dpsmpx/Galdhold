@@ -89,6 +89,10 @@ bool turnsInWith(const Quest& q, u64 speaker, const items::Inventory* inv);
 bool notifyItemCollected(ecs::Registry& reg, u32 playerEntity,
                          u16 blockId, i32 amount = 1);
 
+/// Финишер выпущен (ROADMAP 3.4.1): засчитывается испытанию кузнеца
+/// (QuestType::Release).
+bool notifyFinisherReleased(ecs::Registry& reg, u32 playerEntity);
+
 /// Посещение локации.
 bool notifyLocationReached(ecs::Registry& reg, u32 playerEntity,
                            const glm::ivec3& position);

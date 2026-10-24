@@ -3884,6 +3884,60 @@ void testBlacksmithExplainsResonance() {
     check(d && d->active && !lesson(d), "объяснил — дальше обычный разговор кузнеца");
     npc::endDialogue(reg, (u32)p);
 
+    // Испытание стали (фазы 4–5; ответы автора 24 октября 2026): урок
+    // открывает финишер и даёт одно поручение — выпустить его и сдать
+    // кузнецу. Без наград: слово кузнеца, а не плата.
+    auto* log = reg.get<quests::QuestLog>(p);
+    auto trial = [&]() -> quests::Quest* {
+        if (log)
+            for (ecs::Entity qe : log->activeQuests)
+                if (auto* q = reg.get<quests::Quest>(qe); q && q->tmpl.type == quests::QuestType::Release)
+                    return q;
+        return nullptr;
+    };
+    quests::Quest* tq = trial();
+    check(ab->has(progression::ABILITY_FINISHER), "урок кузнеца открыл финишер");
+    check(tq && tq->isActive() && tq->giverId == reg.stableId(smith) && tq->rewards.xp == 0 &&
+              tq->rewards.gold == 0 && tq->rewards.itemBlockId == 0 && tq->rewards.ability == 0,
+          "в журнале — испытание кузнеца, сдать ему, без наград");
+    check(!quests::offerResonanceTrial(reg, p, reg.stableId(smith)).valid(),
+          "испытание одно: второй раз кузнец его не даёт");
+    d = talk();
+    bool early = false;
+    if (d)
+        if (const npc::DialogueNode* n = d->findNode(d->currentNodeId))
+            for (const npc::DialogueChoice& c : n->choices)
+                early = early || c.action == npc::DialogueAction::CompleteQuest;
+    check(d && !early, "пока сталь не выпущена — сдавать нечего");
+    npc::endDialogue(reg, (u32)p);
+
+    check(quests::notifyFinisherReleased(reg, (u32)p) && tq && tq->isComplete(),
+          "выпущенный финишер выполняет испытание");
+    auto coins = [&]() -> u32 {
+        const auto* inv = reg.get<items::Inventory>(p);
+        return inv ? inv->countOf(items::ITEM_GOLD_COIN) : 0;
+    };
+    const u32 goldBefore = coins();
+    d = talk();
+    const npc::DialogueChoice* hand = nullptr;
+    if (d)
+        if (const npc::DialogueNode* n = d->findNode(d->currentNodeId))
+            for (const npc::DialogueChoice& c : n->choices)
+                if (c.action == npc::DialogueAction::CompleteQuest) hand = &c;
+    check(hand != nullptr, "кузнецу можно сдать испытание");
+    if (d && hand) npc::applyChoice(reg, wd, *d, *hand);
+    const npc::DialogueNode* said = d ? d->findNode(d->currentNodeId) : nullptr;
+    const u32 goldAfter = coins();
+    check(said && said->id == npc::STORY_REPLY_NODE &&
+              said->text.find("steel answered") != std::string::npos,
+          "кузнец отвечает одной репликой: сталь ответила");
+    check(!trial() && log && !log->history.empty() &&
+              log->history.back().tmpl.type == quests::QuestType::Release && goldAfter == goldBefore,
+          "испытание — в истории, денег не прибавилось");
+    check(!quests::offerResonanceTrial(reg, p, reg.stableId(smith)).valid(),
+          "сданное испытание не повторяется");
+    npc::endDialogue(reg, (u32)p);
+
     // Объяснённое — в сохранении.
     save::ByteWriter w;
     save::serializePlayer(w, reg, p);

@@ -3545,6 +3545,10 @@ struct Engine final : platform::App {
                     if (ab->takeAwakening())
                         ui->notify(cfg::tr("Something answered your strike: Resonance woke."),
                                    ui::theme::NoticeKind::Good);
+                    // Первый настоящий финишер — голосом мира, а не «способность
+                    // открыта» (3.4.1, фаза 5; ответ автора 24 октября 2026).
+                    if (ab->takeFirstRelease())
+                        ui->notify(cfg::tr("The steel answered."), ui::theme::NoticeKind::Good);
                     const u8 fresh = ab->takeFresh();
                     struct Said { progression::Ability a; const char* text; };
                     static constexpr Said SAID[] = {
@@ -3553,7 +3557,7 @@ struct Engine final : platform::App {
                         { progression::ABILITY_PARRY,
                           "Parry learned: raise the guard just as the blow lands." },
                         { progression::ABILITY_FINISHER,
-                          "Resonance peaked: a finisher is ready." },
+                          "Finisher: when the steel rings at its full, let it go." },
                         { progression::ABILITY_DASH,
                           "Dash learned: burst aside out of harm's way." },
                     };

@@ -1434,6 +1434,17 @@ void genResonanceReady(Sound& s, u32 sr) {
     finishSound(s, 0.55f);
 }
 
+// Первый настоящий финишер (3.4.1, фаза 5): мир отвечает своим
+// аккордом — выше первого проявления, с октавой сверху: «сталь
+// ответила». Три удара, а не пять: бюджет запуска.
+void genResonanceFirst(Sound& s, u32 sr) {
+    beginSound(s, sr, 1.05f);
+    addStrike(s, 0.00f, ECHO, 523.f, 0.90f, 0x3981u);
+    addStrike(s, 0.00f, GLASS, 1318.f, 0.60f, 0x3982u);
+    addStrike(s, 0.06f, GLASS, 2093.f, 0.50f, 0x3983u);
+    finishSound(s, 0.80f);
+}
+
 } // namespace
 
 bool synthInteraction(SoundId id, u32 sampleRate, Sound& out, u64* work) {
@@ -1474,6 +1485,7 @@ bool synthResonance(SoundId id, u32 sampleRate, Sound& out, u64* work) {
         case SOUND_RESONANCE_AWAKEN: genResonanceAwaken(out, sampleRate); break;
         case SOUND_RESONANCE_STEP:   genResonanceStep(out, sampleRate);   break;
         case SOUND_RESONANCE_READY:  genResonanceReady(out, sampleRate);  break;
+        case SOUND_RESONANCE_FIRST:  genResonanceFirst(out, sampleRate);  break;
         default:                     made = false;                        break;
     }
     if (work) *work = gSynthWork;

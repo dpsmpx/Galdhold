@@ -4159,6 +4159,9 @@ void testFinisherFormsByWeapon() {
                 auto* rs = reg.get<combat::ResonanceState>(pl.entity());
                 if (!ab || !eq || !rs) return hurt;
                 ab->grant(progression::ABILITY_FINISHER);
+                // Самый первый финишер — с остановкой и аккордом мира поверх
+                // звука формы (фаза 5; tests_player.cpp): здесь — обычный.
+                ab->firstFinisherDone = true;
                 eq->weaponId = weapon;
                 for (int i = 0; i < 60; ++i) pl.update(world, {}, 1.f / 60.f, 0.f, 0.f);
                 std::vector<ecs::Entity> beasts;

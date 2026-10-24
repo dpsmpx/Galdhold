@@ -108,6 +108,8 @@ public:
     /// Шкала поднялась на ступень и шкала полна — своё, без места.
     void resonanceStep();
     void resonanceReady();
+    /// Самый первый финишер (3.4.1, фаза 5): аккорд мира у места удара.
+    void resonanceFirstRelease(const glm::vec3& worldPos);
 
     /// Последний заказанный звук — им проверки узнают, что прозвучало.
     SoundId lastSound() const { return last_; }

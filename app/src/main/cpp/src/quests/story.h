@@ -167,6 +167,14 @@ ecs::Entity offerFirstSteps(ecs::Registry& reg,
                             ecs::Entity player,
                             const glm::ivec3& around);
 
+/// Испытание кузнеца (ROADMAP 3.4.1, раздел 5, фаза 4; ответ автора
+/// 24 октября 2026): объяснив Резонанс, кузнец велит наполнить сталь и
+/// отпустить — одно поручение, не цепочка, сразу взятое, без награды.
+/// Сдаётся ему же (`giver` — его устойчивый номер). Второе не выдаётся.
+///
+/// @return сущность задания или недействительная, если оно уже было
+ecs::Entity offerResonanceTrial(ecs::Registry& reg, ecs::Entity player, u64 giver);
+
 /// Вся ли цепочка пройдена.
 bool storyFinished(ecs::Registry& reg, ecs::Entity player);
 

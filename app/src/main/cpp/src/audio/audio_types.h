@@ -108,6 +108,7 @@ enum SoundId : u16 {
     SOUND_RESONANCE_AWAKEN, ///< первое проявление: восходящий тон и аккорд
     SOUND_RESONANCE_STEP,   ///< шкала поднялась на ступень: тихий звон
     SOUND_RESONANCE_READY,  ///< шкала полна, финишер готов: два звона вверх
+    SOUND_RESONANCE_FIRST,  ///< самый первый финишер: аккорд мира поверх звука формы
 
     // --- Музыка (ТЗ 7: 3-4 трека с плавными переходами) ---
     /// Шум дождя: зацикленный, громкость идёт за силой осадков.
@@ -163,7 +164,7 @@ constexpr SoundId INTERACTION_SOUND_FIRST = SOUND_CRAFT_HAND;
 constexpr SoundId INTERACTION_SOUND_LAST  = SOUND_SPILL;
 /// Звуки Резонанса (ROADMAP 3.4.1) — подряд, synthResonance.
 constexpr SoundId RESONANCE_SOUND_FIRST = SOUND_FINISHER_BURST;
-constexpr SoundId RESONANCE_SOUND_LAST  = SOUND_RESONANCE_READY;
+constexpr SoundId RESONANCE_SOUND_LAST  = SOUND_RESONANCE_FIRST;
 
 /// Частота синтеза музыки.
 ///

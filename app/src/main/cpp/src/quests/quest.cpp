@@ -94,6 +94,20 @@ bool notifyMobKilled(ecs::Registry& reg, u32 playerEntity,
     return changed;
 }
 
+bool notifyFinisherReleased(ecs::Registry& reg, u32 playerEntity) {
+    auto* log = reg.get<QuestLog>(playerEntity);
+    if (!log) return false;
+    bool changed = false;
+    for (ecs::Entity qe : log->activeQuests) {
+        auto* q = reg.get<Quest>(qe);
+        if (!q || q->state != QuestState::Active || q->tmpl.type != QuestType::Release) continue;
+        ++q->progress;
+        checkCompletion(*q);
+        changed = true;
+    }
+    return changed;
+}
+
 u16 carriedItemOf(const Quest& q) {
     if (q.tmpl.type == QuestType::Deliver) return q.tmpl.targetItemId;
     if (q.tmpl.type != QuestType::Collect) return items::ITEM_NONE;

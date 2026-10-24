@@ -261,6 +261,31 @@ ecs::Entity offerFirstSteps(ecs::Registry& reg,
     return qe;
 }
 
+ecs::Entity offerResonanceTrial(ecs::Registry& reg, ecs::Entity player, u64 giver) {
+    auto* log = reg.get<QuestLog>(player);
+    if (!log) return {};
+    // Одно испытание: взятое — в журнале, сданное — в истории.
+    for (ecs::Entity qe : log->activeQuests)
+        if (const Quest* q = reg.get<Quest>(qe); q && q->tmpl.type == QuestType::Release) return {};
+    for (const Quest& h : log->history)
+        if (h.tmpl.type == QuestType::Release) return {};
+
+    Quest q{};
+    q.id      = nextQuestId();
+    q.state   = QuestState::Active;   // кузнец не спрашивает, а велит
+    q.ownerId = reg.stableId(player);
+    q.giverId = giver;
+    q.tmpl.type          = QuestType::Release;
+    q.tmpl.difficulty    = QuestDifficulty::Easy;
+    q.tmpl.giverFaction  = factions::FactionId::Villagers;
+    q.tmpl.requiredCount = 1;
+    const ecs::Entity qe = reg.create();
+    reg.add(qe, q);
+    log->addActive(qe);
+    LOGI("Resonance trial: %s", questTitle(q).c_str());
+    return qe;
+}
+
 namespace {
 
 /// Как далеко от игрока место среза ещё годится в цель главы. Срез

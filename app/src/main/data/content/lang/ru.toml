@@ -415,6 +415,9 @@
 # ---- Задания: «отнести» — жителю своей деревни ----
 "An errand" = "Поручение"
 "Village errand" = "Деревенское поручение"
+"The smith's trial" = "Испытание стали"
+"Fill the steel with clean blows and turned ones, then let it go." = """\
+    Наполни сталь чистыми ударами и отведёнными — и отпусти."""
 "%s, %d, from the village store. It is for the %s." = """\
     %s, %d, со склада деревни. Ждёт: %s."""
 
@@ -544,10 +547,14 @@
     копится в клинке. Отведи удар в последний миг — и копится ещё \
     быстрее."""
 "And when it is full?" = "А когда наберётся?"
-"Then let it out, and the steel answers in its own way: a sword sweeps wide, an axe breaks the ground, a spear drives far, a dagger bites three times, a bow or a staff bursts all around." = """\
+"Then let it out, and the steel answers in its own way: a sword sweeps wide, an axe breaks the ground, a spear drives far, a dagger bites three times, a bow or a staff bursts all around. Fill it to the brim, let it go, and come tell me how it answered." = """\
     Тогда выпусти — и сталь ответит по-своему: меч рубит широко, \
     топор раскалывает землю, копьё бьёт далеко, кинжал жалит трижды, \
-    лук или посох разносят всё вокруг."""
+    лук или посох разносят всё вокруг. Наполни её до краёв, отпусти — \
+    и приходи, расскажешь, как она ответила."""
+"I heard it from the forge: the steel answered you. Now it will answer every time you earn it." = """\
+    Я слышал это из кузни: сталь тебе ответила. Теперь она будет \
+    отвечать всякий раз, как заслужишь."""
 "I'll try it." = "Попробую."
 "Can you craft for me?" = "Сделаешь кое-что?"
 "Later." = "Потом."
@@ -634,7 +641,9 @@
 "Parry learned: raise the guard just as the blow lands." = """\
     Вы научились парировать: поднимите защиту в тот миг, когда \
     приходит удар."""
-"Resonance peaked: a finisher is ready." = "Резонанс на пике: готово добивание."
+"Finisher: when the steel rings at its full, let it go." = """\
+    Добивание: когда сталь зазвенит в полную силу, отпустите её."""
+"The steel answered." = "Сталь ответила."
 "Until you find a well, death brings you back here." = """\
     Пока не найдёте колодец, смерть будет возвращать сюда."""
 "Touch the well: death will bring you back to it." = """\

@@ -329,6 +329,11 @@ void AudioEvents::resonanceReady() {
     say(SOUND_RESONANCE_READY, 0.8f);
 }
 
+void AudioEvents::resonanceFirstRelease(const glm::vec3& worldPos) {
+    if (!engine_) return;
+    say3D(SOUND_RESONANCE_FIRST, worldPos, 1.0f);
+}
+
 void AudioEvents::say(SoundId id, f32 gain) {
     last_ = id;
     engine_->play(id, gain);

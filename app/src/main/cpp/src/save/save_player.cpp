@@ -317,8 +317,10 @@ void serializePlayer(ByteWriter& w, ecs::Registry& reg, ecs::Entity player) {
     {
         const auto* ab = reg.get<progression::Abilities>(player);
         w.writeU8(ab ? ab->known : 0u);
-        // Байт Резонанса: бит 0 — проявился, бит 1 — кузнец объяснил.
-        w.writeU8((ab && ab->resonanceAwoken ? 1u : 0u) | (ab && ab->resonanceTaught ? 2u : 0u));
+        // Байт Резонанса: бит 0 — проявился, бит 1 — кузнец объяснил,
+        // бит 2 — первый настоящий финишер уже был (3.4.1, фаза 5).
+        w.writeU8((ab && ab->resonanceAwoken ? 1u : 0u) | (ab && ab->resonanceTaught ? 2u : 0u) |
+                  (ab && ab->firstFinisherDone ? 4u : 0u));
     }
 
     // Библиотека: прочитанные книги — значками в паузе. Без неё
@@ -629,7 +631,7 @@ bool deserializePlayer(ByteReader& r, ecs::Registry& reg, ecs::Entity player) {
         u8 known = 0, awoken = 0;
         if (!r.u8v(known) || !r.u8v(awoken)) return false;
         if (known & ~progression::ABILITY_ALL) return false;
-        if (awoken & ~3u) return false;
+        if (awoken & ~7u) return false;
         auto* ab = reg.get<progression::Abilities>(player);
         if (!ab) {
             reg.add(player, progression::Abilities{});
@@ -641,6 +643,7 @@ bool deserializePlayer(ByteReader& r, ecs::Registry& reg, ecs::Entity player) {
             ab->known           = known;
             ab->resonanceAwoken = (awoken & 1u) != 0;
             ab->resonanceTaught = (awoken & 2u) != 0;
+            ab->firstFinisherDone = (awoken & 4u) != 0;
         }
     }
 

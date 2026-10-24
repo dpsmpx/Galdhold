@@ -734,9 +734,21 @@ bool applyChoice(ecs::Registry& reg,
         const u64 speaker = reg.stableId(reg.fromId(dlg.npcEntity));
         const auto* inv = reg.get<items::Inventory>(dlg.playerEntity);
         const char* storyReply = nullptr;
+        bool trialDone = false;
         for (auto qe : log->activeQuests) {
             auto* q = reg.get<quests::Quest>(qe);
             if (!q || !quests::turnsInWith(*q, speaker, inv)) continue;
+            // Испытание стали — не дело деревни: ни склада, ни казны, ни
+            // факела; кузнец отмечает его словом (3.4.1, фаза 5).
+            if (q->tmpl.type == quests::QuestType::Release) {
+                trialDone = true;
+                q->state = quests::QuestState::TurnedIn;
+                log->addHistory(*q);
+                log->removeActive(qe);
+                LOGI("Quest turned in: %s", quests::questTitle(*q).c_str());
+                reg.destroy(qe);
+                break;
+            }
 
             // «Принеси» — это обмен: сперва отдать, потом получить.
             // Не хватило принесённого — квест не сдаётся, и игрок
@@ -826,6 +838,25 @@ bool applyChoice(ecs::Registry& reg,
             // Удалить сущность квеста
             reg.destroy(qe);
             break;
+        }
+
+        // Кузнец отмечает первый настоящий финишер одной репликой (3.4.1,
+        // фаза 5; ответ автора 24 октября 2026): без наград и без «новой
+        // способности» — достижение, а не открытая кнопка.
+        if (trialDone) {
+            DialogueNode reply{};
+            reply.id = STORY_REPLY_NODE;
+            reply.text = config::tr("I heard it from the forge: the steel answered you. Now it will "
+                                    "answer every time you earn it.");
+            DialogueChoice bye{};
+            bye.text = config::tr("Farewell.");
+            bye.action = DialogueAction::EndDialogue;
+            reply.choices.push_back(bye);
+            std::erase_if(dlg.nodes, [](const DialogueNode& n) { return n.id == STORY_REPLY_NODE; });
+            dlg.nodes.push_back(std::move(reply));
+            dlg.currentNodeId = STORY_REPLY_NODE;
+            dlg.highlightedChoice = -1;
+            return true;
         }
 
         // Раздатчик отвечает на сданную главу и даёт следующую (С3,
@@ -947,8 +978,16 @@ bool applyChoice(ecs::Registry& reg,
 
     // ---- Кузнец объяснил Резонанс ----
     case DialogueAction::LearnResonance: {
-        if (auto* ab = reg.get<progression::Abilities>(dlg.playerEntity))
+        // «Попробую» (3.4.1, фаза 4; ответ автора 24 октября 2026):
+        // финишер открыт с этой минуты, и кузнец велит испытать сталь —
+        // одно поручение в журнале, сдать ему же. До разговора полная
+        // шкала только звенела.
+        if (auto* ab = reg.get<progression::Abilities>(dlg.playerEntity)) {
             ab->resonanceTaught = true;
+            ab->grant(progression::ABILITY_FINISHER);
+        }
+        quests::offerResonanceTrial(reg, reg.fromId(dlg.playerEntity),
+                                    reg.stableId(reg.fromId(dlg.npcEntity)));
         if (choice.nextNodeId != 0 && dlg.findNode(choice.nextNodeId)) {
             dlg.currentNodeId = choice.nextNodeId;
             dlg.highlightedChoice = -1;
