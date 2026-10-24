@@ -218,10 +218,6 @@ bool LadderLook::unsettled(u32 s, u32 rung) const {
     return s < unsettled_.size() && rung < unsettled_[s].size() && unsettled_[s][rung];
 }
 
-bool LadderLook::seenIn(u32 s, u32 rung) const {
-    return changedPct(s, rung) >= UNSEEN_PCT && !unsettled(s, rung);
-}
-
 std::vector<std::pair<u32, u32>> LadderLook::misordered() const {
     std::vector<std::pair<u32, u32>> out;
     const u32 n = (u32)ladder_.size();

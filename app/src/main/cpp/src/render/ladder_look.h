@@ -132,7 +132,6 @@ private:
         i32 rung   = -1;   ///< ступень лестницы; -1 — выбранная графика, -2 — повтор
         i32 before = -1;   ///< снимок, с которым сравнивать; -1 — нет
     };
-    bool seenIn(u32 s, u32 rung) const;
     void beginScene();
 
     bool active_   = false;
