@@ -119,48 +119,81 @@ const char* languageName(Language l) {
     }
 }
 
+namespace {
+
+/// Пределы дробных полей — одним списком для clamp и isValid: что
+/// clamp приводит, то isValid и проверяет (ROADMAP 4.2, шаг 2).
+struct FloatRange {
+    f32 Settings::* field;
+    f32 lo, hi;
+};
+constexpr FloatRange FLOAT_RANGES[] = {
+    { &Settings::cameraSensitivity, 0.1f,  5.0f },
+    { &Settings::cameraDistance,    1.f,   10.f },
+    { &Settings::joystickRadius,    80.f,  220.f },
+    { &Settings::joystickDeadzone,  0.05f, 0.40f },
+    { &Settings::joystickOpacity,   0.2f,  1.0f },
+    { &Settings::buttonScale,       0.6f,  1.6f },
+    { &Settings::buttonOpacity,     0.2f,  1.0f },
+    { &Settings::uiScale,           0.85f, 1.30f },   // ui::theme::USER_SCALE_*
+    { &Settings::uiOpacity,         0.4f,  1.0f },
+    { &Settings::masterVolume,      0.f,   1.f },
+    { &Settings::musicVolume,       0.f,   1.f },
+    { &Settings::sfxVolume,         0.f,   1.f },
+    { &Settings::autosaveInterval,  60.f,  900.f },   // сек
+};
+/// Сдвиг кнопки — не больше ширины экрана в NDC: штатное место внутри
+/// экрана, кнопка — тоже. Элемент HUD на экране держит раскладка
+/// (HudLayout): здесь — только предел, за которым число заведомо
+/// испорчено. Размер — поверх общего масштаба.
+constexpr f32 BUTTON_OFFSET_MAX = 2.f;
+constexpr f32 HUD_OFFSET_MAX    = 4000.f;
+constexpr f32 ITEM_SIZE_MIN = 0.6f, ITEM_SIZE_MAX = 1.6f;
+/// Окно не меньше, чем влезает интерфейс (FIT_SHORT_SIDE_DP), и не
+/// больше разумного: размер приходит из файла, который можно править.
+constexpr i32 WINDOW_W_MIN = 640, WINDOW_H_MIN = 360, WINDOW_MAX = 16384;
+constexpr i32 DEBUG_SHADING_MAX = 6;
+/// Слотов прошлого мира: save::SaveSlotManager::NUM_PROFILES и NUM_SLOTS.
+constexpr i32 LAST_SLOTS = 3;
+
+/// Как std::clamp, но NaN — к умолчанию: сквозь std::clamp он проходит
+/// как есть (сравнения с ним ложны), и «ui_scale=nan» из файла, правленого
+/// руками или однажды записанного с NaN, ломал бы раскладку каждый
+/// запуск (ROADMAP 4.2; так же — GraphicsSettings::clamp).
+f32 clampF(f32 v, f32 lo, f32 hi, f32 def) { return v == v ? std::clamp(v, lo, hi) : def; }
+bool inF(f32 v, f32 lo, f32 hi) { return v >= lo && v <= hi; }
+
+const Settings& defaults() {
+    static const Settings d{};
+    return d;
+}
+
+} // namespace
+
 void Settings::clamp() {
-    // Окно не меньше, чем влезает интерфейс (FIT_SHORT_SIDE_DP), и не
-    // больше разумного: размер приходит из файла, который можно править.
-    windowW            = std::clamp(windowW, 640, 16384);
-    windowH            = std::clamp(windowH, 360, 16384);
-    cameraSensitivity  = std::clamp(cameraSensitivity, 0.1f, 5.0f);
-    cameraDistance     = std::clamp(cameraDistance, 1.f, 10.f);
-    joystickRadius     = std::clamp(joystickRadius, 80.f, 220.f);
-    joystickDeadzone   = std::clamp(joystickDeadzone, 0.05f, 0.40f);
-    joystickOpacity    = std::clamp(joystickOpacity, 0.2f, 1.0f);
-    buttonScale        = std::clamp(buttonScale, 0.6f, 1.6f);
-    buttonOpacity      = std::clamp(buttonOpacity, 0.2f, 1.0f);
-    // Кнопку нельзя утащить за пределы экрана.
+    const Settings& d = defaults();
+    for (const FloatRange& r : FLOAT_RANGES) this->*r.field = clampF(this->*r.field, r.lo, r.hi, d.*r.field);
+    windowW = std::clamp(windowW, WINDOW_W_MIN, WINDOW_MAX);
+    windowH = std::clamp(windowH, WINDOW_H_MIN, WINDOW_MAX);
     for (u32 i = 0; i < BUTTON_SLOTS; ++i) {
-        // Штатное место — внутри экрана, кнопка — тоже: сдвиг не
-        // больше ширины экрана в NDC.
-        buttonOffsetX[i] = std::clamp(buttonOffsetX[i], -2.f, 2.f);
-        buttonOffsetY[i] = std::clamp(buttonOffsetY[i], -2.f, 2.f);
-        buttonSize[i]    = std::clamp(buttonSize[i], 0.6f, 1.6f);
+        buttonOffsetX[i] = clampF(buttonOffsetX[i], -BUTTON_OFFSET_MAX, BUTTON_OFFSET_MAX, 0.f);
+        buttonOffsetY[i] = clampF(buttonOffsetY[i], -BUTTON_OFFSET_MAX, BUTTON_OFFSET_MAX, 0.f);
+        buttonSize[i]    = clampF(buttonSize[i], ITEM_SIZE_MIN, ITEM_SIZE_MAX, d.buttonSize[i]);
     }
-    // Элемент на экране держит раскладка (HudLayout): здесь — только
-    // предел, за которым число заведомо испорчено.
     for (u32 i = 0; i < HUD_ITEMS; ++i) {
-        hudItemX[i]    = std::clamp(hudItemX[i], -4000.f, 4000.f);
-        hudItemY[i]    = std::clamp(hudItemY[i], -4000.f, 4000.f);
-        hudItemSize[i] = std::clamp(hudItemSize[i], 0.6f, 1.6f);
+        hudItemX[i]    = clampF(hudItemX[i], -HUD_OFFSET_MAX, HUD_OFFSET_MAX, 0.f);
+        hudItemY[i]    = clampF(hudItemY[i], -HUD_OFFSET_MAX, HUD_OFFSET_MAX, 0.f);
+        hudItemSize[i] = clampF(hudItemSize[i], ITEM_SIZE_MIN, ITEM_SIZE_MAX, d.hudItemSize[i]);
     }
-    uiScale            = std::clamp(uiScale, 0.85f, 1.30f);   // ui::theme::USER_SCALE_*
-    uiOpacity          = std::clamp(uiOpacity, 0.4f, 1.0f);
-    masterVolume       = std::clamp(masterVolume, 0.f, 1.f);
-    musicVolume        = std::clamp(musicVolume, 0.f, 1.f);
-    sfxVolume          = std::clamp(sfxVolume, 0.f, 1.f);
-    autosaveInterval   = std::clamp(autosaveInterval, 60.f, 900.f);
     graphics.clamp();
-    debugShading       = std::clamp(debugShading, 0, 6);
+    debugShading       = std::clamp(debugShading, 0, DEBUG_SHADING_MAX);
     renderPasses      &= 0x3Fu;
 
     // Слот прошлого мира: либо оба числа в своих границах, либо
     // «ничего». Полупустая пара (профиль есть, слота нет) означала бы
     // загрузку из слота -1.
     if (lastProfile < 0 || lastSlot < 0 ||
-        lastProfile >= 3 || lastSlot >= 3) {
+        lastProfile >= LAST_SLOTS || lastSlot >= LAST_SLOTS) {
         lastProfile = -1;
         lastSlot    = -1;
     }
@@ -169,10 +202,26 @@ void Settings::clamp() {
 }
 
 bool Settings::isValid() const {
-    if (cameraSensitivity < 0.1f || cameraSensitivity > 5.0f) return false;
-    if (uiScale < 0.85f || uiScale > 1.30f) return false;
+    for (const FloatRange& r : FLOAT_RANGES)
+        if (!inF(this->*r.field, r.lo, r.hi)) return false;
+    if (windowW < WINDOW_W_MIN || windowW > WINDOW_MAX) return false;
+    if (windowH < WINDOW_H_MIN || windowH > WINDOW_MAX) return false;
+    for (u32 i = 0; i < BUTTON_SLOTS; ++i)
+        if (!inF(buttonOffsetX[i], -BUTTON_OFFSET_MAX, BUTTON_OFFSET_MAX) ||
+            !inF(buttonOffsetY[i], -BUTTON_OFFSET_MAX, BUTTON_OFFSET_MAX) ||
+            !inF(buttonSize[i], ITEM_SIZE_MIN, ITEM_SIZE_MAX))
+            return false;
+    for (u32 i = 0; i < HUD_ITEMS; ++i)
+        if (!inF(hudItemX[i], -HUD_OFFSET_MAX, HUD_OFFSET_MAX) ||
+            !inF(hudItemY[i], -HUD_OFFSET_MAX, HUD_OFFSET_MAX) ||
+            !inF(hudItemSize[i], ITEM_SIZE_MIN, ITEM_SIZE_MAX))
+            return false;
     if (!graphics.isValid()) return false;
-    if (debugShading < 0 || debugShading > 6) return false;
+    if (debugShading < 0 || debugShading > DEBUG_SHADING_MAX) return false;
+    if ((renderPasses & ~0x3Fu) != 0) return false;
+    const bool noWorld = lastProfile == -1 && lastSlot == -1;
+    const bool world = lastProfile >= 0 && lastSlot >= 0 && lastProfile < LAST_SLOTS && lastSlot < LAST_SLOTS;
+    if (!noWorld && !world) return false;
     if ((u8)language >= (u8)Language::Count) return false;
     return true;
 }
@@ -378,8 +427,8 @@ bool Settings::load(const std::string& path) {
             if (idx < BUTTON_SLOTS) {
                 const char* comma = std::strchr(kv.value, ',');
                 if (comma) {
-                    buttonOffsetX[idx] = (f32)std::atof(kv.value);
-                    buttonOffsetY[idx] = (f32)std::atof(comma + 1);
+                    buttonOffsetX[idx] = readF32(kv.value, buttonOffsetX[idx]);
+                    buttonOffsetY[idx] = readF32(comma + 1, buttonOffsetY[idx]);
                 }
             }
         }
@@ -402,8 +451,8 @@ bool Settings::load(const std::string& path) {
             const u32 idx = (u32)std::atoi(kv.key + 4);
             const char* comma = std::strchr(kv.value, ',');
             if (idx < HUD_ITEMS && comma) {
-                hudItemX[idx] = (f32)std::atof(kv.value);
-                hudItemY[idx] = (f32)std::atof(comma + 1);
+                hudItemX[idx] = readF32(kv.value, hudItemX[idx]);
+                hudItemY[idx] = readF32(comma + 1, hudItemY[idx]);
             }
         }
         else if (std::strcmp(kv.key, "show_coordinates") == 0)
