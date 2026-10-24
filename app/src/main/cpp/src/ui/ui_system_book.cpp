@@ -197,21 +197,11 @@ void UiSystem::drawBookshelfScreen(player::Player& player) {
         // Непрочитанная книга из сумки — с пометкой.
         const std::string title = cfg::tr(def.title.c_str());
         const f32 tw = r.w - inner * 2.f;
-        std::vector<std::string> lines;
-        for (usize i = 0; i < title.size();) {
-            while (i < title.size() && title[i] == ' ') ++i;
-            usize j = i;
-            while (j < title.size() && title[j] != ' ') ++j;
-            if (j == i) break;
-            const std::string word = title.substr(i, j - i);
-            if (!lines.empty() && lines.size() < 2 &&
-                ui_.textWidth(lines.back() + " " + word, theme::TEXT_LABEL) <= tw)
-                lines.back() += " " + word;
-            else if (lines.size() < 2)
-                lines.push_back(word);
-            else
-                lines.back() += " " + word;
-            i = j;
+        // Не больше двух строк: лишнее — во вторую, она и ужмётся.
+        std::vector<std::string> lines = ui_.wrappedLines(title, tw, theme::TEXT_LABEL);
+        while (lines.size() > 2) {
+            lines[1] += " " + lines[2];
+            lines.erase(lines.begin() + 2);
         }
         f32 ts = theme::TEXT_LABEL;
         for (const std::string& l : lines) ts = std::min(ts, ui_.fitScale(l, tw, theme::TEXT_LABEL));
