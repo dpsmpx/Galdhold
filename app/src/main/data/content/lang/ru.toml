@@ -415,7 +415,7 @@
 # ---- Задания: «отнести» — жителю своей деревни ----
 "An errand" = "Поручение"
 "Village errand" = "Деревенское поручение"
-"The smith's trial" = "Испытание стали"
+"Trial of steel" = "Испытание стали"
 "Fill the steel with clean blows and turned ones, then let it go." = """\
     Наполни сталь чистыми ударами и отведёнными — и отпусти."""
 "%s, %d, from the village store. It is for the %s." = """\

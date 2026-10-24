@@ -257,7 +257,8 @@ bool LadderLook::passed() const {
 void LadderLook::report() const {
     if (failed_) return;
     LOGI("заметность лестницы: доля точек кадра, сдвинутых ступенью на %u из 255 и больше "
-         "(в скобках — «на глаз», после размытия %ux%u); ступеней: %zu, сцен: %u, кадр %ux%u",
+         "(в скобках — «на глаз», после размытия %ux%u; в конце — наибольшая по сценам); "
+         "ступеней: %zu, сцен: %u, кадр %ux%u",
          DELTA, BLUR, BLUR, ladder_.size(), scenes_, w_, h_);
     for (u32 i = 0; i < (u32)ladder_.size(); ++i) {
         std::string cells;
@@ -266,10 +267,11 @@ void LadderLook::report() const {
             const f32 c = changed_[s][i];
             if (c < 0.f) std::snprintf(buf, sizeof buf, "   не снята    ");
             else std::snprintf(buf, sizeof buf, " %5.2f (%5.2f)%s", (double)c,
-                               (double)std::max(eye_[s][i], 0.f), unsettled_[s][i] ? "!" : " ");
+                               (double)std::max(eyePct(s, i), 0.f), unsettled_[s][i] ? "!" : " ");
             cells += buf;
         }
-        LOGI("  %2u  %-24s%s", i + 1, ladderStepText(ladder_[i]).c_str(), cells.c_str());
+        LOGI("  %2u  %-24s%s | %5.2f", i + 1, ladderStepText(ladder_[i]).c_str(), cells.c_str(),
+             (double)std::max(maxPct(i), 0.f));
     }
     {
         std::string cells;

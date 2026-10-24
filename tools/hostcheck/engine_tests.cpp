@@ -1162,14 +1162,18 @@ void testFrameBudgetControllers() {
         check(tuned(hi, 1000).renderScale == bottom.renderScale, "глубже лестницы — её низ");
         // Дальность прорисовки и существ — в конце при любой заметности
         // (ответ автора 24 октября 2026): это то, что игрок видит в игре,
-        // а не вид картинки. У «Максимума» — и его дальность сверх 12.
+        // а не вид картинки. Кроме добавки «Максимума» — дальности сверх
+        // 12: она снимается среди первых, «Максимум» сперва возвращается к
+        // High (ответ автора 24 октября 2026, ROADMAP 3.5.1).
         GraphicsSettings mx;
         mx.preset = GraphicsPreset::Maximum;
+        mx.viewDistanceLimit = 24;   // мини-замер устройства: дальше 12
         applyPreset(mx);
         bool sightLast = true;
         for (const GraphicsSettings& g : { hi, low, mx }) {
             bool sight = false;
             for (const TuneStep& st : tuneLadder(g)) {
+                if (st.maximumOnly) continue;
                 if (tuneKnobIsSight(st.knob)) sight = true;
                 else if (sight) sightLast = false;
             }
@@ -1177,6 +1181,20 @@ void testFrameBudgetControllers() {
         check(sightLast && tuneKnobIsSight(TuneKnob::ViewDistance) &&
                   tuneKnobIsSight(TuneKnob::EntityDistance) && !tuneKnobIsSight(TuneKnob::Shadows),
               "дальность и существа — в конце лестницы у Low, High и «Максимума»");
+        const std::vector<TuneStep> mxLadder = tuneLadder(mx);
+        usize mxSafe = mxLadder.size();
+        for (usize i = 0; i < mxLadder.size(); ++i)
+            if (mxLadder[i].maximumOnly && mxLadder[i].knob == TuneKnob::ViewDistance) mxSafe = i;
+        bool mxFirst = mxSafe < mxLadder.size() && mx.viewDistance > VIEW_DISTANCE_SAFE;
+        for (usize i = 0; i < mxSafe && mxFirst; ++i) {
+            const TuneKnob k = mxLadder[i].knob;
+            mxFirst = k == TuneKnob::FloraFar || k == TuneKnob::ShadowFlora ||
+                      k == TuneKnob::ObjectDetail || k == TuneKnob::AntiAliasing ||
+                      k == TuneKnob::Shadows;
+        }
+        check(mxFirst && tuned(mx, (u32)mxSafe + 1).viewDistance == VIEW_DISTANCE_SAFE &&
+                  tuned(mx, (u32)mxSafe + 1).renderScale == mx.renderScale,
+              "«Максимум» сперва снимает свои добавки, дальность сверх 12 — тоже, до разрешения");
     }
 
     // ---- DynamicResolution ----

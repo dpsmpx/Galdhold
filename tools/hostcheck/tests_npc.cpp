@@ -3853,9 +3853,17 @@ void testBlacksmithExplainsResonance() {
     npc::endDialogue(reg, (u32)p);
 
     ab->awaken();
+    // Проявление — ещё в первом бою, голыми руками: урок открывает
+    // финишер, а в первом бою его нет (решение автора 8 октября 2026).
+    d = talk();
+    check(d && d->active && !lesson(d) && !ab->has(progression::ABILITY_FINISHER),
+          "проявление в первом бою, защиты ещё нет — кузнец об уроке молчит");
+    npc::endDialogue(reg, (u32)p);
+    reg.get<npc::ActiveDialogue>(p)->resonanceOffered = false;
+    ab->grant(progression::ABILITY_GUARD);   // первое оружие от стража
     d = talk();
     check(d && d->active && d->currentNodeId == 1 && lesson(d),
-          "после первого проявления кузнец говорит о звоне клинка");
+          "первый бой позади — кузнец говорит о звоне клинка");
     // «Не сейчас» — урок не считается, кузнец скажет снова.
     if (d) {
         const npc::DialogueNode* n = d->findNode(1);
@@ -3918,13 +3926,20 @@ void testBlacksmithExplainsResonance() {
         return inv ? inv->countOf(items::ITEM_GOLD_COIN) : 0;
     };
     const u32 goldBefore = coins();
-    d = talk();
+    // Давший испытание кузнец погиб — сдаётся другому: от испытания не
+    // отказаться, и застрять в журнале ему нельзя.
+    const ecs::Entity smith2 = reg.create();
+    reg.add(smith2, ecs::Transform{ glm::vec3(2.5f, 70.f, 2.5f) });
+    reg.add(smith2, tag);
+    reg.add(smith2, npc::NpcAI{});
+    reg.destroy(smith);
+    d = npc::startDialogue(reg, wd, (u32)p, (u32)smith2, root) ? reg.get<npc::ActiveDialogue>(p) : nullptr;
     const npc::DialogueChoice* hand = nullptr;
     if (d)
         if (const npc::DialogueNode* n = d->findNode(d->currentNodeId))
             for (const npc::DialogueChoice& c : n->choices)
                 if (c.action == npc::DialogueAction::CompleteQuest) hand = &c;
-    check(hand != nullptr, "кузнецу можно сдать испытание");
+    check(hand != nullptr, "испытание сдаётся и другому кузнецу");
     if (d && hand) npc::applyChoice(reg, wd, *d, *hand);
     const npc::DialogueNode* said = d ? d->findNode(d->currentNodeId) : nullptr;
     const u32 goldAfter = coins();

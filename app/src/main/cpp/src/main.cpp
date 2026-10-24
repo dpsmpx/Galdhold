@@ -770,11 +770,15 @@ struct Engine final : platform::App {
         {
             const auto& st = cfg::settingsConst();
             u64 seed = 0;
-            const bool continuing = save::continueWorld(
-                saveMgr.slots(), st.lastProfile, st.lastSlot, seed);
             // Заметность ступеней лестницы снимает каждый раз одну и ту же
-            // сцену — деревню у реки днём (render::LadderLook): прогоны
-            // сравнимы, только если мир тот же.
+            // сцену — деревню у реки (render::LadderLook): прогоны
+            // сравнимы, только если мир тот же. И мир игрока она не
+            // трогает — переносит героя и ставит часы (applyLadderLookScene):
+            // сеанс замера идёт в своём мире и ничего не сохраняет
+            // (lookSession_; проверяющий 24 октября 2026).
+            lookSession_ = st.graphicsLadderLook;
+            const bool continuing = !lookSession_ && save::continueWorld(
+                saveMgr.slots(), st.lastProfile, st.lastSlot, seed);
             bootSeed_ = continuing          ? seed
                       : st.graphicsLadderLook ? LADDER_LOOK_SEED
                                               : world::randomWorldSeed();
@@ -1870,6 +1874,10 @@ struct Engine final : platform::App {
     /// молча стирал чей-то мир. Создание мира спрашивает заранее и
     /// приходит сюда уже со слотом.
     void saveWorld() {
+        if (lookSession_) {
+            LOGI("сохранение: сеанс замера заметности лестницы — мир не сохраняется");
+            return;
+        }
         if (!home_.valid) {
             u32 p = 0, s = 0;
             if (!save::firstFreeSlot(saveMgr.slots(), p, s)) {
@@ -1936,7 +1944,7 @@ struct Engine final : platform::App {
     }
 
     void doSave(u32 profile, u32 slot) {
-        if (!player || !world || !npcSpawner) return;
+        if (!player || !world || !npcSpawner || lookSession_) return;
         dbg::Scope saveScope(dbg::SaveMs);
         auto sl = saveMgr.slots().slot(profile, slot);
 
@@ -4626,6 +4634,10 @@ struct Engine final : platform::App {
     static constexpr u64 LADDER_LOOK_SEED = 15540598626978682403ull;
     static constexpr u32 LADDER_LOOK_SCENES = 4;
     glm::vec3 lookHome_{0.f};
+    /// Запуск с замером заметности (graphics_ladder_look): весь сеанс —
+    /// в своём мире, без сохранений (saveWorld), и после конца замера
+    /// тоже — его мир переставлен сценами.
+    bool lookSession_ = false;
 
     /// Поставить сцену заметности `scene`: место героя, час и погода.
     /// Мир потом идёт LadderLook::WARM_SEC — дождь набирает капли, —

@@ -121,7 +121,7 @@ QuestTemplateRegistry::QuestTemplateRegistry() {
     // без награды (ответ автора 24 октября 2026); текст — этот шаблон.
     for (u8 d = 0; d < (u8)QuestDifficulty::Count; ++d)
         set(QuestType::Release, (QuestDifficulty)d,
-            "The smith's trial", "Fill the steel with clean blows and turned ones, then let it go.",
+            "Trial of steel", "Fill the steel with clean blows and turned ones, then let it go.",
             1, 1, 0, 0, 0);
 
     // ---------------- Defend ----------------

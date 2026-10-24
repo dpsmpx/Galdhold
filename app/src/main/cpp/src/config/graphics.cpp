@@ -245,6 +245,12 @@ constexpr TuneStep LADDER[] = {
     { TuneKnob::ObjectDetail,   (i32)ObjectDetail::High },
     { TuneKnob::AntiAliasing,   (i32)AntiAliasing::Msaa2 },
     { TuneKnob::Shadows,        (i32)ShadowQuality::Medium },
+    // Дальше 12 чанков — добавка «Максимума», дорогая на любом GPU, —
+    // тоже здесь, хоть это и дальность: сперва «Максимум» возвращается к
+    // High (ответ автора 24 октября 2026, ROADMAP 3.5.1). Свои настройки
+    // с дальностью сверх 12 снижают её, как прежде, ступенью
+    // «дальность → 10».
+    { TuneKnob::ViewDistance,   VIEW_DISTANCE_SAFE, true },
     // Дальше — по заметности: развёртка заметности (render::LadderLook,
     // ROADMAP 3.5.2) снимает каждую ступень в четырёх сценах — день и
     // вечер у деревни, ночь с факелами и дождём, лес, — и ступень стоит
@@ -271,11 +277,8 @@ constexpr TuneStep LADDER[] = {
     { TuneKnob::AntiAliasing,   (i32)AntiAliasing::Off },
     // В конце — то, что игрок видит в игре, а не вид картинки:
     // существа вдали и дальность прорисовки (ответ автора 24 октября
-    // 2026; tuneKnobIsSight). Дальше 12 чанков — только у «Максимума»:
-    // свои настройки с дальностью сверх 12 снижают её, как прежде,
-    // ступенью «дальность → 10».
+    // 2026; tuneKnobIsSight).
     { TuneKnob::EntityDistance, (i32)TUNE_MIN_ENTITY_DISTANCE },
-    { TuneKnob::ViewDistance,   VIEW_DISTANCE_SAFE, true },
     { TuneKnob::ViewDistance,   10 },
     { TuneKnob::ViewDistance,   8 },
     { TuneKnob::ViewDistance,   TUNE_MIN_VIEW_DISTANCE },

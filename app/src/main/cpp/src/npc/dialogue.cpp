@@ -321,6 +321,20 @@ void fillOfferNode(ecs::Registry& reg, world::ChunkManager& world, u32 playerEnt
     if (!way.empty()) node.text += "\n" + way;
 }
 
+/// Сдаётся ли задание `q` жителю `npcEntity` (устойчивый номер
+/// `speaker`). Испытание стали — любому кузнецу: житель смертен, а
+/// отказаться от испытания нельзя, и у погибшего оно бы застряло в
+/// журнале (проверяющий 24 октября 2026). Прочее — quests::turnsInWith.
+bool turnsInHere(ecs::Registry& reg, const quests::Quest& q, u32 npcEntity, u64 speaker,
+                 const items::Inventory* inv) {
+    if (q.tmpl.type == quests::QuestType::Release) {
+        const auto* tag = reg.get<NpcTag>(npcEntity);
+        return q.state == quests::QuestState::Completed && tag &&
+               npcRegistry().get(tag->id).role == NpcRole::Blacksmith;
+    }
+    return quests::turnsInWith(q, speaker, inv);
+}
+
 } // namespace
 
 // ============================================================
@@ -371,11 +385,14 @@ bool startDialogue(ecs::Registry& reg,
     // После первого проявления — пока не объяснил: сталь звенела сама, и
     // кузнец это слышал. Тоже разговор, а не место: так же скажет кузнец
     // любой деревни. Заговаривает раз за запуск: «не сейчас» — и дальше
-    // с ним обычный разговор, ремесло и задания урока не ждут.
+    // с ним обычный разговор, ремесло и задания урока не ждут. Урок
+    // открывает финишер, поэтому ждёт, когда первый бой позади — защита
+    // от стража уже есть (решение автора 8 октября 2026: в первом бою —
+    // только всплеск; проверяющий 24 октября 2026).
     if (auto* tag = reg.get<NpcTag>(npcEntity);
         tag && npcRegistry().get(tag->id).role == NpcRole::Blacksmith && !active->resonanceOffered)
         if (const auto* ab = reg.get<progression::Abilities>(playerEntity);
-            ab && ab->resonanceAwoken && !ab->resonanceTaught) {
+            ab && ab->resonanceAwoken && !ab->resonanceTaught && ab->has(progression::ABILITY_GUARD)) {
             dialogueRoot = BLACKSMITH_RESONANCE_DIALOGUE;
             active->resonanceOffered = true;
         }
@@ -574,7 +591,7 @@ bool startDialogue(ecs::Registry& reg,
             const auto* inv = reg.get<items::Inventory>(playerEntity);
             for (auto qe : log->activeQuests) {
                 auto* q = reg.get<quests::Quest>(qe);
-                if (q && quests::turnsInWith(*q, speaker, inv)) { anyReady = true; break; }
+                if (q && turnsInHere(reg, *q, npcEntity, speaker, inv)) { anyReady = true; break; }
             }
             if (anyReady) {
                 // Добавляем к корневому узлу вариант «сдать квест»
@@ -737,7 +754,7 @@ bool applyChoice(ecs::Registry& reg,
         bool trialDone = false;
         for (auto qe : log->activeQuests) {
             auto* q = reg.get<quests::Quest>(qe);
-            if (!q || !quests::turnsInWith(*q, speaker, inv)) continue;
+            if (!q || !turnsInHere(reg, *q, dlg.npcEntity, speaker, inv)) continue;
             // Испытание стали — не дело деревни: ни склада, ни казны, ни
             // факела; кузнец отмечает его словом (3.4.1, фаза 5).
             if (q->tmpl.type == quests::QuestType::Release) {
