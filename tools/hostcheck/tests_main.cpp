@@ -107,6 +107,7 @@ void testVillageRemembers();
 void testTurnInLightsTheVillage();
 void testVillageDeedSurvivesSave();
 void testSettingsEveryKey();
+void testSettingsSweepPlan();
 void testNoEnglishOnScreen();
 void testScreensStayOnScreen();
 void testMenuAreasAvoidWhatIsTaken();
@@ -538,6 +539,7 @@ int main(int argc, char** argv) {
     RUN(testTurnInLightsTheVillage);
     RUN(testVillageDeedSurvivesSave);
     RUN(testSettingsEveryKey);
+    RUN(testSettingsSweepPlan);
     RUN(testNoEnglishOnScreen);
     RUN(testScreensStayOnScreen);
     RUN(testMenuAreasAvoidWhatIsTaken);

@@ -37,6 +37,7 @@
 #include "entity/motion.h"
 
 #include "config/settings.h"
+#include "config/settings_sweep.h"
 #include "config/localization.h"
 #include "config/playtime.h"
 
@@ -1246,7 +1247,8 @@ struct Engine final : platform::App {
             // меню поверх него испортило бы замер.
             {
                 const auto& st = cfg::settingsConst();
-                if (resumeInGame_ || st.renderPassSweep || st.graphicsLadderSweep || st.graphicsLadderLook)
+                if (resumeInGame_ || st.renderPassSweep || st.graphicsLadderSweep || st.graphicsLadderLook ||
+                    sweepingSettings())
                     ui->enterGame();
                 else
                     enterMainMenu();
@@ -4638,6 +4640,14 @@ struct Engine final : platform::App {
     /// в своём мире, без сохранений (saveWorld), и после конца замера
     /// тоже — его мир переставлен сценами.
     bool lookSession_ = false;
+    /// Идёт развёртка настроек (только сборка без окна для проверок).
+    bool sweepingSettings() const {
+#ifdef VOXEL_TEST_HOOKS
+        return settingsSweep && !settingsSweepDone;
+#else
+        return false;
+#endif
+    }
 
     /// Поставить сцену заметности `scene`: место героя, час и погода.
     /// Мир потом идёт LadderLook::WARM_SEC — дождь набирает капли, —
@@ -4753,6 +4763,60 @@ struct Engine final : platform::App {
     /// проверок — в выпуске такого входа нет.
     u32 loseDeviceAtFrame = 0;
     u32 testFrames_ = 0;
+    /// Развёртка настроек (hostcheck, прогон без окна; ROADMAP 4.2,
+    /// шаги 3, 4, 8): сочетания попарно, пресеты и крайности туда-обратно
+    /// тем же путём, что меню (правка настроек и notifySettingsChanged),
+    /// по SettingsSweep::HOLD_FRAMES кадров на шаг; дважды подряд —
+    /// рост памяти процесса от второго прохода назван утечкой.
+    bool settingsSweep = false;
+    bool settingsSweepDone = false;
+    std::vector<cfg::SettingsSweep::Step> sweepSteps_;
+    u32 sweepStep_ = 0, sweepFrames_ = 0;
+    std::vector<i64> sweepRss_;
+
+    void settingsSweepTick() {
+        if (!settingsSweep || settingsSweepDone || !ui) return;
+        if (sweepSteps_.empty()) {
+            sweepSteps_ = cfg::SettingsSweep::plan(cfg::settingsConst());
+            LOGI("развёртка настроек: шагов %zu, по %u кадров", sweepSteps_.size(),
+                 cfg::SettingsSweep::HOLD_FRAMES);
+            sweepStep_ = 0;
+            sweepFrames_ = 0;
+            applySweepStep();
+            return;
+        }
+        if (++sweepFrames_ < cfg::SettingsSweep::HOLD_FRAMES) return;
+        // Шаг отстоял: точка замера — память процесса.
+        if (sweepSteps_[sweepStep_].checkpoint) {
+            platform::MemoryInfo mi;
+            platform::readOsMemory(mi);
+            sweepRss_.push_back(mi.rssBytes);
+            LOGI("развёртка настроек: %s — память процесса %lld МБ", sweepSteps_[sweepStep_].name.c_str(),
+                 (long long)(mi.rssBytes >> 20));
+        }
+        if (++sweepStep_ >= sweepSteps_.size()) {
+            settingsSweepDone = true;
+            const bool measured = sweepRss_.size() == 3 && sweepRss_[1] > 0 && sweepRss_[2] > 0;
+            const i64 growMb = measured ? (sweepRss_[2] - sweepRss_[1]) >> 20 : 0;
+            if (measured && growMb > cfg::SettingsSweep::LEAK_MB)
+                LOGE("развёртка настроек: ПРОВАЛ — второй проход прибавил %lld МБ памяти (предел %lld)",
+                     (long long)growMb, (long long)cfg::SettingsSweep::LEAK_MB);
+            else
+                LOGI("развёртка настроек: шагов %zu пройдено, второй проход прибавил %lld МБ памяти "
+                     "(предел %lld)%s", sweepSteps_.size(), (long long)growMb,
+                     (long long)cfg::SettingsSweep::LEAK_MB, measured ? "" : ", память не измерена");
+            wantQuit = true;
+            return;
+        }
+        sweepFrames_ = 0;
+        applySweepStep();
+    }
+    void applySweepStep() {
+        const cfg::SettingsSweep::Step& st = sweepSteps_[sweepStep_];
+        LOGI("развёртка настроек: шаг %u из %zu — %s", sweepStep_ + 1, sweepSteps_.size(), st.name.c_str());
+        cfg::settings() = st.s;
+        ui->settingsChangedOutside();
+    }
 #endif
 
     void frame() override {
@@ -4776,6 +4840,9 @@ struct Engine final : platform::App {
         // монитор, телефон сменил режим экрана — цель кадра другая.
         if (window_.refreshRate() != pacingRefreshHz_) applyFrameRate();
         if (boot_ != Boot::Off) { bootFrame(); return; }
+#ifdef VOXEL_TEST_HOOKS
+        settingsSweepTick();
+#endif
         updateMouseCapture();
         injectSticks();
         const auto now = std::chrono::steady_clock::now();
@@ -5396,7 +5463,8 @@ extern "C" void android_main(android_app* app) {
 // этого не нужен, его может выключить настройка.
 // ============================================================
 static int runWithoutWindow(const std::vector<std::string>& assets,
-                            const std::string& data, u32 frames, u32 loseDeviceAt) {
+                            const std::string& data, u32 frames, u32 loseDeviceAt,
+                            bool settingsSweep) {
     sys::makeDir(data.c_str());   // есть — не беда
     platform::HeadlessPlatform platform(assets, data, 1280, 720);
     crash::init("Galdhold", data.c_str(), BUILD_STAMP, BUILD_VERSION);
@@ -5406,8 +5474,10 @@ static int runWithoutWindow(const std::vector<std::string>& assets,
     Engine eng(platform.host());
 #ifdef VOXEL_TEST_HOOKS
     eng.loseDeviceAtFrame = loseDeviceAt;
+    eng.settingsSweep = settingsSweep;
 #else
     (void)loseDeviceAt;
+    (void)settingsSweep;
 #endif
     const u32 played = platform::runHeadless(platform, eng, frames);
     const u32 errors = vk::validationErrorCount();
@@ -5419,7 +5489,11 @@ static int runWithoutWindow(const std::vector<std::string>& assets,
     // это штатный конец; без развёртки exit_after_sweep раньше срока не
     // выводит. Ключ развёртки лестницы к этому месту уже снят, поэтому
     // смотрим только на выход. Итог развёртки — в журнале.
-    const bool sweepExit = cfg::settingsConst().exitAfterSweep;
+    bool sweepExit = cfg::settingsConst().exitAfterSweep;
+#ifdef VOXEL_TEST_HOOKS
+    // Развёртка настроек кончается сама — и это тоже штатный конец.
+    sweepExit = sweepExit || eng.settingsSweepDone;
+#endif
     return (played == frames || (sweepExit && played > 0)) ? 0 : 4;
 }
 
@@ -5438,10 +5512,13 @@ static int runWithoutWindow(const std::vector<std::string>& assets,
 //                                               (VOXEL_TEST_HOOKS):
 //                                               потеря устройства
 //                                               каждые K кадров
+//   … --settings-sweep                        — там же: развёртка
+//                                               настроек (ROADMAP 4.2)
 // ============================================================
 int main(int argc, char** argv) {
     u32 headless = 0;
     u32 loseDeviceAt = 0;
+    bool settingsSweep = false;
     std::vector<std::string> assetDirs;
     std::string dataDir = "build/headless-data";
     for (int i = 1; i < argc; ++i) {
@@ -5454,6 +5531,8 @@ int main(int argc, char** argv) {
 #ifdef VOXEL_TEST_HOOKS
         else if (std::strcmp(argv[i], "--lose-device-at") == 0 && i + 1 < argc)
             loseDeviceAt = (u32)std::max(1, std::atoi(argv[++i]));
+        else if (std::strcmp(argv[i], "--settings-sweep") == 0)
+            settingsSweep = true;
 #endif
         else
             assetDirs.push_back(argv[i]);
@@ -5466,7 +5545,7 @@ int main(int argc, char** argv) {
 #endif
         if (assetDirs.empty()) assetDirs.push_back("build/desktop/assets");
     }
-    if (headless) return runWithoutWindow(assetDirs, dataDir, headless, loseDeviceAt);
+    if (headless) return runWithoutWindow(assetDirs, dataDir, headless, loseDeviceAt, settingsSweep);
 
 #if defined(VOXEL_NO_SDL)
     std::fprintf(stderr, "собрано без SDL3: только --headless N\n");

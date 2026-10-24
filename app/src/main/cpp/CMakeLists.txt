@@ -177,6 +177,7 @@ add_library(native-lib SHARED
     src/config/localization.cpp
     src/config/playtime.cpp
     src/config/settings.cpp
+    src/config/settings_sweep.cpp
 
     # Мир: генерация, поселения, погода, огонь
     src/world/biome.cpp

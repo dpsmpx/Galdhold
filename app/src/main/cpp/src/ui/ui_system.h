@@ -1743,6 +1743,10 @@ public:
     /// развороте, — по последнему кадру; иначе нулевой прямоугольник.
     Rect bookContentsEntry(u32 chapter) const;
 
+    /// Настройки сменили не из меню — развёртка настроек в проверках
+    /// (ROADMAP 4.2): тот же путь, что у строки меню.
+    void settingsChangedOutside() { notifySettingsChanged(); }
+
 private:
     const input::TouchInput* touch_ = nullptr;
 

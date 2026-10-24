@@ -1188,6 +1188,37 @@ if [ -f /usr/share/vulkan/icd.d/lvp_icd.json ] || [ -n "${VK_ICD_FILENAMES:-}" ]
         fi
         echo "✓ потеря устройства: две пережиты (графика собрана заново), третья — слова игроку и выход; $(grep -E '^без окна:' "$OUT/game-devlost.log" | sed 's/^без окна: //')"
 
+        # ---- Сочетания настроек ----
+        #
+        # ROADMAP 4.2, шаги 3, 4, 8: игра без окна сама меняет настройки
+        # тем же путём, что меню (config::SettingsSweep, --settings-sweep,
+        # только с VOXEL_TEST_HOOKS): все пресеты, каждая пара значений
+        # графики и интерфейса хоть раз (попарно), крайности туда-обратно
+        # — и всё это дважды. Провал — ошибка слоя проверки (пересборка
+        # ресурсов при смене), прогон не дошёл до конца или второй проход
+        # прибавил памяти больше SettingsSweep::LEAK_MB (утечка при
+        # пересоздании).
+        echo "==> Сочетания настроек..."
+        SWEEP="$OUT/game-settings"
+        rm -rf "$SWEEP"; mkdir -p "$SWEEP"
+        printf '[Game]\nlog_to_file=1\n' > "$SWEEP/settings.cfg"
+        VK_ICD_FILENAMES="${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/lvp_icd.json}" \
+            "$GAME_BUILD/galdhold" --headless 40000 --settings-sweep --assets "$OUT" \
+            --assets "$PROJ/app/src/main/data" --data "$SWEEP" > "$OUT/game-settings.log" 2>&1
+        SWEEP_CODE=$?
+        if [ "$SWEEP_CODE" -ne 0 ] ||
+           ! grep -q "развёртка настроек: шагов [0-9]* пройдено" "$SWEEP/galdhold.log" ||
+           grep -q "развёртка настроек: ПРОВАЛ" "$SWEEP/galdhold.log" ||
+           ! grep -qE "^без окна:.*ошибок слоя проверки 0" "$OUT/game-settings.log"; then
+            echo "✗ Сочетания настроек: код $SWEEP_CODE"
+            grep -E "^без окна:" "$OUT/game-settings.log" | sed 's/^/    /'
+            grep -E "развёртка настроек: (ПРОВАЛ|шаг [0-9]+ из)" "$SWEEP/galdhold.log" 2>/dev/null |
+                tail -3 | sed 's/^/    /'
+            echo "    журнал: $SWEEP/galdhold.log"
+            exit 1
+        fi
+        echo "✓ $(grep -oE "развёртка настроек: шагов [0-9]+ пройдено.*" "$SWEEP/galdhold.log" | head -1); $(grep -E '^без окна:' "$OUT/game-settings.log" | sed 's/^без окна: //')"
+
         # ---- Лестница графики на lavapipe ----
         #
         # Автонастройка и страж 30 кадров (DECISIONS.md, Р15) снимают

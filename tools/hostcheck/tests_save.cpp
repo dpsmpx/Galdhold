@@ -5,6 +5,7 @@
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.
 // ============================================================
 #include "tests_common.h"
+#include "config/settings_sweep.h"
 #include <fstream>
 #include <iterator>
 
@@ -291,6 +292,70 @@ void testSettingsEveryKey() {
                   lost.empty() ? " нет" : lost.c_str());
     check(lost.empty() && backText == allText, m);
     std::remove(path.c_str());
+}
+
+// ------------------------------------------------------------
+// План развёртки настроек (ROADMAP 4.2, шаги 3, 4): каждая пара
+// значений каждых двух факторов — хоть в одной строке, каждый шаг — в
+// пределах, проход повторён, исходные — между проходами. Саму развёртку
+// гоняет hostcheck в игре без окна (шаг «Сочетания настроек»).
+// ------------------------------------------------------------
+void testSettingsSweepPlan() {
+    group("развёртка настроек: каждая пара значений, шаги в пределах");
+    char m[200];
+    {
+        const std::vector<u8> lv = { 3, 2, 4 };
+        const auto rows = config::pairwiseRows(lv);
+        u32 missing = 0;
+        for (usize i = 0; i < lv.size(); ++i)
+            for (usize j = i + 1; j < lv.size(); ++j)
+                for (u8 a = 0; a < lv[i]; ++a)
+                    for (u8 b = 0; b < lv[j]; ++b) {
+                        bool seen = false;
+                        for (const auto& r : rows) seen = seen || (r[i] == a && r[j] == b);
+                        if (!seen) ++missing;
+                    }
+        std::snprintf(m, sizeof(m), "три фактора 3x2x4: строк %zu (полный перебор — 24), пропущено пар %u",
+                      rows.size(), missing);
+        check(missing == 0 && rows.size() >= 12 && rows.size() < 24, m);
+    }
+    const std::vector<u8> lv = config::SettingsSweep::factorLevels();
+    const auto rows = config::pairwiseRows(lv);
+    usize pairs = 0, full = 1;
+    u32 missing = 0;
+    for (usize i = 0; i < lv.size(); ++i) {
+        full = std::min<usize>(full * lv[i], 1u << 30);
+        for (usize j = i + 1; j < lv.size(); ++j)
+            for (u8 a = 0; a < lv[i]; ++a)
+                for (u8 b = 0; b < lv[j]; ++b) {
+                    ++pairs;
+                    bool seen = false;
+                    for (const auto& r : rows) seen = seen || (r[i] == a && r[j] == b);
+                    if (!seen) ++missing;
+                }
+    }
+    std::snprintf(m, sizeof(m), "факторов %zu, пар значений %zu — строк %zu (полный перебор — %zu+), пропущено %u",
+                  lv.size(), pairs, rows.size(), full, missing);
+    check(missing == 0 && rows.size() <= 40, m);
+    check(config::pairwiseRows(lv) == rows, "покрытие детерминировано");
+
+    config::Settings base;
+    config::applyPreset(base.graphics);
+    const auto steps = config::SettingsSweep::plan(base);
+    u32 invalid = 0, checkpoints = 0;
+    for (const auto& st : steps) {
+        if (!st.s.isValid()) ++invalid;
+        if (st.checkpoint) ++checkpoints;
+    }
+    std::snprintf(m, sizeof(m), "шагов %zu: вне пределов %u, точек замера памяти %u", steps.size(), invalid,
+                  checkpoints);
+    check(invalid == 0 && checkpoints == 3 && steps.front().checkpoint && steps.back().checkpoint, m);
+    bool rowsApplied = true;
+    for (usize i = 0; i < rows.size() && i < 3; ++i) {
+        const config::Settings s = config::SettingsSweep::applyRow(base, rows[i]);
+        rowsApplied = rowsApplied && s.graphics.preset == config::GraphicsPreset::Custom;
+    }
+    check(rowsApplied, "строка попарного перебора — свои настройки, не пресет");
 }
 
 // ------------------------------------------------------------
