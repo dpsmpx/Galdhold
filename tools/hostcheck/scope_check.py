@@ -30,7 +30,7 @@
 Изменённое — коммиты от начала задачи, правки рабочего дерева и новые
 файлы, кроме того, что принёс влитый в ветку после начала main
 (task_changes: пересечение с изменениями от общего предка с main).
-Без записи всегда разрешены `TODO.md`, отметка шага в
+Без записи всегда разрешены `TODO.md`, `CLAUDE_AGENT_TASKS.md`, отметка шага в
 `ROADMAP/ROADMAP.md` (только смена флажка: `[ ]` ↔ `[x]`, у задачи
 ⬜ ↔ ✅, прежний `[+]` — тоже; в заголовке и в оглавлении) и
 блок готовности в `README.md` (check_progress.py --write): их меняет
@@ -59,7 +59,9 @@ sys.path.insert(0, HERE)
 import check_progress  # noqa: E402
 
 SCOPE = os.path.join(PROJ, "build", "task-scope.txt")
-ALWAYS = ["TODO.md"]
+# TODO.md и CLAUDE_AGENT_TASKS.md меняет почти каждая задача: хвосты и
+# запись ветки до кода (CLAUDE.md, «Не терять работу между сессиями»).
+ALWAYS = ["TODO.md", "CLAUDE_AGENT_TASKS.md"]
 ROADMAP = "ROADMAP/ROADMAP.md"
 README = "README.md"
 # Блок готовности — тот же, что пишет check_progress.py: одно место для
@@ -259,6 +261,15 @@ def load_extras(scope=SCOPE):
     return extras, warned
 
 
+def explained(rel, extras):
+    """Причина правки `rel`: записана для него или для каталога, где он
+    лежит (`add` каталога), — иначе None."""
+    for p, why in extras.items():
+        if allowed(rel, [p]) or rel.startswith(p.rstrip("/") + "/"):
+            return why
+    return None
+
+
 def relpath(path):
     """Путь от корня проекта; вне проекта — None."""
     full = os.path.realpath(path if os.path.isabs(path) else os.path.join(PROJ, path))
@@ -272,12 +283,17 @@ def add(path, why, scope=SCOPE):
     if not since:
         print('scope: границы задачи не заданы — scope_check.py start "<задача>" <путь>…')
         return 2
-    if not rel or not why.strip():
+    # Причина — одной строкой: перевод строки в ней стал бы в файле
+    # границ новым ключом («allow **» — и проверка замолкла бы целиком).
+    why = " ".join(why.split())
+    if not rel or not why:
         print('scope: add <путь в проекте> "<почему>" — нужны путь и причина')
         return 2
+    if os.path.isdir(os.path.join(PROJ, rel)):
+        rel += "/"
     with open(scope, "a", encoding="utf-8") as fh:
-        fh.write(f"extra {rel}\t{why.strip()}\n")
-    print(f"Границы задачи «{task}»: {rel} — {why.strip()}")
+        fh.write(f"extra {rel}\t{why}\n")
+    print(f"Границы задачи «{task}»: {rel} — {why}")
     return 0
 
 
@@ -300,13 +316,14 @@ def hook(event, scope=SCOPE):
     if allowed(rel, patterns) or rel in ALWAYS or rel in (README, ROADMAP):
         return 0, ""
     extras, warned = load_extras(scope)
-    if rel in extras or rel in warned:
+    if explained(rel, extras) is not None or rel in warned:
         return 0, ""
     with open(scope, "a", encoding="utf-8") as fh:
         fh.write(f"warned {rel}\n")
     return 2, (f"Границы задачи «{task}»: {rel} — вне заявленных путей. Нужна правка — запиши "
                f"причину: python3 tools/hostcheck/scope_check.py add {rel} \"почему\"; "
-               f"не нужна — верни файл. Правку хук не останавливает (DECISIONS.md, история, "
+               f"не нужна — верни файл; это границы другой, прошлой задачи — запиши новые "
+               f"(scope_check.py start). Правку хук не останавливает (DECISIONS.md, история, "
                f"24 октября 2026).")
 
 
@@ -347,8 +364,18 @@ def self_check():
             problems.append("причина не записана или не читается")
         if hook(ev(other), scope)[0] != 0:
             problems.append("файл с причиной — хук не молчит")
+        with open(os.devnull, "w") as null:
+            out, sys.stdout = sys.stdout, null
+            try:
+                add("app/src/main/cpp/src/world", "строка\nallow **", scope)
+            finally:
+                sys.stdout = out
         if load(scope)[2] != ["app/src/main/cpp/src/ui/"]:
-            problems.append("причины и напоминания попали в разрешённые пути")
+            problems.append("перевод строки в причине стал ключом файла границ")
+        if hook(ev("app/src/main/cpp/src/world/biome.cpp"), scope)[0] != 0:
+            problems.append("причина на каталог — хук не молчит о файле в нём")
+        if hook(ev("CLAUDE_AGENT_TASKS.md"), scope)[0] != 0:
+            problems.append("CLAUDE_AGENT_TASKS.md — хук не молчит")
     if problems:
         print("✗ Хук границ задачи: " + "; ".join(problems))
         return 1
@@ -387,20 +414,21 @@ def check(since, task, patterns):
         stray.append(f)
     name = f"«{task}» " if task else ""
     extras = load_extras()[0] if task is not None else {}
-    explained = [f for f in stray if f in extras]
-    stray = [f for f in stray if f not in extras]
+    reasons = {f: explained(f, extras) for f in stray}
+    explained_files = [f for f in stray if reasons[f] is not None]
+    stray = [f for f in stray if reasons[f] is None]
     if not stray:
-        tail = (f"; вне заявленных путей {len(explained)} — с причиной:" if explained
+        tail = (f"; вне заявленных путей {len(explained_files)} — с причиной:" if explained_files
                 else ", все в границах")
         print(f"✓ Границы задачи {name}от {since[:7]}: изменено файлов {len(files)}{tail}")
-        for f in explained:
-            print(f"    {f} — {extras[f]}")
+        for f in explained_files:
+            print(f"    {f} — {reasons[f]}")
         return 0
     print(f"✗ Границы задачи {name}от {since[:7]}: посторонних файлов {len(stray)} из {len(files)}")
     for f in stray:
         print(f"    {f}")
-    for f in explained:
-        print(f"    (с причиной) {f} — {extras[f]}")
+    for f in explained_files:
+        print(f"    (с причиной) {f} — {reasons[f]}")
     print("  Разрешено: " + ", ".join(patterns + ALWAYS + ["README.md (блок готовности)",
                                                        "ROADMAP/ROADMAP.md (флажки шагов)"]))
     print('  Каждый посторонний — убрать, записать причину (scope_check.py add <путь> "почему")'
