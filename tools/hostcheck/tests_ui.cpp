@@ -1818,8 +1818,10 @@ void testOneLanguageEverywhere() {
                     check(false, m);
                 }
             }
+        // Семь видов заданий (с испытанием кузнеца, Release) на пять
+        // сложностей: новый вид — сперва его текст здесь.
         std::snprintf(m, sizeof(m), "шаблонов собрано %d", checked);
-        check(checked == 30, m);
+        check(checked == 35, m);
         check(latin == 0, "у всякого задания название и описание на языке игрока");
         check(percents == 0, "и ни одной несделанной подстановки");
     }
