@@ -124,12 +124,19 @@ public:
     const LadderSweep& ladderSweep() const { return ladderSweep_; }
     /// Развёртка лестницы закончилась в этом кадре — таблица в журнале.
     bool takeLadderSweepDone() { const bool d = ladderSweepDone_; ladderSweepDone_ = false; return d; }
-    /// Заметность ступеней лестницы (render::LadderLook): начинается со
-    /// следующего кадра. Пока она идёт, мир стоит — это делает главный
-    /// цикл по ladderLook().active(), — а интерфейс не рисуется.
-    void startLadderLook() { lookPending_ = true; }
+    /// Заметность ступеней лестницы (render::LadderLook) в `scenes`
+    /// сценах: начинается со следующего кадра. Сцену ставит игра
+    /// (takeLadderLookScene), мир на время снимков стоит — это делает
+    /// главный цикл по ladderLookFrozen(), — интерфейс не рисуется.
+    void startLadderLook(u32 scenes) { lookPending_ = true; lookScenes_ = scenes; }
     const LadderLook& ladderLook() const { return look_; }
-    bool ladderLookActive() const { return look_.active() || lookPending_; }
+    bool ladderLookFrozen() const { return look_.worldFrozen(); }
+    /// Началась сцена `scene` — её ставит игра; true один раз.
+    bool takeLadderLookScene(u32& scene) {
+        if (!look_.active() || !look_.takeSceneStart()) return false;
+        scene = look_.scene();
+        return true;
+    }
     /// Заметность снята в этом кадре — таблица в журнале.
     bool takeLadderLookDone() { const bool d = lookDone_; lookDone_ = false; return d; }
     /// Снимок, сделанный в этом кадре, — забрать (RGBA, строки сверху
@@ -288,6 +295,8 @@ private:
     bool                  ladderSweepDone_ = false;
     LadderLook            look_{};
     bool                  lookPending_ = false;
+    u32                   lookScenes_ = 1;
+    bool                  lookStreaming_ = false;   ///< мир догружается — не покой
     bool                  lookDone_ = false;
     bool                  lookAsked_ = false;    ///< снимок запрошен, ждём кадр
     u32                   lookNoCapture_ = 0;    ///< кадров, когда цепочка не дала снимка

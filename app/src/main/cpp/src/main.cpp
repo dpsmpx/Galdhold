@@ -1295,10 +1295,8 @@ struct Engine final : platform::App {
                 if (cfg::settingsConst().renderPassSweep || cfg::settingsConst().graphicsLadderSweep) {
                     LOGW("заметность лестницы не начата: идёт развёртка цены");
                 } else {
-                    // Час — тоже свой: тени и небо от солнца, а загрузка идёт
-                    // каждый раз разное время.
-                    dayCycle.setRaw(LADDER_LOOK_TIME_OF_DAY, dayCycle.day());
-                    render->startLadderLook();
+                    lookHome_ = player ? player->controller.state().position : playerSpawn;
+                    render->startLadderLook(LADDER_LOOK_SCENES);
                     LOGI("заметность лестницы: включена, снимки — в %s/ladder_look, выход по завершении: %s",
                          internalDataPath.c_str(), cfg::settingsConst().exitAfterSweep ? "да" : "нет");
                 }
@@ -4617,10 +4615,57 @@ struct Engine final : platform::App {
     /// Часы мира, на которых он стоит, пока снимается заметность
     /// ступеней лестницы (render::LadderLook).
     f32 lookTimeSec_ = 0.f;
-    /// Сцена заметности: зерно мира (деревня у реки, вид из-за спины
-    /// героя) и час дня — тени длинные, но день.
+    /// Сцены заметности (ответ автора 24 октября 2026): зерно мира —
+    /// деревня у реки, вид из-за спины героя; день, вечер с длинными
+    /// тенями, ночь с факелами и дождём, лес. Час — доля суток (0,5 —
+    /// полдень).
     static constexpr u64 LADDER_LOOK_SEED = 15540598626978682403ull;
-    static constexpr f32 LADDER_LOOK_TIME_OF_DAY = 0.35f;
+    static constexpr u32 LADDER_LOOK_SCENES = 4;
+    glm::vec3 lookHome_{0.f};
+
+    /// Поставить сцену заметности `scene`: место героя, час и погода.
+    /// Мир потом идёт LadderLook::WARM_SEC — дождь набирает капли, —
+    /// и встаёт на время снимков.
+    void applyLadderLookScene(u32 scene) {
+        if (!world || !player) return;
+        static constexpr const char* NAMES[] = { "день у деревни", "вечер, длинные тени",
+                                                 "ночь, факелы и дождь", "лес" };
+        static constexpr f32 HOURS[] = { 0.35f, 0.72f, 0.92f, 0.40f };
+        const u32 s = std::min(scene, LADDER_LOOK_SCENES - 1);
+        const world::TerrainGenerator& terrain = world->generator();
+        glm::vec3 at = lookHome_;
+        if (s == 3) {
+            // Лес — ближайший к деревне по кольцам.
+            bool found = false;
+            for (i32 r = 48; r <= 640 && !found; r += 32)
+                for (u32 k = 0; k < 24 && !found; ++k) {
+                    const f32 a = (f32)k * 6.2831853f / 24.f;
+                    const i32 x = (i32)std::lround(lookHome_.x + std::cos(a) * (f32)r);
+                    const i32 z = (i32)std::lround(lookHome_.z + std::sin(a) * (f32)r);
+                    if (terrain.biomeAt(x, z) != world::BiomeId::Forest) continue;
+                    at = { (f32)x + 0.5f, (f32)terrain.surfaceHeight(x, z) + 1.f, (f32)z + 0.5f };
+                    found = true;
+                }
+            if (!found) LOGW("заметность лестницы: леса у деревни нет — сцена леса у деревни");
+        }
+        // Сутки, в которые в этот час у места идёт дождь (ночью) или ясно
+        // (остальные сцены): погода — чистая функция места и времени.
+        const bool wantRain = s == 2;
+        u32 day = dayCycle.day();
+        for (u32 d = day; d < day + 4000; ++d) {
+            const f64 t = ((f64)d + (f64)HOURS[s]) * (f64)world::DayCycle::DAY_LENGTH_SEC;
+            const world::WeatherSample w = weather.field().at(terrain, (i32)at.x, (i32)at.z, t);
+            if (wantRain ? (w.precip >= 0.5f && !w.snow) : (w.precip < 0.05f && w.cloud < 0.3f)) {
+                day = d;
+                break;
+            }
+        }
+        player->controller.setPosition(at);
+        dayCycle.setRaw(HOURS[s], day);
+        weather.snap(terrain, at, dayCycle.worldSeconds());
+        LOGI("заметность лестницы: сцена %u — %s (час %.2f, сутки %u, место %.0f %.0f %.0f)", s + 1,
+             NAMES[s], (double)HOURS[s], day, (double)at.x, (double)at.y, (double)at.z);
+    }
     // Окно сводки измеряется НАСТОЯЩИМИ часами, а не накопленным dt:
     // dt обрезается сверху (0.1 с), и «кадров в секунду» из него
     // врало бы ровно там, где кадры идут хуже всего.
@@ -4734,7 +4779,12 @@ struct Engine final : platform::App {
         // Заметность ступеней лестницы снимает неподвижный мир: часы,
         // ветер, вода и жители стоят — иначе разница кадров была бы от
         // них, а не от графики (render::LadderLook).
-        if (render && render->ladderLookActive()) {
+        // Сцену заметности ставит игра: час, погода, место героя.
+        if (render) {
+            u32 lookScene = 0;
+            if (render->takeLadderLookScene(lookScene)) applyLadderLookScene(lookScene);
+        }
+        if (render && render->ladderLookFrozen()) {
             dt = 0.f;
             timeSec = lookTimeSec_;
         } else {

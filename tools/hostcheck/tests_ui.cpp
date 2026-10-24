@@ -4211,10 +4211,11 @@ void testFrameFloorWiring() {
     check(!rs.empty(), "исходник рендера на месте");
     if (rs.empty()) return;
     // Молчит страж только на время развёрток (они меряют кадр при
-    // заданных ими настройках; «развёртка» — ровно две развёртки) и
-    // тяжёлой нагрузки: решает render::frameJudges, его поведение —
-    // testFrameBudgetControllers (движок).
-    const usize sweeps = rs.find("const bool sweeping = passSweep_.active() || ladderSweep_.active();");
+    // заданных ими настройках; «развёртка» — ровно три: проходов, цены
+    // лестницы и её заметности) и тяжёлой нагрузки: решает
+    // render::frameJudges, его поведение — testFrameBudgetControllers
+    // (движок).
+    const usize sweeps = rs.find("const bool sweeping = passSweep_.active() || ladderSweep_.active() || look_.active();");
     const usize judges = rs.find("frameJudges(gs, sweeping, floorOn_)");
     const usize guard = rs.find("if (judges.floor)");
     const usize call = rs.find("floor_.addFrame(interval * 1000.f, FLOOR_BUDGET_MS");

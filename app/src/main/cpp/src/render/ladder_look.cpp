@@ -68,29 +68,45 @@ f32 changedToEye(const std::vector<u8>& a, const std::vector<u8>& b, u32 w, u32 
 
 } // namespace
 
-void LadderLook::start(const std::vector<config::TuneStep>& ladder) {
+void LadderLook::start(const std::vector<config::TuneStep>& ladder, u32 scenes) {
     ladder_ = ladder;
+    scenes_ = std::clamp(scenes, 1u, SCENES_MAX);
     plan_.clear();
     plan_.push_back({ -1, -1 });
     // Ступени — по параметрам, в порядке их первой ступени: цепочка
     // параметра снимается подряд, и дальность прорисовки догружает мир
-    // только на своих звеньях.
+    // только на своих звеньях. Частицы — после контрольного повтора.
     std::vector<config::TuneKnob> knobs;
-    for (const config::TuneStep& s : ladder_)
-        if (std::find(knobs.begin(), knobs.end(), s.knob) == knobs.end()) knobs.push_back(s.knob);
-    for (config::TuneKnob k : knobs) {
+    for (const config::TuneStep& st : ladder_)
+        if (std::find(knobs.begin(), knobs.end(), st.knob) == knobs.end()) knobs.push_back(st.knob);
+    auto chainOf = [&](config::TuneKnob k) {
         i32 before = 0;
         for (u32 i = 0; i < (u32)ladder_.size(); ++i) {
             if (ladder_[i].knob != k) continue;
             plan_.push_back({ (i32)i, before });
             before = (i32)plan_.size() - 1;
         }
-    }
+    };
+    for (config::TuneKnob k : knobs)
+        if (k != config::TuneKnob::Particles) chainOf(k);
     plan_.push_back({ CONTROL, 0 });
+    chainOf(config::TuneKnob::Particles);
 
     active_   = true;
     finished_ = false;
     failed_   = false;
+    scene_    = 0;
+    changed_.assign(scenes_, std::vector<f32>(ladder_.size(), -1.f));
+    eye_.assign(scenes_, std::vector<f32>(ladder_.size(), -1.f));
+    unsettled_.assign(scenes_, std::vector<bool>(ladder_.size(), false));
+    noise_.assign(scenes_, -1.f);
+    beginScene();
+}
+
+void LadderLook::beginScene() {
+    sceneStart_ = true;
+    warming_  = true;
+    warmT_    = 0.f;
     shot_     = 0;
     frames_   = 0;
     quiet_    = 0;
@@ -98,15 +114,10 @@ void LadderLook::start(const std::vector<config::TuneStep>& ladder) {
     hurried_  = false;
     base_.clear();
     prev_.clear();
-    w_ = h_ = 0;
-    changed_.assign(ladder_.size(), -1.f);
-    eye_.assign(ladder_.size(), -1.f);
-    unsettled_.assign(ladder_.size(), false);
-    noisePct_ = -1.f;
 }
 
 config::GraphicsSettings LadderLook::settings(const config::GraphicsSettings& chosen) const {
-    if (!active_ || shot_ >= plan_.size() || plan_[shot_].rung < 0) return chosen;
+    if (!active_ || warming_ || shot_ >= plan_.size() || plan_[shot_].rung < 0) return chosen;
     // Ступень и звенья её параметра до неё — поверх выбранной графики.
     const u32 r = (u32)plan_[shot_].rung;
     std::vector<config::TuneStep> chain;
@@ -117,6 +128,11 @@ config::GraphicsSettings LadderLook::settings(const config::GraphicsSettings& ch
 
 bool LadderLook::wantShot(f32 dt, bool busy) {
     if (!active_) return false;
+    if (warming_) {
+        warmT_ += dt;
+        if (warmT_ >= WARM_SEC) warming_ = false;
+        return false;
+    }
     ++frames_;
     shotT_ += dt;
     quiet_ = busy ? 0u : quiet_ + 1u;
@@ -127,20 +143,21 @@ bool LadderLook::wantShot(f32 dt, bool busy) {
 }
 
 bool LadderLook::addShot(const std::vector<u8>& rgba, u32 w, u32 h) {
-    if (!active_ || shot_ >= plan_.size() || rgba.size() < (usize)w * h * 4) return false;
+    if (!active_ || warming_ || shot_ >= plan_.size() || rgba.size() < (usize)w * h * 4)
+        return false;
     std::vector<u8> rgb = rgbOf(rgba, w, h);
-    const Shot& s = plan_[shot_];
+    const Shot& st = plan_[shot_];
     if (shot_ == 0) {
         base_ = rgb;
         w_ = w;
         h_ = h;
-    } else if (s.rung == CONTROL) {
-        noisePct_ = changedShare(base_, rgb);
+    } else if (st.rung == CONTROL) {
+        noise_[scene_] = changedShare(base_, rgb);
     } else {
-        const std::vector<u8>& ref = s.before == 0 ? base_ : prev_;
-        changed_[(u32)s.rung] = changedShare(ref, rgb);
-        eye_[(u32)s.rung] = changedToEye(ref, rgb, w, h);
-        unsettled_[(u32)s.rung] = hurried_;
+        const std::vector<u8>& ref = st.before == 0 ? base_ : prev_;
+        changed_[scene_][(u32)st.rung] = changedShare(ref, rgb);
+        eye_[scene_][(u32)st.rung]     = changedToEye(ref, rgb, w, h);
+        unsettled_[scene_][(u32)st.rung] = hurried_;
     }
     // Следующее звено той же цепочки сравнивается с этим снимком.
     if (shot_ + 1 < plan_.size() && plan_[shot_ + 1].before == (i32)shot_) prev_ = std::move(rgb);
@@ -151,6 +168,10 @@ bool LadderLook::addShot(const std::vector<u8>& rgba, u32 w, u32 h) {
     shotT_   = 0.f;
     hurried_ = false;
     if (shot_ < plan_.size()) return false;
+    if (++scene_ < scenes_) {
+        beginScene();
+        return false;
+    }
     active_   = false;
     finished_ = true;
     return true;
@@ -163,13 +184,13 @@ void LadderLook::fail(const char* why) {
     failed_   = true;
 }
 
-std::string LadderLook::shotName(u32 i) const {
-    char num[8];
-    std::snprintf(num, sizeof num, "%02u-", i);
-    if (i >= plan_.size()) return std::string(num) + "none";
-    if (plan_[i].rung == CONTROL) return std::string(num) + "chosen-again";
-    if (plan_[i].rung < 0) return std::string(num) + "chosen";
-    std::string t = ladderStepText(ladder_[(u32)plan_[i].rung]);
+std::string LadderLook::shotName() const {
+    char num[16];
+    std::snprintf(num, sizeof num, "s%u-%02u-", scene_ + 1, shot_);
+    if (shot_ >= plan_.size()) return std::string(num) + "none";
+    if (plan_[shot_].rung == CONTROL) return std::string(num) + "chosen-again";
+    if (plan_[shot_].rung < 0) return std::string(num) + "chosen";
+    std::string t = ladderStepText(ladder_[(u32)plan_[shot_].rung]);
     for (char& c : t) {
         if (c == ' ') c = '-';
         else if (c == '%') c = 'p';
@@ -177,84 +198,110 @@ std::string LadderLook::shotName(u32 i) const {
     return std::string(num) + t;
 }
 
-f32 LadderLook::changedPct(u32 rung) const {
-    return rung < changed_.size() ? changed_[rung] : -1.f;
+f32 LadderLook::changedPct(u32 s, u32 rung) const {
+    return s < changed_.size() && rung < changed_[s].size() ? changed_[s][rung] : -1.f;
 }
 
-bool LadderLook::unsettled(u32 rung) const {
-    return rung < unsettled_.size() && unsettled_[rung];
+f32 LadderLook::eyePct(u32 s, u32 rung) const {
+    return s < eye_.size() && rung < eye_[s].size() ? eye_[s][rung] : -1.f;
+}
+
+f32 LadderLook::maxPct(u32 rung) const {
+    f32 m = -1.f;
+    for (u32 s = 0; s < scenes_; ++s) m = std::max(m, changedPct(s, rung));
+    return m;
+}
+
+bool LadderLook::unsettled(u32 s, u32 rung) const {
+    return s < unsettled_.size() && rung < unsettled_[s].size() && unsettled_[s][rung];
+}
+
+bool LadderLook::seenIn(u32 s, u32 rung) const {
+    return changedPct(s, rung) >= UNSEEN_PCT && !unsettled(s, rung);
 }
 
 std::vector<std::pair<u32, u32>> LadderLook::misordered() const {
     std::vector<std::pair<u32, u32>> out;
-    auto seen = [&](u32 i) { return changed_[i] >= UNSEEN_PCT && !unsettled_[i]; };
-    for (u32 i = 0; i < (u32)changed_.size(); ++i) {
-        if (!seen(i)) continue;
-        for (u32 j = i + 1; j < (u32)changed_.size(); ++j) {
-            // Звенья одного параметра идут по порядку его значений.
-            if (!seen(j) || ladder_[j].knob == ladder_[i].knob) continue;
-            if (changed_[i] > changed_[j] * (1.f + ORDER_SLACK_FRAC) + ORDER_SLACK_PCT)
-                out.push_back({ i, j });
+    const u32 n = (u32)ladder_.size();
+    for (u32 i = 0; i < n; ++i)
+        for (u32 j = i + 1; j < n; ++j) {
+            // Звенья одного параметра идут по порядку его значений, а
+            // дальность и существа — в конце при любой заметности.
+            if (ladder_[j].knob == ladder_[i].knob || config::tuneKnobIsSight(ladder_[i].knob) ||
+                config::tuneKnobIsSight(ladder_[j].knob))
+                continue;
+            // Однозначно — только если ранняя заметнее во всех сценах,
+            // и хоть в одной она вообще видна.
+            bool always = true, anywhere = false;
+            for (u32 s = 0; s < scenes_ && always; ++s) {
+                if (unsettled(s, i) || unsettled(s, j)) { always = false; break; }
+                const f32 a = std::max(changedPct(s, i), 0.f), b = std::max(changedPct(s, j), 0.f);
+                anywhere |= a >= UNSEEN_PCT;
+                always = a > b * (1.f + ORDER_SLACK_FRAC) + ORDER_SLACK_PCT;
+            }
+            if (always && anywhere) out.push_back({ i, j });
         }
-    }
     return out;
 }
 
 bool LadderLook::passed() const {
     if (failed_ || !finished_) return false;
-    for (u32 i = 0; i < (u32)changed_.size(); ++i)
-        if (changed_[i] < 0.f || unsettled_[i]) return false;
-    return noisePct_ >= 0.f && noisePct_ <= NOISE_PCT && misordered().empty();
+    for (u32 s = 0; s < scenes_; ++s) {
+        if (noise_[s] < 0.f || noise_[s] > NOISE_PCT) return false;
+        for (u32 i = 0; i < (u32)ladder_.size(); ++i)
+            if (changed_[s][i] < 0.f || unsettled_[s][i]) return false;
+    }
+    return misordered().empty();
 }
 
 void LadderLook::report() const {
     if (failed_) return;
-    LOGI("заметность лестницы: доля точек кадра, сдвинутых ступенью на %u из 255 и больше; "
-         "ступеней: %zu, кадр %ux%u", DELTA, ladder_.size(), w_, h_);
+    LOGI("заметность лестницы: доля точек кадра, сдвинутых ступенью на %u из 255 и больше "
+         "(в скобках — «на глаз», после размытия %ux%u); ступеней: %zu, сцен: %u, кадр %ux%u",
+         DELTA, BLUR, BLUR, ladder_.size(), scenes_, w_, h_);
     for (u32 i = 0; i < (u32)ladder_.size(); ++i) {
-        const char* note = changed_[i] < 0.f            ? "  (не снята)"
-                         : unsettled_[i]                 ? "  (мир догружался)"
-                         : changed_[i] < UNSEEN_PCT      ? "  (в сцене не видно)"
-                                                         : "";
-        LOGI("  %2u  %-24s %6.2f%%  на глаз %6.2f%%%s", i + 1, ladderStepText(ladder_[i]).c_str(),
-             (double)std::max(changed_[i], 0.f), (double)std::max(eye_[i], 0.f), note);
-    }
-    LOGI("  контрольный повтор выбранной графики: %.3f%% (шум не больше %.2f%%)",
-         (double)noisePct_, (double)NOISE_PCT);
-
-    // Порядок по заметности — подсказка, как переставить лестницу:
-    // видимые по возрастанию, звенья параметра — в своём порядке.
-    {
-        std::vector<u32> order;
-        for (u32 i = 0; i < (u32)ladder_.size(); ++i) order.push_back(i);
-        std::stable_sort(order.begin(), order.end(), [&](u32 a, u32 b) {
-            if (ladder_[a].knob == ladder_[b].knob) return a < b;
-            return std::max(changed_[a], 0.f) < std::max(changed_[b], 0.f);
-        });
-        std::string list;
-        for (u32 i : order) {
-            if (!list.empty()) list += ", ";
-            list += ladderStepText(ladder_[i]);
+        std::string cells;
+        char buf[48];
+        for (u32 s = 0; s < scenes_; ++s) {
+            const f32 c = changed_[s][i];
+            if (c < 0.f) std::snprintf(buf, sizeof buf, "   не снята    ");
+            else std::snprintf(buf, sizeof buf, " %5.2f (%5.2f)%s", (double)c,
+                               (double)std::max(eye_[s][i], 0.f), unsettled_[s][i] ? "!" : " ");
+            cells += buf;
         }
-        LOGI("заметность лестницы: от незаметного к заметному — %s", list.c_str());
+        LOGI("  %2u  %-24s%s", i + 1, ladderStepText(ladder_[i]).c_str(), cells.c_str());
+    }
+    {
+        std::string cells;
+        char buf[32];
+        for (u32 s = 0; s < scenes_; ++s) {
+            std::snprintf(buf, sizeof buf, " %.3f", (double)noise_[s]);
+            cells += buf;
+        }
+        LOGI("  контрольный повтор выбранной графики по сценам, %%:%s (шум не больше %.2f%%)",
+             cells.c_str(), (double)NOISE_PCT);
     }
 
     if (passed()) {
-        LOGI("заметность лестницы: каждая видимая ступень не заметнее более поздней (допуск %.0f%% + "
-             "%.2f%% точек)", (double)(ORDER_SLACK_FRAC * 100.f), (double)ORDER_SLACK_PCT);
+        LOGI("заметность лестницы: ни одна ступень не заметнее более поздней во всех сценах "
+             "(допуск %.0f%% + %.2f%% точек)", (double)(ORDER_SLACK_FRAC * 100.f),
+             (double)ORDER_SLACK_PCT);
         return;
     }
-    if (noisePct_ < 0.f || noisePct_ > NOISE_PCT)
-        LOGE("заметность лестницы: ПРОВАЛ — замер шумит: повтор выбранной графики сдвинул %.3f%% точек",
-             (double)noisePct_);
-    for (u32 i = 0; i < (u32)ladder_.size(); ++i)
-        if (changed_[i] < 0.f || unsettled_[i])
-            LOGE("заметность лестницы: ПРОВАЛ — ступень %u (%s) %s", i + 1,
-                 ladderStepText(ladder_[i]).c_str(), changed_[i] < 0.f ? "не снята" : "снята в догрузку мира");
+    for (u32 s = 0; s < scenes_; ++s)
+        if (noise_[s] < 0.f || noise_[s] > NOISE_PCT)
+            LOGE("заметность лестницы: ПРОВАЛ — сцена %u шумит: повтор выбранной графики сдвинул "
+                 "%.3f%% точек", s + 1, (double)noise_[s]);
+    for (u32 s = 0; s < scenes_; ++s)
+        for (u32 i = 0; i < (u32)ladder_.size(); ++i)
+            if (changed_[s][i] < 0.f || unsettled_[s][i])
+                LOGE("заметность лестницы: ПРОВАЛ — сцена %u, ступень %u (%s) %s", s + 1, i + 1,
+                     ladderStepText(ladder_[i]).c_str(),
+                     changed_[s][i] < 0.f ? "не снята" : "снята в догрузку мира");
     for (const auto& [a, b] : misordered())
-        LOGE("заметность лестницы: ПРОВАЛ — ступень %u (%s, %.2f%%) заметнее более поздней %u (%s, %.2f%%)",
-             a + 1, ladderStepText(ladder_[a]).c_str(), (double)changed_[a], b + 1,
-             ladderStepText(ladder_[b]).c_str(), (double)changed_[b]);
+        LOGE("заметность лестницы: ПРОВАЛ — ступень %u (%s) во всех сценах заметнее более поздней "
+             "%u (%s)", a + 1, ladderStepText(ladder_[a]).c_str(), b + 1,
+             ladderStepText(ladder_[b]).c_str());
 }
 
 } // namespace render

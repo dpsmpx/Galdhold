@@ -80,6 +80,14 @@ void RenderSystem::prepareFrame(vk::Context& ctx,
 
     const auto ready = world.pollMeshesReady(render::ChunkRenderer::MAX_MESH_UPLOADS_PER_FRAME);
     chunkRenderer_.uploadChunks(ctx, world, ready);
+    // Снимкам заметности нужен мир целиком: не только без выгрузки
+    // мешей в этом кадре, но и без чанков в генерации и меширании —
+    // иначе они придут посреди цепочки. Очереди обходятся под замком,
+    // поэтому — только пока она идёт.
+    if (look_.active()) {
+        const world::VoxelWorld::QueueStats q = world.queueStats();
+        lookStreaming_ = q.generating > 0 || q.meshing > 0 || q.readyMeshes > 0;
+    }
 
     // Настройки графики — до всего, что от них зависит. Кадр, в котором
     // догружается мир, для замера не годится: он дороже обычного.
@@ -399,9 +407,9 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
         lookAsked_ = false;
         lookNoCapture_ = 0;
         ctx.setFrameCapture(true);
-        look_.start(ladder_);
-        LOGI("заметность лестницы: ступеней в лестнице: %zu, снимков: %u; мир стоит, интерфейса нет",
-             ladder_.size(), look_.shots());
+        look_.start(ladder_, lookScenes_);
+        LOGI("заметность лестницы: ступеней в лестнице: %zu, сцен: %u, снимков в сцене: %u; "
+             "интерфейса нет", ladder_.size(), look_.scenes(), look_.shotsPerScene());
     }
     if (ladderSweepPending_) {
         ladderSweepPending_ = false;
@@ -505,7 +513,7 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
         vk::Context::FrameCapture cap;
         if (lookAsked_ && ctx.takeFrameCapture(cap)) {
             lookAsked_ = false;
-            lookShotName_ = look_.shotName(look_.shot());
+            lookShotName_ = look_.shotName();
             if (look_.addShot(cap.rgba, cap.width, cap.height)) {
                 look_.report();
                 lookDone_ = true;
@@ -516,7 +524,7 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
             lookShot_ = std::move(cap.rgba);
             lookShotW_ = cap.width;
             lookShotH_ = cap.height;
-        } else if (!lookAsked_ && look_.wantShot(interval, uploading)) {
+        } else if (!lookAsked_ && look_.wantShot(interval, uploading || lookStreaming_)) {
             // Цепочку со снимками пересоздают — первые кадры она их не даёт.
             if (ctx.requestFrameCapture()) lookAsked_ = true;
             else if (++lookNoCapture_ > LadderLook::NO_CAPTURE_FRAMES) {
