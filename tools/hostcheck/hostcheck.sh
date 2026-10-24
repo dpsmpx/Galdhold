@@ -1245,6 +1245,37 @@ if [ -f /usr/share/vulkan/icd.d/lvp_icd.json ] || [ -n "${VK_ICD_FILENAMES:-}" ]
             exit 1
         fi
         echo "✓ Лестница графики: ступеней в лестнице ${LADDER_STEPS}, кадр от ${LADDER_TOP} до ${LADDER_LOW} мс, ни одна не дороже предыдущей"
+
+        # ---- Заметность лестницы на lavapipe ----
+        #
+        # Лестница снимает сперва то, что глаз почти не видит (Р15). Цену
+        # ступени хост мерит неверно, заметность — нет: это разница самих
+        # кадров. Развёртка заметности (render::LadderLook) снимает кадр
+        # выбранной графики и с каждой ступенью в четырёх сценах — день и
+        # вечер у деревни, ночь с факелами и дождём, лес (ответ автора
+        # 24 октября 2026), — пока мир стоит. Провал — повтор кадра
+        # разошёлся с первым (замер шумит), ступень не снята или ранняя
+        # ступень во всех сценах заметнее поздней. Около двух минут.
+        echo "==> Заметность лестницы на lavapipe..."
+        LOOK="$OUT/game-look"
+        rm -rf "$LOOK"; mkdir -p "$LOOK"
+        printf '[Game]\nlog_to_file=1\n\n[Render]\ngraphics_ladder_look=1\nexit_after_sweep=1\n' \
+            > "$LOOK/settings.cfg"
+        if ! VK_ICD_FILENAMES="${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/lvp_icd.json}" \
+                "$GAME_BUILD/galdhold" --headless 40000 --assets "$OUT" \
+                --assets "$PROJ/app/src/main/data" --data "$LOOK" > "$OUT/game-look.log" 2>&1; then
+            echo "✗ Заметность лестницы: прогон игры без окна не дошёл до конца (журнал: $OUT/game-look.log)"
+            exit 1
+        fi
+        if ! grep -q "заметность лестницы: ни одна ступень не заметнее" "$OUT/game-look.log"; then
+            echo "✗ Заметность лестницы:"
+            grep -hE "заметность лестницы|^\[.\] +[0-9]+  |контрольный повтор" "$OUT/game-look.log" |
+                head -40 | sed 's/^/    /'
+            echo "    снимки: $LOOK/ladder_look"
+            exit 1
+        fi
+        LOOK_STEPS=$(grep -oE "заметность лестницы: ступеней в лестнице: [0-9]+" "$OUT/game-look.log" | grep -oE "[0-9]+$")
+        echo "✓ Заметность лестницы: ступеней ${LOOK_STEPS}, сцен 4, повтор кадра совпал, ни одна ступень не заметнее более поздней во всех сценах"
     else
         echo "==> Кадр игры без окна: пропущено (нет cmake)"
     fi
