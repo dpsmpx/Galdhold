@@ -6741,6 +6741,11 @@ void testOneLayoutOnEveryScreen() {
         { ui::Screen::Bookshelf, -1, "полка книг" },
         { ui::Screen::Book, -1, "книга" },
         { ui::Screen::Map, -1, "карта" },
+        // Не входили в проверку до 24 октября 2026 (ROADMAP 3.3.3):
+        // новый мир — с экранной клавиатурой, разговор — с репликой и
+        // ответами кузнеца.
+        { ui::Screen::NewWorld, -1, "новый мир" },      { ui::Screen::IsoSnapshot, -1, "снимок мира" },
+        { ui::Screen::GenLayers, -1, "слои генерации" }, { ui::Screen::Dialogue, -1, "разговор" },
     };
     struct Sz { i32 w, h, dpi; bool pc; const char* name; };
     const Sz SIZES[] = {
@@ -6774,8 +6779,20 @@ void testOneLayoutOnEveryScreen() {
             if (sc.s == ui::Screen::Book) rig.sys.openBook(books::BOOK_GUIDE);
             if (sc.s == ui::Screen::Inventory && sc.tab == 100) rig.sys.selectedInvSlot = 0;
             else if (sc.tab >= 0) rig.sys.settingsTab = (ui::SettingsTab)sc.tab;
+            if (sc.s == ui::Screen::Dialogue)
+                if (auto* dlg = rig.pl.activeDialogue()) {
+                    dlg->nodes = npc::dialogues().get(npc::BLACKSMITH_RESONANCE_DIALOGUE).nodes;
+                    dlg->currentNodeId = dlg->nodes.empty() ? 0 : dlg->nodes.front().id;
+                    dlg->active = true;
+                    dlg->playerEntity = (u32)rig.pl.entity();
+                }
             rig.frame();
             rig.frame();
+            // Экран, который закрылся сам, сравнивал бы HUD под ним.
+            if (rig.sys.screen != sc.s) {
+                if (differ.size() < 400) { differ += " "; differ += sc.name; differ += " не открылся;"; }
+                continue;
+            }
             const auto z = zones(rig);
             auto& ref = sz.pc ? refPc : refTouch;
             if (ref.empty()) { ref = z; continue; }
