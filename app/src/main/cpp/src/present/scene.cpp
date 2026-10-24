@@ -11,6 +11,7 @@
 #include "../world/terrain.h"
 #include "../items/item_def.h"
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 namespace present {

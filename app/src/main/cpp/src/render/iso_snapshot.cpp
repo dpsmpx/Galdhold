@@ -18,6 +18,7 @@
 #include <cmath>
 #include <shared_mutex>
 #include <cstring>
+#include <memory>
 #include <vector>
 
 namespace render {

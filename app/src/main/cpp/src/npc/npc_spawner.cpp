@@ -20,6 +20,7 @@
 #include "../world/block_types.h"
 #include "../core/log.h"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <unordered_set>
 #include <utility>

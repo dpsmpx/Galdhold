@@ -4,6 +4,9 @@
  */
 #include "settings_sweep.h"
 #include <cstdio>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace config {
 
