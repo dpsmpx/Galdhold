@@ -432,9 +432,7 @@ float UiContext::wrappedHeight(const std::string& s, float maxWidth,
 float UiContext::wrappedHeightBound(const std::string& s, float maxWidth,
                                     float scale) const
 {
-    const float g = glyphPxBound(scale);
-    // Шаг строки — как lineStep: высота глифа и два пикселя шрифта.
-    return (float)wrapLines(s, maxWidth, g).size() * 9.f * g;
+    return (float)wrapLines(s, maxWidth, glyphPxBound(scale)).size() * lineStepBound(scale);
 }
 
 std::vector<std::string> UiContext::wrappedLines(const std::string& s, float maxWidth,

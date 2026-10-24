@@ -127,6 +127,8 @@ public:
     /// на 37,5 % мельче, чем на телефоне, основной текст — на 25 %
     /// крупнее, и ряды под ними съезжали на десяток точек.
     float textHeightBound(float scale) const { return 7.f * glyphPxBound(scale); }
+    /// Шаг строки с запасом — как lineStep, по glyphPxBound.
+    float lineStepBound(float scale) const { return 9.f * glyphPxBound(scale); }
     /// Шаг строки при переносе: высота глифа и два пикселя шрифта.
     float lineStep(float scale) const { return 9.f * glyphPx(scale); }
 
