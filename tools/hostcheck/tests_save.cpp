@@ -1406,7 +1406,7 @@ void testWorldsMenuCreateAndTransfer() {
 
         // Файл больше предела не читается в память целиком: чужой файл
         // в гигабайты на телефоне кончился бы вылетом (аудит ИБ, 3.7).
-        // Разреженный — места на диске он не занимает.
+        // Разреженный: на Linux места на диске он почти не занимает.
         const std::string huge = dir + "/huge" + save::EXPORT_EXT;
         {
             std::FILE* hf = std::fopen(huge.c_str(), "wb");
@@ -1427,6 +1427,7 @@ void testWorldsMenuCreateAndTransfer() {
             const std::string java = readSource("app/src/main/java/com/dpsmpx/galdhold/MainActivity.java");
             const std::string cpp  = readSource("app/src/main/cpp/src/save/save_export.h");
             check(java.find("MAX_WORLD_BYTES = 256L * 1024L * 1024L;") != std::string::npos &&
+                      java.find("if (total > MAX_WORLD_BYTES) break;") != std::string::npos &&
                       cpp.find("EXPORT_MAX_BYTES = 256ull * 1024ull * 1024ull;") != std::string::npos &&
                       save::EXPORT_MAX_BYTES == 256ull * 1024ull * 1024ull,
                   "предел копии на Android — тот же, что у загрузки");
@@ -1775,13 +1776,14 @@ void testFailedLoadKeepsOpenWorld() {
                                                save::TransferStatus::NoTarget,
                                                save::TransferStatus::ReadError,
                                                save::TransferStatus::WriteError,
-                                               save::TransferStatus::BadFile }) {
+                                               save::TransferStatus::BadFile,
+                                               save::TransferStatus::TooLarge }) {
             const char* text = config::T(save::transferText(st));
             if (text && *text && (lang != config::Language::English ||
                                   std::strcmp(text, save::transferStatusString(st)) != 0))
                 reasons.insert(text);
         }
-        check(reasons.size() == 5, lang == config::Language::Russian
+        check(reasons.size() == 6, lang == config::Language::Russian
                                        ? "отказ выгрузки и загрузки файлом — своей фразой (RU)"
                                        : "отказ выгрузки и загрузки файлом — своей фразой (EN)");
     }

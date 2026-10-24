@@ -72,6 +72,8 @@ def read_blobs(shas):
         proc.stdin.write(sha.encode() + b"\n")
         proc.stdin.flush()
         head = proc.stdout.readline().split()
+        if len(head) < 3:   # «<id> missing»: объекта в клоне нет
+            continue
         size = int(head[2])
         body = proc.stdout.read(size)
         proc.stdout.read(1)
@@ -116,8 +118,9 @@ def main():
     commits = git("rev-list", "--all").decode().split()
     shallow = os.path.exists(os.path.join(ROOT, ".git", "shallow"))
     allblobs = blobs()
+    tags = {r.rsplit("/tags/", 1)[1] for r in refs if "/tags/" in r}
     print(f"ссылок {len(refs)} (голов PR — {sum(r.startswith('refs/audit/pull/') for r in refs)}, "
-          f"тегов — {sum('/tags/' in r for r in refs)}), коммитов {len(commits)}, файлов-объектов "
+          f"тегов — {len(tags)}), коммитов {len(commits)}, файлов-объектов "
           f"{len(allblobs)}" + ("; клон с .git/shallow — проверьте, что граница не в своей истории"
                                 if shallow else ""))
 
@@ -135,6 +138,12 @@ def main():
         sha, _, body = chunk.strip("\n").partition("\0")
         if sha:
             scan_text(body, f"сообщение {sha[:10]}", findings)
+    # Аннотированные теги — своё сообщение и свой создатель.
+    tagged = git("for-each-ref", "--format=%(refname)%00%(contents)%01", "refs/tags", "refs/audit/tags")
+    for chunk in tagged.decode("utf-8", "replace").split("\x01"):
+        ref, _, body = chunk.strip("\n").partition("\0")
+        if ref and body:
+            scan_text(body, f"тег {ref}", findings)
     print(f"\nСекреты и файлы ключей: {len(findings)}")
     for rule, what, where, line in findings:
         blob = re.search(r"\[([0-9a-f]{10})\]", where)
@@ -143,7 +152,12 @@ def main():
 
     # ---- Адреса и имена в метаданных коммитов ----
     people = collections.Counter()
-    for line in git("log", "--all", "--format=%an\t%ae%n%cn\t%ce").decode("utf-8", "replace").splitlines():
+    log = git("log", "--all", "--format=%an\t%ae%n%cn\t%ce").decode("utf-8", "replace").splitlines()
+    log += git("for-each-ref", "--format=%(taggername)\t%(taggeremail:trim)", "refs/tags",
+               "refs/audit/tags").decode("utf-8", "replace").splitlines()
+    for line in log:
+        if not line.strip():
+            continue  # лёгкий тег — создателя нет
         name, _, addr = line.partition("\t")
         people[(name, mask_address(addr), bool(NOREPLY.search(addr)))] += 1
     print(f"\nАвторы и коммитеры (адрес замаскирован; noreply — служебный): {len(people)}")
@@ -158,7 +172,10 @@ def main():
         if ext in RASTER or ext in BUILT:
             kinds[ext][0] += 1
             kinds[ext][1] += size
-    main_objects = set(git("rev-list", "--objects", "origin/main").decode().split()[::2]) \
+    # Строка rev-list --objects — «id» или «id путь», а путь бывает с
+    # пробелами: id — первое слово строки.
+    main_objects = {line.split(" ", 1)[0] for line in
+                    git("rev-list", "--objects", "origin/main").decode("utf-8", "replace").splitlines()} \
         if "refs/remotes/origin/main" in refs else set()
     big = sorted(((size, path, sha) for sha, (path, size) in allblobs.items() if size >= limit), reverse=True)
     print(f"\nДвоичное по типам (растр и сборки): {len(kinds)} типов")

@@ -31,7 +31,10 @@ public class MainActivity extends EngineActivity {
     private static final String TAG = "Galdhold";
     private static final int REQ_PICK_WORLD = 0x5701;
 
-    /** Куда кладётся выбранный файл: игра читает его уже оттуда. */
+    /** Куда кладётся выбранный файл: игра читает его уже оттуда — из
+     *  каталога кэша, а не файлов приложения: копия нужна до загрузки,
+     *  в резервную копию Android кэш не уходит, а система чистит его
+     *  сама (аудит ИБ, Б5). */
     private static final String PICKED_NAME = "picked_world.ghwrld";
 
     /** Предел копии — тот же, что у загрузки мира (save::EXPORT_MAX_BYTES,
@@ -87,7 +90,7 @@ public class MainActivity extends EngineActivity {
         // лежать в облаке, на карте или в чужом приложении, и
         // открывать его позже по URI уже будет нельзя — разрешение
         // действует до конца этого вызова.
-        File out = new File(getFilesDir(), PICKED_NAME);
+        File out = new File(getCacheDir(), PICKED_NAME);
         InputStream in = null;
         OutputStream os = null;
         try {

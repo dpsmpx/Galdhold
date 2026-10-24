@@ -29,7 +29,7 @@ if [ -f "$DIR/gradle/wrapper/gradle-wrapper.jar" ]; then
 fi
 
 DIST_URL=$(sed -n 's/^distributionUrl=//p' "$PROPS" | sed 's|\\:|:|g')
-DIST_SHA=$(sed -n 's/^distributionSha256Sum=//p' "$PROPS" | tr -d '[:space:]')
+DIST_SHA=$(sed -n 's/^distributionSha256Sum=//p' "$PROPS" | tr -d '[:space:]' | tr 'A-F' 'a-f')
 VERSION=$(echo "$DIST_URL" | sed -n 's|.*/gradle-\([0-9.]*\)-.*|\1|p')
 HOME_DIR="${GRADLE_USER_HOME:-$HOME/.gradle}"
 TARGET="$HOME_DIR/wrapper/dists/gradle-$VERSION"
@@ -49,8 +49,12 @@ if [ ! -x "$TARGET/bin/gradle" ]; then
     if [ -n "$DIST_SHA" ]; then
         if command -v sha256sum >/dev/null 2>&1; then
             GOT=$(sha256sum "$TMP" | cut -d' ' -f1)
-        else
+        elif command -v shasum >/dev/null 2>&1; then
             GOT=$(shasum -a 256 "$TMP" | cut -d' ' -f1)
+        else
+            echo "gradlew: нечем сверить хэш дистрибутива — нужен sha256sum или shasum" >&2
+            rm -rf "$TARGET"
+            exit 1
         fi
         if [ "$GOT" != "$DIST_SHA" ]; then
             echo "gradlew: хэш дистрибутива не сошёлся с distributionSha256Sum — архив удалён" >&2

@@ -85,7 +85,6 @@ path_prefixes = ["docs/", "tools/", "ROADMAP/"]
 # AGENT_PROCESS_PROPOSALS.md — текст автора, записанный как есть
 historical = ["docs/CHANGELOG.md", "docs/audits/**", "docs/archive/**", "docs/direction/AGENT_PROCESS_PROPOSALS.md"]
 planned = [
-  { path = "docs/audits/SECURITY_AUDIT.md", reason = "итог полного аудита ИБ — ROADMAP/ROADMAP.md, задача 6" },
   { path = "docs/SCRIPTING.md", reason = "описание скриптового языка — ROADMAP/Детерминированный скриптовый язык.md" },
 ]
 
