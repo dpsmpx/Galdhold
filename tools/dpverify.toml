@@ -129,6 +129,13 @@ run = ["python3", "tools/hostcheck/lookup.py", "--self-check"]
 level = "static"
 
 [[command]]
+# Хук границ задачи (.claude/settings.json, PostToolUse; 3.1.2, шаг 3): молчит без
+# границ и в них, о постороннем файле напоминает один раз, с причиной — молчит.
+id = "project.scope-selfcheck"
+run = ["python3", "tools/hostcheck/scope_check.py", "--self-check"]
+level = "static"
+
+[[command]]
 # Предметная часть бывшего run.sh (Р21). brief.py — журнал целиком в build/logs,
 # итог — шаги, пропуски и сумма «итог: N из M проверок» всех программ проверок.
 id = "project.hostcheck"

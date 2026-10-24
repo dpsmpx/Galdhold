@@ -154,6 +154,7 @@ DPV_STATIC = [
     ["check_progress.py"],
     ["affected.py", "--self-check"],
     ["lookup.py", "--self-check"],
+    ["scope_check.py", "--self-check"],
 ]
 
 
