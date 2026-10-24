@@ -40,19 +40,34 @@ DialogueLayout UiSystem::dialogueLayoutAt(f32 panelW, const std::string& text, u
 
     // Колонок столько, чтобы ответы поместились: в одну — пока влезает,
     // иначе в две, в три. Ширины у ответов в избытке, высоты — нет.
+    //
+    // Решает реплика с запасом на округление пикселя шрифта, а не
+    // настоящая: на 4:3 основной текст в точках на четверть крупнее,
+    // чем на телефоне, длинная реплика выходила на строку-две длиннее,
+    // ответы там уходили в две колонки, а панель — во всю ширину (Р16;
+    // решение автора 24 октября 2026). Оценка не меньше настоящей: что
+    // поместилось по ней, поместится и так.
+    const f32 nameBound = hasName ? ui_.textHeightBound(theme::TEXT_LABEL)
+                                    + layout_.dp(theme::SPACE_M_DP)
+                                  : 0.f;
+    const f32 aboveBound = pad + nameBound + ui_.wrappedHeightBound(text, D.textW, theme::TEXT_BODY)
+                         + layout_.dp(theme::SPACE_L_DP);
     const f32 maxH = layout_.dialoguePanelMaxH();
     D.cols = 1;
     while (D.cols < HudLayout::DIALOGUE_MAX_COLS &&
-           above + layout_.dialogueChoicesH(choiceCount, D.cols) + pad > maxH)
+           aboveBound + layout_.dialogueChoicesH(choiceCount, D.cols) + pad > maxH)
         ++D.cols;
 
-    D.panel = layout_.dialoguePanelFor(
-        above + layout_.dialogueChoicesH(choiceCount, D.cols) + pad, panelW);
+    const f32 choicesH = layout_.dialogueChoicesH(choiceCount, D.cols);
+    D.panel = layout_.dialoguePanelFor(above + choicesH + pad, panelW);
     D.textX = D.panel.x + pad;
     D.nameY = D.panel.y + pad;
     D.textY = D.nameY + nameH;
 
-    const f32 choicesY = D.panel.y + above;
+    // Ответы — от низа панели: низ у неё на любом экране один, а верх
+    // идёт за настоящей репликой. Не влезло и в три колонки — ответы
+    // под репликой, лишние отбрасываются ниже.
+    const f32 choicesY = std::max(D.panel.y + above, D.panel.y + D.panel.h - pad - choicesH);
     for (u32 i = 0; i < choiceCount; ++i) {
         const Rect r = layout_.dialogueChoice(D.panel, choicesY, i, D.cols);
         if (r.y + r.h > D.panel.y + D.panel.h - pad + 0.5f) break;   // не влезло

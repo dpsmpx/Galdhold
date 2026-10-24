@@ -643,7 +643,7 @@ BindsLayout UiSystem::bindsLayout() const {
     // Строки шапки и состояния — в точках, с запасом на округление
     // пикселя шрифта: одни на любом экране (Р16). По округлённой на
     // этом экране таблица на 4:3 съезжала на дюжину точек.
-    const f32 lineH = layout_.dp(9.f * (theme::TEXT_LABEL * theme::TEXT_DP_PER_UNIT + 0.5f));
+    const f32 lineH = ui_.lineStepBound(theme::TEXT_LABEL);
     L.keys = desktop_;
 
     // Таблица — по содержимому, а не во всю область: имя действия
