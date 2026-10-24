@@ -32,6 +32,16 @@ u32 saveCardCols(const HudLayout& L, const Rect& area) {
     while (cols > 1 && (area.w - gap * (f32)(cols - 1)) / (f32)cols < minW) --cols;
     return cols;
 }
+
+/// Высота строки текста ступени `scale` в точках — одна на любом экране
+/// (Р16): с запасом на округление пикселя шрифта (до полупикселя на
+/// строку пикселей при точке от пикселя), а не по округлённой на этом
+/// экране. Ряды под строками текста по округлённой съезжали на 4:3 на
+/// десяток точек: подпись там в точках на 37,5 % мельче, чем на
+/// телефоне, основной текст — на 25 % крупнее.
+constexpr f32 textLineDp(f32 scale) {
+    return 7.f * (scale * theme::TEXT_DP_PER_UNIT + 0.5f);
+}
 } // namespace
 
 void UiSystem::drawSaveLoadScreen(player::Player& player) {
@@ -217,7 +227,7 @@ void UiSystem::tellUnopenable(const save::SlotMeta& meta) {
 // округлённой карточка на 4:3 выходила на десять точек выше, и в окно
 // влезало другое число рядов.
 f32 UiSystem::saveCardHeightDp() const {
-    const f32 line = 7.f * (theme::TEXT_LABEL * theme::TEXT_DP_PER_UNIT + 0.5f) + theme::SPACE_XS_DP;
+    const f32 line = textLineDp(theme::TEXT_LABEL) + theme::SPACE_XS_DP;
     const f32 dp = theme::SPACE_M_DP * 2.f + line * 4.f - theme::SPACE_XS_DP;
     return std::max(ui::HudLayout::SAVE_CARD_H_DP, dp);
 }
@@ -789,7 +799,7 @@ UiSystem::GenLayersLayout UiSystem::genLayersLayout() const {
     const f32 pad = layout_.dp(theme::PANEL_PAD_DP);
     const f32 gap = layout_.dp(theme::SPACE_M_DP);
     const f32 colGap = layout_.dp(theme::SPACE_L_DP);
-    const f32 infoH = ui_.textHeight(theme::TEXT_LABEL) * 2.f + layout_.dp(theme::SPACE_XS_DP);
+    const f32 infoH = layout_.dp(textLineDp(theme::TEXT_LABEL) * 2.f + theme::SPACE_XS_DP);
 
     // Карта — квадрат слева, насколько позволяет высота и чуть больше
     // половины ширины: справа нужно место под три ряда кнопок.
@@ -1078,14 +1088,14 @@ void UiSystem::drawIsoSnapshotScreen() {
         std::snprintf(buf, sizeof(buf), "%s: %d, %d",
                       T(StrKey::Iso_Center), iso.centerX, iso.centerZ);
         ui_.text(buf, leftX, y, theme::TEXT_LABEL, theme::TextSecondary);
-        y += ui_.textHeight(theme::TEXT_LABEL) + gap;
+        y += layout_.dp(textLineDp(theme::TEXT_LABEL)) + gap;
     }
 
     // ---- Размер области ----
     {
         ui_.text(T(StrKey::Iso_Size), leftX, y, theme::TEXT_LABEL,
                  theme::TextSecondary);
-        y += ui_.textHeight(theme::TEXT_LABEL) + layout_.dp(theme::SPACE_XS_DP);
+        y += layout_.dp(textLineDp(theme::TEXT_LABEL)) + layout_.dp(theme::SPACE_XS_DP);
 
         // Шаг ступенями: 16..512 удваивается не всегда, поэтому
         // список фиксированный — так игрок не подбирает число
@@ -1139,7 +1149,7 @@ void UiSystem::drawIsoSnapshotScreen() {
     {
         ui_.text(T(StrKey::Iso_View), leftX, y, theme::TEXT_LABEL,
                  theme::TextSecondary);
-        y += ui_.textHeight(theme::TEXT_LABEL) + layout_.dp(theme::SPACE_XS_DP);
+        y += layout_.dp(textLineDp(theme::TEXT_LABEL)) + layout_.dp(theme::SPACE_XS_DP);
 
         const config::StrKey names[4] = {
             StrKey::Iso_North, StrKey::Iso_East,
@@ -1193,7 +1203,7 @@ void UiSystem::drawIsoSnapshotScreen() {
         }
         if (msg) {
             ui_.text(msg, leftX, y, theme::TEXT_BODY, col);
-            y += ui_.textHeight(theme::TEXT_BODY) + layout_.dp(theme::SPACE_XS_DP);
+            y += layout_.dp(textLineDp(theme::TEXT_BODY)) + layout_.dp(theme::SPACE_XS_DP);
         }
 
         if (busy) {
@@ -1211,10 +1221,10 @@ void UiSystem::drawIsoSnapshotScreen() {
             char buf[256];
             std::snprintf(buf, sizeof(buf), "%ux%u", iso.outW, iso.outH);
             ui_.text(buf, leftX, y, theme::TEXT_CAPTION, theme::TextSecondary);
-            y += ui_.textHeight(theme::TEXT_CAPTION) + layout_.dp(theme::SPACE_XS_DP);
+            y += layout_.dp(textLineDp(theme::TEXT_CAPTION)) + layout_.dp(theme::SPACE_XS_DP);
             ui_.text(iso.savedPath, leftX, y, theme::TEXT_CAPTION,
                      theme::TextSecondary);
-            y += ui_.textHeight(theme::TEXT_CAPTION) + gap;
+            y += layout_.dp(textLineDp(theme::TEXT_CAPTION)) + gap;
         }
     }
 
