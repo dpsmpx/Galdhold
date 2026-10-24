@@ -399,6 +399,7 @@ void testPresentationRuns();
 void testCameraRiseIsBounded();
 void testPresentationScreen();
 void testTextIsReadableAndFits();
+void testTextInExtremeStates();
 extern bool g_contentLoaded;
 
 
@@ -830,6 +831,7 @@ int main(int argc, char** argv) {
     RUN(testCameraRiseIsBounded);
     RUN(testPresentationScreen);
     RUN(testTextIsReadableAndFits);
+    RUN(testTextInExtremeStates);
 
     return summary();
 }

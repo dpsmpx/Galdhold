@@ -213,6 +213,19 @@ float UiContext::fitScale(const std::string& s, float maxW, float scale,
     return g == glyphPx(scale) ? scale : g / textUnitPx_;
 }
 
+float UiContext::fitWrappedScale(const std::string& s, float maxW, float maxH, float scale,
+                                 float floor) const {
+    const float top = glyphPx(scale), low = glyphPx(floor);
+    for (float g = top; g >= low; g -= 1.f) {
+        const float k = g == top ? scale : g / textUnitPx_;
+        if (wrappedHeight(s, maxW, k) > maxH) continue;
+        bool fits = true;
+        for (const std::string& line : wrappedLines(s, maxW, k)) fits = fits && textWidth(line, k) <= maxW;
+        if (fits) return k;
+    }
+    return floor;
+}
+
 void UiContext::text(const std::string& s, float x, float y, float scale, UiColor c) {
     const float g = glyphPx(scale);
     // Строка начинается с целого пикселя: иначе при ровном размере
