@@ -3271,7 +3271,14 @@ struct Engine final : platform::App {
             npcSpawner->settlements().setTime(dayCycle.worldSeconds());
             npcSpawner->setWide(wide);
             npcSpawner->update(*world, registry, participants_, worldSeed, dt);
+            // Сорванное игроком у колодца — растением меньше и в
+            // зарослях деревни (ROADMAP 3.4.14, шаг 8): запись уже
+            // догнала этот такт.
+            for (const glm::ivec3& c : player->takePlantsTaken())
+                npcSpawner->settlements().plantTaken(c);
             npc::updateNpcs(*world, registry, participants_, dayCycle, dt);
+        } else {
+            player->takePlantsTaken();
         }
         lap(dbg::SimNpcsMs);
         // Ловушки: сперва заводим и перезаряжаем, потом смотрим,

@@ -1381,6 +1381,7 @@ bool Player::cutBush(world::ChunkManager& world, const world::ChunkManager::Plan
     std::vector<items::ItemStack> drops;
     items::plantCutDrops(bush.kind, was, drops, harvestKey(bush.cell));
     dropHarvest(glm::vec3(bush.cell) + glm::vec3(0.5f, 0.4f, 0.5f), drops, 1);
+    if (items::plantPickable(bush.kind, was)) plantsTaken_.push_back(bush.cell);
     if (plan.place == items::ToolPlace::Slot)         wearSlot(plan.slot, 1);
     else if (plan.place == items::ToolPlace::Wielded) wearWeapon(1);
     return true;
@@ -1404,6 +1405,7 @@ bool Player::pickPlant(world::ChunkManager& world) {
     const glm::vec3 at = glm::vec3(p.cell) + glm::vec3(0.5f, 0.3f, 0.5f);
     dropHarvest(at, drops, 1);
     gathered_ = { true, p.kind, at };
+    plantsTaken_.push_back(p.cell);
     if (auto* g = reg_->get<Gesture>(entity_)) g->reach = 1.f;
     look_.hasPlant = false;
     return true;

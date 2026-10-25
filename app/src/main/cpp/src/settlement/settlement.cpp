@@ -1755,6 +1755,22 @@ bool Settlements::gatherPick(SettlementId home, u64 residentKey, world::FloraKin
     return true;
 }
 
+bool Settlements::plantTaken(const glm::ivec3& cell) {
+    const f32 radius = items::gathering().villagers.radius;
+    for (auto& [id, s] : built_) {
+        const f32 dx = (f32)(cell.x - s.site.center.x), dz = (f32)(cell.z - s.site.center.z);
+        if (dx * dx + dz * dz > radius * radius) continue;
+        Site* t = s.siteOf(SiteKind::Thicket);
+        if (!t) return false;
+        if (t->amount > 0) {
+            --t->amount;
+            s.touched = true;
+        }
+        return true;
+    }
+    return false;
+}
+
 std::vector<Stock> Settlements::dropCarried(SettlementId home, u64 residentKey) {
     std::vector<Stock> out;
     auto it = built_.find(home);
