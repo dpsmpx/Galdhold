@@ -47,11 +47,14 @@ enum {
     AMOTION_EVENT_AXIS_HAT_Y = 16,
     AMOTION_EVENT_AXIS_LTRIGGER = 17,
     AMOTION_EVENT_AXIS_RTRIGGER = 18,
+    AMOTION_EVENT_AXIS_GAS = 22,
+    AMOTION_EVENT_AXIS_BRAKE = 23,
 };
 float AMotionEvent_getAxisValue(const AInputEvent* e, int32_t axis, size_t idx);
 
 int32_t AKeyEvent_getAction(const AInputEvent* e);
 int32_t AKeyEvent_getKeyCode(const AInputEvent* e);
+int32_t AKeyEvent_getRepeatCount(const AInputEvent* e);
 int32_t AMotionEvent_getAction(const AInputEvent* e);
 size_t  AMotionEvent_getPointerCount(const AInputEvent* e);
 int32_t AMotionEvent_getPointerId(const AInputEvent* e, size_t idx);

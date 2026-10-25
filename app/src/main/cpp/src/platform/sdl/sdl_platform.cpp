@@ -472,7 +472,6 @@ void runSdl(SdlPlatform& platform, App& a) {
     a.onWindowInit();
 
     PadState sticks;
-    std::vector<Key> released;
     bool mouseDown = false;
     bool minimized = false;
     bool quit = false;
@@ -482,6 +481,8 @@ void runSdl(SdlPlatform& platform, App& a) {
         return d > 0.f ? d : 1.f;
     };
     auto sendSticks = [&]() { if (a.acceptsInput()) a.onPadAxes(sticks.sum()); };
+    // Кнопки геймпада: смены состояния — приложению, пока оно берёт ввод.
+    auto sendPad = [&](Key k, bool down) { if (a.acceptsInput()) a.onKey(k, down); };
 
     while (!quit) {
         SDL_Event e;
@@ -620,24 +621,21 @@ void runSdl(SdlPlatform& platform, App& a) {
                 // Геймпад отключился (сел, ушёл из Bluetooth): закрыть,
                 // стики — в ноль, нажатое — отпустить. Иначе персонаж шёл
                 // бы, камера крутилась, а курок «держал» защиту до
-                // переподключения (Н9).
+                // переподключения (Н9). Дальше — приложению (игра встаёт
+                // на паузу).
                 case SDL_EVENT_GAMEPAD_REMOVED:
                     if (SDL_Gamepad* pad = SDL_GetGamepadFromID(e.gdevice.which))
                         SDL_CloseGamepad(pad);
                     LOGI("SDL: геймпад отключён");
-                    sticks.padRemoved(released);
-                    for (Key k : released) a.onKey(k, false);
-                    sticksChanged = true;
+                    sticks.padRemoved([&](Key k, bool) { a.onKey(k, false); });
+                    sendSticks();   // стики в ноль — до паузы
+                    if (a.acceptsInput()) a.onPadRemoved();
                     break;
                 case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
                 case SDL_EVENT_GAMEPAD_BUTTON_UP: {
                     Key k;
                     if (!gamepadKey(e.gbutton.button, k)) break;
-                    const bool down = e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
-                    // Отпускание помнится и тогда, когда приложение ввод
-                    // не берёт: иначе отключение отпустило бы её второй раз.
-                    sticks.button(k, down);
-                    if (a.acceptsInput()) a.onKey(k, down);
+                    sticks.buttons.button(k, e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN, sendPad);
                     break;
                 }
                 case SDL_EVENT_GAMEPAD_AXIS_MOTION: {
@@ -648,13 +646,11 @@ void runSdl(SdlPlatform& platform, App& a) {
                         case SDL_GAMEPAD_AXIS_RIGHTX: sticks.pad.rx = v; break;
                         case SDL_GAMEPAD_AXIS_RIGHTY: sticks.pad.ry = v; break;
                         case SDL_GAMEPAD_AXIS_LEFT_TRIGGER:
-                        case SDL_GAMEPAD_AXIS_RIGHT_TRIGGER: {
-                            // Курок — кнопка: нажат, когда выжат наполовину.
-                            const bool left = e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER;
-                            if (sticks.trigger(left, v) && a.acceptsInput())
-                                a.onKey(left ? Key::PadL2 : Key::PadR2, left ? sticks.l2 : sticks.r2);
+                        case SDL_GAMEPAD_AXIS_RIGHT_TRIGGER:
+                            // Курок — кнопка (PadButtons::trigger).
+                            sticks.buttons.trigger(e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER,
+                                                   v, sendPad);
                             break;
-                        }
                         default: break;
                     }
                     sticksChanged = true;

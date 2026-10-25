@@ -119,8 +119,8 @@ constexpr const char* LEGAL_NOTICES_FILE = "THIRD_PARTY_NOTICES.txt";
 /// сохранения, выход в меню, — стоят значками в строке заголовка
 /// (PauseLayout), и в этом списке их нет.
 enum class MenuGroup : u8 {
-    Character,   ///< развитие персонажа: атрибуты, навыки
-    World,       ///< мир вокруг: репутация у фракций
+    Character,   ///< персонаж: сумка, атрибуты, навыки
+    World,       ///< мир вокруг: журнал заданий, карта, репутация у фракций
     Library,     ///< библиотека: «Книги» — полка книг (ROADMAP 3.3.9);
                  ///< справка — книга-гайд на ней, своей кнопки у неё нет
 };
@@ -528,6 +528,10 @@ public:
     /// Видны ли на HUD круглые кнопки — играют пальцем (К5, W3).
     /// Пояс обходит их, только пока они видны (И15).
     void setPadOnHud(bool on) { padOnHud_ = on; layout_.setPadOnHud(on); }
+    /// Последний ввод — геймпад: на HUD — подсказки крестовины.
+    void setPadPlay(bool on) { padPlay_ = on; }
+    /// Значки крестовины последнего кадра (drawPadPlayHints) — для проверок.
+    const std::vector<Rect>& padHintRects() const { return padHintRects_; }
 
     /// Единственный источник геометрии: и отрисовка, и касание.
     const HudLayout& layout() const { return layout_; }
@@ -1541,6 +1545,9 @@ public:
     /// Колесо мыши над картой крупно: масштаб к точке под курсором.
     /// false — курсор не над ней.
     bool mapWheel(f32 dy);
+    /// Стики на карте крупно (3.5.6): x, y — левый (вправо, вперёд) ведёт
+    /// карту, zoom — правый по вертикали (вниз — дальше), к середине.
+    void mapStick(f32 x, f32 y, f32 zoom, f32 dt);
     /// Размер выбранной кнопки на шаг больше (`dir` > 0) или меньше.
     void layoutResize(i32 dir);
     static constexpr f32 LAYOUT_SIZE_STEP = 0.1f;
@@ -2098,6 +2105,8 @@ private:
     SafeInsets safe_{};              ///< вырез камеры: setSafeInsets
     bool       desktop_ = false;     ///< монитор: setDesktop
     bool       padOnHud_ = true;     ///< круглые кнопки на HUD: setPadOnHud
+    bool       padPlay_ = false;     ///< играют геймпадом: setPadPlay
+    std::vector<Rect> padHintRects_; ///< значки крестовины кадра
 
     /// Подсказки кнопок HUD (И19).
     f32        hudHold_[HUD_HINT_COUNT] = {};
@@ -2343,6 +2352,14 @@ private:
     /// Полоса подсказок внизу: что нажать, чтобы выбрать, вернуться,
     /// листать вкладки и менять значение (К5, W6).
     void   drawNavHints();
+    /// Значок крестовины в квадрате box: крест контуром, стороны из lit
+    /// (DPAD_*) — закрашены.
+    static constexpr u8 DPAD_UP = 1, DPAD_DOWN = 2, DPAD_LEFT = 4, DPAD_RIGHT = 8;
+    void   drawDpadGlyph(f32 x, f32 y, f32 box, u8 lit, UiColor on, UiColor off);
+    /// Крестовина в игре, пока играют геймпадом (решение автора
+    /// 25 октября 2026): ←/→ — у пояса, ↓ — у кнопки сумки, ↑ — у
+    /// миникарты.
+    void   drawPadPlayHints();
     NavSource navSource_ = NavSource::Pad;
     /// Чем нажали последнюю зону: от этого зависит, открыть ли
     /// экранную клавиатуру по нажатию на поле.

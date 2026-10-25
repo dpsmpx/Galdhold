@@ -38,6 +38,10 @@ constexpr f32 MAP_FIT_MARGIN = 1.1f;
 /// Щелчок колеса — во столько раз ближе или дальше; кнопки «+» и «−» —
 /// вдвое.
 constexpr f32 MAP_WHEEL_STEP = 1.25f;
+/// Стик на карте крупно: доля ширины карты в секунду при полном наклоне
+/// и во сколько раз за секунду меняется масштаб.
+constexpr f32 MAP_STICK_SPEED = 0.6f;
+constexpr f32 MAP_STICK_ZOOM = 2.f;
 constexpr f32 MAP_BUTTON_STEP = 2.f;
 /// Описание места не шире: дальше строки переносятся.
 constexpr f32 MAP_INFO_MAX_W_DP = 240.f;
@@ -525,6 +529,16 @@ void UiSystem::mapPan(f32 dx, f32 dy) {
     if (!mapCamSet_) return;
     // Север вверху: вправо по экрану — +X мира, вниз — +Z.
     mapOrigin_ -= glm::vec2(dx, dy) / mapScale();
+}
+
+void UiSystem::mapStick(f32 x, f32 y, f32 zoom, f32 dt) {
+    if (screen != Screen::Map || dt <= 0.f) return;
+    const Rect a = mapScreenArea();
+    // Полный наклон — больше половины ширины карты в секунду: через всю
+    // за пару секунд, а наклон чуть-чуть — точно к метке.
+    const f32 v = a.w * MAP_STICK_SPEED * dt;
+    if (x != 0.f || y != 0.f) mapPan(-x * v, y * v);
+    if (zoom != 0.f) mapZoomAt(std::pow(MAP_STICK_ZOOM, zoom * dt), a.x + a.w * 0.5f, a.y + a.h * 0.5f);
 }
 
 bool UiSystem::mapWheel(f32 dy) {

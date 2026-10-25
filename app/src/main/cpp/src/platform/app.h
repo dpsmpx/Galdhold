@@ -45,6 +45,10 @@ public:
     virtual void onPadAxes(const PadAxes& a) = 0;
     /// false — кнопка не нужна, пусть её обработает система.
     virtual bool onKey(Key k, bool down) = 0;
+    /// Геймпад отключился (сел, ушёл из Bluetooth). Нажатое на нём
+    /// платформа уже отпустила (onKey(k, false)), стики — в нуле
+    /// (onPadAxes); здесь — что делать дальше (например, пауза).
+    virtual void onPadRemoved() {}
 
     // ---- Клавиатура, мышь и набор текста (компьютер) ----
     //
