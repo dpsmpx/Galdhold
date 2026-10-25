@@ -21,6 +21,7 @@
 #include "../content/random_streams.h"
 #include "../settlement/settlement.h"
 #include "../quests/quest.h"
+#include "../items/gathering.h"
 #include <cmath>
 #include <algorithm>
 #include <vector>
@@ -56,6 +57,9 @@ constexpr f32 IDLE_MIN = 2.0f;
 constexpr f32 WORK_SECONDS  = 12.f;
 constexpr f32 WORK_GIVE_UP  = 180.f;
 constexpr f32 WORK_ARRIVE   = 1.6f;
+/// Сколько житель рвёт одно растение у колодца — как рука игрока.
+constexpr f32 GATHER_SECONDS = 1.5f;
+
 constexpr f32 IDLE_MAX = 5.0f;
 constexpr f32 WANDER_RADIUS = 6.f;
 physics::CreatureBody bodyOf(const NpcDef& def) {
@@ -540,6 +544,7 @@ void updateNpcs(world::ChunkManager& world,
         {
             if (threatNear(reg, pos, 10.f).valid()) {
                 ai->state = NpcAI::Flee;
+                ai->gathering = false;
                 ai->stateTime = 0.f;
             }
         }
@@ -612,9 +617,37 @@ void updateNpcs(world::ChunkManager& world,
                 // Вернулся в мир с грузом в руках (ушёл из виду по
                 // дороге) — он дома: груз на склад.
                 settlements->deliver(tag->home, tag->persistKey);
+                // Утро — к растениям у колодца (ROADMAP 3.4.14, шаг 8;
+                // решение автора 25 октября 2026): кому сбор выпал в эти
+                // сутки, идёт к тому растению, которое сорвала бы и
+                // полночь, — первому спелому в порядке суток.
+                glm::vec3 well;
+                u64 gday = 0;
+                if (!def.defender && settlements->gatherOrder(tag->home, tag->persistKey, well, gday) &&
+                    ai->gatherDay != gday) {
+                    ai->gatherDay = gday;
+                    settlement::GatherPlant p;
+                    if (settlements->gatherTarget(tag->home, p)) {
+                        ai->gathering = true;
+                        ai->plantCell = p.cell;
+                        ai->plantKind = (u8)p.kind;
+                        ai->plantVariant = p.variant;
+                        // Не больше остатка нормы суток: вернувшийся в мир
+                        // житель выходит снова, а норма — одна на всех.
+                        ai->plantsLeft = (u8)std::min(items::gathering().villagers.plants,
+                                                      settlements->gatherLeft(tag->home));
+                        ai->state = NpcAI::Work;
+                        ai->workPhase = NpcAI::ToSite;
+                        ai->workSpot = glm::vec3(ai->plantCell) + glm::vec3(0.5f, 0.f, 0.5f);
+                        ai->stateTime = 0.f;
+                        ai->repathCooldown = 0.f;
+                        break;
+                    }
+                }
                 glm::vec3 spot;
                 bool atHome = false;
                 if (settlements->workOrder(tag->home, tag->persistKey, spot, &atHome)) {
+                    ai->gathering = false;
                     ai->state = NpcAI::Work;
                     ai->workPhase = NpcAI::ToSite;
                     // У себя — там, где стоит его сущность: хозяина
@@ -829,6 +862,7 @@ void updateNpcs(world::ChunkManager& world,
             // отведённое — бросает: сутки за него посчитает полночь.
             if (!settlements || ai->stateTime > WORK_GIVE_UP) {
                 ai->state = NpcAI::Idle;
+                ai->gathering = false;
                 ai->stateTime = 0.f;
                 ai->path.clear();
                 ai->pathIndex = 0;
@@ -845,6 +879,30 @@ void updateNpcs(world::ChunkManager& world,
                 // посреди боя значило бы увести стаю в деревню.
                 if (ai->holdAtWork) ai->stateTime = 0.f;
                 ai->workTimer -= dt;
+                if (ai->workTimer <= 0.f && !ai->holdAtWork && ai->gathering) {
+                    // Сорвать растение — правкой мира, как у полуночи, со
+                    // сроком отрастания от этой минуты; в руки — то, что
+                    // оно даёт. Сорвали раньше — оно не в счёт, и житель
+                    // идёт к следующему по порядку суток; правка не легла
+                    // — к нему же он не возвращается.
+                    const settlement::GatherPlant p{ ai->plantCell, (world::FloraKind)ai->plantKind,
+                                                     ai->plantVariant };
+                    if (settlements->gatherPick(tag->home, tag->persistKey, p) && ai->plantsLeft > 0)
+                        --ai->plantsLeft;
+                    settlement::GatherPlant next;
+                    if (ai->plantsLeft > 0 && settlements->gatherLeft(tag->home) > 0 &&
+                        settlements->gatherTarget(tag->home, next) && next.cell != p.cell) {
+                        ai->plantCell = next.cell;
+                        ai->plantKind = (u8)next.kind;
+                        ai->plantVariant = next.variant;
+                        ai->workSpot = glm::vec3(ai->plantCell) + glm::vec3(0.5f, 0.f, 0.5f);
+                        ai->workPhase = NpcAI::ToSite;
+                    } else {
+                        ai->workPhase = NpcAI::Homeward;
+                    }
+                    ai->repathCooldown = 0.f;
+                    break;
+                }
                 if (ai->workTimer <= 0.f && !ai->holdAtWork) {
                     // Сделанное — в руки: домой он несёт настоящие
                     // предметы, и по дороге их можно отнять.
@@ -859,10 +917,11 @@ void updateNpcs(world::ChunkManager& world,
                 ai->pathIndex = 0;
                 if (ai->workPhase == NpcAI::ToSite) {
                     ai->workPhase = NpcAI::AtWork;
-                    ai->workTimer = WORK_SECONDS;
+                    ai->workTimer = ai->gathering ? GATHER_SECONDS : WORK_SECONDS;
                 } else {
                     // Дома: груз — на склад.
                     settlements->deliver(tag->home, tag->persistKey);
+                    ai->gathering = false;
                     ai->state = NpcAI::Idle;
                     ai->stateTime = 0.f;
                 }

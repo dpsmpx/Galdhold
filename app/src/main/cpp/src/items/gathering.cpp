@@ -176,6 +176,26 @@ bool loadGathering(const platform::Assets& assets, data::Errors& err) {
         fl.finish(err);
     }
 
+    data::Table vl = root.table("villagers", err);
+    if (vl.valid()) {
+        GatheringDef::Villagers& v = d.villagers;
+        auto count = [&](const char* key, i64 lo, i64 hi) {
+            const i64 n = vl.integer(key, err);
+            if (n < lo || n > hi) vl.fail(err, key, "число — от " + std::to_string(lo) + " до " + std::to_string(hi));
+            return (u32)std::clamp<i64>(n, lo, hi);
+        };
+        v.share = vl.number("share", err);
+        if (!(v.share > 0.f && v.share <= 1.f)) vl.fail(err, "share", "доля — больше нуля и не больше единицы");
+        v.plants = count("plants", 1, 20);
+        v.radius = positive(vl, "radius", "радиус — больше нуля", err);
+        if (v.radius > 64.f) vl.fail(err, "radius", "радиус — не больше 64: растения у колодца строит генератор");
+        v.berriesPerBush = count("berries_per_bush", 1, 20);
+        const std::string fiber = vl.string("fiber", err);
+        v.fiber = itemByKey(fiber);
+        if (v.fiber == ITEM_NONE) vl.fail(err, "fiber", "«" + fiber + "» — такого предмета нет");
+        vl.finish(err);
+    }
+
     // Разделы pick и cut — по растениям; что правило велит рвать или
     // срезать, обязано быть в файле, и только оно.
     for (const char* group : { "pick", "cut" }) {

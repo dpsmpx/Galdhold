@@ -9,6 +9,7 @@
 #include "../sim/participants.h"
 #include "../settlement/settlement.h"
 #include "../content/living_range.h"
+#include "gather_world.h"
 #include <vector>
 
 namespace npc {
@@ -104,6 +105,16 @@ public:
     settlement::Settlements&       settlements()       { return settlements_; }
     const settlement::Settlements& settlements() const { return settlements_; }
 
+    /// Мир и хранилище его правок, в которое жители рвут растения у
+    /// колодца (ROADMAP 3.4.14, шаг 8; WorldGather). Без хранилища сбора
+    /// нет. Звать каждый такт ДО WorldDeltaStore::regrow: мост мира
+    /// говорит хранилищу, какие правки держать после срока, и первый
+    /// regrow после загрузки иначе стёр бы их.
+    void attachWorld(world::ChunkManager& world, save::WorldDeltaStore* store) {
+        worldDelta_ = store;
+        gather_.attach(&world, store);
+    }
+
     /// Умер ли житель поселения home. Убитый житель удалялся через три
     /// секунды, а деревня считалась заселённой, пока жив хотя бы один
     /// её NPC: отойдя и вернувшись, игрок заставал её в полном составе.
@@ -139,6 +150,8 @@ private:
     f32 despawnTimer_ = 0.f;
     u32 activeCount_ = 0;
 
+    save::WorldDeltaStore* worldDelta_ = nullptr;
+    WorldGather gather_;
     settlement::Settlements settlements_;
 };
 

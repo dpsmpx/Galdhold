@@ -148,6 +148,9 @@ bool tickErrands(ecs::Registry& reg, world::ChunkManager& world,
                     continue;
                 ai->state = npc::NpcAI::Work;
                 ai->workPhase = npc::NpcAI::ToSite;
+                // Работа на месте задания, а не сбор у колодца (3.4.14,
+                // шаг 8): нёс сорванное домой — понесёт после.
+                ai->gathering = false;
                 ai->workSpot = glm::vec3((f32)q->tmpl.targetLocation.x + 0.5f, wtf->position.y,
                                          (f32)q->tmpl.targetLocation.z + 0.5f);
                 ai->stateTime = 0.f;

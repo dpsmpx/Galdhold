@@ -41,6 +41,18 @@ struct GatheringDef {
     /// Вместо предмета — BERRIES (ягоды куста) и FLOWER (цветок его цвета).
     std::array<LootTable, (usize)world::FloraKind::Count> pick, cut;
 
+    /// Жители собирают сами (ROADMAP 3.4.14, шаг 8; решения автора
+    /// 25 октября 2026), раздел [villagers]: утром свободные жители рвут
+    /// настоящие растения у колодца (settlement/gather.h).
+    struct Villagers {
+        f32 share = 0.f;   ///< доля свободных жителей (не стражи) за сбором
+        u32 plants = 0;    ///< растений за выход одного жителя
+        f32 radius = 0.f;  ///< блоков от колодца: где рвут
+        /// Ягод с куста жителю; с цветка — цветок, с травы — волокно.
+        u32 berriesPerBush = 0;
+        u16 fiber = 0;
+    } villagers;
+
     static constexpr u16 BERRIES = 0xFFF0;
     static constexpr u16 FLOWER  = 0xFFF1;
 };

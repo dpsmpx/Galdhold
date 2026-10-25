@@ -293,6 +293,7 @@ add_library(native-lib SHARED
     src/npc/npc_rig.cpp
     src/npc/npc_def.cpp
     src/npc/npc_spawner.cpp
+    src/npc/gather_world.cpp
 
     # Поселения: жители, склад, время
     src/settlement/profession.cpp

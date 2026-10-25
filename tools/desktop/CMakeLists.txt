@@ -195,7 +195,7 @@ if(WIN32)
     # программы (воспроизводимая сборка, отпечатки сборок для защиты).
     target_link_options(galdhold PRIVATE -Wl,--no-insert-timestamp)
 
-    # Сведения о версии (VERSIONINFO) — текстом, без значка: у программы
+    # Сведения о версии (VERSIONINFO) — текстом: у программы
     # без ресурса версии эвристики антивирусов строже (Н16). Версия —
     # ГГГГ.ММ.ДД.N по коммиту, одна на APK и Windows (CLAUDE.md, «Версия
     # игры»): её, как и отпечаток, пишет на каждую сборку цель
@@ -204,6 +204,13 @@ if(WIN32)
     set(VOXEL_VERSION_RC "${CMAKE_BINARY_DIR}/generated/version.rc")
     set_source_files_properties("${VOXEL_VERSION_RC}" PROPERTIES GENERATED TRUE)
     target_sources(galdhold PRIVATE "${VOXEL_VERSION_RC}")
+    # Значок файла программы (решение автора 25 октября 2026): .ico из
+    # вектора монограммы рисует tools/windows/build.sh (make_icon) и
+    # передаёт сюда ресурс со ссылкой на него.
+    set(VOXEL_WINDOWS_ICON_RC "" CACHE FILEPATH "Ресурс значка программы (icon.rc)")
+    if(VOXEL_WINDOWS_ICON_RC)
+        target_sources(galdhold PRIVATE "${VOXEL_WINDOWS_ICON_RC}")
+    endif()
     if(NOT VOXEL_WINDOWS_CONSOLE)
         target_link_options(galdhold PRIVATE -mwindows)
     endif()

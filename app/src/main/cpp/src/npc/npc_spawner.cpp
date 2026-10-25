@@ -251,6 +251,11 @@ void NpcSpawner::update(world::ChunkManager& world,
     // торговца (trade::marketOf). Снимает её тот, кто уничтожает
     // спавнер.
     reg.setService(&settlements_);
+    // Жители рвут настоящие растения у колодца (3.4.14, шаг 8): мир и
+    // его правки — до того, как поселения проживут прошедшие сутки.
+    gather_.attach(&world, worldDelta_);
+    gather_.update();
+    settlements_.setGatherWorld(worldDelta_ ? &gather_ : nullptr);
     despawnTimer_ += dt;
 
     // ---- Кто умер, тот больше не появится ----

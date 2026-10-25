@@ -11491,9 +11491,10 @@ void testHotbarCaptionNamesTheSelectedItem() {
 
 // ------------------------------------------------------------
 // Значок окна и панели задач на компьютере — из вектора логотипа,
-// нарисованный программой (решение автора 12 октября 2026): растра нет
-// ни в программе, ни в репозитории. Грани — те же, что в
-// docs/brand/galdhold_logo.svg: рисунок один.
+// нарисованный программой (решение автора 12 октября 2026), и значок
+// файла программы — .ico из того же вектора, нарисованный сборкой
+// (решение автора 25 октября 2026); в репозитории растра нет. Грани —
+// те же, что в docs/brand/galdhold_logo.svg: рисунок один.
 // ------------------------------------------------------------
 void testLogoIconFromVector() {
     group("значок окна: монограмма из вектора логотипа, без растра");
@@ -11593,9 +11594,55 @@ void testLogoIconFromVector() {
     check(sdl.find("SDL_SetWindowIcon(window_, base)") != std::string::npos &&
               sdl.find("SDL_AddSurfaceAlternateImage(base, alt)") != std::string::npos,
           "окно SDL ставит значок и крупные картинки к нему");
+
+    // ---- Значок файла программы (решение автора 25 октября 2026) ----
+    // .ico рисует сборка тем же вектором (make_icon → encodeLogoIco); в
+    // репозитории его нет. Разбор обратно: каталог, кадры, пиксели —
+    // drawLogoIcon того же размера, маска — прозрачное.
+    std::vector<u8> ico;
+    ui::encodeLogoIco(ico);
+    auto rd16 = [&](usize at) { return at + 2 <= ico.size() ? (u32)ico[at] | ((u32)ico[at + 1] << 8) : 0u; };
+    auto rd32 = [&](usize at) { return rd16(at) | (rd16(at + 2) << 16); };
+    constexpr u32 COUNT = (u32)(sizeof(ui::LOGO_ICO_SIZES) / sizeof(ui::LOGO_ICO_SIZES[0]));
+    check(rd16(0) == 0 && rd16(2) == 1 && rd16(4) == COUNT, ".ico: каталог значка, кадров — по размерам");
+    bool framesOk = true;
+    for (u32 k = 0; k < COUNT && framesOk; ++k) {
+        const i32 size = ui::LOGO_ICO_SIZES[k];
+        const usize e = 6 + (usize)k * 16;
+        const u32 w = ico.size() > e ? (ico[e] ? ico[e] : 256u) : 0u;
+        const u32 bytes = rd32(e + 8), off = rd32(e + 12);
+        const u32 maskRow = ((u32)size + 31u) / 32u * 4u;
+        if (w != (u32)size || rd16(e + 6) != 32 || (usize)off + bytes > ico.size() ||
+            bytes != 40u + (u32)size * (u32)size * 4u + maskRow * (u32)size ||
+            rd32(off) != 40 || rd32(off + 4) != (u32)size || rd32(off + 8) != 2u * (u32)size) {
+            framesOk = false;
+            break;
+        }
+        std::vector<u8> want;
+        ui::drawLogoIcon(size, want);
+        const usize pix = off + 40, mask = pix + (usize)size * size * 4;
+        for (i32 y = 0; y < size && framesOk; ++y)
+            for (i32 x = 0; x < size; ++x) {
+                const u8* w8 = &want[((usize)y * size + x) * 4];
+                const u8* g = &ico[pix + ((usize)(size - 1 - y) * size + x) * 4];   // строки снизу вверх
+                const bool clear = (ico[mask + (usize)(size - 1 - y) * maskRow + x / 8] & (0x80u >> (x % 8))) != 0;
+                if (g[0] != w8[2] || g[1] != w8[1] || g[2] != w8[0] || g[3] != w8[3] || clear != (w8[3] == 0)) {
+                    framesOk = false;
+                    break;
+                }
+            }
+    }
+    std::snprintf(m, sizeof(m), ".ico: кадры %u размеров — пиксели и маска drawLogoIcon (%zu байт)", COUNT, ico.size());
+    check(framesOk, m);
+    std::vector<u8> again;
+    ui::encodeLogoIco(again);
+    check(again == ico, ".ico одни и те же байты на каждой сборке");
     const std::string rc = readSource("tools/windows/version.rc.in");
-    check(!rc.empty() && rc.find("ICON") == std::string::npos && rc.find(".ico") == std::string::npos,
-          "в ресурсах программы Windows значка нет — только нарисованный");
+    const std::string build = readSource("tools/windows/build.sh");
+    const std::string cm = readSource("tools/desktop/CMakeLists.txt");
+    check(!rc.empty() && rc.find("ICON") == std::string::npos && build.find("make_icon") != std::string::npos &&
+              build.find("1 ICON") != std::string::npos && cm.find("VOXEL_WINDOWS_ICON_RC") != std::string::npos,
+          "значок программы — ресурс из нарисованного при сборке .ico, не файл репозитория");
 }
 
 // ------------------------------------------------------------

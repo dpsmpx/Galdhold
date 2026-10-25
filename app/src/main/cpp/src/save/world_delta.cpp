@@ -5,6 +5,7 @@
 #include "world_delta.h"
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <shared_mutex>
 #include <atomic>
@@ -93,12 +94,30 @@ void WorldDeltaStore::recordBlock(i32 wx, i32 wy, i32 wz, u16 newId, u16 oldId) 
 
 bool WorldDeltaStore::recordFlora(i32 wx, i32 y, i32 wz, u8 kind, u8 variant, u8 oldVariant,
                                   f64 hold) {
+    std::lock_guard lk(mtx_);
+    const f64 until = clock_ + (std::isfinite(hold) && hold > 0.0 ? hold : 0.0);
+    return recordFloraLocked(wx, y, wz, kind, variant, oldVariant, until);
+}
+
+bool WorldDeltaStore::recordFloraUntil(i32 wx, i32 y, i32 wz, u8 kind, u8 variant, u8 oldVariant,
+                                       f64 until) {
+    std::lock_guard lk(mtx_);
+    return recordFloraLocked(wx, y, wz, kind, variant, oldVariant, std::isfinite(until) ? until : clock_);
+}
+
+bool WorldDeltaStore::recordFloraLocked(i32 wx, i32 y, i32 wz, u8 kind, u8 variant, u8 oldVariant,
+                                        f64 until) {
     if (y < 0 || y >= CHUNK_SIZE_Y) return true;
     const i32 cx = wx >> 5, cz = wz >> 5;
     const u8 lx = (u8)(wx - (cx << 5)), lz = (u8)(wz - (cz << 5));
 
-    std::lock_guard lk(mtx_);
-    const f64 until = clock_ + (std::isfinite(hold) && hold > 0.0 ? hold : 0.0);
+    // Срок уже вышел (сорвано в прошлые сутки долгого догона): растение
+    // в мире отросло, а правка нужна лишь тому, кто держит такие
+    // (setFloraKeep), — для суток, что ещё будут прожиты.
+    const bool expired = until <= clock_;
+    const bool held = expired && keep_ && keep_(wx, y, wz, kind);
+    if (expired && !held) return true;
+
     const ChunkCoord key{ cx, cz };
     auto it = deltas_.find(key);
     if (it != deltas_.end()) {
@@ -118,7 +137,8 @@ bool WorldDeltaStore::recordFlora(i32 wx, i32 y, i32 wz, u8 kind, u8 variant, u8
             // отрастает как срезанный, с этой минуты.
             m.variant = variant;
             m.until = until;
-            nextDue_ = std::min(nextDue_, until);
+            m.held = held;
+            if (!held) nextDue_ = std::min(nextDue_, until);
             return true;
         }
     }
@@ -138,9 +158,37 @@ bool WorldDeltaStore::recordFlora(i32 wx, i32 y, i32 wz, u8 kind, u8 variant, u8
     m.until = until;
     m.orig = oldVariant;
     m.origKnown = true;
+    m.held = held;
     d.flora.push_back(m);
-    nextDue_ = std::min(nextDue_, until);
+    if (!held) nextDue_ = std::min(nextDue_, until);
     return true;
+}
+
+void WorldDeltaStore::setFloraKeep(std::function<bool(i32, i32, i32, u8)> keep) {
+    std::lock_guard lk(mtx_);
+    keep_ = std::move(keep);
+}
+
+void WorldDeltaStore::releaseFlora(i32 wx, i32 y, i32 wz, u8 kind, f64 upTo) {
+    if (y < 0 || y >= CHUNK_SIZE_Y) return;
+    const i32 cx = wx >> 5, cz = wz >> 5;
+    const u8 lx = (u8)(wx - (cx << 5)), lz = (u8)(wz - (cz << 5));
+    std::lock_guard lk(mtx_);
+    auto it = deltas_.find(ChunkCoord{ cx, cz });
+    if (it == deltas_.end()) return;
+    auto& fl = it->second.flora;
+    for (usize i = 0; i < fl.size(); ++i) {
+        const FloraMod& m = fl[i];
+        if (!sameSpot(m, lx, lz, (i16)y, kind)) continue;
+        // Только удерживаемую: ещё не отпущенная regrow правка с вышедшим
+        // сроком должна дойти до него — построенный чанк ждёт растение.
+        if (m.held && m.until <= upTo) {
+            fl[i] = fl.back();
+            fl.pop_back();
+            if (it->second.empty()) deltas_.erase(it);
+        }
+        return;
+    }
 }
 
 void WorldDeltaStore::setClock(f64 worldSeconds) {
@@ -148,10 +196,47 @@ void WorldDeltaStore::setClock(f64 worldSeconds) {
     clock_ = worldSeconds;
 }
 
+f64 WorldDeltaStore::clock() const {
+    std::lock_guard lk(mtx_);
+    return clock_;
+}
+
+bool WorldDeltaStore::floraModAt(i32 wx, i32 y, i32 wz, u8 kind, u8& variant, f64& until) const {
+    if (y < 0 || y >= CHUNK_SIZE_Y) return false;
+    const i32 cx = wx >> 5, cz = wz >> 5;
+    const u8 lx = (u8)(wx - (cx << 5)), lz = (u8)(wz - (cz << 5));
+    std::lock_guard lk(mtx_);
+    auto it = deltas_.find(ChunkCoord{ cx, cz });
+    if (it == deltas_.end()) return false;
+    for (const FloraMod& m : it->second.flora)
+        if (sameSpot(m, lx, lz, (i16)y, kind)) {
+            variant = m.variant;
+            until = m.until;
+            return true;
+        }
+    return false;
+}
+
+bool WorldDeltaStore::blockModAt(i32 wx, i32 wy, i32 wz, u16& block) const {
+    if (wy < 0 || wy >= CHUNK_SIZE_Y) return false;
+    const i32 cx = wx >> 5, cz = wz >> 5;
+    const u32 index = linearIndex(wx - (cx << 5), wy, wz - (cz << 5));
+    std::lock_guard lk(mtx_);
+    auto it = deltas_.find(ChunkCoord{ cx, cz });
+    if (it == deltas_.end()) return false;
+    for (const BlockMod& m : it->second.mods)
+        if (m.index == index) {
+            block = m.block;
+            return true;
+        }
+    return false;
+}
+
 void WorldDeltaStore::updateNextDue() {
     nextDue_ = NEVER;
     for (const auto& [_, d] : deltas_)
-        for (const FloraMod& m : d.flora) nextDue_ = std::min(nextDue_, m.until);
+        for (const FloraMod& m : d.flora)
+            if (!m.held) nextDue_ = std::min(nextDue_, m.until);
 }
 
 void WorldDeltaStore::regrow(f64 now, std::vector<FloraRegrowth>& due) {
@@ -162,8 +247,8 @@ void WorldDeltaStore::regrow(f64 now, std::vector<FloraRegrowth>& due) {
     for (auto it = deltas_.begin(); it != deltas_.end();) {
         auto& fl = it->second.flora;
         for (usize i = 0; i < fl.size();) {
-            const FloraMod& m = fl[i];
-            if (m.until > now) { ++i; continue; }
+            FloraMod& m = fl[i];
+            if (m.held || m.until > now) { ++i; continue; }
             // Чанк с загрузки не строился — и отросшее встанет из зерна.
             if (m.origKnown) {
                 FloraRegrowth r;
@@ -173,6 +258,12 @@ void WorldDeltaStore::regrow(f64 now, std::vector<FloraRegrowth>& due) {
                 r.kind = m.kind;
                 r.variant = m.orig;
                 due.push_back(r);
+            }
+            // Держат — растение отросло, а правка остаётся до releaseFlora.
+            if (keep_ && keep_(it->first.x * CHUNK_SIZE + m.lx, m.y, it->first.z * CHUNK_SIZE + m.lz, m.kind)) {
+                m.held = true;
+                ++i;
+                continue;
             }
             fl[i] = fl.back();
             fl.pop_back();
@@ -239,7 +330,8 @@ void WorldDeltaStore::applyTo(world::ChunkCoord coord, world::Chunk& chunk) {
             fl.pop_back();
             continue;
         }
-        inst->variant = m.variant;
+        // Срок вышел — растение отросло, правку лишь держат.
+        if (!m.held && m.until > clock_) inst->variant = m.variant;
         ++i;
     }
     if (it->second.empty()) deltas_.erase(it);

@@ -5,10 +5,13 @@
  *
  * Решение автора 12 октября 2026 (`docs/direction/DECISIONS.md`,
  * история): значок окна и панели задач на компьютере — из вектора
- * логотипа (`docs/brand/galdhold_logo.svg`), нарисованный программой;
- * растра нет ни в программе, ни в репозитории, `.ico` в ресурсах нет.
- * Облик — как у значка Android (`res/drawable/ic_launcher_foreground.xml`):
- * монограмма посередине белого поля.
+ * логотипа (`docs/brand/galdhold_logo.svg`), нарисованный программой.
+ * Решение автора 25 октября 2026: и у файла `Galdhold.exe` — тот же
+ * значок; `.ico` рисует сборка Windows (`tools/windows/make_icon.cpp`,
+ * encodeLogoIco) и кладёт в ресурсы программы. В репозитории растра
+ * нет. Облик — как у значка Android
+ * (`res/drawable/ic_launcher_foreground.xml`): монограмма посередине
+ * белого поля.
  */
 #pragma once
 #include "../core/types.h"
@@ -36,5 +39,14 @@ const f32* logoPoints(u32& count);
 /// монограмма посередине, со сглаживанием. RGBA8 по строкам сверху
 /// вниз, без премультипликации; вне поля — прозрачно.
 void drawLogoIcon(i32 size, std::vector<u8>& rgba);
+
+/// Размеры значка в `.ico` программы Windows — от строки списка
+/// проводника до крупных значков.
+constexpr i32 LOGO_ICO_SIZES[] = { 16, 24, 32, 48, 64, 256 };
+
+/// Файл `.ico` значка: по кадру drawLogoIcon на каждый LOGO_ICO_SIZES —
+/// 32-битный DIB (BGRA, строки снизу вверх) и маска AND (прозрачное —
+/// единицей). Без меток времени: одни байты на любой сборке.
+void encodeLogoIco(std::vector<u8>& out);
 
 } // namespace ui
