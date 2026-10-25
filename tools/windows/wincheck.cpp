@@ -58,8 +58,61 @@ static int crashProbe(const char* dir) {
     return 0;   // сюда не доходит
 }
 
+// Значок файла программы (решение автора 25 октября 2026): ресурс
+// ICON номер 1 в Galdhold.exe — тот же вектор монограммы, что значок
+// окна. Windows выбирает кадр нужного размера сам (LoadImage); его
+// пиксели обязаны совпасть с drawLogoIcon того же размера.
+static int exeIconCheck(const char* exeUtf8) {
+    group("значок файла программы: из вектора логотипа");
+    wchar_t path[MAX_PATH] = {};
+    MultiByteToWideChar(CP_UTF8, 0, exeUtf8, -1, path, MAX_PATH);
+    HMODULE mod = LoadLibraryExW(path, nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+    check(mod != nullptr, "Galdhold.exe открывается как файл ресурсов");
+    if (!mod) return summary();
+    for (int size : { 16, 32, 48, 256 }) {
+        HICON icon = (HICON)LoadImageW(mod, MAKEINTRESOURCEW(1), IMAGE_ICON, size, size, LR_DEFAULTCOLOR);
+        int worst = 255;
+        if (icon) {
+            ICONINFO ii = {};
+            if (GetIconInfo(icon, &ii) && ii.hbmColor) {
+                BITMAPINFO bi = {};
+                bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+                bi.bmiHeader.biWidth = size;
+                bi.bmiHeader.biHeight = -size;   // строки сверху вниз
+                bi.bmiHeader.biPlanes = 1;
+                bi.bmiHeader.biBitCount = 32;
+                bi.bmiHeader.biCompression = BI_RGB;
+                std::vector<u8> got((size_t)size * size * 4);
+                HDC dc = GetDC(nullptr);
+                const int rows = GetDIBits(dc, ii.hbmColor, 0, (UINT)size, got.data(), &bi, DIB_RGB_COLORS);
+                ReleaseDC(nullptr, dc);
+                if (rows == size) {
+                    std::vector<u8> want;
+                    ui::drawLogoIcon(size, want);
+                    worst = 0;
+                    for (size_t i = 0; i < (size_t)size * size; ++i) {
+                        const int d[4] = { got[i * 4 + 2] - want[i * 4 + 0], got[i * 4 + 1] - want[i * 4 + 1],
+                                           got[i * 4 + 0] - want[i * 4 + 2], got[i * 4 + 3] - want[i * 4 + 3] };
+                        for (int c : d) worst = std::max(worst, std::abs(c));
+                    }
+                }
+            }
+            if (ii.hbmColor) DeleteObject(ii.hbmColor);
+            if (ii.hbmMask) DeleteObject(ii.hbmMask);
+            DestroyIcon(icon);
+        }
+        char m[112];
+        std::snprintf(m, sizeof(m), "значок %dx%d из программы — пиксели drawLogoIcon (расхождение %d)",
+                      size, size, worst);
+        check(icon != nullptr && worst == 0, m);
+    }
+    FreeLibrary(mod);
+    return summary();
+}
+
 int main(int argc, char** argv) {
     if (argc == 2 && std::string(argv[1]) == "--crash") return crashProbe(CRASH_DIR);
+    if (argc == 3 && std::string(argv[1]) == "--exe-icon") return exeIconCheck(argv[2]);
 
     const std::string base = "wincheck-данные/Борис/AppData";
     sys::makeDirs(base.c_str());

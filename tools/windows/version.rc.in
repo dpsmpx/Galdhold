@@ -1,7 +1,8 @@
 // Сведения о версии Galdhold.exe (VERSIONINFO). Пишет на каждую сборку
 // app/src/main/cpp/cmake/build_sha.cmake — версия ГГГГ.ММ.ДД.N по
-// коммиту (cmake/version.cmake), одна на APK и программу Windows. Без
-// значка (решение автора, файл задачи К5, 3.8): только текст. У
+// коммиту (cmake/version.cmake), одна на APK и программу Windows.
+// Значок — отдельным ресурсом (icon.rc от tools/windows/build.sh; решение
+// автора 25 октября 2026, файл задачи К5, 3.8). У
 // программы без ресурса версии эвристики антивирусов строже
 // (docs/audits/WINDOWS_PRODUCT_AUDIT.md, Н16).
 // CompanyName и LegalCopyright — после решения о правообладателе и

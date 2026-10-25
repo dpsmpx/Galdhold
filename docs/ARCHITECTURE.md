@@ -118,7 +118,12 @@ SDL и Android (`platform::PadButtons`, `input.h`): у кнопки два
 при любом выходе), а вторая копия окна не открывает — объясняет
 (`Start_AlreadyRunning`) и выходит. У программы Windows — ресурс
 сведений о версии (VERSIONINFO, `tools/windows/version.rc.in`) с
-версией из `app/build.gradle`, без значка.
+версией из `app/build.gradle` и значок файла — монограмма из того же
+вектора, что значок Android и окна (решение автора 25 октября 2026):
+`.ico` рисует сборка (`tools/windows/make_icon.cpp`,
+`ui::encodeLogoIco`) в `build/`, `icon.rc` кладёт его в ресурсы; в
+репозитории растра нет. Пиксели значка из программы сверяет с вектором
+`wincheck --exe-icon` под Wine.
 Файлы и каталоги платформа-независимо —
 `core/file_io` (`sys::openFile`, `replaceFile`, `listDir`…): пути в
 UTF-8, на Windows — широкие функции системы и подмена файла

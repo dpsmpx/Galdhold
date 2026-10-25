@@ -48,6 +48,8 @@ echo "==> Под Wine..."
 cd "$OUT"
 export WINEPREFIX="$OUT/wineprefix" WINEDEBUG=-all LANG=C.UTF-8 LC_ALL=C.UTF-8
 "$WINE" ./wincheck.exe 2>/dev/null | grep -v '^\['
+EXE_W="$(winepath -w "$PROJ/build/windows/Galdhold/Galdhold.exe" 2>/dev/null)"
+"$WINE" ./wincheck.exe --exe-icon "$EXE_W" 2>/dev/null | grep -v '^\['
 
 EXE="$PROJ/build/windows/Galdhold/Galdhold.exe"
 fail=0
@@ -156,7 +158,10 @@ fi
 
 # Сведения о версии (Н16): ресурс VERSIONINFO с версией ГГГГ.ММ.ДД.N
 # по коммиту — та же, что у APK (cmake/version.cmake, CLAUDE.md, «Версия
-# игры»), — и никакого значка (растровых картинок в сборке нет).
+# игры»). Значок файла — единственная картинка в программе (решение
+# автора 25 октября 2026): ресурс ICON из вектора монограммы; что его
+# пиксели — вектор, сверяет wincheck --exe-icon выше. Других картинок
+# (BITMAP) нет.
 echo
 echo "  сведения о версии в программе"
 EXE_V="$PROJ/build/windows/Galdhold/Galdhold.exe"
@@ -164,8 +169,10 @@ RES="$(llvm-readobj --coff-resources "$EXE_V" 2>/dev/null || true)"
 WANT_V="$(cmake -DSRC="$PROJ" -P "$PROJ/app/src/main/cpp/cmake/version.cmake" 2>/dev/null | cut -d' ' -f1)"
 printf '%s\n' "$RES" | grep -q 'Type: VERSIONINFO' \
     && say ok "ресурс VERSIONINFO есть" || say no "ресурс VERSIONINFO есть"
-printf '%s\n' "$RES" | grep -qE 'Type: (ICON|GROUP_ICON|BITMAP)' \
-    && say no "значков и картинок в ресурсах нет" || say ok "значков и картинок в ресурсах нет"
+printf '%s\n' "$RES" | grep -q 'Type: GROUP_ICON' && printf '%s\n' "$RES" | grep -q 'Type: ICON' \
+    && say ok "значок программы в ресурсах есть" || say no "значок программы в ресурсах есть"
+printf '%s\n' "$RES" | grep -q 'Type: BITMAP' \
+    && say no "других картинок в ресурсах нет" || say ok "других картинок в ресурсах нет"
 # Строки ресурса — UTF-16.
 if [ -n "$WANT_V" ] && python3 -c "import sys; sys.exit(0 if ('ProductVersion'.encode('utf-16-le') in open(sys.argv[1],'rb').read() and sys.argv[2].encode('utf-16-le') in open(sys.argv[1],'rb').read()) else 1)" "$EXE_V" "$WANT_V"; then
     say ok "версия $WANT_V — по коммиту, как у APK"

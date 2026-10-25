@@ -149,4 +149,62 @@ void drawLogoIcon(i32 size, std::vector<u8>& rgba) {
     }
 }
 
+namespace {
+void put16(std::vector<u8>& o, u32 v) { o.push_back((u8)v); o.push_back((u8)(v >> 8)); }
+void put32(std::vector<u8>& o, u32 v) { put16(o, v & 0xFFFFu); put16(o, v >> 16); }
+} // namespace
+
+void encodeLogoIco(std::vector<u8>& out) {
+    constexpr u32 COUNT = (u32)(sizeof(LOGO_ICO_SIZES) / sizeof(LOGO_ICO_SIZES[0]));
+    constexpr u32 DIR = 6, ENTRY = 16, HEADER = 40;
+    out.clear();
+    // Каталог: зарезервировано, тип 1 — значок, число кадров.
+    put16(out, 0);
+    put16(out, 1);
+    put16(out, COUNT);
+    u32 offset = DIR + ENTRY * COUNT;
+    for (i32 size : LOGO_ICO_SIZES) {
+        const u32 maskRow = ((u32)size + 31u) / 32u * 4u;
+        const u32 bytes = HEADER + (u32)size * (u32)size * 4u + maskRow * (u32)size;
+        out.push_back((u8)(size >= 256 ? 0 : size));   // 0 — 256
+        out.push_back((u8)(size >= 256 ? 0 : size));
+        out.push_back(0);                               // палитры нет
+        out.push_back(0);
+        put16(out, 1);                                  // плоскости
+        put16(out, 32);                                 // бит на пиксель
+        put32(out, bytes);
+        put32(out, offset);
+        offset += bytes;
+    }
+    std::vector<u8> rgba;
+    for (i32 size : LOGO_ICO_SIZES) {
+        drawLogoIcon(size, rgba);
+        const u32 s = (u32)size;
+        const u32 maskRow = (s + 31u) / 32u * 4u;
+        // BITMAPINFOHEADER: высота — двойная (цвет и маска).
+        put32(out, HEADER);
+        put32(out, s);
+        put32(out, s * 2u);
+        put16(out, 1);
+        put16(out, 32);
+        put32(out, 0);                                  // BI_RGB
+        put32(out, s * s * 4u + maskRow * s);
+        put32(out, 0); put32(out, 0); put32(out, 0); put32(out, 0);
+        for (u32 y = s; y-- > 0;)                      // строки снизу вверх
+            for (u32 x = 0; x < s; ++x) {
+                const u8* p = &rgba[((usize)y * s + x) * 4];
+                out.push_back(p[2]);
+                out.push_back(p[1]);
+                out.push_back(p[0]);
+                out.push_back(p[3]);
+            }
+        for (u32 y = s; y-- > 0;) {
+            std::vector<u8> row(maskRow, 0);
+            for (u32 x = 0; x < s; ++x)
+                if (rgba[((usize)y * s + x) * 4 + 3] == 0) row[x / 8] |= (u8)(0x80u >> (x % 8));
+            out.insert(out.end(), row.begin(), row.end());
+        }
+    }
+}
+
 } // namespace ui

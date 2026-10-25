@@ -55,9 +55,22 @@ cp -r "$PROJ/app/src/main/data/." "$PKG/assets/"
 cp "$PROJ/app/src/main/legal/THIRD_PARTY_NOTICES.txt" "$PKG/assets/"
 cp "$PROJ/app/src/main/legal/THIRD_PARTY_NOTICES.txt" "$PKG/"
 
+# Значок файла программы (решение автора 25 октября 2026): тот же
+# вектор монограммы, что у значка Android и окна (ui::drawLogoIcon).
+# .ico рисует программа машины сборки — в build/, не в репозиторий и
+# не отдельным файлом в архив: только в ресурсы Galdhold.exe.
+echo "==> Значок программы..."
+mkdir -p "$OUT/icon"
+clang++ -std=c++20 -O2 -I"$PROJ/app/src/main/cpp/src" \
+        "$PROJ/tools/windows/make_icon.cpp" "$PROJ/app/src/main/cpp/src/ui/logo_icon.cpp" \
+        -o "$OUT/icon/make_icon"
+"$OUT/icon/make_icon" "$OUT/icon/galdhold.ico"
+printf '1 ICON "%s"\n' "$OUT/icon/galdhold.ico" > "$OUT/icon/icon.rc"
+
 echo "==> Сборка..."
 cmake -S "$PROJ/tools/desktop" -B "$OUT/cmake" -G Ninja \
       -DCMAKE_TOOLCHAIN_FILE="$PROJ/tools/windows/toolchain.cmake" \
+      -DVOXEL_WINDOWS_ICON_RC="$OUT/icon/icon.rc" \
       -DCMAKE_BUILD_TYPE=Release >/dev/null
 cmake --build "$OUT/cmake" --parallel
 mkdir -p "$OUT/symbols"
