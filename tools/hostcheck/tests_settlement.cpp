@@ -3617,6 +3617,40 @@ void testThicketCatchUp() {
     std::snprintf(m, sizeof(m), "отросли все %u — в %u приёмов из 40", back, batches);
     check(back == expect && (expect < 3 || batches >= 3), m);
 
+    // Куст, под которым вскопали землю, на месте не стоит
+    // (world::floraStillStands): догон его не обирает и не считает
+    // обобранным — как и игрок его не видит.
+    {
+        std::vector<glm::ivec3> dug;
+        std::vector<world::FloraInstance> fl;
+        const i32 x0 = (i32)std::floor(well.x - v.radius) >> 5, x1 = (i32)std::floor(well.x + v.radius) >> 5;
+        const i32 z0 = (i32)std::floor(well.z - v.radius) >> 5, z1 = (i32)std::floor(well.z + v.radius) >> 5;
+        for (i32 cz = z0; cz <= z1; ++cz)
+            for (i32 cx = x0; cx <= x1; ++cx) {
+                if (!world.floraOf({ cx, cz }, fl)) continue;
+                for (const world::FloraInstance& f : fl) {
+                    const glm::ivec3 c{ cx * world::CHUNK_SIZE + f.lx, f.y, cz * world::CHUNK_SIZE + f.lz };
+                    const f32 dx = (f32)c.x + 0.5f - well.x, dz = (f32)c.z + 0.5f - well.z;
+                    if (f.kind != world::FloraKind::BerryBush || !items::plantPickable(f.kind, f.variant) ||
+                        dx * dx + dz * dz > v.radius * v.radius)
+                        continue;
+                    dug.push_back(c);
+                }
+            }
+        for (const glm::ivec3& c : dug) world.setVoxel(c.x, c.y - 1, c.z, world::AIR);
+        s->siteOf(settlement::SiteKind::Thicket)->amount = 0;
+        npc::catchUpThicket(world, *s, SEED, &picked);
+        bool untouched = true;
+        for (const glm::ivec3& c : dug)
+            world.forEachFlora({ c.x >> 5, c.z >> 5 }, [&](const world::FloraInstance& f) {
+                if (f.kind == world::FloraKind::BerryBush && f.lx == (c.x & 31) && f.lz == (c.z & 31) &&
+                    f.y == c.y && !items::plantPickable(f.kind, f.variant))
+                    untouched = false;
+            });
+        std::snprintf(m, sizeof(m), "кусты с вскопанной землёй (%zu) догон не обирает", dug.size());
+        check(!dug.empty() && untouched, m);
+    }
+
     // Колодец, у которого мир не построен, — догонять рано.
     settlement::Settlement far = *s;
     far.site.center = { 4000, 60, 4000 };

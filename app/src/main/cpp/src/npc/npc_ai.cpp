@@ -22,6 +22,7 @@
 #include "../settlement/settlement.h"
 #include "../quests/quest.h"
 #include "../items/gathering.h"
+#include "../world/flora.h"
 #include "../world/flora_types.h"
 #include <cmath>
 #include <algorithm>
@@ -65,43 +66,57 @@ constexpr f32 GATHER_SECONDS = 1.5f;
 /// ягодный куст с ягодами, цветок, трава, папоротник — в построенных
 /// чанках не дальше `radius` от колодца. Чанки вдали не строятся: их
 /// растения ждут, пока к ним придёт игрок (мир догоняет запись, 8.3).
+/// Растения, чья земля вскопана или место застроено, не в счёт — их не
+/// видно и игроку (world::floraStillStands). Записи — копией
+/// (floraOf): под замком forEachFlora воксели не читаются.
 bool findPlant(const world::ChunkManager& world, const glm::vec3& well, f32 radius,
                const glm::vec3& from, glm::ivec3& cell, world::FloraKind& kind) {
     const i32 x0 = (i32)std::floor(well.x - radius) >> 5, x1 = (i32)std::floor(well.x + radius) >> 5;
     const i32 z0 = (i32)std::floor(well.z - radius) >> 5, z1 = (i32)std::floor(well.z + radius) >> 5;
     bool found = false;
     f32 best = 0.f;
+    std::vector<world::FloraInstance> flora;
     for (i32 cz = z0; cz <= z1; ++cz)
-        for (i32 cx = x0; cx <= x1; ++cx)
-            world.forEachFlora({ cx, cz }, [&](const world::FloraInstance& f) {
-                if (!items::plantPickable(f.kind, f.variant)) return;
-                const glm::ivec3 c{ cx * world::CHUNK_SIZE + f.lx, f.y, cz * world::CHUNK_SIZE + f.lz };
+        for (i32 cx = x0; cx <= x1; ++cx) {
+            if (!world.floraOf({ cx, cz }, flora)) continue;
+            const i32 bx = cx * world::CHUNK_SIZE, bz = cz * world::CHUNK_SIZE;
+            const auto voxel = [&](i32 x, i32 y, i32 z) { return world.getVoxel(bx + x, y, bz + z); };
+            for (const world::FloraInstance& f : flora) {
+                if (!items::plantPickable(f.kind, f.variant)) continue;
+                const glm::ivec3 c{ bx + f.lx, f.y, bz + f.lz };
                 const f32 dx = (f32)c.x + 0.5f - well.x, dz = (f32)c.z + 0.5f - well.z;
-                if (dx * dx + dz * dz > radius * radius) return;
+                if (dx * dx + dz * dz > radius * radius) continue;
                 const f32 ex = (f32)c.x + 0.5f - from.x, ez = (f32)c.z + 0.5f - from.z;
                 const f32 d = ex * ex + ez * ez;
                 // Ровня — по клетке: тот же ответ при любом порядке чанков.
-                if (!found || d < best || (d == best && (c.x < cell.x || (c.x == cell.x && c.z < cell.z)))) {
-                    found = true;
-                    best = d;
-                    cell = c;
-                    kind = f.kind;
-                }
-            });
+                if (found && !(d < best || (d == best && (c.x < cell.x || (c.x == cell.x && c.z < cell.z)))))
+                    continue;
+                if (!world::floraStillStands(f, voxel)) continue;
+                found = true;
+                best = d;
+                cell = c;
+                kind = f.kind;
+            }
+        }
     return found;
 }
 
-/// Вариант растения вида `kind` в клетке сейчас; false — его там нет.
+/// Вариант растения вида `kind` в клетке сейчас; false — его там нет
+/// (или его земля вскопана, место застроено).
 bool plantAt(const world::ChunkManager& world, const glm::ivec3& cell, world::FloraKind kind, u8& variant) {
     const world::ChunkCoord cc{ cell.x >> 5, cell.z >> 5 };
     const u8 lx = (u8)(cell.x & 31), lz = (u8)(cell.z & 31);
-    bool found = false;
-    world.forEachFlora(cc, [&](const world::FloraInstance& f) {
-        if (found || f.kind != kind || f.lx != lx || f.lz != lz || f.y != (i16)cell.y) return;
+    std::vector<world::FloraInstance> flora;
+    if (!world.floraOf(cc, flora)) return false;
+    const i32 bx = cc.x * world::CHUNK_SIZE, bz = cc.z * world::CHUNK_SIZE;
+    const auto voxel = [&](i32 x, i32 y, i32 z) { return world.getVoxel(bx + x, y, bz + z); };
+    for (const world::FloraInstance& f : flora) {
+        if (f.kind != kind || f.lx != lx || f.lz != lz || f.y != (i16)cell.y) continue;
+        if (!world::floraStillStands(f, voxel)) return false;
         variant = f.variant;
-        found = true;
-    });
-    return found;
+        return true;
+    }
+    return false;
 }
 constexpr f32 IDLE_MAX = 5.0f;
 constexpr f32 WANDER_RADIUS = 6.f;

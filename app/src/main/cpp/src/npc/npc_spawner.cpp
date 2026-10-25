@@ -19,6 +19,7 @@
 #include "../items/item_def.h"
 #include "../items/item_pickup.h"
 #include "../content/random_streams.h"
+#include "../world/flora.h"
 #include "../world/flora_types.h"
 #include "../world/block_types.h"
 #include "../core/log.h"
@@ -267,20 +268,32 @@ bool catchUpThicket(world::ChunkManager& world, const settlement::Settlement& s,
     u32 bare[3] = {};
     const i32 x0 = (i32)std::floor(well.x - radius) >> 5, x1 = (i32)std::floor(well.x + radius) >> 5;
     const i32 z0 = (i32)std::floor(well.y - radius) >> 5, z1 = (i32)std::floor(well.y + radius) >> 5;
+    // Записи — копией (floraOf): под замком forEachFlora воксели не
+    // читаются, а растение с вскопанной землёй или на застроенном месте
+    // (world::floraStillStands) не в счёт — ни спелым, ни обобранным.
+    std::vector<world::FloraInstance> flora;
     for (i32 cz = z0; cz <= z1; ++cz)
         for (i32 cx = x0; cx <= x1; ++cx) {
-            const bool built = world.forEachFlora({ cx, cz }, [&](const world::FloraInstance& f) {
+            if (!world.floraOf({ cx, cz }, flora)) return false;
+            const i32 bx = cx * world::CHUNK_SIZE, bz = cz * world::CHUNK_SIZE;
+            const auto voxel = [&](i32 x, i32 y, i32 z) { return world.getVoxel(bx + x, y, bz + z); };
+            for (const world::FloraInstance& f : flora) {
                 const int grp = groupOf(f.kind);
-                if (grp < 0) return;
-                const glm::ivec3 c{ cx * world::CHUNK_SIZE + f.lx, f.y, cz * world::CHUNK_SIZE + f.lz };
+                if (grp < 0) continue;
+                const glm::ivec3 c{ bx + f.lx, f.y, bz + f.lz };
                 const f32 dx = (f32)c.x + 0.5f - well.x, dz = (f32)c.z + 0.5f - well.y;
-                if (dx * dx + dz * dz > radius * radius) return;
-                if (!items::plantPickable(f.kind, f.variant)) { ++bare[grp]; return; }
+                if (dx * dx + dz * dz > radius * radius) continue;
+                const bool pickable = items::plantPickable(f.kind, f.variant);
+                // Сорванное (FLORA_GONE) floraStillStands не держит, а
+                // обобранным оно считается: проверка — по земле и месту.
+                world::FloraInstance standing = f;
+                if (standing.variant == world::FLORA_GONE) standing.variant = 0;
+                if (!world::floraStillStands(standing, voxel)) continue;
+                if (!pickable) { ++bare[grp]; continue; }
                 const u64 where = ((u64)(u32)c.x << 40) ^ ((u64)(u32)c.y << 20) ^ (u64)(u32)c.z;
                 ripe[grp].push_back({ c, f.kind, f.variant,
                                       sim::randomKey(worldSeed, content::RAND_GATHER, s.id, 0, where) });
-            });
-            if (!built) return false;
+            }
         }
 
     // Нехватка в зарослях — по группам, как запись делит взятое.
