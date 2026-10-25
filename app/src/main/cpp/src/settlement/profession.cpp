@@ -24,7 +24,7 @@ constexpr const char* KEYS[(u32)Profession::Count] = {
 };
 static_assert(sizeof(KEYS) / sizeof(KEYS[0]) == (u32)Profession::Count,
               "у каждой профессии — свой ключ");
-static_assert((u32)SiteKind::Count == 5, "имена мест в load() — по SiteKind");
+static_assert((u32)SiteKind::Thicket == 5, "имена мест профессий в load() — по SiteKind до зарослей");
 
 
 /// Список ключей предметов: только существующие, каждый один раз.

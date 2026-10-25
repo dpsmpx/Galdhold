@@ -13,12 +13,14 @@ STRICT_FP_BEGIN
 #include "memory.h"
 #include "../content/random_streams.h"
 #include "../core/log.h"
+#include "../items/gathering.h"
 #include "../items/item_def.h"
 #include "../npc/npc_def.h"
 #include "../npc/npc_spawner.h"
 #include "../save/save_format.h"
 #include "../sim/keyed_random.h"
 #include "../world/day_cycle.h"
+#include "../world/flora.h"
 #include "../world/interiors.h"
 #include "../world/terrain.h"
 #include <algorithm>
@@ -82,6 +84,15 @@ u32 Settlement::reserveOf(u16 itemId) const {
             if (s.itemId == itemId) n += s.count;
     }
     return n;
+}
+
+u32 gatherersOf(const Settlement& s) {
+    // Доля — в тысячных: одно и то же число на любой машине.
+    const u32 permille = (u32)(items::gathering().villagers.share * 1000.f + 0.5f);
+    u32 free = 0;
+    for (const Resident& r : s.residents)
+        if (r.alive && r.job != Profession::Guard) ++free;
+    return (free * permille + 500u) / 1000u;
 }
 
 u32 Settlement::capacityOf(u16 itemId) const {
@@ -179,10 +190,19 @@ std::vector<Site> sitesOf(const world::TerrainGenerator& terrain, const world::V
     Site forest{ SiteKind::Forest, 0, (300u + h % 300u) * (wood ? 2u : 1u), wood ? 12u : 6u };
     Site mine  { SiteKind::Mine,   0, (200u + (h >> 9) % 400u) * (stone ? 2u : 1u), 0 };
     Site hunt  { SiteKind::Hunt,   0, 40u + (h >> 18) % 40u + (wood ? 40u : 0u), wood ? 6u : 3u };
-    std::vector<Site> out = { field, forest, mine, hunt };
+    // Заросли у околицы (3.4.14, шаг 8): спелые растения отрастают за
+    // срок ягод — столько, сколько отрастает, жители и могут брать.
+    const items::GatheringDef& g = items::gathering();
+    u32 thicketDays = (u32)g.regrowBerries;
+    if ((f32)thicketDays < g.regrowBerries) ++thicketDays;
+    thicketDays = std::max(1u, thicketDays);
+    Site thicket{ SiteKind::Thicket, 0, g.villagers.thicket,
+                  (g.villagers.thicket + thicketDays - 1) / thicketDays };
+    std::vector<Site> out = { field, forest, mine, hunt, thicket };
     // Куда ходят работать: у каждого места своя сторона, по ключу
-    // деревни; поле — за околицей, угодья — дальше всего.
-    static constexpr f32 DIST[(u32)SiteKind::Count] = { 0.f, 18.f, 30.f, 26.f, 40.f };
+    // деревни; поле — за околицей, угодья — дальше всего, заросли — у
+    // самой околицы.
+    static constexpr f32 DIST[(u32)SiteKind::Count] = { 0.f, 18.f, 30.f, 26.f, 40.f, 14.f };
     for (Site& s : out) {
         s.amount = s.max;
         const f32 a = sim::rangeOf(
@@ -387,6 +407,15 @@ bool baseline(const world::TerrainGenerator& terrain, i32 sx, i32 sz, u64 worldS
 
     out.worldSeed = worldSeed;
     out.sites = sitesOf(terrain, site, worldSeed, out.id);
+    // Что дают заросли: ягоды — вида биома у колодца, цветок — свой у
+    // деревни, по её ключу (у околицы растут цветы одного цвета).
+    {
+        const items::GatheringDef& g = items::gathering();
+        world::Berry berry{};
+        out.gatherBerry = world::berryOfBiome(terrain.biomeAt(cx, cz), berry)
+                              ? g.berry[(usize)berry] : items::ITEM_NONE;
+        out.gatherFlower = g.flower[(usize)(sim::mix64(worldSeed ^ out.id) % g.flower.size())];
+    }
     // Друзья — пары жителей базы по ключу (memory.h): из базы, не
     // пишутся.
     pairFriends(out);
@@ -649,7 +678,63 @@ u32 workOnce(Settlement& s, Resident& r, u64 day, DayLog& log, std::vector<Event
     return used;
 }
 
-/// Одни сутки поселения: груз домой, еда, работа, отрастание мест.
+/// Деревня настороже в сутки `day`: житель погиб или умер с голоду за
+/// последние ALARM_DAYS суток (как Settlements::alarmed).
+bool alarmedOn(const Settlement& s, u64 day) {
+    u64 last = 0;
+    for (const Event& e : s.journal)
+        if ((e.type == EventType::ResidentKilled || e.type == EventType::Starved) && e.day > last)
+            last = e.day;
+    return last != 0 && last + ALARM_DAYS > day;
+}
+
+/// Сбор в свободное время (ROADMAP 3.4.14, шаг 8; решение автора
+/// 25 октября 2026): утром свободные жители — не стража, у караула
+/// свободного времени нет, — идут в заросли у околицы. В тревоге не
+/// идёт никто: деревня сидит по домам.
+///
+/// Только от состояния, без броска по суткам: сутки поселения
+/// повторяются, как прежде, и долгий догон сворачивается (advance).
+/// Кто именно виден за сбором рядом с игроком — бросок по ключу суток
+/// (Settlements::gatherOrder), но на запись он не влияет.
+void gatherDay(Settlement& s, u64 day, DayLog& log) {
+    Site* t = s.siteOf(SiteKind::Thicket);
+    if (!t) return;
+    const items::GatheringDef::Villagers& v = items::gathering().villagers;
+    // Сорванное у всех на глазах (Settlements::gatherPick) уже на складе;
+    // такие сутки — не обычные, в цикл их не взять.
+    const u32 seen = s.gatherDay == day ? s.gathered : 0u;
+    if (seen > 0) log.skippedWork = true;
+    if (alarmedOn(s, day)) return;
+    const u32 want = gatherersOf(s) * v.plants;
+    const u32 left = std::min(t->amount, want > seen ? want - seen : 0u);
+    // Из чего заросли: кусты — где растут ягоды, цветы, трава; остаток
+    // деления — траве.
+    const u32 wb = s.gatherBerry != items::ITEM_NONE ? v.bushWeight : 0u;
+    const u32 total = wb + v.flowerWeight + v.grassWeight;
+    if (left == 0 || total == 0) return;
+    const u32 bushes  = left * wb / total;
+    const u32 flowers = left * v.flowerWeight / total;
+    const u32 grass   = left - bushes - flowers;
+    u32 used = 0;
+    // Растения — целиком: на полный склад не рвут.
+    auto bring = [&](u16 item, u32 plants, u32 per) {
+        if (item == items::ITEM_NONE || plants == 0 || per == 0) return;
+        const u32 have = s.stockOf(item), cap = s.capacityOf(item);
+        const u32 n = std::min(plants, (have < cap ? cap - have : 0u) / per);
+        if (n == 0) return;
+        addStock(s.stock, item, n * per);
+        addFlow(log.items, item, n * per, 0);
+        used += n;
+    };
+    bring(s.gatherBerry, bushes, v.berriesPerBush);
+    bring(s.gatherFlower, flowers, 1);
+    bring(v.fiber, grass, 1);
+    t->amount -= used;
+    log.extracted[(u32)SiteKind::Thicket] += used;
+}
+
+/// Одни сутки поселения: груз домой, еда, работа, сбор, отрастание мест.
 void liveDay(Settlement& s, u64 day, DayLog& log, std::vector<Event>& events) {
     // ---- Кто не донёс груз — донёс к полуночи ----
     //
@@ -751,6 +836,9 @@ void liveDay(Settlement& s, u64 day, DayLog& log, std::vector<Event>& events) {
         if (r.workedFor == day) { log.skippedWork = true; continue; }
         workOnce(s, r, day, log, events);
     }
+
+    // ---- Сбор в свободное время ----
+    gatherDay(s, day, log);
 
     // ---- Места отрастают ----
     for (Site& site : s.sites) {
@@ -1216,6 +1304,8 @@ void restore(Settlement& s, const Deviation& d) {
     s.outgoing = d.outgoing;
     s.freed = d.freed;
     s.errandDay = d.errandDay;
+    s.gatherDay = d.gatherDay;
+    s.gathered = d.gathered;
     s.touched = true;
 }
 
@@ -1250,6 +1340,12 @@ Deviation deviationOf(const Settlement& s) {
     d.leaving = s.leaving;
     d.freed = s.freed;
     d.errandDay = s.errandDay;
+    // Сорванное у всех на глазах ещё не закрытых суток: иначе после
+    // загрузки полночь взяла бы его из зарослей второй раз.
+    if (s.gatherDay >= open) {
+        d.gatherDay = s.gatherDay;
+        d.gathered = s.gathered;
+    }
     return d;
 }
 
@@ -1842,6 +1938,8 @@ void Settlements::write(save::ByteWriter& w, const std::vector<SettlementId>& id
         }
         w.varU64(d.freed);
         w.varU64(d.errandDay);
+        w.varU64(d.gatherDay);
+        w.varU32(d.gathered);
     }
 }
 
@@ -1929,7 +2027,9 @@ bool Settlements::readMore(save::ByteReader& r) {
         for (Migrant& w : d.leaving)
             if (!readResident(r, w.who) || !r.u64v(w.to) || !r.varU64v(w.arrives) || !r.u64v(w.why))
                 return false;
-        if (!r.varU64v(d.freed) || !r.varU64v(d.errandDay)) return false;
+        if (!r.varU64v(d.freed) || !r.varU64v(d.errandDay) || !r.varU64v(d.gatherDay) ||
+            !r.varU32v(d.gathered))
+            return false;
         pending_[id] = std::move(d);
     }
     return true;
