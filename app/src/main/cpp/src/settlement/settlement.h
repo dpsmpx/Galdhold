@@ -24,6 +24,7 @@
 #include "profession.h"
 #include "../core/types.h"
 #include "../world/features.h"
+#include "../world/flora_kinds.h"
 #include "../world/region.h"
 #include <glm/glm.hpp>
 #include <map>
@@ -540,6 +541,19 @@ public:
 
     /// Житель дома: груз из рук — на склад. false — нести было нечего.
     bool deliver(SettlementId home, u64 residentKey);
+
+    /// Сбор у всех на глазах (ROADMAP 3.4.14, шаг 8): идти ли жителю
+    /// утром в заросли. Выпадает по ключу суток gatherersOf свободным
+    /// жителям; утро, не тревога, в зарослях есть спелое и сорванное за
+    /// сутки не дошло до нормы. well — колодец, вокруг которого рвут;
+    /// day — сутки наряда (номер, который закроет полночь).
+    bool gatherOrder(SettlementId home, u64 residentKey, glm::vec3& well, u64& day) const;
+
+    /// Житель сорвал настоящее растение (вид и вариант до правки): в
+    /// руки — то, что оно даёт (как в записи: ягоды куста, цветок его
+    /// цвета, волокно), из зарослей — одно растение, к сорванному суток
+    /// — одно. false — житель не тот или растение не из тех, что рвут.
+    bool gatherPick(SettlementId home, u64 residentKey, world::FloraKind kind, u8 variant);
 
     /// Житель умер в мире: его груз и личный запас (3.2.9) —
     /// вызывающему, чтобы лечь на землю настоящими предметами. В записи

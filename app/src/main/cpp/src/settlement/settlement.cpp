@@ -1696,6 +1696,65 @@ bool Settlements::deliver(SettlementId home, u64 residentKey) {
     return false;
 }
 
+bool Settlements::gatherOrder(SettlementId home, u64 residentKey, glm::vec3& well, u64& day) const {
+    auto it = built_.find(home);
+    if (it == built_.end()) return false;
+    const Settlement& s = it->second;
+    const f64 dayLen = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    const f64 tod = now_ / dayLen - std::floor(now_ / dayLen);
+    if (tod < world::DayCycle::DAWN || tod >= WORK_FROM) return false;
+    day = dayOf(now_) + 1;   // сутки, которые закроет полночь
+    const Resident* me = s.resident(residentKey);
+    if (!me || !me->alive || me->job == Profession::Guard || alarmedOn(s, day)) return false;
+    const Site* t = s.siteOf(SiteKind::Thicket);
+    const u32 want = gatherersOf(s) * items::gathering().villagers.plants;
+    const u32 seen = s.gatherDay == day ? s.gathered : 0u;
+    if (!t || t->amount == 0 || seen >= want) return false;
+    // Кто идёт — по ключу суток: каждый день — свои, а число — запись.
+    auto rank = [&](u64 key) {
+        return sim::randomKey(s.worldSeed, content::RAND_GATHER, s.id, day, key);
+    };
+    const u64 mine = rank(residentKey);
+    u32 before = 0;
+    for (const Resident& r : s.residents)
+        if (r.alive && r.job != Profession::Guard && r.key != residentKey) {
+            const u64 k = rank(r.key);
+            if (k < mine || (k == mine && r.key < residentKey)) ++before;
+        }
+    if (before >= gatherersOf(s)) return false;
+    const glm::ivec3 c = s.site.center;
+    well = { (f32)c.x + 0.5f, (f32)c.y + 0.5f, (f32)c.z + 0.5f };
+    return true;
+}
+
+bool Settlements::gatherPick(SettlementId home, u64 residentKey, world::FloraKind kind, u8 variant) {
+    auto it = built_.find(home);
+    if (it == built_.end()) return false;
+    Settlement& s = it->second;
+    Resident* r = s.resident(residentKey);
+    if (!r || !r->alive || !items::plantPickable(kind, variant)) return false;
+    const items::GatheringDef& g = items::gathering();
+    switch (kind) {
+        case world::FloraKind::BerryBush:
+            addStock(r->carrying, g.berry[(usize)world::berryOf(variant)], g.villagers.berriesPerBush);
+            break;
+        case world::FloraKind::Flowers:
+            addStock(r->carrying, g.flower[(usize)(variant % g.flower.size())], 1);
+            break;
+        default:
+            addStock(r->carrying, g.villagers.fiber, 1);
+            break;
+    }
+    const u64 day = dayOf(now_) + 1;
+    if (s.gatherDay != day) { s.gatherDay = day; s.gathered = 0; }
+    ++s.gathered;
+    if (Site* t = s.siteOf(SiteKind::Thicket); t && t->amount > 0) --t->amount;
+    // Сорванное посреди суток и несётся в руках: из базы и времени его
+    // уже не вывести.
+    s.touched = true;
+    return true;
+}
+
 std::vector<Stock> Settlements::dropCarried(SettlementId home, u64 residentKey) {
     std::vector<Stock> out;
     auto it = built_.find(home);
