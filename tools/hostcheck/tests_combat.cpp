@@ -1967,6 +1967,21 @@ void testTreeSpells() {
             check(fh && fh->current < fh->max, "враг, стоящий в пламени, обожжён");
             check(vh && vh->current == vh->max, "житель — нет");
             check(!world::fires().glows().empty(), "огонь светит");
+            // Свет пятна — в сетке чанка (ROADMAP 3.5.10): террейну он
+            // светит оттуда, точечным — только моделям.
+            {
+                bool fixedGlow = false;
+                for (const world::FireGlow& g : world::fires().glows()) fixedGlow |= g.fixed;
+                check(fixedGlow, "свет пятна помечен как стоящий на месте");
+                std::vector<world::LightSeed> seeds;
+                world.lightSourcesNear({ cell.x >> 5, cell.z >> 5 }, seeds);
+                bool atCell = false;
+                for (const world::LightSeed& s : seeds)
+                    atCell |= s.cell == cell && s.color == world::FireField::LIGHT_COLOR &&
+                              (s.level == world::FireField::LIGHT_FUEL ||
+                               s.level == world::FireField::LIGHT_BARE);
+                check(atCell, "и стоит источником в сетке чанка — в клетке пламени");
+            }
             reg.destroy(foe);
             reg.destroy(folk);
 
@@ -1975,6 +1990,17 @@ void testTreeSpells() {
                 for (int i = 0; i < 90; ++i) world::fires().update(world, reg, 1.f, 1.f / 30.f);
                 check(world::fires().liveCount() == 0, "ливень гасит огонь под открытым небом");
             }
+        }
+
+        // Погасший огонь уходит из сетки: список пуст не позже чем
+        // через LIGHT_EVERY.
+        world::fires().reset();
+        for (f32 t = 0.f; t <= world::FireField::LIGHT_EVERY + 0.1f; t += 1.f / 30.f)
+            world::fires().update(world, reg, 0.f, 1.f / 30.f);
+        {
+            std::vector<world::LightSeed> seeds;
+            world.lightSourcesNear({ base.x >> 5, base.z >> 5 }, seeds);
+            check(seeds.empty(), "погасший огонь из сетки ушёл");
         }
 
         // Места под пятна ограничены: сорок первое вытесняет самое

@@ -100,6 +100,7 @@
 #include "world/chunk.h"
 #include "world/chunk_manager.h"
 #include "render/mesh_builder.h"
+#include "render/voxel_pipeline.h"
 #include "render/chunk_renderer.h"
 #include "core/clipboard.h"
 #include "core/file_io.h"
