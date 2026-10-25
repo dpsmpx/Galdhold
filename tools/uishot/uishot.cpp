@@ -214,6 +214,7 @@ struct Opts {
     bool mirror = false;
     bool desktop = false;   ///< --pc: монитор (Services::desktop)
     bool mouse = false;     ///< --mouse: играют не пальцем — круглых кнопок нет
+    bool pad = false;       ///< --pad: играют геймпадом — кнопок нет, крестовина в подсказках
     /// --abilities <маска>: какие способности получены
     /// (progression::Ability), в руке — ничего; кнопки — как в игре
     /// (controls::padSlotNeeded). -1 — все кнопки, как прежде.
@@ -459,6 +460,7 @@ int main(int argc, char** argv) {
         else if (k == "--mirror") o.mirror = true;
         else if (k == "--pc")     o.desktop = true;
         else if (k == "--mouse")  o.mouse = true;
+        else if (k == "--pad")    o.pad = true;
         else if (k == "--abilities") o.abilities = std::atoi(next());
         else if (k == "--hint")   o.hint = std::atoi(next());
         else if (k == "--quests") o.questCount = std::atoi(next());
@@ -588,7 +590,8 @@ int main(int argc, char** argv) {
     ui::UiSystem sys;
     sys.setDensityDpi(o.dpi);
     sys.setDesktop(o.desktop);
-    sys.setPadOnHud(!o.mouse);
+    sys.setPadOnHud(!o.mouse && !o.pad);
+    sys.setPadPlay(o.pad);
     sys.setScreenSize(o.w, o.h);
     sys.setSafeInsets({ (f32)o.cutout[0], (f32)o.cutout[1], (f32)o.cutout[2], (f32)o.cutout[3] });
     sys.screen = o.screen;
@@ -1015,7 +1018,7 @@ int main(int argc, char** argv) {
     // общей раскладки и со своими значками. Без них снимок HUD
     // показывал бы экран без управления.
     input::TouchInput touch;
-    if ((o.screen == ui::Screen::Hud && !o.mouse) || o.screen == ui::Screen::ButtonLayout) {
+    if ((o.screen == ui::Screen::Hud && !o.mouse && !o.pad) || o.screen == ui::Screen::ButtonLayout) {
         touch.setViewport(o.w, o.h);
         touch.setJoystickLeftHanded(!o.mirror);
         for (u32 slot = 0; slot < input::DEFAULT_BUTTON_COUNT; ++slot) {

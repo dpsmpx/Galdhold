@@ -9,22 +9,19 @@
  */
 #pragma once
 #include "input.h"
-#include <vector>
 
 namespace platform {
 
 /// Стики компьютера: геймпад и клавиатура складываются. SDL присылает
 /// оси только при изменении, а игра берёт взгляд приращениями, —
-/// поэтому ненулевые стики отдаются каждый кадр. Курки — кнопки.
-/// Нажатые кнопки геймпада помнятся: отключившийся геймпад (сел, ушёл
-/// из Bluetooth) их не отпустит, и без этого персонаж шёл бы, камера
-/// крутилась, а курок «держал» защиту до переподключения (Н9).
+/// поэтому ненулевые стики отдаются каждый кадр. Курки — кнопки
+/// (PadButtons, общие с Android). Отключившийся геймпад (сел, ушёл из
+/// Bluetooth) нажатого не отпустит — его отпускает padRemoved (Н9).
 struct PadState {
     PadAxes pad;                       ///< геймпад
+    PadButtons buttons;                ///< кнопки и курки геймпада
     bool w = false, a = false, s = false, d = false;
     bool up = false, dn = false, left = false, right = false;
-    bool l2 = false, r2 = false;       ///< курки как кнопки
-    u32  held = 0;                     ///< нажатые кнопки геймпада, бит на Key
 
     PadAxes sum() const {
         PadAxes o = pad;
@@ -55,34 +52,13 @@ struct PadState {
             default: return false;
         }
     }
-    /// Кнопка геймпада нажата или отпущена — запомнить.
-    void button(Key k, bool down) {
-        const u32 bit = 1u << (u32)k;
-        held = down ? (held | bit) : (held & ~bit);
-    }
-    /// Курок выжат на v (0..1): нажат, когда выжат наполовину. true —
-    /// состояние сменилось, и его надо отдать приложению (onKey).
-    bool trigger(bool leftTrigger, f32 v) {
-        bool& was = leftTrigger ? l2 : r2;
-        const bool now = v > 0.5f;
-        if (now == was) return false;
-        was = now;
-        button(leftTrigger ? Key::PadL2 : Key::PadR2, now);
-        return true;
-    }
-    /// Геймпад отключился: оси — в ноль, курки и кнопки отпущены. В
-    /// release — кнопки, которые были нажаты: приложению их отпустить
-    /// (onKey(k, false)). Клавиатура не трогается — она на месте.
-    void padRemoved(std::vector<Key>& release) {
-        release.clear();
-        for (u32 k = 0; k < 32; ++k)
-            if (held & (1u << k)) release.push_back((Key)k);
-        held = 0;
-        l2 = r2 = false;
+    /// Геймпад отключился: оси — в ноль, нажатое отпускается через
+    /// emit(Key, false). Клавиатура не трогается — она на месте.
+    template <class Emit> void padRemoved(Emit&& emit) {
+        buttons.removed(emit);
         pad = PadAxes{};
     }
 };
-static_assert((u32)Key::PadRight < 32, "нажатые кнопки — по биту на Key");
 
 /// Размер окна, который встаёт на экран: сохранённый в настройках (или
 /// приехавший облаком Steam с другого компьютера) бывает больше рабочей

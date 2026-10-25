@@ -38,9 +38,15 @@ void formatPlaytime(u32 seconds, char* out, usize outSize) {
 }
 
 const std::vector<MenuEntry>& menuEntries() {
+    // Сумка, журнал и карта — ещё и здесь (решение автора 25 октября
+    // 2026): с геймпада кнопку сумки и блок задания на HUD не нажать, а
+    // пауза — Start; в игре их открывает и крестовина.
     static const std::vector<MenuEntry> items = {
+        { config::StrKey::Menu_Inventory,  Screen::Inventory,  MenuGroup::Character },
         { config::StrKey::Menu_Attributes, Screen::Attributes, MenuGroup::Character },
         { config::StrKey::Menu_Skills,     Screen::SkillTree,  MenuGroup::Character },
+        { config::StrKey::Menu_Quests,     Screen::QuestLog,   MenuGroup::World },
+        { config::StrKey::Map_Title,       Screen::Map,        MenuGroup::World },
         { config::StrKey::Menu_Reputation, Screen::Reputation, MenuGroup::World },
         // Книги — полка: на ней и справка, книга-гайд. Своей кнопки у
         // справки больше нет — она повторяла книгу (поручение автора
@@ -92,31 +98,44 @@ PauseLayout UiSystem::pauseLayout() const {
     // кнопки хуже. Разделы стояли у левого края, статистика — у
     // правого, и между ними пустела полоса в половину экрана, на
     // мониторе — в четыре пятых (docs/audits/UI_UX_AUDIT_V1.md, И16).
-    // Теперь оба столбца — рядом, через один зазор, и блок стоит по
-    // середине области; влезает в высоту — и по высоте тоже. Узкий
-    // экран — стопкой, и тогда выручает прокрутка.
+    // Теперь столбцы — рядом, через один зазор, и блок стоит по
+    // середине области; влезает в высоту — и по высоте тоже.
+    //
+    // Три столбца — «персонаж», «мир» с «библиотекой», статистика, — где
+    // ширины хватает; иначе два — разделы и статистика; уже — стопкой, с
+    // прокруткой. Семь разделов одним столбцом (сумка, журнал и карта —
+    // с 25 октября 2026) в высоту самого тесного холста, 960×540 dp, не
+    // влезали.
     const f32 colGap = layout_.dp(theme::SPACE_XXL_DP);
+    const f32 minCol = layout_.dp(PAUSE_MIN_COL_DP), maxCol = layout_.dp(PAUSE_MAX_COL_DP);
+    const f32 third  = (area.w - colGap * 2.f) / 3.f;
     const f32 half   = (area.w - colGap) * 0.5f;
-    L.columns = half >= layout_.dp(PAUSE_MIN_COL_DP);
-    const f32 colW = L.columns ? std::min(half, layout_.dp(PAUSE_MAX_COL_DP)) : area.w;
-    const f32 blockW = L.columns ? colW * 2.f + colGap : colW;
+    const u32 cols   = third >= minCol ? 3u : (half >= minCol ? 2u : 1u);
+    L.columns = cols > 1;
+    const f32 colW = cols == 3 ? std::min(third, maxCol) : cols == 2 ? std::min(half, maxCol) : area.w;
+    const f32 blockW = colW * (f32)cols + colGap * (f32)(cols - 1);
     const f32 x0 = area.x + std::max(0.f, (area.w - blockW) * 0.5f);
-    const f32 x1 = L.columns ? x0 + colW + colGap : x0;
+    auto colX = [&](u32 k) { return x0 + (f32)k * (colW + colGap); };
+    const f32 x1 = colX(cols - 1);   // статистика — в последнем столбце
 
     const auto& items = menuEntries();
     L.entries.assign(items.size(), Rect{ 0.f, 0.f, 0.f, 0.f });
-    f32 y = area.y;
+    // Столбец группы: в три столбца «персонаж» — первый, прочие — второй.
+    f32 colY[2] = { area.y, area.y };
     for (u32 g = 0; g < MENU_GROUPS; ++g) {
-        L.groupTitle[g] = { x0, y, colW, labelH };
+        const u32 c = cols == 3 && g != (u32)MenuGroup::Character ? 1u : 0u;
+        f32& y = colY[c];
+        const f32 x = colX(c);
+        L.groupTitle[g] = { x, y, colW, labelH };
         y += labelH;
         for (usize k = 0; k < items.size(); ++k) {
             if ((u32)items[k].group != g) continue;
-            L.entries[k] = { x0, y, colW, rowH };
+            L.entries[k] = { x, y, colW, rowH };
             y += rowH + gap;
         }
         y += gap * 0.5f;
     }
-    const f32 sectionsBottom = y - gap * 1.5f;
+    const f32 sectionsBottom = std::max(colY[0], colY[1]) - gap * 1.5f;
 
     f32 sy = L.columns ? area.y : sectionsBottom + gap * 2.f;
     L.statsTitle = { x1, sy, colW, labelH };
@@ -249,7 +268,10 @@ void UiSystem::drawPauseMenu(player::Player& player) {
         if (!visible(r)) continue;
         const Screen target = items[i].target;
         const bool pressed = drawButton(r, T(items[i].label), ButtonTone::Normal, true,
-                                        [this, target]() { openScreen(target); });
+                                        [this, target]() {
+                                            if (target == Screen::Inventory) openInventory();
+                                            else                             openScreen(target);
+                                        });
         const i32 badge = badgeFor(target);
         if (badge > 0) {
             char b[16];

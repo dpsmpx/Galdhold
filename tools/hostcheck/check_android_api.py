@@ -29,7 +29,12 @@ Console или на телефоне с Android 16:
     приходит;
   * applicationId — одна точка (DECISIONS.md, Р20): `appId` в
     gradle.properties вида com.dpsmpx.<имя>, игра и полигон берут его
-    оттуда, а не пишут своей строкой.
+    оттуда, а не пишут своей строкой;
+  * резервная копия игры (check_backup; решение автора 25 октября 2026,
+    аудит ИБ, Б5): сохранения и настройки — в копии, журнал и отчёт о
+    падении — нет; правила — и для Android 12+, и для старых;
+  * у каждого native-метода Java игры и движка — функция JNI в C++
+    (check_jni): иначе падение при первом вызове, а не при сборке.
 
 Собранный APK проверяет check_apk.py (build_gradle.sh зовёт её после
 сборки); её самопроверка идёт здесь.
@@ -37,6 +42,7 @@ Console или на телефоне с Android 16:
 import os
 import re
 import sys
+import xml.etree.ElementTree as ET
 
 PROJ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SRC = os.path.join(PROJ, 'app', 'src', 'main', 'cpp', 'src')
@@ -249,6 +255,135 @@ def check_store():
     return bad
 
 
+# Резервная копия игры: правила для Android 12+ (dataExtractionRules —
+# облако и перенос на новый телефон) и до него (fullBackupContent).
+# Только исключения: <include> сделал бы копию списком «только это», и
+# сохранения с настройками выпали бы молча. Журнал — <имя>.log из
+# crash::init в main.cpp (core/crashlog): одно имя на код и правила.
+GAME_MANIFEST = MANIFESTS[0]
+GAME_RES_XML = os.path.join(PROJ, 'app', 'src', 'main', 'res', 'xml')
+BACKUP_RULES = (('dataExtractionRules', 'data-extraction-rules', ('cloud-backup', 'device-transfer')),
+                ('fullBackupContent', 'full-backup-content', (None,)))
+BACKUP_DROP_EXTRA = ('ladder_look',)   # снимки отладочной развёртки графики
+
+
+def game_log_name():
+    m = re.search(r'crash::init\(\s*"([^"]+)"', read(os.path.join(SRC, 'main.cpp')))
+    return m.group(1).lower() + '.log' if m else None
+
+
+def backup_problems(manifest, rules, log):
+    """Расхождения правил копии: manifest — текст манифеста, rules — имя
+    файла res/xml → его текст (None — файла нет), log — имя журнала."""
+    if not log:
+        return ['main.cpp: нет crash::init("<имя>") — не узнать имя файла журнала']
+    bad = []
+    if 'android:allowBackup="true"' not in manifest:
+        bad.append('манифест: нет allowBackup="true" — сохранения не вернутся на новом телефоне')
+    drop = {('file', name) for name in (log,) + BACKUP_DROP_EXTRA}
+    for attr, root_tag, sections in BACKUP_RULES:
+        m = re.search(r'android:%s="@xml/(\w+)"' % attr, manifest)
+        if not m:
+            bad.append('манифест: нет android:%s="@xml/…"' % attr)
+            continue
+        name = m.group(1) + '.xml'
+        if rules.get(name) is None:
+            bad.append('res/xml/%s: файла нет' % name)
+            continue
+        try:
+            root = ET.fromstring(rules[name])
+        except ET.ParseError as e:
+            bad.append('res/xml/%s: не XML — %s' % (name, e))
+            continue
+        if root.tag != root_tag:
+            bad.append('res/xml/%s: корень <%s>, нужен <%s>' % (name, root.tag, root_tag))
+            continue
+        for sec in sections:
+            node = root if sec is None else root.find(sec)
+            where = 'res/xml/%s' % name + ('' if sec is None else ' <%s>' % sec)
+            if node is None:
+                bad.append('%s: раздела нет' % where)
+                continue
+            if node.find('include') is not None:
+                bad.append('%s: <include> — в копию только перечисленное, сохранения и '
+                           'настройки выпадут' % where)
+            have = {(e.get('domain'), (e.get('path') or '').strip('/')) for e in node.findall('exclude')}
+            for dom, path in sorted(drop - have):
+                bad.append('%s: %s не исключён — журнал уйдёт в копию' % (where, path))
+            for dom, path in sorted(have - drop):
+                bad.append('%s: исключено лишнее (%s:%s) — в копии остаются сохранения и '
+                           'настройки' % (where, dom, path or '.'))
+    return bad
+
+
+def check_backup():
+    manifest = read(GAME_MANIFEST)
+    rules = {}
+    for attr, _root, _sections in BACKUP_RULES:
+        m = re.search(r'android:%s="@xml/(\w+)"' % attr, manifest)
+        if m:
+            path = os.path.join(GAME_RES_XML, m.group(1) + '.xml')
+            rules[m.group(1) + '.xml'] = read(path) if os.path.exists(path) else None
+    return backup_problems(manifest, rules, game_log_name())
+
+
+def backup_self_test():
+    """Ловит ли check_backup поломки: число пойманных из подсунутых.
+    Портятся файлы, которые назвал манифест, — не первые по алфавиту в
+    res/xml: другой XML там самопроверку не собьёт."""
+    manifest = read(GAME_MANIFEST)
+    names = {attr: re.search(r'android:%s="@xml/(\w+)"' % attr, manifest).group(1) + '.xml'
+             for attr, _root, _sections in BACKUP_RULES}
+    rules = {n: read(os.path.join(GAME_RES_XML, n)) for n in names.values()}
+    log = game_log_name()
+    full, extract = names['fullBackupContent'], names['dataExtractionRules']
+    ladder = '<exclude domain="file" path="ladder_look" />'
+    head, _, tail = rules[extract].partition('<device-transfer>')
+    cases = [
+        (manifest.replace('android:dataExtractionRules', 'android:x'), rules, log),
+        (manifest.replace('android:allowBackup="true"', 'android:allowBackup="false"'), rules, log),
+        (manifest, {**rules, full: rules[full].replace(log, 'other.log')}, log),
+        (manifest, {**rules, full: rules[full].replace(ladder, '<include domain="file" path="saves" />')}, log),
+        (manifest, {**rules, full: rules[full].replace(
+            ladder, ladder + '<exclude domain="file" path="saves" />')}, log),
+        (manifest, {**rules, full: None}, log),
+        # Перенос на новый телефон — свой раздел: журнал там тоже не нужен.
+        (manifest, {**rules, extract: head + '<device-transfer>' + tail.replace(log, 'other.log')}, log),
+    ]
+    return sum(1 for case in cases if backup_problems(*case)), len(cases)
+
+
+# Java игры и движка: у каждого native-метода — своя функция JNI в C++.
+# Без неё сборка проходит, а первый же вызов из Java (отключили геймпад,
+# выбрали файл мира) — UnsatisfiedLinkError и падение игры.
+JAVA_DIRS = [os.path.join(PROJ, 'app', 'src', 'main', 'java'),
+             os.path.join(SRC, 'platform', 'android', 'java')]
+
+
+def check_jni():
+    cpp = ''
+    for root, _dirs, files in os.walk(SRC):
+        for name in files:
+            if name.endswith('.cpp'):
+                cpp += read(os.path.join(root, name))
+    bad, count = [], 0
+    for base in JAVA_DIRS:
+        for root, _dirs, files in os.walk(base):
+            for name in files:
+                if not name.endswith('.java'):
+                    continue
+                path = os.path.join(root, name)
+                java = strip_noise(read(path))
+                pkg = re.search(r'^\s*package\s+([\w.]+)\s*;', java, re.M)
+                prefix = 'Java_%s_%s_' % (pkg.group(1).replace('.', '_') if pkg else '', name[:-5])
+                for method in re.findall(r'\bnative\s+[\w<>\[\]]+\s+(\w+)\s*\(', java):
+                    count += 1
+                    if not re.search(r'\b%s%s\s*\(' % (prefix, method), cpp):
+                        bad.append('%s: native %s — нет %s%s в C++'
+                                   % (os.path.relpath(path, PROJ), method, prefix, method))
+    return bad, count
+
+
 def java_body(java, head):
     """Тело метода, чей заголовок подходит под head, — до парной «}»."""
     m = re.search(head + r'[^{;]*\{', java)
@@ -289,6 +424,24 @@ def main():
         print('  ✗ сборка не отвечает требованиям магазина:')
         for p in store:
             print('      ' + p)
+        return 1
+
+    jni, natives = check_jni()
+    if jni:
+        print('  ✗ native-методы Java без функции JNI (падение при первом вызове):')
+        for p in jni:
+            print('      ' + p)
+        return 1
+
+    backup = check_backup()
+    if backup:
+        print('  ✗ резервная копия игры не по решению автора (сохранения да, журнал нет; Б5):')
+        for p in backup:
+            print('      ' + p)
+        return 1
+    caught, cases = backup_self_test()
+    if caught != cases:
+        print('  ✗ проверка резервной копии пропускает поломки: поймано %d из %d' % (caught, cases))
         return 1
 
     problems, unknown, checked = check_linked_libs(target), set(), 0
@@ -337,9 +490,10 @@ def main():
 
     print('  вызовов NDK проверено: %d, минимальный API %d — расхождений нет; '
           'targetSdk %d, страницы 16 КБ, «Назад» и вырез — по требованиям магазина; '
-          'applicationId — из appId; '
+          'applicationId — из appId; резервная копия без журнала (самопроверка %d случаев); '
+          'native-методов Java с функцией JNI: %d; '
           'System.loadLibrary — до super.onCreate; проверка APK — самопроверка %d случаев'
-          % (checked, target, STORE_TARGET_SDK, apk_cases))
+          % (checked, target, STORE_TARGET_SDK, cases, natives, apk_cases))
     return 0
 
 

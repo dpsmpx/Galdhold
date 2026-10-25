@@ -3470,9 +3470,11 @@ void testPauseMenuIsGroupedAndComplete() {
         check(has(ui::Screen::Reputation), "репутация осталась");
         check(!has(ui::Screen::SaveLoad) && !has(ui::Screen::Settings),
               "сохранения и настройки — значками в строке заголовка, не разделами");
-        check(!has(ui::Screen::Inventory), "сумки в паузе нет — она на HUD");
+        // Сумка, журнал и карта — и в паузе (решение автора 25 октября
+        // 2026): с геймпада кнопку сумки и блок задания на HUD не нажать.
+        check(has(ui::Screen::Inventory) && has(ui::Screen::QuestLog) && has(ui::Screen::Map),
+              "сумка, журнал заданий и карта — в паузе (с геймпада их иначе не открыть)");
         check(!has(ui::Screen::Crafting),  "ремесла в паузе нет");
-        check(!has(ui::Screen::QuestLog),  "журнала в паузе нет — он в блоке задания");
         check(!has(ui::Screen::Worlds),    "миров в паузе нет — они в главном меню");
 
         int dupes = 0;
@@ -3489,8 +3491,12 @@ void testPauseMenuIsGroupedAndComplete() {
         check(groupOf(ui::Screen::Attributes) == ui::MenuGroup::Character &&
               groupOf(ui::Screen::SkillTree)  == ui::MenuGroup::Character,
               "атрибуты и навыки — одна группа «персонаж»");
-        check(groupOf(ui::Screen::Reputation) == ui::MenuGroup::World,
-              "репутация — в группе «мир»");
+        check(groupOf(ui::Screen::Reputation) == ui::MenuGroup::World &&
+              groupOf(ui::Screen::QuestLog) == ui::MenuGroup::World &&
+              groupOf(ui::Screen::Map) == ui::MenuGroup::World,
+              "журнал, карта и репутация — в группе «мир»");
+        check(groupOf(ui::Screen::Inventory) == ui::MenuGroup::Character,
+              "сумка — в группе «персонаж»");
     }
 
     // ---- 2. Раскладка на разных экранах ----
@@ -5362,6 +5368,91 @@ void testMenuFocusNavigation() {
         check(controls::stickNavDir(0.3f, 0.2f) == controls::NAV_NONE &&
               controls::stickNavDir(0.f, -0.9f) == 0 && controls::stickNavDir(0.9f, 0.2f) == 3,
               "стик: у центра — ничего, наклон — по преобладающей оси");
+    }
+    // ---- 6. Мёртвая зона стика (3.5.6): по кругу, с растяжкой ----
+    {
+        using controls::stickDeadZone;
+        const auto len = [](controls::Stick v) { return std::sqrt(v.x * v.x + v.y * v.y); };
+        const controls::Stick still = stickDeadZone(0.12f, -0.1f);
+        check(still.x == 0.f && still.y == 0.f, "дрожь у центра — ноль");
+        const controls::Stick edge = stickDeadZone(controls::STICK_DEAD_ZONE + 0.01f, 0.f);
+        check(edge.x > 0.f && edge.x < 0.02f, "сразу за зоной — едва трогается, без скачка");
+        const controls::Stick diag = stickDeadZone(0.15f, -0.9f);
+        check(diag.x > 0.1f && diag.y < -0.8f,
+              "наклон чуть в сторону от «вперёд» — не прилипает к оси (по осям отдельно x стал бы нулём)");
+        check(std::fabs(len(stickDeadZone(1.f, 1.f)) - 1.f) < 1e-5f &&
+                  std::fabs(len(stickDeadZone(0.f, 1.f)) - 1.f) < 1e-5f,
+              "полный наклон — длина 1, и в углу квадратного хода тоже");
+        const controls::Stick nan = stickDeadZone(std::nanf(""), 0.5f);
+        check(nan.x == 0.f && nan.y == 0.f, "NaN от платформы — ноль, а не NaN во взгляд");
+        // Взгляд стиком — с той же инверсией, что палец и мышь.
+        {
+            input::TouchInput t;
+            t.setCameraSensitivity(1.f);
+            t.injectGamepadLook({ 0.5f, 0.25f });
+            const glm::vec2 plain = t.cameraDelta();
+            t.endFrame();
+            t.invertX(true);
+            t.invertY(true);
+            t.injectGamepadLook({ 0.5f, 0.25f });
+            const glm::vec2 inv = t.cameraDelta();
+            check(plain.x > 0.f && plain.y > 0.f && inv.x == -plain.x && inv.y == -plain.y,
+                  "взгляд геймпадом и клавишами — с инверсией обзора из настроек");
+        }
+        const std::string game = readSource("app/src/main/cpp/src/main.cpp");
+        check(game.find("injectGamepadLook(lk * (controls::PAD_LOOK_RATE * dt))") != std::string::npos &&
+                  game.find("injectSticks(dt);") != std::string::npos &&
+                  game.find("controls::stickDeadZone(a.lx, a.ly)") != std::string::npos,
+              "игра берёт взгляд стиком скоростью за время кадра, мёртвую зону — по кругу");
+        // Крестовина в игре и отключение (решение автора 25 октября 2026).
+        check(game.find("hotbarStep(k == Key::PadLeft ? 1 : -1, ui->layout().hotbarVisibleSlots())") !=
+                      std::string::npos &&
+                  game.find("toggleScreen(k == Key::PadDown ? ui::Screen::Inventory : ui::Screen::Map)") !=
+                      std::string::npos,
+              "крестовина в игре: ←/→ — пояс по видимым ячейкам, ↓ — сумка, ↑ — карта");
+        const usize removed = game.find("void onPadRemoved() override");
+        check(removed != std::string::npos &&
+                  game.find("if (!padLast_) return;", removed) != std::string::npos &&
+                  game.find("if (k != Key::Back && k != Key::Debug && down) notePadInput();") != std::string::npos &&
+                  game.find("ui->openScreen(ui::Screen::PauseMenu)", removed) != std::string::npos,
+              "геймпад, которым играли, отключился — пауза; лежавший рядом — игру не трогает");
+        // Подсказки крестовины — только когда играют геймпадом, на
+        // экране и не поверх зон касания и друг друга, у левши тоже.
+        struct HintCase { i32 w, h, dpi; bool desktop, mirror; const char* name; };
+        const HintCase hintCases[] = {
+            { 2400, 1080, 420, false, false, "телефон 2400x1080" },
+            { 2400, 1080, 420, false, true,  "телефон, левша" },
+            { 1280,  720, 320, false, false, "1280x720" },
+            { 1920, 1080,  96, true,  false, "монитор 1920x1080" },
+        };
+        for (const HintCase& hc : hintCases) {
+            const bool mirror = hc.mirror;
+            // Раскладка левши — «джойстик слева» выключен (как uishot --mirror).
+            config::settings().joystickLeftHanded = !mirror;
+            UiRig rig(hc.w, hc.h, hc.dpi, hc.desktop);
+            rig.sys.enterGame();
+            rig.sys.setPadOnHud(false);
+            rig.frame();
+            const bool noneByMouse = rig.sys.padHintRects().empty();
+            rig.sys.setPadPlay(true);
+            rig.frame();
+            const auto& hints = rig.sys.padHintRects();
+            bool onScreen = true, clear = true;
+            const auto zones = rig.sys.interactiveRects();
+            for (usize i = 0; i < hints.size(); ++i) {
+                const ui::Rect& r = hints[i];
+                onScreen &= r.x >= 0.f && r.y >= 0.f && r.x + r.w <= (f32)hc.w && r.y + r.h <= (f32)hc.h;
+                for (const ui::Rect& z : zones) clear &= !rectsOverlap(r, z);
+                for (usize j = i + 1; j < hints.size(); ++j) clear &= !rectsOverlap(r, hints[j]);
+            }
+            char m[160];
+            std::snprintf(m, sizeof(m), "%s: играют геймпадом — три значка крестовины (пояс, сумка, карта); мышью — ни одного",
+                          hc.name);
+            check(noneByMouse && hints.size() == 3, m);
+            std::snprintf(m, sizeof(m), "%s: значки крестовины — на экране, не на зонах касания и не друг на друге",
+                          hc.name);
+            check(onScreen && clear, m);
+        }
     }
     config::settings() = savedCfg;
 }
@@ -12423,6 +12514,22 @@ void testMinimapAndMap() {
         rig.frame();
         check(std::fabs(sys.mapRange() - rFar * 0.5f) < 0.05f && !sys.mapPickOn(),
               "щипок врозь — ближе, касание при этом не срабатывает");
+
+        // Стики (3.5.6): левый ведёт карту, правый — масштаб.
+        {
+            const glm::vec2 s0 = sys.mapOrigin();
+            sys.mapStick(1.f, 0.f, 0.f, 0.2f);
+            const bool east = sys.mapOrigin().x > s0.x + 0.5f;
+            const glm::vec2 s1 = sys.mapOrigin();
+            sys.mapStick(0.f, 1.f, 0.f, 0.2f);
+            const bool north = sys.mapOrigin().y < s1.y - 0.5f;
+            const f32 r1 = sys.mapRange();
+            sys.mapStick(0.f, 0.f, 1.f, 0.5f);
+            const bool farther = sys.mapRange() > r1 * 1.3f;
+            rig.frame();
+            check(east && north && farther && viewInside(),
+                  "карта стиком: вправо — восток, вперёд — север, правый вниз — дальше; в рамке исследованного");
+        }
 
         // Касание метки на месте — по-прежнему подпись.
         sys.wheelScroll(-20.f);

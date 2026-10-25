@@ -4,10 +4,12 @@ import android.app.NativeActivity;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.hardware.display.DisplayManager;
+import android.hardware.input.InputManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Display;
 import android.view.DisplayCutout;
+import android.view.InputDevice;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -34,9 +36,14 @@ public class EngineActivity extends NativeActivity {
     private static native void nativeSafeInsets(int left, int top, int right, int bottom);
     /** Частота экрана, Гц (android_window.cpp): по ней цель частоты кадров. */
     private static native void nativeScreenRefresh(float hz);
+    /** Геймпад отключился (android_runner.cpp): отпустить нажатое, сказать приложению. */
+    private static native void nativePadRemoved();
 
     private OnBackInvokedCallback backCallback;
     private DisplayManager.DisplayListener displayListener;
+    private InputManager.InputDeviceListener inputListener;
+    /** Геймпады, подключённые сейчас (номера устройств ввода). */
+    private final java.util.HashSet<Integer> pads = new java.util.HashSet<>();
 
     @Override
     protected void onCreate(Bundle state) {
@@ -46,6 +53,7 @@ public class EngineActivity extends NativeActivity {
         hideSystemBars();
         watchCutout();
         watchRefreshRate();
+        watchInputDevices();
         handleBack();
     }
 
@@ -56,6 +64,10 @@ public class EngineActivity extends NativeActivity {
         if (displayListener != null) {
             DisplayManager dm = (DisplayManager) getSystemService(DISPLAY_SERVICE);
             if (dm != null) dm.unregisterDisplayListener(displayListener);
+        }
+        if (inputListener != null) {
+            InputManager im = (InputManager) getSystemService(INPUT_SERVICE);
+            if (im != null) im.unregisterInputDeviceListener(inputListener);
         }
         super.onDestroy();
     }
@@ -139,6 +151,43 @@ public class EngineActivity extends NativeActivity {
             @Override public void onDisplayChanged(int displayId) { reportRefreshRate(); }
         };
         dm.registerDisplayListener(displayListener, null);
+    }
+
+    /**
+     * Отключение геймпада — в нативный код. Геймпад, севший или ушедший
+     * из Bluetooth, последнего положения стика не сбрасывает: система при
+     * отключении в ноль его не возвращает, и наклон держался бы до
+     * переподключения; что делать дальше, решает приложение
+     * (App::onPadRemoved). Поэтому — только геймпады: клавиатура или
+     * гарнитура (её кнопки — тоже устройство ввода), ушедшие из
+     * Bluetooth, не в счёт.
+     */
+    private void watchInputDevices() {
+        InputManager im = (InputManager) getSystemService(INPUT_SERVICE);
+        if (im == null) return;
+        for (int id : InputDevice.getDeviceIds())
+            if (isPad(id)) pads.add(id);
+        inputListener = new InputManager.InputDeviceListener() {
+            @Override public void onInputDeviceAdded(int deviceId) {
+                if (isPad(deviceId)) pads.add(deviceId);
+            }
+            @Override public void onInputDeviceRemoved(int deviceId) {
+                if (pads.remove(deviceId)) nativePadRemoved();
+            }
+            @Override public void onInputDeviceChanged(int deviceId) {
+                if (isPad(deviceId)) pads.add(deviceId);
+            }
+        };
+        im.registerInputDeviceListener(inputListener, null);
+    }
+
+    /** Геймпад ли устройство: кнопки геймпада или оси джойстика. */
+    private static boolean isPad(int deviceId) {
+        InputDevice d = InputDevice.getDevice(deviceId);
+        if (d == null) return false;
+        int s = d.getSources();
+        return (s & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
+            || (s & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK;
     }
 
     /**

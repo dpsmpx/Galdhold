@@ -8,6 +8,7 @@ public class NativeActivity {
     public static final int RESULT_OK = -1;
     public static final String META_DATA_LIB_NAME = "android.app.lib_name";
     public static final String DISPLAY_SERVICE = "display";
+    public static final String INPUT_SERVICE = "input";
     protected void onCreate(Bundle b) {}
     public android.content.pm.PackageManager getPackageManager() { return null; }
     public Intent getIntent() { return null; }

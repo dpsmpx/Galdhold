@@ -275,9 +275,15 @@ public:
     // ---- Геймпад (опционально, ТЗ 5.2) ----
     /// Левый стик: направление движения, [-1, 1], Y вперёд.
     void injectGamepadMove(glm::vec2 axis) { padMove_ = axis; padActive_ = true; }
-    /// Правый стик: приращение камеры за кадр, в тех же единицах,
-    /// что и свайп, до умножения на чувствительность.
-    void injectGamepadLook(glm::vec2 delta) { padLook_ += delta; padActive_ = true; }
+    /// Правый стик (и клавиши взгляда): приращение камеры за кадр, в тех
+    /// же единицах, что и свайп, до умножения на чувствительность; с той
+    /// же инверсией, что палец и мышь (настройка обзора одна на всё).
+    void injectGamepadLook(glm::vec2 delta) {
+        if (invertX_) delta.x = -delta.x;
+        if (invertY_) delta.y = -delta.y;
+        padLook_ += delta;
+        padActive_ = true;
+    }
     /// Нажатие/отпускание кнопки, привязанной к экранной.
     void injectGamepadButton(u32 buttonId, bool down);
     /// Мышь в захвате (компьютер): приращение курсора в пикселях — в

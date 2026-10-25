@@ -40,8 +40,9 @@ enum class Key : u8 {
     PadThumbR,
     /// Служебная клавиша разработчика (F3 на компьютере): окно отладки.
     Debug,
-    /// Крестовина: ходит по меню (К5, W6). Не переназначается — в игре
-    /// у неё действия нет, а меню без неё с геймпада не пройти.
+    /// Крестовина: ходит по меню (К5, W6); что она значит в игре,
+    /// решает игра. Не переназначается: меню без неё с геймпада не
+    /// пройти.
     PadUp, PadDown, PadLeft, PadRight,
 };
 
@@ -51,6 +52,65 @@ struct PadAxes {
     f32 lx = 0.f, ly = 0.f;
     f32 rx = 0.f, ry = 0.f;
 };
+
+/// Кнопки геймпада состоянием: из событий платформы — нажатия и
+/// отпускания для приложения (App::onKey), каждое по разу. У кнопки
+/// бывает два источника: сама кнопка и ось — курок выжат, крестовина
+/// наклонена (на Android крестовина многих геймпадов — оси HAT, курки —
+/// оси, а у иных курок присылает и кнопку, и ось разом). Нажата —
+/// пока держит хоть один. emit(Key, bool down) зовётся на каждую смену.
+/// Нажатое помнится и тогда, когда приложение ввод не берёт: иначе
+/// отключение отпустило бы его второй раз.
+struct PadButtons {
+    u32 fromKey  = 0;   ///< держат кнопкой, бит на Key
+    u32 fromAxis = 0;   ///< держат осью: курок, крестовина-HAT
+    u32 held() const { return fromKey | fromAxis; }
+    bool down(Key k) const { return (held() >> (u32)k) & 1u; }
+
+    /// Курок нажат, когда выжат дальше PRESS, отпущен — когда ближе
+    /// RELEASE: у порога ось дрожит, и одно нажатие не дробится на серию.
+    static constexpr f32 TRIGGER_PRESS = 0.5f, TRIGGER_RELEASE = 0.35f;
+    /// Крестовина-HAT присылает -1, 0 или 1; середина — порог.
+    static constexpr f32 HAT_PRESS = 0.5f;
+
+    template <class Emit> void button(Key k, bool isDown, Emit&& emit) {
+        const u32 bit = 1u << (u32)k;
+        set(isDown ? (fromKey | bit) : (fromKey & ~bit), fromAxis, emit);
+    }
+    /// Курок выжат на v (0..1).
+    template <class Emit> void trigger(bool left, f32 v, Emit&& emit) {
+        const u32 bit = 1u << (u32)(left ? Key::PadL2 : Key::PadR2);
+        const bool was = fromAxis & bit;
+        const bool now = was ? v > TRIGGER_RELEASE : v > TRIGGER_PRESS;
+        set(fromKey, now ? (fromAxis | bit) : (fromAxis & ~bit), emit);
+    }
+    /// Крестовина осями: x вправо, y вниз, -1..1.
+    template <class Emit> void hat(f32 x, f32 y, Emit&& emit) {
+        constexpr u32 dirs = (1u << (u32)Key::PadUp) | (1u << (u32)Key::PadDown) |
+                             (1u << (u32)Key::PadLeft) | (1u << (u32)Key::PadRight);
+        u32 axis = fromAxis & ~dirs;
+        if (y < -HAT_PRESS) axis |= 1u << (u32)Key::PadUp;
+        if (y >  HAT_PRESS) axis |= 1u << (u32)Key::PadDown;
+        if (x < -HAT_PRESS) axis |= 1u << (u32)Key::PadLeft;
+        if (x >  HAT_PRESS) axis |= 1u << (u32)Key::PadRight;
+        set(fromKey, axis, emit);
+    }
+    /// Геймпад отключился (сел, ушёл из Bluetooth): всё нажатое
+    /// отпускается. Иначе нажатое осталось бы нажатым до
+    /// переподключения.
+    template <class Emit> void removed(Emit&& emit) { set(0u, 0u, emit); }
+
+private:
+    template <class Emit> void set(u32 key, u32 axis, Emit& emit) {
+        const u32 was = held();
+        fromKey = key;
+        fromAxis = axis;
+        const u32 diff = was ^ held();
+        for (u32 b = 0; b < 32; ++b)
+            if (diff & (1u << b)) emit((Key)b, ((held() >> b) & 1u) != 0);
+    }
+};
+static_assert((u32)Key::PadRight < 32, "нажатые кнопки — по биту на Key");
 
 /// Клавиша клавиатуры — по МЕСТУ на клавиатуре, а не по букве
 /// раскладки: «W» — это клавиша, где на английской раскладке W, и на

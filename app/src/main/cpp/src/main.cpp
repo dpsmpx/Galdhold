@@ -2081,6 +2081,10 @@ struct Engine final : platform::App {
     bool padBlocked_ = false;
     /// Последний ввод — палец; иначе кнопки на экране прячутся (К5, W3).
     bool touchLast_ = true;
+    /// Последний ввод — геймпад: тогда его отключение ставит игру на
+    /// паузу (onPadRemoved). Играют пальцем, мышью или клавиатурой —
+    /// отключение лежавшего рядом геймпада игру не трогает.
+    bool padLast_ = false;
 
     // ============================================================
     // Изометрический снимок мира
@@ -2480,7 +2484,21 @@ struct Engine final : platform::App {
     }
 
     /// Ввод не пальцем — кнопки на экране больше не нужны.
-    void noteNonTouchInput() { touchLast_ = false; }
+    void noteNonTouchInput() { touchLast_ = false; setPadLast(false); }
+    /// Ввод с геймпада: кнопки на экране прячутся, как от клавиатуры, —
+    /// сразу, а не в следующем кадре: пояс по крестовине считает ячейки
+    /// по раскладке без кнопок.
+    void notePadInput() {
+        const bool was = touchLast_;
+        touchLast_ = false;
+        setPadLast(true);
+        if (was) syncPadButtons(padBlocked_);
+    }
+    /// Играют геймпадом — интерфейс показывает крестовину в игре.
+    void setPadLast(bool on) {
+        padLast_ = on;
+        if (ui) ui->setPadPlay(on);
+    }
 
     // ---- Меню клавиатурой и геймпадом (К5, W6) ----
 
@@ -2558,8 +2576,12 @@ struct Engine final : platform::App {
             navKey_ = controls::NAV_NONE;
             return;
         }
+        // Карта крупно: левый стик её ведёт, правый — масштаб (3.5.6);
+        // по меткам и кнопкам — крестовина.
+        const bool onMap = ui->screen == ui::Screen::Map;
+        if (onMap) ui->mapStick(padMove_.x, padMove_.y, padLook_.y, dt);
         i32 held = navKey_;
-        if (held == controls::NAV_NONE) {
+        if (held == controls::NAV_NONE && !onMap) {
             held = controls::stickNavDir(padMove_.x, -padMove_.y);
             if (held != controls::NAV_NONE) ui->noteNavSource(ui::UiSystem::NavSource::Pad);
         }
@@ -4271,6 +4293,7 @@ struct Engine final : platform::App {
 
     void onTouch(const platform::TouchEvent& e) override {
         mouseLast_ = e.mouse;
+        setPadLast(false);
         // Палец вернулся — кнопки сразу на место, ДО разбора касания:
         // иначе первое касание после игры с клавиатуры прошло бы мимо
         // кнопки, которая под ним.
@@ -4370,11 +4393,20 @@ struct Engine final : platform::App {
             cfg::settings().cameraDistance = player->thirdPersonDistance;
             return;
         }
+        hotbarStep(steps, items::INV_HOTBAR_SLOTS);
+    }
+
+    /// Пояс на steps ячеек — колесом или крестовиной: вперёд (от себя,
+    /// влево по крестовине) — к меньшему номеру, по кругу из count
+    /// ячеек. Тем же действием, что касание ячейки (Р3); только в игре.
+    void hotbarStep(i32 steps, u32 count) {
+        if (!ui || !player || ui->atMainMenu || ui->screen != ui::Screen::Hud) return;
         const auto* inv = player->inventory();
-        if (!inv) return;
+        if (!inv || steps == 0) return;
         player::ScreenAction a;
         a.kind = player::ScreenActionKind::TapHotbar;
-        a.slot = (i32)controls::cycleHotbar(inv->activeHotbar, steps, items::INV_HOTBAR_SLOTS);
+        a.slot = (i32)controls::cycleHotbar(inv->activeHotbar, steps,
+                                            std::min<u32>(count, items::INV_HOTBAR_SLOTS));
         pendingActions_.push_back(a);
     }
 
@@ -4488,19 +4520,39 @@ struct Engine final : platform::App {
         window_.setTextInput(ui && ui->textEntryActive());
     }
 
-    /// Стики геймпада (ТЗ 5.2, опционально).
+    /// Стики геймпада: мёртвая зона по кругу (controls::stickDeadZone).
     void onPadAxes(const platform::PadAxes& a) override {
-        auto dead = [](f32 v) { return std::fabs(v) < 0.18f ? 0.f : v; };
-        if (dead(a.lx) != 0.f || dead(a.ly) != 0.f || dead(a.rx) != 0.f || dead(a.ry) != 0.f)
-            noteNonTouchInput();
+        const controls::Stick mv = controls::stickDeadZone(a.lx, a.ly);
+        const controls::Stick lk = controls::stickDeadZone(a.rx, a.ry);
+        if (mv.x != 0.f || mv.y != 0.f || lk.x != 0.f || lk.y != 0.f)
+            notePadInput();
         // Стики — состоянием: с клавишами движения и взгляда они
         // складываются каждый кадр (injectSticks).
-        padMove_ = { dead(a.lx), -dead(a.ly) };   // экранный Y вниз
-        padLook_ = { dead(a.rx), dead(a.ry) };
+        padMove_ = { mv.x, -mv.y };   // экранный Y вниз
+        padLook_ = { lk.x, lk.y };
     }
 
-    /// Движение и взгляд: стики и клавиши вместе, каждый кадр.
-    void injectSticks() {
+    /// Геймпад отключился посреди игры (решение автора 25 октября 2026):
+    /// нажатое платформа уже отпустила, а игра открывает меню паузы —
+    /// игрок видит, что управление ушло. Мир под меню живёт, как под
+    /// любым открытым меню (участник не один). На телефоне возвращаются
+    /// экранные кнопки: дальше, может быть, играют пальцем.
+    void onPadRemoved() override {
+        if (!padLast_) return;
+        setPadLast(false);
+        if (!services_.desktop()) {
+            touchLast_ = true;
+            syncPadButtons(padBlocked_);
+        }
+        if (ui && player && !ui->atMainMenu && ui->screen == ui::Screen::Hud) {
+            LOGI("геймпад отключился — пауза");
+            ui->openScreen(ui::Screen::PauseMenu);
+        }
+    }
+
+    /// Движение и взгляд: стики и клавиши вместе, каждый кадр; dt —
+    /// время кадра, взгляд — скоростью в секунду (PAD_LOOK_RATE).
+    void injectSticks(f32 dt) {
         using A = controls::Action;
         auto h = [this](A a) { return held_[(u32)a] ? 1.f : 0.f; };
         glm::vec2 mv = padMove_ + glm::vec2(h(A::MoveRight) - h(A::MoveLeft),
@@ -4509,9 +4561,9 @@ struct Engine final : platform::App {
         touch.injectGamepadMove(mv);
         const glm::vec2 lk = padLook_ + glm::vec2(h(A::LookRight) - h(A::LookLeft),
                                                   h(A::LookDown) - h(A::LookUp));
-        // Правый стик масштабируем так, чтобы чувствительность совпадала
-        // со свайпом: свайп нормирован на высоту экрана.
-        if (lk.x != 0.f || lk.y != 0.f) touch.injectGamepadLook(lk * 0.02f);
+        // В единицах свайпа (он нормирован на высоту экрана): та же
+        // чувствительность и инверсия, что у пальца и мыши.
+        if (lk.x != 0.f || lk.y != 0.f) touch.injectGamepadLook(lk * (controls::PAD_LOOK_RATE * dt));
     }
 
     /// Действие игрока с клавиши или кнопки геймпада — теми же путями,
@@ -4561,8 +4613,10 @@ struct Engine final : platform::App {
     /// Кнопка «Назад» и кнопки геймпада.
     bool onKey(platform::Key k, bool down) override {
         using platform::Key;
-        // «Назад» на телефоне — жест пальцем, а не клавиатура.
-        if (k != Key::Back) noteNonTouchInput();
+        // «Назад» на телефоне — жест пальцем, а не клавиатура. Только
+        // нажатие: отпускания приходят и от отключения геймпада, а оно
+        // не значит, что им играют.
+        if (k != Key::Back && k != Key::Debug && down) notePadInput();
         // Под экраном загрузки меню не видно — и нажимать в нём нечего.
         if (ui && ui->bootScreen.active()) return true;
         // Экран «Клавиши и кнопки» ждёт кнопку: «Назад» — отмена.
@@ -4586,6 +4640,22 @@ struct Engine final : platform::App {
                 if (down && ui) {
                     if (ui->debugWindowOpen()) ui->onBackPressed();
                     else                       ui->openDebugWindow();
+                }
+                return true;
+            // Крестовина в игре (решение автора 25 октября 2026): ←/→ —
+            // ячейка пояса, ↓ — сумка, ↑ — карта. Не переназначается: в
+            // меню она ходит по фокусу (menuPad выше), а сумка и карта —
+            // тем же переключателем, что их клавиши.
+            case Key::PadLeft: case Key::PadRight:
+                if (down && ui) {
+                    ui->noteNavSource(ui::UiSystem::NavSource::Pad);
+                    hotbarStep(k == Key::PadLeft ? 1 : -1, ui->layout().hotbarVisibleSlots());
+                }
+                return true;
+            case Key::PadDown: case Key::PadUp:
+                if (down && ui) {
+                    ui->noteNavSource(ui::UiSystem::NavSource::Pad);
+                    toggleScreen(k == Key::PadDown ? ui::Screen::Inventory : ui::Screen::Map);
                 }
                 return true;
             default: {
@@ -4850,7 +4920,6 @@ struct Engine final : platform::App {
         settingsSweepTick();
 #endif
         updateMouseCapture();
-        injectSticks();
         const auto now = std::chrono::steady_clock::now();
         f32 dt = std::chrono::duration<f32>(now - lastTime).count();
         lastTime = now;
@@ -4859,6 +4928,7 @@ struct Engine final : platform::App {
         frameInterval_ = std::max(dt, 0.f);
         if (dt > 0.1f) dt = 0.1f;
         if (dt < 0.f)  dt = 0.f;
+        injectSticks(dt);
         menuNavTick(dt);
 
         // Время отсчитывается от старта приложения: секунды от

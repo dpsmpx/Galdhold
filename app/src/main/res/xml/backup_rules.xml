@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Резервная копия Android 11 и ниже; Android 12+ —
+     data_extraction_rules.xml, там же — зачем. Исключения те же. -->
+<full-backup-content>
+    <exclude domain="file" path="galdhold.log" />
+    <exclude domain="file" path="ladder_look" />
+</full-backup-content>
