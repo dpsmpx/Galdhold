@@ -5,6 +5,7 @@
 #pragma once
 #include "../core/types.h"
 #include "block.h"
+#include "block_light.h"
 #include "flora_kinds.h"
 #include "voxel_layers.h"
 #include <array>
@@ -14,6 +15,7 @@
 #include <shared_mutex>
 #include <memory>
 #include <memory_resource>
+#include <span>
 #include <vector>
 
 namespace world {
@@ -65,6 +67,11 @@ struct Quad {
     /// её учитывает: склеиваются только клетки с одинаковыми углами, а
     /// общие углы соседей делают такую толщу ровной по всему кваду.
     u8         waterDepth[4] = {};
+    /// Свет светильников в углах p0..p3 (world::CornerLight: r, g, b по
+    /// байту — корень из линейной яркости; ROADMAP 3.5.10). Ноль — у
+    /// угла светильников нет. Слияние граней его учитывает, как и
+    /// затенение: квады с разным светом не склеиваются.
+    u32        light[4] = {};
 };
 
 /// Толща воды, глубже которой мешер не различает: дно пропадает к ней
@@ -78,6 +85,21 @@ constexpr u8 WATER_DEPTH_MAX = 10;
 /// перемешиваются (VoxelWorld::remeshAll). По умолчанию выключено.
 void setMeshWaterDepth(bool on);
 bool meshWaterDepth();
+
+/// Запекать ли мешеру свет светильников (Quad::light, ROADMAP 3.5.10).
+/// Выключает рендер вместе с «Источниками света: Off» — тогда свет не
+/// считается вовсе; сменилось — загруженные чанки перемешиваются
+/// (VoxelWorld::remeshAll). По умолчанию включено.
+void setMeshLight(bool on);
+bool meshLight();
+
+/// Свет для мешера: источники не блоком (огонь мира) и сколько
+/// источников нашлось в поле чанка (по нему мир знает, что правка блока
+/// у чанка может сдвинуть свет соседей, VoxelWorld::setVoxel).
+struct MeshLightIo {
+    std::span<const LightSeed> extra;   ///< в клетках мира
+    u32 seeds = 0;                      ///< выход: источников в поле с каймой
+};
 
 struct ChunkMesh {
     /// Квады живут только до выгрузки на GPU: сразу после неё список
@@ -309,7 +331,7 @@ struct ChunkNeighbors {
 /// в std::pmr::vector поверх арены воркера, тесты — в обычный vector.
 template<typename QuadContainer>
 u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
-                        QuadContainer& outQuads);
+                        QuadContainer& outQuads, MeshLightIo* light = nullptr);
 
 /// Чтение вокселя с учётом границ чанка.
 ///
@@ -320,8 +342,8 @@ u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
 u16 sampleVoxel(const Chunk& c, const ChunkNeighbors& nb, i32 x, i32 y, i32 z);
 
 u32 buildGreedyMesh(const Chunk& chunk, const ChunkNeighbors& nb,
-                    std::vector<Quad>& outQuads);
+                    std::vector<Quad>& outQuads, MeshLightIo* light = nullptr);
 u32 buildGreedyMesh(const Chunk& chunk, const ChunkNeighbors& nb,
-                    std::pmr::vector<Quad>& outQuads);
+                    std::pmr::vector<Quad>& outQuads, MeshLightIo* light = nullptr);
 
 } // namespace world

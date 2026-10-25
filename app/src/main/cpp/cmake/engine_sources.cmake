@@ -52,6 +52,7 @@ set(VOXEL_ENGINE_SOURCES
     # Мир: чанки, блоки, шум, навигация, частицы и осадки
     src/world/ai/pathfinding.cpp
     src/world/block.cpp
+    src/world/block_light.cpp
     src/world/chunk.cpp
     src/world/flora_kinds.cpp
     src/world/noise.cpp

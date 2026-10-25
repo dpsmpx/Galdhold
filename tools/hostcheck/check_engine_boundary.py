@@ -61,7 +61,7 @@ ENGINE = [
     "render/precip_instances.*", "render/shadow_*", "render/skybox.*",
     "render/voxel_model*", "render/voxel_pipeline.*",
     "world/block.h", "world/block.cpp", "world/flora_kinds.*",
-    "world/chunk.*", "world/chunk_pool.h", "world/voxel_layers.*",
+    "world/block_light.*", "world/chunk.*", "world/chunk_pool.h", "world/voxel_layers.*",
     "world/voxel_world.*", "world/world_source.h",
     "world/noise.*", "world/particles.*", "world/precipitation.*",
     "world/day_cycle.h", "world/world_spec.*", "world/ai/*",

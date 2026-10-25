@@ -13,9 +13,11 @@ STRICT_FP_BEGIN
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cstddef>
 #include <memory>
 #include <memory_resource>
 #include <mutex>
+#include <span>
 #include <vector>
 
 namespace world {
@@ -432,17 +434,20 @@ u8 estimateWaterFlow(const Chunk& c, const ChunkNeighbors& nb,
 } // namespace
 namespace {
 std::atomic<bool> gMeshWaterDepth{ false };
+std::atomic<bool> gMeshLight{ true };
 } // namespace
 
 void setMeshWaterDepth(bool on) { gMeshWaterDepth.store(on, std::memory_order_release); }
 bool meshWaterDepth() { return gMeshWaterDepth.load(std::memory_order_acquire); }
+void setMeshLight(bool on) { gMeshLight.store(on, std::memory_order_release); }
+bool meshLight() { return gMeshLight.load(std::memory_order_acquire); }
 
 // ============================================================
 // Greedy Meshing по 3 осям x 6 граней x слоям.
 // ============================================================
 template<typename QuadContainer>
 u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
-                        QuadContainer& outQuads)
+                        QuadContainer& outQuads, MeshLightIo* light)
 {
     outQuads.clear();
 
@@ -477,6 +482,10 @@ u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
     static thread_local std::vector<u8>  flowMask;
     // Толща воды под углами верхней грани воды: по 4 бита на угол.
     static thread_local std::vector<u16> depthMask;
+    // Свет светильников в углах (ROADMAP 3.5.10) — только у освещённого
+    // чанка: у прочих маска не заводится и слиянию не мешает.
+    using LightCorners = std::array<CornerLight, 4>;
+    static thread_local std::vector<LightCorners> lightMask;
     // Толща воды по колонкам слоя верхних граней, с рамкой в клетку:
     // угол грани делит её с соседними колонками. -1 — ещё не считали,
     // DEPTH_UNREAD — колонку не прочесть (сосед не загружен): в среднее
@@ -493,6 +502,7 @@ u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
     if (skyMask.size()  < need) skyMask.assign(need, 0);
     if (flowMask.size() < need) flowMask.assign(need, 0);
     if (depthMask.size() < need) depthMask.assign(need, 0);
+    if (lightMask.size() < need) lightMask.assign(need, LightCorners{});
     colDepth.resize((usize)DEPTH_DIM * DEPTH_DIM);
     // Один раз на чанк: переключили посреди — этот меш закажут заново.
     const bool wantDepth = meshWaterDepth();
@@ -500,6 +510,13 @@ u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
     static thread_local SkyMap skyMap;
     auto& reg = blocks();
     buildTopSolid(vol, reg, skyMap);
+
+    // Поле света чанка с каймой из соседей. Один раз на чанк, как и
+    // глубина воды: выключили посреди — этот меш закажут заново.
+    static thread_local ChunkLight lightField;
+    const bool lit = meshLight() &&
+        lightField.compute(chunk, nb, vol.raw, light ? light->extra : std::span<const LightSeed>{});
+    if (light) light->seeds = lit ? lightField.seeds() : 0;
 
     for (u8 face = 0; face < 6; ++face) {
         const FaceAxes ax = FACES[face];
@@ -552,6 +569,8 @@ u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
                 std::memset(skyMask.data()  + (usize)iu * strideU, 0, sizeof(u16) * (usize)dimV);
                 std::memset(flowMask.data() + (usize)iu * strideU, 0, sizeof(u8)  * (usize)dimV);
                 std::memset(depthMask.data() + (usize)iu * strideU, 0, sizeof(u16) * (usize)dimV);
+                if (lit)
+                    std::fill_n(lightMask.begin() + (std::ptrdiff_t)((usize)iu * strideU), dimV, LightCorners{});
 
                 for (i32 iv = 0; iv < dimV; ++iv) {
                     i32 c[3];
@@ -602,6 +621,7 @@ u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
                         mask[k]    = cur;
                         aoMask[k]  = faceAo(vol, reg, n, ax);
                         skyMask[k] = faceSky(skyMap, n, ax);
+                        if (lit) lightField.face(n, ax.u, ax.v, lightMask[k].data());
                         if (cd.liquid == Liquid::Water && face == 2) {
                             const i32 sx = c[0];
                             const i32 sz = c[2];
@@ -637,6 +657,7 @@ u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
                     const u16 sky = skyMask[k0];
                     const u8  flow = flowMask[k0];
                     const u16 depth = depthMask[k0];
+                    const LightCorners lc = lit ? lightMask[k0] : LightCorners{};
 
                     auto same = [&](i32 u2, i32 v2) {
                         const usize k = (usize)u2 * strideU + v2;
@@ -644,7 +665,8 @@ u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
                                aoMask[k] == ao &&
                                skyMask[k] == sky &&
                                flowMask[k] == flow &&
-                               depthMask[k] == depth;
+                               depthMask[k] == depth &&
+                               (!lit || lightMask[k] == lc);
                     };
 
                     i32 wU = 1;
@@ -684,6 +706,7 @@ u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
 
                     q.waterFlow = (reg.get(b).liquid == Liquid::Water && face == 2) ? flow : 0;
                     for (i32 i = 0; i < 4; ++i) q.waterDepth[i] = (u8)((depth >> (4 * i)) & 15u);
+                    for (i32 i = 0; i < 4; ++i) q.light[i] = lc[(usize)i];
 
                     outQuads.push_back(q);
 
@@ -706,13 +729,13 @@ u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
 // Явные инстанциации: обычный vector для тестов и инструментов,
 // pmr-вариант для задачи меширования поверх арены воркера.
 u32 buildGreedyMesh(const Chunk& chunk, const ChunkNeighbors& nb,
-                    std::vector<Quad>& outQuads) {
-    return buildGreedyMeshInto(chunk, nb, outQuads);
+                    std::vector<Quad>& outQuads, MeshLightIo* light) {
+    return buildGreedyMeshInto(chunk, nb, outQuads, light);
 }
 
 u32 buildGreedyMesh(const Chunk& chunk, const ChunkNeighbors& nb,
-                    std::pmr::vector<Quad>& outQuads) {
-    return buildGreedyMeshInto(chunk, nb, outQuads);
+                    std::pmr::vector<Quad>& outQuads, MeshLightIo* light) {
+    return buildGreedyMeshInto(chunk, nb, outQuads, light);
 }
 
 } // namespace world

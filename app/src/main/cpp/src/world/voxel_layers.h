@@ -73,6 +73,29 @@ public:
     /// Блоков в палитре слоя y (у однородного — 1).
     u16 paletteSize(i32 y) const;
 
+    /// Может ли в слое y стоять блок, для которого pred(id) — правда:
+    /// смотрит палитру слоя, а не его 1024 вокселя. Блок, ушедший из
+    /// слоя, остаётся в палитре до сжатия, поэтому «да» — повод
+    /// посмотреть слой, а «нет» — точно нет. У слоя сырыми u16 палитры
+    /// нет — он перебирается целиком.
+    template <class Pred>
+    bool layerMayHold(i32 y, Pred&& pred) const {
+        const Layer& l = layers_[(usize)y];
+        if (l.bits == 0) return pred(l.uniform);
+        const u16* d = l.data.get();
+        const u32 n = l.bits == 16 ? (u32)LAYER : (u32)l.count;
+        for (u32 i = 0; i < n; ++i)
+            if (pred(d[i])) return true;
+        return false;
+    }
+    /// Блок слоя y, если слой однородный: тогда true и id в out.
+    bool uniformLayer(i32 y, u16& out) const {
+        const Layer& l = layers_[(usize)y];
+        if (l.bits != 0) return false;
+        out = l.uniform;
+        return true;
+    }
+
 private:
     struct Layer {
         /// bits 1..8: палитра на (1 << bits) блоков, за ней номера —
