@@ -2,6 +2,10 @@
  * @file block_light.cpp
  * @brief Мир: свет светильников в клетках вокруг чанка — для его сетки.
  */
+// Сетка чанка одинакова на любой платформе, как и мир (DECISIONS Р2):
+// строгая плавающая точка — до всех включений, без libm (core/det_math.h).
+#include "../core/det_math.h"
+STRICT_FP_BEGIN
 #include "block_light.h"
 #include "chunk.h"
 #include <algorithm>
@@ -27,7 +31,7 @@ const Chunk* chunkAt(const Chunk& c, const ChunkNeighbors& nb, i32 dx, i32 dz) {
 /// Корень из линейной яркости канала sRGB, в байт.
 u8 sqrtLinear(u32 srgb) {
     const f32 s = (f32)srgb / 255.f;
-    const f32 lin = s <= 0.04045f ? s / 12.92f : std::pow((s + 0.055f) / 1.055f, 2.4f);
+    const f32 lin = s <= 0.04045f ? s / 12.92f : dmath::pow((s + 0.055f) / 1.055f, 2.4f);
     const f32 r = std::sqrt(lin) * 255.f + 0.5f;
     return (u8)std::clamp(r, 0.f, 255.f);
 }
