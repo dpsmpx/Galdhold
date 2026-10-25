@@ -148,6 +148,42 @@ void WorldDeltaStore::setClock(f64 worldSeconds) {
     clock_ = worldSeconds;
 }
 
+f64 WorldDeltaStore::clock() const {
+    std::lock_guard lk(mtx_);
+    return clock_;
+}
+
+bool WorldDeltaStore::floraModAt(i32 wx, i32 y, i32 wz, u8 kind, u8& variant, f64& until) const {
+    if (y < 0 || y >= CHUNK_SIZE_Y) return false;
+    const i32 cx = wx >> 5, cz = wz >> 5;
+    const u8 lx = (u8)(wx - (cx << 5)), lz = (u8)(wz - (cz << 5));
+    std::lock_guard lk(mtx_);
+    auto it = deltas_.find(ChunkCoord{ cx, cz });
+    if (it == deltas_.end()) return false;
+    for (const FloraMod& m : it->second.flora)
+        if (sameSpot(m, lx, lz, (i16)y, kind)) {
+            variant = m.variant;
+            until = m.until;
+            return true;
+        }
+    return false;
+}
+
+bool WorldDeltaStore::blockModAt(i32 wx, i32 wy, i32 wz, u16& block) const {
+    if (wy < 0 || wy >= CHUNK_SIZE_Y) return false;
+    const i32 cx = wx >> 5, cz = wz >> 5;
+    const u32 index = linearIndex(wx - (cx << 5), wy, wz - (cz << 5));
+    std::lock_guard lk(mtx_);
+    auto it = deltas_.find(ChunkCoord{ cx, cz });
+    if (it == deltas_.end()) return false;
+    for (const BlockMod& m : it->second.mods)
+        if (m.index == index) {
+            block = m.block;
+            return true;
+        }
+    return false;
+}
+
 void WorldDeltaStore::updateNextDue() {
     nextDue_ = NEVER;
     for (const auto& [_, d] : deltas_)

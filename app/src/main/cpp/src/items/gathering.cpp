@@ -184,16 +184,11 @@ bool loadGathering(const platform::Assets& assets, data::Errors& err) {
             if (n < lo || n > hi) vl.fail(err, key, "число — от " + std::to_string(lo) + " до " + std::to_string(hi));
             return (u32)std::clamp<i64>(n, lo, hi);
         };
-        v.thicket = count("thicket", 1, 1000);
         v.share = vl.number("share", err);
         if (!(v.share > 0.f && v.share <= 1.f)) vl.fail(err, "share", "доля — больше нуля и не больше единицы");
         v.plants = count("plants", 1, 20);
         v.radius = positive(vl, "radius", "радиус — больше нуля", err);
-        v.bushWeight   = count("bush_weight", 0, 100);
-        v.flowerWeight = count("flower_weight", 0, 100);
-        v.grassWeight  = count("grass_weight", 0, 100);
-        if (v.flowerWeight + v.grassWeight == 0)
-            vl.fail(err, "flower_weight", "без цветов и травы деревне без ягод собирать нечего");
+        if (v.radius > 64.f) vl.fail(err, "radius", "радиус — не больше 64: растения у колодца строит генератор");
         v.berriesPerBush = count("berries_per_bush", 1, 20);
         const std::string fiber = vl.string("fiber", err);
         v.fiber = itemByKey(fiber);

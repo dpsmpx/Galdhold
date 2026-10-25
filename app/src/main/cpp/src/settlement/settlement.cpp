@@ -190,19 +190,10 @@ std::vector<Site> sitesOf(const world::TerrainGenerator& terrain, const world::V
     Site forest{ SiteKind::Forest, 0, (300u + h % 300u) * (wood ? 2u : 1u), wood ? 12u : 6u };
     Site mine  { SiteKind::Mine,   0, (200u + (h >> 9) % 400u) * (stone ? 2u : 1u), 0 };
     Site hunt  { SiteKind::Hunt,   0, 40u + (h >> 18) % 40u + (wood ? 40u : 0u), wood ? 6u : 3u };
-    // Заросли у околицы (3.4.14, шаг 8): спелые растения отрастают за
-    // срок ягод — столько, сколько отрастает, жители и могут брать.
-    const items::GatheringDef& g = items::gathering();
-    u32 thicketDays = (u32)g.regrowBerries;
-    if ((f32)thicketDays < g.regrowBerries) ++thicketDays;
-    thicketDays = std::max(1u, thicketDays);
-    Site thicket{ SiteKind::Thicket, 0, g.villagers.thicket,
-                  (g.villagers.thicket + thicketDays - 1) / thicketDays };
-    std::vector<Site> out = { field, forest, mine, hunt, thicket };
+    std::vector<Site> out = { field, forest, mine, hunt };
     // Куда ходят работать: у каждого места своя сторона, по ключу
-    // деревни; поле — за околицей, угодья — дальше всего, заросли — у
-    // самой околицы.
-    static constexpr f32 DIST[(u32)SiteKind::Count] = { 0.f, 18.f, 30.f, 26.f, 40.f, 14.f };
+    // деревни; поле — за околицей, угодья — дальше всего.
+    static constexpr f32 DIST[(u32)SiteKind::Count] = { 0.f, 18.f, 30.f, 26.f, 40.f };
     for (Site& s : out) {
         s.amount = s.max;
         const f32 a = sim::rangeOf(
@@ -407,15 +398,6 @@ bool baseline(const world::TerrainGenerator& terrain, i32 sx, i32 sz, u64 worldS
 
     out.worldSeed = worldSeed;
     out.sites = sitesOf(terrain, site, worldSeed, out.id);
-    // Что дают заросли: ягоды — вида биома у колодца, цветок — свой у
-    // деревни, по её ключу (у околицы растут цветы одного цвета).
-    {
-        const items::GatheringDef& g = items::gathering();
-        world::Berry berry{};
-        out.gatherBerry = world::berryOfBiome(terrain.biomeAt(cx, cz), berry)
-                              ? g.berry[(usize)berry] : items::ITEM_NONE;
-        out.gatherFlower = g.flower[(usize)(sim::mix64(worldSeed ^ out.id) % g.flower.size())];
-    }
     // Друзья — пары жителей базы по ключу (memory.h): из базы, не
     // пишутся.
     pairFriends(out);
@@ -501,6 +483,9 @@ struct DayLog {
     /// Кто-то в эти сутки отработал заранее или донёс груз: такие
     /// сутки не повторяют обычные, и в цикл их не взять.
     bool skippedWork = false;
+    /// Сутки сбора правили мир (3.4.14, шаг 8): что спело завтра,
+    /// решают растения, а их в состоянии поселения нет — в цикл не взять.
+    bool unrepeatable = false;
     u64 extracted[(u32)SiteKind::Count] = {};
     u64 regrown[(u32)SiteKind::Count]   = {};
 };
@@ -678,66 +663,123 @@ u32 workOnce(Settlement& s, Resident& r, u64 day, DayLog& log, std::vector<Event
     return used;
 }
 
-/// Деревня настороже в сутки `day` (номер, который закроет полночь):
-/// житель погиб или умер с голоду за последние ALARM_DAYS суток. Те же
-/// сутки, что у Settlements::alarmed посреди них: там — номер суток
-/// момента, на единицу меньше.
-bool alarmedOn(const Settlement& s, u64 day) {
+} // namespace
+
+bool alarmedOn(const std::vector<Event>& journal, u64 days, u64 day) {
+    if (days == 0) return false;
     u64 last = 0;
-    for (const Event& e : s.journal)
+    for (const Event& e : journal)
         if ((e.type == EventType::ResidentKilled || e.type == EventType::Starved) && e.day > last)
             last = e.day;
-    return last != 0 && last + ALARM_DAYS >= day;
+    return last != 0 && last + days >= day;
 }
 
-/// Сбор в свободное время (ROADMAP 3.4.14, шаг 8; решение автора
+f64 gatherTime(u64 day) {
+    const f64 morning = 0.5 * ((f64)world::DayCycle::DAWN + (f64)WORK_FROM);
+    return ((f64)(day > 0 ? day - 1 : 0) + morning) * (f64)world::DayCycle::DAY_LENGTH_SEC;
+}
+
+bool gatherYield(world::FloraKind kind, u8 variant, u16& item, u32& count) {
+    if (!items::plantPickable(kind, variant)) return false;
+    const items::GatheringDef& g = items::gathering();
+    switch (kind) {
+        case world::FloraKind::BerryBush:
+            item = g.berry[(usize)world::berryOf(variant)];
+            count = g.villagers.berriesPerBush;
+            return true;
+        case world::FloraKind::Flowers:
+            item = g.flower[(usize)(variant % g.flower.size())];
+            count = 1;
+            return true;
+        case world::FloraKind::Grass:
+        case world::FloraKind::TallGrass:
+        case world::FloraKind::Fern:
+            item = g.villagers.fiber;
+            count = 1;
+            return true;
+        default:
+            return false;
+    }
+}
+
+u64 gatherPlantKey(const Settlement& s, u64 day, const glm::ivec3& cell) {
+    const u64 where = ((u64)(u32)cell.x << 40) ^ ((u64)(u32)cell.y << 20) ^ (u64)(u32)cell.z;
+    return sim::randomKey(s.worldSeed, content::RAND_GATHER_PLANT, s.id, day, where);
+}
+
+void gatherQueue(const Settlement& s, GatherWorld& w, u64 day, f64 t,
+                 std::vector<const GatherPlant*>& out) {
+    out.clear();
+    const std::vector<GatherPlant>* plants = w.plantsOf(s);
+    if (!plants) return;
+    std::vector<std::pair<u64, const GatherPlant*>> keyed;
+    keyed.reserve(plants->size());
+    for (const GatherPlant& p : *plants)
+        if (w.ripeAt(p, t)) keyed.push_back({ gatherPlantKey(s, day, p.cell), &p });
+    // Ровня ключей — по клетке: тот же порядок на любой машине.
+    std::sort(keyed.begin(), keyed.end(), [](const auto& a, const auto& b) {
+        if (a.first != b.first) return a.first < b.first;
+        const glm::ivec3 &ca = a.second->cell, &cb = b.second->cell;
+        return ca.x != cb.x ? ca.x < cb.x : ca.y != cb.y ? ca.y < cb.y : ca.z < cb.z;
+    });
+    out.reserve(keyed.size());
+    for (const auto& k : keyed) out.push_back(k.second);
+}
+
+f64 gatherRegrowUntil(const Settlement& s, u64 day, const GatherPlant& p, f64 t) {
+    const u64 where = ((u64)(u32)p.cell.x << 40) ^ ((u64)(u32)p.cell.y << 20) ^ (u64)(u32)p.cell.z;
+    return t + items::plantRegrowSeconds(p.kind, false,
+                                         sim::randomKey(s.worldSeed, content::RAND_REGROW, s.id ^ where, day));
+}
+
+namespace {
+
+/// Сбор в свободное время (ROADMAP 3.4.14, шаг 8; решения автора
 /// 25 октября 2026): утром свободные жители — не стража, у караула
-/// свободного времени нет, — идут в заросли у околицы. В тревоге не
-/// идёт никто: деревня сидит по домам.
+/// свободного времени нет, — рвут настоящие растения у колодца. В
+/// тревоге не идёт никто: деревня сидит по домам.
 ///
-/// Только от состояния, без броска по суткам: сутки поселения
-/// повторяются, как прежде, и долгий догон сворачивается (advance).
-/// Кто именно виден за сбором рядом с игроком — бросок по ключу суток
-/// (Settlements::gatherOrder), но на запись он не влияет.
-void gatherDay(Settlement& s, u64 day, DayLog& log) {
-    Site* t = s.siteOf(SiteKind::Thicket);
-    if (!t) return;
+/// Правда — в самом мире (GatherWorld): спелые в час сбора растения
+/// берутся в порядке ключа суток, правка ложится в хранилище мира и
+/// там, где чанки не построены, срок отрастания — от часа сбора. Такие
+/// сутки в повтор не берутся (`unrepeatable`): что спело завтра, решают
+/// растения, а их в состоянии поселения нет.
+void gatherDay(Settlement& s, u64 day, DayLog& log, GatherWorld* w) {
+    if (!w || !w->plantsOf(s)) return;
+    const u32 gatherers = gatherersOf(s);
+    if (gatherers == 0) return;
+    log.unrepeatable = true;
+    if (alarmedOn(s.journal, ALARM_DAYS, day)) return;
     const items::GatheringDef::Villagers& v = items::gathering().villagers;
-    // Сорванное у всех на глазах (Settlements::gatherPick) уже на складе;
-    // такие сутки — не обычные, в цикл их не взять.
+    const u32 want = gatherers * v.plants;
+    // Сорванное у всех на глазах (Settlements::gatherPick) уже в руках
+    // или на складе: полночь берёт только остаток нормы.
     const u32 seen = s.gatherDay == day ? s.gathered : 0u;
-    if (seen > 0) log.skippedWork = true;
-    if (alarmedOn(s, day)) return;
-    const u32 want = gatherersOf(s) * v.plants;
-    const u32 left = std::min(t->amount, want > seen ? want - seen : 0u);
-    // Из чего заросли: кусты — где растут ягоды, цветы, трава; остаток
-    // деления — траве.
-    const u32 wb = s.gatherBerry != items::ITEM_NONE ? v.bushWeight : 0u;
-    const u32 total = wb + v.flowerWeight + v.grassWeight;
-    if (left == 0 || total == 0) return;
-    const u32 bushes  = left * wb / total;
-    const u32 flowers = left * v.flowerWeight / total;
-    const u32 grass   = left - bushes - flowers;
-    u32 used = 0;
-    // Растения — целиком: на полный склад не рвут.
-    auto bring = [&](u16 item, u32 plants, u32 per) {
-        if (item == items::ITEM_NONE || plants == 0 || per == 0) return;
+    if (seen >= want) return;
+    const f64 t = gatherTime(day);
+    std::vector<const GatherPlant*> queue;
+    gatherQueue(s, *w, day, t, queue);
+    u32 picked = 0;
+    for (const GatherPlant* p : queue) {
+        if (seen + picked >= want) break;
+        u16 item = 0;
+        u32 count = 0;
+        if (!gatherYield(p->kind, p->variant, item, count)) continue;
+        // На полный склад не рвут: растение остаётся спелым.
         const u32 have = s.stockOf(item), cap = s.capacityOf(item);
-        const u32 n = std::min(plants, (have < cap ? cap - have : 0u) / per);
-        if (n == 0) return;
-        addStock(s.stock, item, n * per);
-        addFlow(log.items, item, n * per, 0);
-        used += n;
-    };
-    bring(s.gatherBerry, bushes, v.berriesPerBush);
-    bring(s.gatherFlower, flowers, 1);
-    bring(v.fiber, grass, 1);
-    t->amount -= used;
-    log.extracted[(u32)SiteKind::Thicket] += used;
+        if (have + count > cap) continue;
+        if (!w->pick(*p, gatherRegrowUntil(s, day, *p, t))) continue;
+        addStock(s.stock, item, count);
+        addFlow(log.items, item, count, 0);
+        ++picked;
+    }
+    // Мир правлен: поселение после загрузки не пересчитывается с начала
+    // мира поверх уже сорванного — оно сохраняется целиком.
+    if (picked > 0) s.touched = true;
 }
 
 /// Одни сутки поселения: груз домой, еда, работа, сбор, отрастание мест.
-void liveDay(Settlement& s, u64 day, DayLog& log, std::vector<Event>& events) {
+void liveDay(Settlement& s, u64 day, DayLog& log, std::vector<Event>& events, GatherWorld* gather) {
     // ---- Кто не донёс груз — донёс к полуночи ----
     //
     // Житель ушёл из виду с грузом в руках или умер дома: груз — на
@@ -840,7 +882,7 @@ void liveDay(Settlement& s, u64 day, DayLog& log, std::vector<Event>& events) {
     }
 
     // ---- Сбор в свободное время ----
-    gatherDay(s, day, log);
+    gatherDay(s, day, log, gather);
 
     // ---- Места отрастают ----
     for (Site& site : s.sites) {
@@ -1150,11 +1192,11 @@ bool migrateDay(const std::vector<Settlement*>& group, u64 day, std::vector<DayL
 
 } // namespace
 
-Report advance(Settlement& s, f64 now) {
-    return settlement::advance(std::vector<Settlement*>{ &s }, now).front();
+Report advance(Settlement& s, f64 now, GatherWorld* gather) {
+    return settlement::advance(std::vector<Settlement*>{ &s }, now, gather).front();
 }
 
-std::vector<Report> advance(const std::vector<Settlement*>& group, f64 now) {
+std::vector<Report> advance(const std::vector<Settlement*>& group, f64 now, GatherWorld* gather) {
     const usize n = group.size();
     std::vector<Report> rep(n);
     const u64 to = dayOf(now);
@@ -1201,9 +1243,9 @@ std::vector<Report> advance(const std::vector<Settlement*>& group, f64 now) {
         for (usize i = 0; i < n; ++i) {
             if (day <= from[i]) continue;   // эти сутки у него уже прожиты
             const usize before = rep[i].events.size();
-            liveDay(*group[i], day, today.logs[i], rep[i].events);
+            liveDay(*group[i], day, today.logs[i], rep[i].events, gather);
             today.quiet = today.quiet && rep[i].events.size() == before &&
-                          !today.logs[i].skippedWork;
+                          !today.logs[i].skippedWork && !today.logs[i].unrepeatable;
             ++rep[i].livedDays;
         }
         // Обмен и переселение — когда все в строю: караван и путник не
@@ -1399,7 +1441,7 @@ std::vector<SettlementId> Settlements::members(RegionId region) const {
 void Settlements::advanceRegion(RegionId region) {
     std::vector<Settlement*> group;
     for (SettlementId id : members(region)) group.push_back(&built_.at(id));
-    const std::vector<Report> reps = settlement::advance(group, now_);
+    const std::vector<Report> reps = settlement::advance(group, now_, gather_);
     for (usize i = 0; i < group.size(); ++i)
         for (const Event& e : reps[i].events)
             LOGI("Поселение (%d, %d), сутки %llu: %s", group[i]->sx, group[i]->sz,
@@ -1614,23 +1656,11 @@ bool Settlements::isDead(SettlementId home, u64 residentKey) const {
 }
 
 bool Settlements::alarmed(SettlementId home, u64 days) const {
-    if (days == 0) return false;
     const std::vector<Event>* journal = nullptr;
     if (auto it = built_.find(home); it != built_.end()) journal = &it->second.journal;
     else if (auto p = pending_.find(home); p != pending_.end()) journal = &p->second.journal;
-    if (!journal) return false;
-
-    u64 last = 0;
-    for (const Event& e : *journal) {
-        if (e.type != EventType::ResidentKilled && e.type != EventType::Starved) continue;
-        if (e.day > last) last = e.day;
-    }
-    if (last == 0) return false;
-    // Убийство записано нынешними сутками (markDead), смерть от
-    // голода — теми, которые закрыл догон (advance). days == 2 значит
-    // «сегодня и завтра»: убили сегодня — тревога до конца
-    // послезавтрашней полуночи не доживает.
-    return last + days > dayOf(now_);
+    // Сутки, которые закроет полночь, — как у записи (alarmedOn).
+    return journal && alarmedOn(*journal, days, dayOf(now_) + 1);
 }
 
 bool Settlements::wellOf(SettlementId home, glm::vec3& out) const {
@@ -1700,18 +1730,18 @@ bool Settlements::deliver(SettlementId home, u64 residentKey) {
 
 bool Settlements::gatherOrder(SettlementId home, u64 residentKey, glm::vec3& well, u64& day) const {
     auto it = built_.find(home);
-    if (it == built_.end()) return false;
+    if (it == built_.end() || !gather_) return false;
     const Settlement& s = it->second;
     const f64 dayLen = (f64)world::DayCycle::DAY_LENGTH_SEC;
     const f64 tod = now_ / dayLen - std::floor(now_ / dayLen);
     if (tod < world::DayCycle::DAWN || tod >= WORK_FROM) return false;
     day = dayOf(now_) + 1;   // сутки, которые закроет полночь
     const Resident* me = s.resident(residentKey);
-    if (!me || !me->alive || me->job == Profession::Guard || alarmedOn(s, day)) return false;
-    const Site* t = s.siteOf(SiteKind::Thicket);
+    if (!me || !me->alive || me->job == Profession::Guard || alarmedOn(s.journal, ALARM_DAYS, day))
+        return false;
     const u32 want = gatherersOf(s) * items::gathering().villagers.plants;
     const u32 seen = s.gatherDay == day ? s.gathered : 0u;
-    if (!t || t->amount == 0 || seen >= want) return false;
+    if (seen >= want || !gather_->plantsOf(s)) return false;
     // Кто идёт — по ключу суток: каждый день — свои, а число — запись.
     auto rank = [&](u64 key) {
         return sim::randomKey(s.worldSeed, content::RAND_GATHER, s.id, day, key);
@@ -1729,48 +1759,42 @@ bool Settlements::gatherOrder(SettlementId home, u64 residentKey, glm::vec3& wel
     return true;
 }
 
-bool Settlements::gatherPick(SettlementId home, u64 residentKey, world::FloraKind kind, u8 variant) {
+bool Settlements::gatherTarget(SettlementId home, GatherPlant& out) const {
     auto it = built_.find(home);
-    if (it == built_.end()) return false;
+    if (it == built_.end() || !gather_) return false;
+    const Settlement& s = it->second;
+    std::vector<const GatherPlant*> queue;
+    gatherQueue(s, *gather_, dayOf(now_) + 1, now_, queue);
+    // Первое, которое примет склад, — как у полуночи.
+    for (const GatherPlant* p : queue) {
+        u16 item = 0;
+        u32 count = 0;
+        if (!gatherYield(p->kind, p->variant, item, count)) continue;
+        if (s.stockOf(item) + count > s.capacityOf(item)) continue;
+        out = *p;
+        return true;
+    }
+    return false;
+}
+
+bool Settlements::gatherPick(SettlementId home, u64 residentKey, const GatherPlant& p) {
+    auto it = built_.find(home);
+    if (it == built_.end() || !gather_) return false;
     Settlement& s = it->second;
     Resident* r = s.resident(residentKey);
-    if (!r || !r->alive || !items::plantPickable(kind, variant)) return false;
-    const items::GatheringDef& g = items::gathering();
-    switch (kind) {
-        case world::FloraKind::BerryBush:
-            addStock(r->carrying, g.berry[(usize)world::berryOf(variant)], g.villagers.berriesPerBush);
-            break;
-        case world::FloraKind::Flowers:
-            addStock(r->carrying, g.flower[(usize)(variant % g.flower.size())], 1);
-            break;
-        default:
-            addStock(r->carrying, g.villagers.fiber, 1);
-            break;
-    }
+    u16 item = 0;
+    u32 count = 0;
+    if (!r || !r->alive || !gather_->ripeAt(p, now_) || !gatherYield(p.kind, p.variant, item, count))
+        return false;
     const u64 day = dayOf(now_) + 1;
+    if (!gather_->pick(p, gatherRegrowUntil(s, day, p, now_))) return false;
+    addStock(r->carrying, item, count);
     if (s.gatherDay != day) { s.gatherDay = day; s.gathered = 0; }
     ++s.gathered;
-    if (Site* t = s.siteOf(SiteKind::Thicket); t && t->amount > 0) --t->amount;
     // Сорванное посреди суток и несётся в руках: из базы и времени его
     // уже не вывести.
     s.touched = true;
     return true;
-}
-
-bool Settlements::plantTaken(const glm::ivec3& cell) {
-    const f32 radius = items::gathering().villagers.radius;
-    for (auto& [id, s] : built_) {
-        const f32 dx = (f32)(cell.x - s.site.center.x), dz = (f32)(cell.z - s.site.center.z);
-        if (dx * dx + dz * dz > radius * radius) continue;
-        Site* t = s.siteOf(SiteKind::Thicket);
-        if (!t) return false;
-        if (t->amount > 0) {
-            --t->amount;
-            s.touched = true;
-        }
-        return true;
-    }
-    return false;
 }
 
 std::vector<Stock> Settlements::dropCarried(SettlementId home, u64 residentKey) {
