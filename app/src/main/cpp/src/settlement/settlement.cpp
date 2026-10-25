@@ -716,11 +716,10 @@ void gatherQueue(const Settlement& s, GatherWorld& w, u64 day, f64 t,
     keyed.reserve(plants->size());
     for (const GatherPlant& p : *plants)
         if (w.ripeAt(p, t)) keyed.push_back({ gatherPlantKey(s, day, p.cell), &p });
-    // Ровня ключей — по клетке: тот же порядок на любой машине.
+    // Ровня ключей — по клетке и виду: тот же порядок на любой машине.
     std::sort(keyed.begin(), keyed.end(), [](const auto& a, const auto& b) {
         if (a.first != b.first) return a.first < b.first;
-        const glm::ivec3 &ca = a.second->cell, &cb = b.second->cell;
-        return ca.x != cb.x ? ca.x < cb.x : ca.y != cb.y ? ca.y < cb.y : ca.z < cb.z;
+        return gatherPlantBefore(*a.second, *b.second);
     });
     out.reserve(keyed.size());
     for (const auto& k : keyed) out.push_back(k.second);
@@ -1392,7 +1391,7 @@ Deviation deviationOf(const Settlement& s) {
     d.freed = s.freed;
     d.errandDay = s.errandDay;
     // Сорванное у всех на глазах ещё не закрытых суток: иначе после
-    // загрузки полночь взяла бы его из зарослей второй раз.
+    // загрузки полночь взяла бы его в норму второй раз.
     if (s.gatherDay >= open) {
         d.gatherDay = s.gatherDay;
         d.gathered = s.gathered;
@@ -1807,10 +1806,7 @@ bool Settlements::gatherPick(SettlementId home, u64 residentKey, const GatherPla
     // Только растение у этого колодца: правка мира — от того, что
     // поставил генератор, и в непостроенном чанке.
     const std::vector<GatherPlant>* plants = gather_->plantsOf(s);
-    const auto at = std::lower_bound(plants->begin(), plants->end(), p.cell,
-                                     [](const GatherPlant& a, const glm::ivec3& c) {
-        return a.cell.x != c.x ? a.cell.x < c.x : a.cell.y != c.y ? a.cell.y < c.y : a.cell.z < c.z;
-    });
+    const auto at = std::lower_bound(plants->begin(), plants->end(), p, gatherPlantBefore);
     if (at == plants->end() || at->cell != p.cell || at->kind != p.kind || at->variant != p.variant ||
         !gather_->ripeAt(p, now_))
         return false;

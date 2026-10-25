@@ -3191,6 +3191,10 @@ struct Engine final : platform::App {
         // 3.4.14): хранилище отпускает правки с вышедшим сроком, и
         // построенные чанки получают растение назад. Заодно у
         // хранилища — часы для сроков новых правок этого такта.
+        // Мост мира для сбора жителей — к хранилищу до отрастания: он
+        // говорит, какие правки у колодцев держать после срока (3.4.14,
+        // шаг 8), и после загрузки первый regrow иначе стёр бы их.
+        if (npcSpawner) npcSpawner->attachWorld(*world, &worldDelta);
         worldDelta.regrow(dayCycle.worldSeconds(), regrown_);
         for (const save::FloraRegrowth& r : regrown_)
             world->restoreFlora(r.wx, r.y, r.wz, (world::FloraKind)r.kind, r.variant);
@@ -3270,9 +3274,6 @@ struct Engine final : platform::App {
             // прошедшие сутки едят, работают и голодают (settlement::advance).
             npcSpawner->settlements().setTime(dayCycle.worldSeconds());
             npcSpawner->setWide(wide);
-            // Жители рвут растения у колодца правками этого хранилища
-            // (ROADMAP 3.4.14, шаг 8): сорванное игроком они видят в нём же.
-            npcSpawner->setWorldDelta(&worldDelta);
             npcSpawner->update(*world, registry, participants_, worldSeed, dt);
             npc::updateNpcs(*world, registry, participants_, dayCycle, dt);
         }

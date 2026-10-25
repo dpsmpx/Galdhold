@@ -3310,6 +3310,9 @@ FakeGather fakeAround(const settlement::Settlement& s) {
         }
         f.plants.push_back(p);
     }
+    // В порядке клеток, как обещает GatherWorld::plantsOf: по нему
+    // поселение ищет растение своего колодца (gatherPick).
+    std::sort(f.plants.begin(), f.plants.end(), settlement::gatherPlantBefore);
     return f;
 }
 
@@ -3561,7 +3564,7 @@ void testVillagersGather() {
               picker->carrying[0].itemId == item0 && picker->carrying[0].count == count0 && s->gathered == 1 &&
               fake.picked.size() == 1 && samePlant(fake.picked[0], t0),
           "сорвал — в руках то, что оно даёт, и правка в мире");
-    check(fake.until[0] == settlement::gatherRegrowUntil(*s, GDAY, t0, PICKED) &&
+    check(!fake.until.empty() && fake.until[0] == settlement::gatherRegrowUntil(*s, GDAY, t0, PICKED) &&
               fake.until[0] != settlement::gatherRegrowUntil(*s, GDAY, t0, MORNING),
           "срок отрастания — от этой минуты");
     check(!store.gatherPick(s->id, pickerKey, t0), "сорванное второй раз не рвётся");
@@ -3737,10 +3740,7 @@ void testGatherWorld() {
                     if (dx * dx + dz * dz <= v.radius * v.radius) built.push_back({ c, f.kind, f.variant });
                 }
             }
-        std::sort(built.begin(), built.end(), [](const auto& a, const auto& b) {
-            return a.cell.x != b.cell.x ? a.cell.x < b.cell.x : a.cell.y != b.cell.y ? a.cell.y < b.cell.y
-                                                                                   : a.cell.z < b.cell.z;
-        });
+        std::sort(built.begin(), built.end(), settlement::gatherPlantBefore);
     }
     bool same = allBuilt && built.size() == plants->size();
     for (usize i = 0; same && i < built.size(); ++i) same = samePlant(built[i], (*plants)[i]);
@@ -3851,20 +3851,30 @@ void testGatherWorld() {
     }
 
     // ---- Догон одним вызовом = по суткам с часами мира и с сохранением посреди ----
+    //
+    // Деревня — настоящая, со своим колодцем: после загрузки мост мира
+    // ещё не считал её растений и узнаёт колодец по генератору
+    // (WorldGather::keeps), как в игре.
     {
-        settlement::Settlement far = *s;
-        const std::vector<settlement::GatherPlant>* fp = nullptr;
-        for (i32 k = 0; k < 16 && !fp; ++k) {
-            const glm::ivec2 at{ -4000 - k * 96, -4000 };
-            far.id = settlement::settlementId(s->sx - 40 - k, s->sz - 40);
-            far.site.center = { at.x, world.generator().surfaceHeight(at.x, at.y), at.y };
-            fp = g.plantsOf(far);
-        }
-        check(fp != nullptr, "у дальнего колодца есть что рвать");
-        if (fp) {
+        settlement::Settlements farStore;
+        farStore.setTime(MIDNIGHT);
+        settlement::Settlement far;
+        bool found = false;
+        for (i32 sz = -24; sz <= -12 && !found; ++sz)
+            for (i32 sx = -24; sx <= -12 && !found; ++sx) {
+                settlement::Settlement* v = farStore.at(world.generator(), sx, sz, SEED);
+                if (!v || settlement::gatherersOf(*v) == 0) continue;
+                std::vector<settlement::GatherPlant> pl;
+                npc::WorldGather::collect(world, *v, pl);
+                if (pl.empty()) continue;
+                far = *v;
+                found = true;
+            }
+        check(found, "настоящая дальняя деревня, у колодца которой есть что рвать");
+        if (found) {
             clearGathered(far);
             constexpr u32 D = 24;
-            const f64 T0 = MIDNIGHT;   // поселение s — на этой полуночи
+            const f64 T0 = MIDNIGHT;   // поселение — на этой полуночи
             const f64 END = T0 + (f64)D * DAY;
             std::vector<save::FloraRegrowth> due;
 
@@ -3877,15 +3887,40 @@ void testGatherWorld() {
             settlement::advance(a, END, &gA);
 
             // B — по суткам: каждую полночь часы мира, отрастание, сутки.
-            // C — то же, но посреди сохранено и прочитано заново.
+            // C — то же, но посреди сохранено и прочитано заново: часы — из
+            // сохранения, мост мира — новый, подключён до первого
+            // отрастания (как в игре: NpcSpawner::attachWorld до regrow).
             save::WorldDeltaStore storeB, storeC;
             npc::WorldGather gB, gC;
             gB.attach(&world, &storeB);
             settlement::Settlement b = far, c = far;
-            bool cMoved = false;
+            bool cMoved = false, cSame = true;
+            u32 cDays = 0, heldSeen = 0;
+            std::vector<settlement::GatherPlant> plants;
+            npc::WorldGather::collect(world, far, plants);
+            // Правки у колодца в двух хранилищах — те же: что сорвано и до
+            // какого часа, и удерживаемые после срока.
+            auto sameMods = [&](const save::WorldDeltaStore& x, const save::WorldDeltaStore& y, f64 t) {
+                bool same = true;
+                for (const settlement::GatherPlant& p : plants) {
+                    u8 vx = 0, vy = 0;
+                    f64 ux = 0.0, uy = 0.0;
+                    const bool hx = x.floraModAt(p.cell.x, p.cell.y, p.cell.z, (u8)p.kind, vx, ux);
+                    const bool hy = y.floraModAt(p.cell.x, p.cell.y, p.cell.z, (u8)p.kind, vy, uy);
+                    same = same && hx == hy && (!hx || (vx == vy && ux == uy));
+                    if (hx && ux <= t) ++heldSeen;
+                }
+                return same;
+            };
             for (u32 d = 1; d <= D; ++d) {
                 const f64 t = T0 + (f64)d * DAY;
                 storeB.regrow(t, due);
+                if (d > D / 2) {
+                    // Отрастание после загрузки — до суток: держит ли
+                    // новый мост мира то, что держало хранилище без неё.
+                    storeC.regrow(t, due);
+                    cSame = cSame && sameMods(storeB, storeC, t);
+                }
                 settlement::advance(b, t, &gB);
                 if (d == D / 2) {
                     save::ByteWriter w;
@@ -3896,14 +3931,18 @@ void testGatherWorld() {
                     c = b;
                     gC.attach(&world, &storeC);
                 } else if (d > D / 2) {
-                    storeC.regrow(t, due);
                     settlement::advance(c, t, &gC);
+                    // После каждых суток — то же, что без сохранения.
+                    save::ByteWriter wb, wc;
+                    storeB.write(wb);
+                    storeC.write(wc);
+                    cSame = cSame && wb.data() == wc.data() && sameSettlement(b, c);
+                    ++cDays;
                 }
             }
-            save::ByteWriter wa, wb, wc;
+            save::ByteWriter wa, wb;
             storeA.write(wa);
             storeB.write(wb);
-            storeC.write(wc);
             u32 picked = 0;
             for (u16 id : items::gathering().berry) picked += a.stockOf(id);
             for (u16 id : items::gathering().flower) picked += a.stockOf(id);
@@ -3914,8 +3953,10 @@ void testGatherWorld() {
             check(picked > 0 && storeA.totalFloraMods() > 0, m2);
             check(sameSettlement(a, b) && wa.data() == wb.data(),
                   "одним вызовом — то же, что по суткам с часами мира: склад и правки");
-            check(cMoved && sameSettlement(a, c) && wa.data() == wc.data(),
-                  "и с сохранением посреди догона");
+            std::snprintf(m2, sizeof(m2),
+                          "и с сохранением посреди догона — после каждого отрастания и суток то же "
+                          "(удерживаемых после срока встречено %u)", heldSeen);
+            check(cMoved && cDays == D - D / 2 && cSame && heldSeen > 0, m2);
         }
     }
 

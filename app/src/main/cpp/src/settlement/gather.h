@@ -28,12 +28,25 @@ struct GatherPlant {
     u8               variant = 0;
 };
 
+/// Порядок растений у колодца — по клетке, затем по виду: в одной
+/// клетке генератор ставит и подлесок, и траву или цветы. Один на
+/// всех, кто их сортирует и ищет (GatherWorld::plantsOf, gatherQueue,
+/// Settlements::gatherPick): ровня в std::sort иначе зависела бы от
+/// библиотеки.
+inline bool gatherPlantBefore(const GatherPlant& a, const GatherPlant& b) {
+    if (a.cell.x != b.cell.x) return a.cell.x < b.cell.x;
+    if (a.cell.y != b.cell.y) return a.cell.y < b.cell.y;
+    if (a.cell.z != b.cell.z) return a.cell.z < b.cell.z;
+    return a.kind < b.kind;
+}
+
 /// Мир для сбора: растения у колодца и их правки.
 class GatherWorld {
 public:
     virtual ~GatherWorld() = default;
     /// Растения у колодца деревни, которые рвут (gatherYield), по
-    /// генерации, в порядке клеток. nullptr — мира нет: сбора нет.
+    /// генерации, в порядке gatherPlantBefore. nullptr — мира нет или
+    /// рвать нечего: сбора нет.
     virtual const std::vector<GatherPlant>* plantsOf(const Settlement& s) = 0;
     /// Спелое ли растение в час мира t: стоит (земля под ним цела,
     /// место не занято) и не сорвано к этому часу.

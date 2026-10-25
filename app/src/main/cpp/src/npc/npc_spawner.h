@@ -105,9 +105,15 @@ public:
     settlement::Settlements&       settlements()       { return settlements_; }
     const settlement::Settlements& settlements() const { return settlements_; }
 
-    /// Хранилище правок мира, в которое жители рвут растения у колодца
-    /// (ROADMAP 3.4.14, шаг 8; WorldGather). Без него сбора нет.
-    void setWorldDelta(save::WorldDeltaStore* store) { worldDelta_ = store; }
+    /// Мир и хранилище его правок, в которое жители рвут растения у
+    /// колодца (ROADMAP 3.4.14, шаг 8; WorldGather). Без хранилища сбора
+    /// нет. Звать каждый такт ДО WorldDeltaStore::regrow: мост мира
+    /// говорит хранилищу, какие правки держать после срока, и первый
+    /// regrow после загрузки иначе стёр бы их.
+    void attachWorld(world::ChunkManager& world, save::WorldDeltaStore* store) {
+        worldDelta_ = store;
+        gather_.attach(&world, store);
+    }
 
     /// Умер ли житель поселения home. Убитый житель удалялся через три
     /// секунды, а деревня считалась заселённой, пока жив хотя бы один

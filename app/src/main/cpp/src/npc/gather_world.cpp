@@ -117,10 +117,7 @@ void WorldGather::collect(const world::ChunkManager& world, const settlement::Se
                 out.push_back({ c, f.kind, f.variant });
             }
         }
-    std::sort(out.begin(), out.end(), [](const settlement::GatherPlant& a, const settlement::GatherPlant& b) {
-        const glm::ivec3 &ca = a.cell, &cb = b.cell;
-        return ca.x != cb.x ? ca.x < cb.x : ca.y != cb.y ? ca.y < cb.y : ca.z < cb.z;
-    });
+    std::sort(out.begin(), out.end(), settlement::gatherPlantBefore);
 }
 
 const std::vector<settlement::GatherPlant>* WorldGather::plantsOf(const settlement::Settlement& s) {
