@@ -34,11 +34,11 @@ std::atomic<bool> gAcceptsBack{false};
 std::mutex gLooperMutex;
 ALooper*   gLooper = nullptr;
 
-/// Устройство ввода отключилось (EngineActivity, слушатель InputManager;
-/// поток интерфейса Java). Ось геймпада система при отключении в ноль
-/// не возвращает: стик, наклонённый в миг, когда сел геймпад, вёл бы
+/// Геймпад отключился (EngineActivity, слушатель InputManager; поток
+/// интерфейса Java). Ось геймпада система при отключении в ноль не
+/// возвращает: стик, наклонённый в миг, когда сел геймпад, вёл бы
 /// персонажа до переподключения. Поток игры отпускает всё сам.
-std::atomic<i32> gInputRemoved{0};
+std::atomic<i32> gPadRemoved{0};
 /// Геймпад — состоянием: оси и кнопки (PadButtons). Только поток игры.
 PadAxes    gPadAxes;
 PadButtons gPadButtons;
@@ -212,14 +212,17 @@ void runAndroid(android_app* app, AndroidPlatform& platform, App& a) {
             }
         }
 
-        // Устройство ввода отключилось: стики — в ноль, нажатое на
-        // геймпаде — отпустить (как SDL_EVENT_GAMEPAD_REMOVED, Н9).
-        // Какое именно ушло, не важно: подключённый геймпад пришлёт свои
-        // оси и кнопки заново при первом же движении.
-        if (gInputRemoved.exchange(0) > 0) {
+        // Геймпад отключился: стики — в ноль, нажатое — отпустить (как
+        // SDL_EVENT_GAMEPAD_REMOVED, Н9), игре — onPadRemoved (пауза).
+        // Какой из двух ушёл, не важно: оставшийся пришлёт свои оси и
+        // кнопки заново при первом же движении.
+        if (gPadRemoved.exchange(0) > 0) {
             gPadButtons.removed([&](Key k, bool) { a.onKey(k, false); });
             gPadAxes = PadAxes{};
-            if (a.acceptsInput()) a.onPadAxes(gPadAxes);
+            if (a.acceptsInput()) {
+                a.onPadAxes(gPadAxes);
+                a.onPadRemoved();
+            }
         }
 
         // «Назад» из обратного вызова — тем же путём, что AKEYCODE_BACK.
@@ -261,12 +264,12 @@ Java_voxel_engine_EngineActivity_nativeBack(JNIEnv*, jclass) {
     return JNI_TRUE;
 }
 
-/// Устройство ввода отключилось (EngineActivity, слушатель InputManager,
-/// поток интерфейса Java): поток игры отпустит нажатое на геймпаде.
+/// Геймпад отключился (EngineActivity, слушатель InputManager, поток
+/// интерфейса Java): поток игры отпустит нажатое на нём.
 extern "C" JNIEXPORT void JNICALL
-Java_voxel_engine_EngineActivity_nativeInputDeviceRemoved(JNIEnv*, jclass) {
+Java_voxel_engine_EngineActivity_nativePadRemoved(JNIEnv*, jclass) {
     using namespace platform;
-    gInputRemoved.fetch_add(1);
+    gPadRemoved.fetch_add(1);
     std::lock_guard<std::mutex> lk(gLooperMutex);
     if (gLooper) ALooper_wake(gLooper);
 }

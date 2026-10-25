@@ -1440,14 +1440,10 @@ void UiSystem::drawNavHints() {
                 plate("R1", x + lw + gapS, y);
                 break;
             }
-            case HintGlyph::DpadSides: {
+            case HintGlyph::DpadSides:
                 // Крестовина: стороны влево и вправо закрашены.
-                const f32 t = std::round(box * 0.32f);
-                const f32 mx = x + (box - t) * 0.5f, my = y + (box - t) * 0.5f;
-                ui_.rectOutline(mx, y, t, box, line, off);
-                ui_.rect(x, my, box, t, on);
+                drawDpadGlyph(x, y, box, DPAD_LEFT | DPAD_RIGHT, on, off);
                 break;
-            }
             case HintGlyph::Key:
                 plate(hn.key, x + (gw - plateW(hn.key)) * 0.5f, y);
                 break;
@@ -1455,6 +1451,51 @@ void UiSystem::drawNavHints() {
         x += gw + gapS;
         ui_.text(hn.label, x, y + (box - th) * 0.5f, scale, off);
         x += ui_.textWidth(hn.label, scale) + gapL;
+    }
+}
+
+void UiSystem::drawDpadGlyph(f32 x, f32 y, f32 box, u8 lit, UiColor on, UiColor off) {
+    const f32 t = std::round(box * 0.32f), line = layout_.dp(1.f);
+    const f32 mx = x + (box - t) * 0.5f, my = y + (box - t) * 0.5f;
+    const f32 arm = (box - t) * 0.5f;
+    ui_.rectOutline(mx, y, t, box, line, off);
+    ui_.rectOutline(x, my, box, t, line, off);
+    if (lit & DPAD_UP)    ui_.rect(mx, y, t, arm, on);
+    if (lit & DPAD_DOWN)  ui_.rect(mx, my + t, t, arm, on);
+    if (lit & DPAD_LEFT)  ui_.rect(x, my, arm, t, on);
+    if (lit & DPAD_RIGHT) ui_.rect(mx + t, my, arm, t, on);
+    // Обе стороны разом — сплошной перекладиной: «влево и вправо».
+    if ((lit & (DPAD_LEFT | DPAD_RIGHT)) == (DPAD_LEFT | DPAD_RIGHT)) ui_.rect(mx, my, t, t, on);
+}
+
+void UiSystem::drawPadPlayHints() {
+    padHintRects_.clear();
+    if (screen != Screen::Hud || padOnHud_ || !padPlay_) return;
+    const f32 box = std::round(ui_.textHeight(theme::TEXT_LABEL) * 1.4f);
+    const f32 gap = layout_.dp(theme::SPACE_S_DP), pad = layout_.dp(theme::SPACE_XS_DP);
+    const UiColor on = hudTint(theme::TextPrimary), off = hudTint(theme::TextSecondary);
+    // Значок — на своей подложке: поверх мира без неё не читается.
+    auto glyph = [&](f32 x, f32 y, u8 lit) {
+        padHintRects_.push_back({ x - pad, y - pad, box + pad * 2.f, box + pad * 2.f });
+        ui_.cutRect(x - pad, y - pad, box + pad * 2.f, box + pad * 2.f,
+                    layout_.dp(theme::CHAMFER_CELL_DP), hudTint(withAlpha(theme::Panel, theme::ALPHA_PANEL)));
+        drawDpadGlyph(x, y, box, lit, on, off);
+    };
+    // Пояс: ←/→ — слева от первой ячейки.
+    if (!layout_.menuOverHotbar()) {
+        const Rect first = layout_.hotbarSlot(0, false);
+        glyph(first.x - gap - pad - box, first.y + (first.h - box) * 0.5f, DPAD_LEFT | DPAD_RIGHT);
+    }
+    if (layout_.hudCompact()) return;
+    // Сумка: ↓ — под её кнопкой: ниже столбца навигации край свободен.
+    const Rect bag = layout_.navButton(1);
+    glyph(bag.x + (bag.w - box) * 0.5f, bag.y + bag.h + gap + pad, DPAD_DOWN);
+    if (cfg::settingsConst().showMinimap) {
+        // Карта: ↑ — у нижнего края миникарты, со стороны середины
+        // экрана: у левши миникарта зеркальна.
+        const Rect m = layout_.minimap();
+        const bool right = m.x + m.w * 0.5f < (f32)screenW_ * 0.5f;
+        glyph(right ? m.x + m.w - pad - box : m.x + pad, m.y + m.h + gap + pad, DPAD_UP);
     }
 }
 

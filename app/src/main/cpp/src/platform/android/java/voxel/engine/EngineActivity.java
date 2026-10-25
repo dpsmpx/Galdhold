@@ -9,6 +9,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.view.Display;
 import android.view.DisplayCutout;
+import android.view.InputDevice;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -35,12 +36,14 @@ public class EngineActivity extends NativeActivity {
     private static native void nativeSafeInsets(int left, int top, int right, int bottom);
     /** Частота экрана, Гц (android_window.cpp): по ней цель частоты кадров. */
     private static native void nativeScreenRefresh(float hz);
-    /** Устройство ввода отключилось (android_runner.cpp): отпустить геймпад. */
-    private static native void nativeInputDeviceRemoved();
+    /** Геймпад отключился (android_runner.cpp): отпустить нажатое, пауза. */
+    private static native void nativePadRemoved();
 
     private OnBackInvokedCallback backCallback;
     private DisplayManager.DisplayListener displayListener;
     private InputManager.InputDeviceListener inputListener;
+    /** Геймпады, подключённые сейчас (номера устройств ввода). */
+    private final java.util.HashSet<Integer> pads = new java.util.HashSet<>();
 
     @Override
     protected void onCreate(Bundle state) {
@@ -151,21 +154,39 @@ public class EngineActivity extends NativeActivity {
     }
 
     /**
-     * Отключение устройства ввода — в нативный код. Геймпад, севший или
-     * ушедший из Bluetooth, последнего положения стика не сбрасывает:
-     * система при отключении в ноль его не возвращает, и персонаж шёл бы
-     * до переподключения. Какое устройство ушло, не важно: нажатое на
-     * геймпаде отпускается, а оставшийся пришлёт свои оси заново.
+     * Отключение геймпада — в нативный код. Геймпад, севший или ушедший
+     * из Bluetooth, последнего положения стика не сбрасывает: система при
+     * отключении в ноль его не возвращает, и персонаж шёл бы до
+     * переподключения; игра к тому же встаёт на паузу. Поэтому — только
+     * геймпады: клавиатура или гарнитура (её кнопки — тоже устройство
+     * ввода), ушедшие из Bluetooth, игру не трогают.
      */
     private void watchInputDevices() {
         InputManager im = (InputManager) getSystemService(INPUT_SERVICE);
         if (im == null) return;
+        for (int id : InputDevice.getDeviceIds())
+            if (isPad(id)) pads.add(id);
         inputListener = new InputManager.InputDeviceListener() {
-            @Override public void onInputDeviceAdded(int deviceId) {}
-            @Override public void onInputDeviceRemoved(int deviceId) { nativeInputDeviceRemoved(); }
-            @Override public void onInputDeviceChanged(int deviceId) {}
+            @Override public void onInputDeviceAdded(int deviceId) {
+                if (isPad(deviceId)) pads.add(deviceId);
+            }
+            @Override public void onInputDeviceRemoved(int deviceId) {
+                if (pads.remove(deviceId)) nativePadRemoved();
+            }
+            @Override public void onInputDeviceChanged(int deviceId) {
+                if (isPad(deviceId)) pads.add(deviceId);
+            }
         };
         im.registerInputDeviceListener(inputListener, null);
+    }
+
+    /** Геймпад ли устройство: кнопки геймпада или оси джойстика. */
+    private static boolean isPad(int deviceId) {
+        InputDevice d = InputDevice.getDevice(deviceId);
+        if (d == null) return false;
+        int s = d.getSources();
+        return (s & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
+            || (s & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK;
     }
 
     /**

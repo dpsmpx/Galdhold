@@ -38,9 +38,15 @@ void formatPlaytime(u32 seconds, char* out, usize outSize) {
 }
 
 const std::vector<MenuEntry>& menuEntries() {
+    // Сумка, журнал и карта — ещё и здесь (решение автора 25 октября
+    // 2026): с геймпада кнопку сумки и блок задания на HUD не нажать, а
+    // пауза — Start; в игре их открывает и крестовина.
     static const std::vector<MenuEntry> items = {
+        { config::StrKey::Menu_Inventory,  Screen::Inventory,  MenuGroup::Character },
         { config::StrKey::Menu_Attributes, Screen::Attributes, MenuGroup::Character },
         { config::StrKey::Menu_Skills,     Screen::SkillTree,  MenuGroup::Character },
+        { config::StrKey::Menu_Quests,     Screen::QuestLog,   MenuGroup::World },
+        { config::StrKey::Map_Title,       Screen::Map,        MenuGroup::World },
         { config::StrKey::Menu_Reputation, Screen::Reputation, MenuGroup::World },
         // Книги — полка: на ней и справка, книга-гайд. Своей кнопки у
         // справки больше нет — она повторяла книгу (поручение автора
@@ -249,7 +255,10 @@ void UiSystem::drawPauseMenu(player::Player& player) {
         if (!visible(r)) continue;
         const Screen target = items[i].target;
         const bool pressed = drawButton(r, T(items[i].label), ButtonTone::Normal, true,
-                                        [this, target]() { openScreen(target); });
+                                        [this, target]() {
+                                            if (target == Screen::Inventory) openInventory();
+                                            else                             openScreen(target);
+                                        });
         const i32 badge = badgeFor(target);
         if (badge > 0) {
             char b[16];

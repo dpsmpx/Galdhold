@@ -3470,9 +3470,11 @@ void testPauseMenuIsGroupedAndComplete() {
         check(has(ui::Screen::Reputation), "репутация осталась");
         check(!has(ui::Screen::SaveLoad) && !has(ui::Screen::Settings),
               "сохранения и настройки — значками в строке заголовка, не разделами");
-        check(!has(ui::Screen::Inventory), "сумки в паузе нет — она на HUD");
+        // Сумка, журнал и карта — и в паузе (решение автора 25 октября
+        // 2026): с геймпада кнопку сумки и блок задания на HUD не нажать.
+        check(has(ui::Screen::Inventory) && has(ui::Screen::QuestLog) && has(ui::Screen::Map),
+              "сумка, журнал заданий и карта — в паузе (с геймпада их иначе не открыть)");
         check(!has(ui::Screen::Crafting),  "ремесла в паузе нет");
-        check(!has(ui::Screen::QuestLog),  "журнала в паузе нет — он в блоке задания");
         check(!has(ui::Screen::Worlds),    "миров в паузе нет — они в главном меню");
 
         int dupes = 0;
@@ -3489,8 +3491,12 @@ void testPauseMenuIsGroupedAndComplete() {
         check(groupOf(ui::Screen::Attributes) == ui::MenuGroup::Character &&
               groupOf(ui::Screen::SkillTree)  == ui::MenuGroup::Character,
               "атрибуты и навыки — одна группа «персонаж»");
-        check(groupOf(ui::Screen::Reputation) == ui::MenuGroup::World,
-              "репутация — в группе «мир»");
+        check(groupOf(ui::Screen::Reputation) == ui::MenuGroup::World &&
+              groupOf(ui::Screen::QuestLog) == ui::MenuGroup::World &&
+              groupOf(ui::Screen::Map) == ui::MenuGroup::World,
+              "журнал, карта и репутация — в группе «мир»");
+        check(groupOf(ui::Screen::Inventory) == ui::MenuGroup::Character,
+              "сумка — в группе «персонаж»");
     }
 
     // ---- 2. Раскладка на разных экранах ----
@@ -5389,6 +5395,47 @@ void testMenuFocusNavigation() {
                   game.find("injectSticks(dt);") != std::string::npos &&
                   game.find("controls::stickDeadZone(a.lx, a.ly)") != std::string::npos,
               "игра берёт взгляд стиком скоростью за время кадра, мёртвую зону — по кругу");
+        // Крестовина в игре и отключение (решение автора 25 октября 2026).
+        check(game.find("hotbarStep(k == Key::PadLeft ? 1 : -1, ui->layout().hotbarVisibleSlots())") !=
+                      std::string::npos &&
+                  game.find("toggleScreen(k == Key::PadDown ? ui::Screen::Inventory : ui::Screen::Map)") !=
+                      std::string::npos,
+              "крестовина в игре: ←/→ — пояс по видимым ячейкам, ↓ — сумка, ↑ — карта");
+        const usize removed = game.find("void onPadRemoved() override");
+        check(removed != std::string::npos &&
+                  game.find("if (!padLast_) return;", removed) != std::string::npos &&
+                  game.find("if (k != Key::Back && down) notePadInput();") != std::string::npos &&
+                  game.find("ui->openScreen(ui::Screen::PauseMenu)", removed) != std::string::npos,
+              "геймпад, которым играли, отключился — пауза; лежавший рядом — игру не трогает");
+        // Подсказки крестовины — только когда играют геймпадом, на
+        // экране и не поверх зон касания и друг друга, у левши тоже.
+        for (bool mirror : { false, true }) {
+            // Раскладка левши — «джойстик слева» выключен (как uishot --mirror).
+            config::settings().joystickLeftHanded = !mirror;
+            UiRig rig(2400, 1080, 420);
+            rig.sys.enterGame();
+            rig.sys.setPadOnHud(false);
+            rig.frame();
+            const bool noneByMouse = rig.sys.padHintRects().empty();
+            rig.sys.setPadPlay(true);
+            rig.frame();
+            const auto& hints = rig.sys.padHintRects();
+            bool onScreen = true, clear = true;
+            const auto zones = rig.sys.interactiveRects();
+            for (usize i = 0; i < hints.size(); ++i) {
+                const ui::Rect& r = hints[i];
+                onScreen &= r.x >= 0.f && r.y >= 0.f && r.x + r.w <= 2400.f && r.y + r.h <= 1080.f;
+                for (const ui::Rect& z : zones) clear &= !rectsOverlap(r, z);
+                for (usize j = i + 1; j < hints.size(); ++j) clear &= !rectsOverlap(r, hints[j]);
+            }
+            char m[160];
+            std::snprintf(m, sizeof(m), "%s: играют геймпадом — три значка крестовины (пояс, сумка, карта); мышью — ни одного",
+                          mirror ? "левша" : "правша");
+            check(noneByMouse && hints.size() == 3, m);
+            std::snprintf(m, sizeof(m), "%s: значки крестовины — на экране, не на зонах касания и не друг на друге",
+                          mirror ? "левша" : "правша");
+            check(onScreen && clear, m);
+        }
     }
     config::settings() = savedCfg;
 }

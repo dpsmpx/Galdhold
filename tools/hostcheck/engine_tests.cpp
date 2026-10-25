@@ -3699,16 +3699,20 @@ void testDesktopPadAndWindow() {
               droid.find("AMOTION_EVENT_AXIS_BRAKE") != std::string::npos &&
               droid.find("AMOTION_EVENT_AXIS_GAS") != std::string::npos,
           "Android: крестовина осями HAT и курки осями доходят кнопками");
-    check(droid.find("gInputRemoved.exchange(0) > 0") != std::string::npos &&
+    check(droid.find("gPadRemoved.exchange(0) > 0") != std::string::npos &&
               droid.find("gPadButtons.removed(") != std::string::npos &&
-              droid.find("Java_voxel_engine_EngineActivity_nativeInputDeviceRemoved") != std::string::npos,
-          "Android: отключение устройства отпускает нажатое и стики");
+              droid.find("a.onPadRemoved();") != std::string::npos &&
+              droid.find("Java_voxel_engine_EngineActivity_nativePadRemoved") != std::string::npos,
+          "Android: отключение геймпада отпускает нажатое и стики, игре — onPadRemoved");
+    check(sdl.find("if (a.acceptsInput()) a.onPadRemoved();") != std::string::npos,
+          "SDL: отключение геймпада — игре onPadRemoved");
     const std::string act = readSource(
         "app/src/main/cpp/src/platform/android/java/voxel/engine/EngineActivity.java");
     check(act.find("registerInputDeviceListener(") != std::string::npos &&
               act.find("unregisterInputDeviceListener(") != std::string::npos &&
-              act.find("nativeInputDeviceRemoved();") != std::string::npos,
-          "Android: активность слушает отключение устройств ввода");
+              act.find("if (pads.remove(deviceId)) nativePadRemoved();") != std::string::npos &&
+              act.find("InputDevice.SOURCE_GAMEPAD") != std::string::npos,
+          "Android: активность слушает отключение — и только геймпадов, не клавиатуры и гарнитуры");
     check(sdl.find("SDL_SetWindowMinimumSize(w, MIN_WINDOW_W, MIN_WINDOW_H)") != std::string::npos &&
               sdl.find("SDL_GetDisplayUsableBounds") != std::string::npos &&
               sdl.find("fitWindow(") != std::string::npos,

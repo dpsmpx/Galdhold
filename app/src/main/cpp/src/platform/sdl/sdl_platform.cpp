@@ -621,13 +621,15 @@ void runSdl(SdlPlatform& platform, App& a) {
                 // Геймпад отключился (сел, ушёл из Bluetooth): закрыть,
                 // стики — в ноль, нажатое — отпустить. Иначе персонаж шёл
                 // бы, камера крутилась, а курок «держал» защиту до
-                // переподключения (Н9).
+                // переподключения (Н9). Дальше — приложению (игра встаёт
+                // на паузу).
                 case SDL_EVENT_GAMEPAD_REMOVED:
                     if (SDL_Gamepad* pad = SDL_GetGamepadFromID(e.gdevice.which))
                         SDL_CloseGamepad(pad);
                     LOGI("SDL: геймпад отключён");
                     sticks.padRemoved([&](Key k, bool) { a.onKey(k, false); });
-                    sticksChanged = true;
+                    sendSticks();   // стики в ноль — до паузы
+                    if (a.acceptsInput()) a.onPadRemoved();
                     break;
                 case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
                 case SDL_EVENT_GAMEPAD_BUTTON_UP: {

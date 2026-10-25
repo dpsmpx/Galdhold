@@ -2081,6 +2081,10 @@ struct Engine final : platform::App {
     bool padBlocked_ = false;
     /// Последний ввод — палец; иначе кнопки на экране прячутся (К5, W3).
     bool touchLast_ = true;
+    /// Последний ввод — геймпад: тогда его отключение ставит игру на
+    /// паузу (onPadRemoved). Играют пальцем, мышью или клавиатурой —
+    /// отключение лежавшего рядом геймпада игру не трогает.
+    bool padLast_ = false;
 
     // ============================================================
     // Изометрический снимок мира
@@ -2480,7 +2484,14 @@ struct Engine final : platform::App {
     }
 
     /// Ввод не пальцем — кнопки на экране больше не нужны.
-    void noteNonTouchInput() { touchLast_ = false; }
+    void noteNonTouchInput() { touchLast_ = false; setPadLast(false); }
+    /// Ввод с геймпада: кнопки на экране прячутся, как от клавиатуры.
+    void notePadInput() { touchLast_ = false; setPadLast(true); }
+    /// Играют геймпадом — интерфейс показывает крестовину в игре.
+    void setPadLast(bool on) {
+        padLast_ = on;
+        if (ui) ui->setPadPlay(on);
+    }
 
     // ---- Меню клавиатурой и геймпадом (К5, W6) ----
 
@@ -4271,6 +4282,7 @@ struct Engine final : platform::App {
 
     void onTouch(const platform::TouchEvent& e) override {
         mouseLast_ = e.mouse;
+        setPadLast(false);
         // Палец вернулся — кнопки сразу на место, ДО разбора касания:
         // иначе первое касание после игры с клавиатуры прошло бы мимо
         // кнопки, которая под ним.
@@ -4370,11 +4382,20 @@ struct Engine final : platform::App {
             cfg::settings().cameraDistance = player->thirdPersonDistance;
             return;
         }
+        hotbarStep(steps, items::INV_HOTBAR_SLOTS);
+    }
+
+    /// Пояс на steps ячеек — колесом или крестовиной: вперёд (от себя,
+    /// влево по крестовине) — к меньшему номеру, по кругу из count
+    /// ячеек. Тем же действием, что касание ячейки (Р3); только в игре.
+    void hotbarStep(i32 steps, u32 count) {
+        if (!ui || !player || ui->atMainMenu || ui->screen != ui::Screen::Hud) return;
         const auto* inv = player->inventory();
-        if (!inv) return;
+        if (!inv || steps == 0) return;
         player::ScreenAction a;
         a.kind = player::ScreenActionKind::TapHotbar;
-        a.slot = (i32)controls::cycleHotbar(inv->activeHotbar, steps, items::INV_HOTBAR_SLOTS);
+        a.slot = (i32)controls::cycleHotbar(inv->activeHotbar, steps,
+                                            std::min<u32>(count, items::INV_HOTBAR_SLOTS));
         pendingActions_.push_back(a);
     }
 
@@ -4493,11 +4514,28 @@ struct Engine final : platform::App {
         const controls::Stick mv = controls::stickDeadZone(a.lx, a.ly);
         const controls::Stick lk = controls::stickDeadZone(a.rx, a.ry);
         if (mv.x != 0.f || mv.y != 0.f || lk.x != 0.f || lk.y != 0.f)
-            noteNonTouchInput();
+            notePadInput();
         // Стики — состоянием: с клавишами движения и взгляда они
         // складываются каждый кадр (injectSticks).
         padMove_ = { mv.x, -mv.y };   // экранный Y вниз
         padLook_ = { lk.x, lk.y };
+    }
+
+    /// Геймпад отключился посреди игры (решение автора 25 октября 2026):
+    /// нажатое платформа уже отпустила, а игра встаёт на паузу — игрок не
+    /// попадёт под удар, пока ищет зарядку. На телефоне возвращаются
+    /// экранные кнопки: дальше, может быть, играют пальцем.
+    void onPadRemoved() override {
+        if (!padLast_) return;
+        setPadLast(false);
+        if (!services_.desktop()) {
+            touchLast_ = true;
+            syncPadButtons(padBlocked_);
+        }
+        if (ui && player && !ui->atMainMenu && ui->screen == ui::Screen::Hud) {
+            LOGI("геймпад отключился — пауза");
+            ui->openScreen(ui::Screen::PauseMenu);
+        }
     }
 
     /// Движение и взгляд: стики и клавиши вместе, каждый кадр; dt —
@@ -4563,8 +4601,10 @@ struct Engine final : platform::App {
     /// Кнопка «Назад» и кнопки геймпада.
     bool onKey(platform::Key k, bool down) override {
         using platform::Key;
-        // «Назад» на телефоне — жест пальцем, а не клавиатура.
-        if (k != Key::Back) noteNonTouchInput();
+        // «Назад» на телефоне — жест пальцем, а не клавиатура. Только
+        // нажатие: отпускания приходят и от отключения геймпада, а оно
+        // не значит, что им играют.
+        if (k != Key::Back && down) notePadInput();
         // Под экраном загрузки меню не видно — и нажимать в нём нечего.
         if (ui && ui->bootScreen.active()) return true;
         // Экран «Клавиши и кнопки» ждёт кнопку: «Назад» — отмена.
@@ -4588,6 +4628,22 @@ struct Engine final : platform::App {
                 if (down && ui) {
                     if (ui->debugWindowOpen()) ui->onBackPressed();
                     else                       ui->openDebugWindow();
+                }
+                return true;
+            // Крестовина в игре (решение автора 25 октября 2026): ←/→ —
+            // ячейка пояса, ↓ — сумка, ↑ — карта. Не переназначается: в
+            // меню она ходит по фокусу (menuPad выше), а сумка и карта —
+            // тем же переключателем, что их клавиши.
+            case Key::PadLeft: case Key::PadRight:
+                if (down && ui) {
+                    ui->noteNavSource(ui::UiSystem::NavSource::Pad);
+                    hotbarStep(k == Key::PadLeft ? 1 : -1, ui->layout().hotbarVisibleSlots());
+                }
+                return true;
+            case Key::PadDown: case Key::PadUp:
+                if (down && ui) {
+                    ui->noteNavSource(ui::UiSystem::NavSource::Pad);
+                    toggleScreen(k == Key::PadDown ? ui::Screen::Inventory : ui::Screen::Map);
                 }
                 return true;
             default: {
