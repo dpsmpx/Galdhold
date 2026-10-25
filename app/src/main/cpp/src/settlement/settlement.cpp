@@ -744,8 +744,7 @@ namespace {
 /// там, где чанки не построены, срок отрастания — от часа сбора. Такие
 /// сутки в повтор не берутся (`unrepeatable`): что спело завтра, решают
 /// растения, а их в состоянии поселения нет.
-void gatherDay(Settlement& s, u64 day, DayLog& log, GatherWorld* w) {
-    if (!w || !w->plantsOf(s)) return;
+void gatherPicks(Settlement& s, u64 day, DayLog& log, GatherWorld* w) {
     const u32 gatherers = gatherersOf(s);
     if (gatherers == 0) return;
     log.unrepeatable = true;
@@ -776,6 +775,14 @@ void gatherDay(Settlement& s, u64 day, DayLog& log, GatherWorld* w) {
     // Мир правлен: поселение после загрузки не пересчитывается с начала
     // мира поверх уже сорванного — оно сохраняется целиком.
     if (picked > 0) s.touched = true;
+}
+
+void gatherDay(Settlement& s, u64 day, DayLog& log, GatherWorld* w) {
+    if (!w || !w->plantsOf(s)) return;
+    gatherPicks(s, day, log, w);
+    // Сутки прожиты до полуночи: позже спросят только о часах после неё
+    // — сорванное, отросшее к ней, миру больше держать незачем.
+    w->settle(s, (f64)day * (f64)world::DayCycle::DAY_LENGTH_SEC);
 }
 
 /// Одни сутки поселения: груз домой, еда, работа, сбор, отрастание мест.
@@ -1739,9 +1746,7 @@ bool Settlements::gatherOrder(SettlementId home, u64 residentKey, glm::vec3& wel
     const Resident* me = s.resident(residentKey);
     if (!me || !me->alive || me->job == Profession::Guard || alarmedOn(s.journal, ALARM_DAYS, day))
         return false;
-    const u32 want = gatherersOf(s) * items::gathering().villagers.plants;
-    const u32 seen = s.gatherDay == day ? s.gathered : 0u;
-    if (seen >= want || !gather_->plantsOf(s)) return false;
+    if (gatherLeft(home) == 0) return false;
     // Кто идёт — по ключу суток: каждый день — свои, а число — запись.
     auto rank = [&](u64 key) {
         return sim::randomKey(s.worldSeed, content::RAND_GATHER, s.id, day, key);
@@ -1777,6 +1782,17 @@ bool Settlements::gatherTarget(SettlementId home, GatherPlant& out) const {
     return false;
 }
 
+u32 Settlements::gatherLeft(SettlementId home) const {
+    auto it = built_.find(home);
+    if (it == built_.end() || !gather_) return 0;
+    const Settlement& s = it->second;
+    if (!gather_->plantsOf(s)) return 0;
+    const u64 day = dayOf(now_) + 1;
+    const u32 want = gatherersOf(s) * items::gathering().villagers.plants;
+    const u32 seen = s.gatherDay == day ? s.gathered : 0u;
+    return want > seen ? want - seen : 0u;
+}
+
 bool Settlements::gatherPick(SettlementId home, u64 residentKey, const GatherPlant& p) {
     auto it = built_.find(home);
     if (it == built_.end() || !gather_) return false;
@@ -1784,7 +1800,19 @@ bool Settlements::gatherPick(SettlementId home, u64 residentKey, const GatherPla
     Resident* r = s.resident(residentKey);
     u16 item = 0;
     u32 count = 0;
-    if (!r || !r->alive || !gather_->ripeAt(p, now_) || !gatherYield(p.kind, p.variant, item, count))
+    // Сверх нормы суток — нет: житель, ушедший из виду и вернувшийся,
+    // выходит снова, а сорванное за сутки — одно на всех.
+    if (!r || !r->alive || gatherLeft(home) == 0 || !gatherYield(p.kind, p.variant, item, count))
+        return false;
+    // Только растение у этого колодца: правка мира — от того, что
+    // поставил генератор, и в непостроенном чанке.
+    const std::vector<GatherPlant>* plants = gather_->plantsOf(s);
+    const auto at = std::lower_bound(plants->begin(), plants->end(), p.cell,
+                                     [](const GatherPlant& a, const glm::ivec3& c) {
+        return a.cell.x != c.x ? a.cell.x < c.x : a.cell.y != c.y ? a.cell.y < c.y : a.cell.z < c.z;
+    });
+    if (at == plants->end() || at->cell != p.cell || at->kind != p.kind || at->variant != p.variant ||
+        !gather_->ripeAt(p, now_))
         return false;
     const u64 day = dayOf(now_) + 1;
     if (!gather_->pick(p, gatherRegrowUntil(s, day, p, now_))) return false;

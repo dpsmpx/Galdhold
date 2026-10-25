@@ -632,7 +632,10 @@ void updateNpcs(world::ChunkManager& world,
                         ai->plantCell = p.cell;
                         ai->plantKind = (u8)p.kind;
                         ai->plantVariant = p.variant;
-                        ai->plantsLeft = (u8)items::gathering().villagers.plants;
+                        // Не больше остатка нормы суток: вернувшийся в мир
+                        // житель выходит снова, а норма — одна на всех.
+                        ai->plantsLeft = (u8)std::min(items::gathering().villagers.plants,
+                                                      settlements->gatherLeft(tag->home));
                         ai->state = NpcAI::Work;
                         ai->workPhase = NpcAI::ToSite;
                         ai->workSpot = glm::vec3(ai->plantCell) + glm::vec3(0.5f, 0.f, 0.5f);
@@ -887,8 +890,8 @@ void updateNpcs(world::ChunkManager& world,
                     if (settlements->gatherPick(tag->home, tag->persistKey, p) && ai->plantsLeft > 0)
                         --ai->plantsLeft;
                     settlement::GatherPlant next;
-                    if (ai->plantsLeft > 0 && settlements->gatherTarget(tag->home, next) &&
-                        next.cell != p.cell) {
+                    if (ai->plantsLeft > 0 && settlements->gatherLeft(tag->home) > 0 &&
+                        settlements->gatherTarget(tag->home, next) && next.cell != p.cell) {
                         ai->plantCell = next.cell;
                         ai->plantKind = (u8)next.kind;
                         ai->plantVariant = next.variant;

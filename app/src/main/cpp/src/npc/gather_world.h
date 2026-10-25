@@ -8,13 +8,20 @@
  * где чанки не построены. Растения у колодца — по генератору мира, тем
  * же путём, что строит чанк (TerrainSource::generate), поэтому правка
  * непостроенного чанка находит своё растение, когда чанк встанет.
+ *
+ * Поселение живёт позже часов мира: регион, к которому давно не
+ * подходили, проживает пропущенные сутки, когда к нему вернутся. Чтобы
+ * догон одним вызовом сошёлся с проживанием по суткам
+ * (docs/WORLD_SIMULATION.md, инвариант 3), хранилище держит правки
+ * растений у колодцев и после срока (WorldDeltaStore::setFloraKeep), пока
+ * поселение не проживёт сутки, до которых они стояли сорванными (settle).
  */
 #pragma once
 #include "../core/types.h"
 #include "../settlement/gather.h"
 #include "../settlement/settlement.h"
-#include <array>
-#include <map>
+#include <memory>
+#include <mutex>
 #include <unordered_map>
 #include <vector>
 
@@ -25,34 +32,52 @@ namespace npc {
 
 class WorldGather final : public settlement::GatherWorld {
 public:
+    WorldGather();
+    ~WorldGather() override;
+    WorldGather(const WorldGather&) = delete;
+    WorldGather& operator=(const WorldGather&) = delete;
+
     /// Мир и хранилище его правок. Без любого из них сбора нет:
     /// plantsOf отвечает nullptr. Растения у колодцев помнятся, пока мир
     /// тот же: новый мир — новый спавнер (main.cpp, makeWorld).
     void attach(world::ChunkManager* world, save::WorldDeltaStore* store);
 
+    /// Каждый такт, после attach: сорванное в чанке, который как раз
+    /// строился, доходит до его записи растений.
+    void update();
+
     const std::vector<settlement::GatherPlant>* plantsOf(const settlement::Settlement& s) override;
     bool ripeAt(const settlement::GatherPlant& p, f64 t) override;
     bool pick(const settlement::GatherPlant& p, f64 until) override;
+    void settle(const settlement::Settlement& s, f64 t) override;
 
     /// Растения у колодца по генерации — без кэша; для проверок.
     static void collect(const world::ChunkManager& world, const settlement::Settlement& s,
                         std::vector<settlement::GatherPlant>& out);
 
 private:
-    using Cell = std::array<i32, 3>;
-    /// Отбросить сорванное в прошлый догон, если часы хранилища ушли.
-    void syncGone();
+    /// Держать ли правку растения после срока (WorldDeltaStore::setFloraKeep):
+    /// вид, который рвут, у колодца деревни — той, чьи растения уже
+    /// считались, или той, что ставит генератор.
+    bool keeps(i32 wx, i32 wz, u8 kind) const;
+
+    /// Хранилище зовёт keeps под своим замком и может пережить этот
+    /// объект — или он его: зовут через якорь, который деструктор
+    /// обнуляет.
+    struct Anchor {
+        std::mutex         m;
+        const WorldGather* self = nullptr;
+    };
+    std::shared_ptr<Anchor> anchor_;
 
     world::ChunkManager*    world_ = nullptr;
     save::WorldDeltaStore*  store_ = nullptr;
     std::unordered_map<settlement::SettlementId, std::vector<settlement::GatherPlant>> plants_;
-    /// Сорванное в догон, отросшее раньше часов хранилища: правке в
-    /// хранилище нечего держать (оно уже отросло к «сейчас»), но
-    /// следующие прожитые сутки того же догона его ещё не видят спелым.
-    /// Живёт, пока часы хранилища те же: догон идёт в одном такте, а
-    /// загрузка или новый такт часы двигают.
-    std::map<Cell, f64> gone_;
-    f64 goneClock_ = 0.0;
+    /// Колодцы деревень, чьи растения считались, — для keeps.
+    std::unordered_map<settlement::SettlementId, glm::ivec3> wells_;
+    /// Сорванное в чанке, который ещё строился: правка в хранилище есть,
+    /// а запись растения в чанке могла её не застать.
+    std::vector<settlement::GatherPlant> pending_;
 };
 
 } // namespace npc

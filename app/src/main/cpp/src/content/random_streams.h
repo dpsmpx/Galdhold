@@ -40,7 +40,7 @@ enum RandomStream : u32 {
     RAND_ID_INTERIOR   = 22,  ///< что и где стоит в комнате; ключ — комнаты (world::roomKey), что — решение
     RAND_ID_FRIEND     = 23,  ///< с кем житель дружит; ключ — жителя
     RAND_ID_HOUSE_SHAPE = 24, ///< облик постройки снаружи (world::houseShape); ключ — постройки
-    RAND_REGROW        = 25,  ///< когда отрастёт сорванное (items::plantRegrowSeconds); кто — место, когда — такт сбора
+    RAND_REGROW        = 25,  ///< когда отрастёт сорванное (items::plantRegrowSeconds); игрок: кто — место, когда — такт сбора; жители (settlement::gatherRegrowUntil): кто — поселение ^ место, когда — сутки
     RAND_VILLAGE_WEALTH = 26, ///< достаток поселения (settlement::wealthOf); кто — поселение
     RAND_SPECIAL_GOODS = 27,  ///< особые товары склада в базе поселения; кто — поселение, что — номер выбора
     RAND_PERSONAL_STOCK = 28, ///< личный запас жителя в базе поселения; кто — житель, что — решение

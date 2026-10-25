@@ -254,6 +254,7 @@ void NpcSpawner::update(world::ChunkManager& world,
     // Жители рвут настоящие растения у колодца (3.4.14, шаг 8): мир и
     // его правки — до того, как поселения проживут прошедшие сутки.
     gather_.attach(&world, worldDelta_);
+    gather_.update();
     settlements_.setGatherWorld(worldDelta_ ? &gather_ : nullptr);
     despawnTimer_ += dt;
 

@@ -3553,11 +3553,16 @@ void testVillagersGather() {
     u16 item0 = 0;
     u32 count0 = 0;
     settlement::gatherYield(t0.kind, t0.variant, item0, count0);
+    // Житель дошёл и рвёт — полминуты спустя: срок отрастания от этой
+    // минуты, а не от часа сбора полуночи.
+    const f64 PICKED = MORNING + 30.0;
+    store.setTime(PICKED);
     check(picker && store.gatherPick(s->id, pickerKey, t0) && picker->carrying.size() == 1 &&
               picker->carrying[0].itemId == item0 && picker->carrying[0].count == count0 && s->gathered == 1 &&
               fake.picked.size() == 1 && samePlant(fake.picked[0], t0),
           "сорвал — в руках то, что оно даёт, и правка в мире");
-    check(fake.until[0] == settlement::gatherRegrowUntil(*s, GDAY, t0, MORNING),
+    check(fake.until[0] == settlement::gatherRegrowUntil(*s, GDAY, t0, PICKED) &&
+              fake.until[0] != settlement::gatherRegrowUntil(*s, GDAY, t0, MORNING),
           "срок отрастания — от этой минуты");
     check(!store.gatherPick(s->id, pickerKey, t0), "сорванное второй раз не рвётся");
     check(store.gatherTarget(s->id, t1) && !samePlant(t0, t1) && store.gatherPick(s->id, pickerKey, t1) &&
@@ -3569,6 +3574,9 @@ void testVillagersGather() {
         bare.variant = world::berryBushVariant(world::Berry::Red, true);
         bare.cell += glm::ivec3(0, 40, 0);
         check(!store.gatherPick(s->id, pickerKey, bare), "с обобранного куста — ничего");
+        settlement::GatherPlant stray = t1;
+        stray.cell += glm::ivec3(0, 40, 0);
+        check(!store.gatherPick(s->id, pickerKey, stray), "растение не у этого колодца — не рвут");
     }
     check(store.gatherOrder(s->id, pickerKey, well, gday), "норма не набрана — наряд в силе");
     const std::map<u16, u64> inHands = yieldOf(fake.picked);
@@ -3632,6 +3640,10 @@ void testVillagersGather() {
         for (const auto& r : t ? t->residents : std::vector<settlement::Resident>{})
             any = any || next.gatherOrder(t->id, r.key, well, gday);
         check(key && picked == want && !any, "норма сорвана на глазах — больше никого не шлют");
+        settlement::GatherPlant extra;
+        check(t && next.gatherLeft(t->id) == 0 && next.gatherTarget(t->id, extra) &&
+                  !next.gatherPick(t->id, key, extra) && f.picked.size() == before + want,
+              "вернувшийся в мир житель сверх нормы суток не рвёт");
         if (t) {
             next.deliver(t->id, key);
             const usize mid = f.picked.size();
@@ -3794,17 +3806,117 @@ void testGatherWorld() {
                   !g.ripeAt(p, NOW + 100.0) && g.ripeAt(p, NOW + 300.0),
               "сорванное игроком жители не рвут, пока не отрастёт");
     }
-    // ---- Отросло раньше «сейчас» — догону ещё сорвано ----
+    // ---- Отросло раньше «сейчас» — хранилище держит правку у колодца ----
     {
         const settlement::GatherPlant& p = left[4];
         const usize mods = deltas.totalFloraMods();
-        check(g.pick(p, NOW - 100.0) && deltas.totalFloraMods() == mods, "отросшее к «сейчас» в хранилище не пишется");
-        check(!g.ripeAt(p, NOW - 200.0), "но сутки догона до срока его спелым не видят");
-        check(g.ripeAt(p, NOW - 100.0), "к сроку — спело");
-        check(g.pick(p, NOW - 100.0) && !g.ripeAt(p, NOW - 200.0), "сорвано снова");
-        deltas.setClock(NOW + 1.0);
-        check(g.ripeAt(p, NOW - 200.0), "часы ушли — память догона забыта");
+        u8 var = 0;
+        check(g.pick(p, NOW - 100.0) && deltas.totalFloraMods() == mods + 1 &&
+                  builtVariant(world, p.cell, p.kind, var) && var == p.variant,
+              "сорвано в прошлые сутки догона: правка держится, а в мире растение уже отросло");
+        check(!g.ripeAt(p, NOW - 200.0) && g.ripeAt(p, NOW - 100.0),
+              "сутки догона до срока его спелым не видят, к сроку — спело");
+        std::vector<save::FloraRegrowth> due;
+        deltas.regrow(NOW + 1.0, due);
+        check(deltas.totalFloraMods() == mods + 1 && !g.ripeAt(p, NOW - 200.0),
+              "часы ушли — правка у колодца держится");
+        g.settle(*s, NOW - 150.0);
+        check(deltas.totalFloraMods() == mods + 1, "поселение прожило сутки не до срока — держится");
+        g.settle(*s, NOW - 100.0);
+        check(deltas.totalFloraMods() == mods && g.ripeAt(p, NOW - 200.0),
+              "прожило до срока — правка отпущена");
         deltas.setClock(NOW);
+    }
+    // ---- Сорванное игроком у колодца — держится после срока, вдали — нет ----
+    {
+        const settlement::GatherPlant& p = left[3];   // сорвано игроком выше, отрастёт к NOW + 300
+        const usize mods = deltas.totalFloraMods();
+        std::vector<save::FloraRegrowth> due;
+        deltas.regrow(NOW + 301.0, due);
+        bool shown = false;
+        for (const save::FloraRegrowth& r : due)
+            shown = shown || (r.wx == p.cell.x && r.y == p.cell.y && r.wz == p.cell.z);
+        check(shown && deltas.totalFloraMods() == mods && !g.ripeAt(p, NOW + 200.0) &&
+                  g.ripeAt(p, NOW + 300.0),
+              "отросло — в мире встаёт, а для суток поселения правка держится до своего часа");
+        // Посреди супер-чанка у его дальнего края: колодец любой деревни
+        // (в 32…95 блоках от угла своего супер-чанка) — дальше радиуса сбора.
+        const glm::ivec3 wild{ 7 * 256 + 200, 64, 7 * 256 + 200 };
+        deltas.recordFlora(wild.x, wild.y, wild.z, (u8)world::FloraKind::Grass, world::FLORA_GONE, 0, 10.0);
+        const usize withWild = deltas.totalFloraMods();
+        deltas.regrow(NOW + 320.0, due);
+        check(deltas.totalFloraMods() + 1 == withWild, "вдали от колодцев отросшее забывается, как прежде");
+        g.settle(*s, NOW + 400.0);
+        deltas.setClock(NOW);
+    }
+
+    // ---- Догон одним вызовом = по суткам с часами мира и с сохранением посреди ----
+    {
+        settlement::Settlement far = *s;
+        const std::vector<settlement::GatherPlant>* fp = nullptr;
+        for (i32 k = 0; k < 16 && !fp; ++k) {
+            const glm::ivec2 at{ -4000 - k * 96, -4000 };
+            far.id = settlement::settlementId(s->sx - 40 - k, s->sz - 40);
+            far.site.center = { at.x, world.generator().surfaceHeight(at.x, at.y), at.y };
+            fp = g.plantsOf(far);
+        }
+        check(fp != nullptr, "у дальнего колодца есть что рвать");
+        if (fp) {
+            clearGathered(far);
+            constexpr u32 D = 24;
+            const f64 T0 = MIDNIGHT;   // поселение s — на этой полуночи
+            const f64 END = T0 + (f64)D * DAY;
+            std::vector<save::FloraRegrowth> due;
+
+            // A — одним вызовом: часы мира уже в конце.
+            save::WorldDeltaStore storeA;
+            npc::WorldGather gA;
+            gA.attach(&world, &storeA);
+            storeA.regrow(END, due);
+            settlement::Settlement a = far;
+            settlement::advance(a, END, &gA);
+
+            // B — по суткам: каждую полночь часы мира, отрастание, сутки.
+            // C — то же, но посреди сохранено и прочитано заново.
+            save::WorldDeltaStore storeB, storeC;
+            npc::WorldGather gB, gC;
+            gB.attach(&world, &storeB);
+            settlement::Settlement b = far, c = far;
+            bool cMoved = false;
+            for (u32 d = 1; d <= D; ++d) {
+                const f64 t = T0 + (f64)d * DAY;
+                storeB.regrow(t, due);
+                settlement::advance(b, t, &gB);
+                if (d == D / 2) {
+                    save::ByteWriter w;
+                    storeB.write(w);
+                    save::ByteReader r(w.data());
+                    cMoved = storeC.read(r);
+                    storeC.setClock(t);
+                    c = b;
+                    gC.attach(&world, &storeC);
+                } else if (d > D / 2) {
+                    storeC.regrow(t, due);
+                    settlement::advance(c, t, &gC);
+                }
+            }
+            save::ByteWriter wa, wb, wc;
+            storeA.write(wa);
+            storeB.write(wb);
+            storeC.write(wc);
+            u32 picked = 0;
+            for (u16 id : items::gathering().berry) picked += a.stockOf(id);
+            for (u16 id : items::gathering().flower) picked += a.stockOf(id);
+            picked += a.stockOf(v.fiber);
+            char m2[220];
+            std::snprintf(m2, sizeof(m2), "%u суток: в руках деревни %u, правок в хранилище %zu", D, picked,
+                          storeA.totalFloraMods());
+            check(picked > 0 && storeA.totalFloraMods() > 0, m2);
+            check(sameSettlement(a, b) && wa.data() == wb.data(),
+                  "одним вызовом — то же, что по суткам с часами мира: склад и правки");
+            check(cMoved && sameSettlement(a, c) && wa.data() == wc.data(),
+                  "и с сохранением посреди догона");
+        }
     }
 
     // ---- Непостроенный чанк: правка ждёт его ----
