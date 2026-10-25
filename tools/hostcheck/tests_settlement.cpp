@@ -3387,7 +3387,9 @@ void testVillagersGather() {
     using settlement::Profession;
     constexpr u64 SEED = 0x71A6E;
     constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
-    const f64 MORNING = 3.0 * DAY + 0.5 * (f64)(world::DayCycle::DAWN + settlement::WORK_FROM) * DAY;
+    // Та же арифметика, что у gatherTime, — в double с самого начала:
+    // сумма двух float до приведения расходилась в последнем бите.
+    const f64 MORNING = (3.0 + 0.5 * ((f64)world::DayCycle::DAWN + (f64)settlement::WORK_FROM)) * DAY;
     const f64 MIDNIGHT = 4.0 * DAY + 1.0;
     const u64 GDAY = 4;   // сутки, которые закроет полночь MIDNIGHT
     const items::GatheringDef::Villagers& v = items::gathering().villagers;
