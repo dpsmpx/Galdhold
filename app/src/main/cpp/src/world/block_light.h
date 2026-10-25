@@ -35,6 +35,8 @@ struct LightSeed {
     glm::ivec3 cell{0};
     u8         level = 0;   ///< 1..LIGHT_MAX; 0 — не светит
     BlockColor color = 0;   ///< цвет света в sRGB, как у блока (RGBA)
+
+    friend bool operator==(const LightSeed&, const LightSeed&) = default;
 };
 
 /// Уровень света блока: светильник — свой lightLevel, прочие — 0.

@@ -318,6 +318,15 @@ i32  dynamicResMin(const GraphicsSettings& g);
 
 /// Сколько точечных источников света идёт в шейдер.
 u32  lightBudget(LightQuality q);
+/// Дальность света светильников в сетке чанков (ROADMAP 3.5.10), блоков
+/// от камеры по горизонтали: по «Детализации объектов» — Low — 4 чанка,
+/// High и Full — вся дальность прорисовки (MESH_LIGHT_ALL); «Источники
+/// света: Off» — 0, света нет. Ширина, на которой он за ней гаснет, —
+/// MESH_LIGHT_FADE.
+f32  meshLightRange(LightQuality q, ObjectDetail d);
+constexpr f32 MESH_LIGHT_LOW  = 4.f * 32.f;   ///< 4 чанка (world::CHUNK_SIZE)
+constexpr f32 MESH_LIGHT_ALL  = 1.0e6f;
+constexpr f32 MESH_LIGHT_FADE = 32.f;
 /// Дальность, дальше которой сущности не рисуются, блоков; 0 — без предела.
 f32  entityDrawDistance(EntityDistance e);
 /// Каскадов теней и сторона карты одного каскада.

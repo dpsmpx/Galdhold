@@ -219,6 +219,7 @@ void ShadowMap::destroy() {
 
 vk::PipelineDesc shadowTerrainDesc(VkRenderPass rp, VkDescriptorSetLayout layout, VkFormat depth) {
     vk::PipelineDesc d = voxelPipelineDesc(rp, layout, depth);
+    keepVoxelGeometryOnly(d);   // тени свет светильников ни к чему
     d.vertName  = "shaders/shadow.vert.spv";
     d.fragName  = nullptr;
     d.depthOnly = true;

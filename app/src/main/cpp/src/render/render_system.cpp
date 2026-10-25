@@ -161,6 +161,18 @@ void RenderSystem::prepareFrame(vk::Context& ctx,
     // Источники света из настроек: Off — ни перебора блоков, ни цикла в
     // шейдере (lightInfo.x = 0); Low — три ближних; High — все восемь.
     // Солнце к ним не относится и светит всегда.
+    //
+    // Террейну свет светильников и огня мира запечён в сетку чанков
+    // (ROADMAP 3.5.10): Off — мешер его не считает (сетки заново), а
+    // видно его до дальности света — по «Детализации объектов». Список
+    // ближних террейн берёт только для несомого света; модели — весь,
+    // светильники вокруг игрока для них по-прежнему ищет scan.
+    const f32 lightRange = config::meshLightRange(g.lights, g.objectDetailNow());
+    if ((lightRange > 0.f) != world::meshLight()) {
+        world::setMeshLight(lightRange > 0.f);
+        world.remeshAll(camPos);
+    }
+    camera_.setMeshLightRange(lightRange, config::MESH_LIGHT_FADE);
     const u32 lightBudget = std::min<u32>(config::lightBudget(g.lights), MAX_GPU_LIGHTS);
     if (lightBudget == 0) {
         camera_.setLights(nullptr, 0);
@@ -168,12 +180,17 @@ void RenderSystem::prepareFrame(vk::Context& ctx,
         lights_.beginFrame();
         lights_.scan(world, camPos, dt);
         // Отбирать ближние здесь незачем — nearest() ниже выберет их
-        // вместе со светильниками мира по одному правилу.
-        for (const PointLight& l : transientLights_) lights_.addTransient(l);
+        // вместе со светильниками мира по одному правилу. Несомый
+        // дальше дальности света не светит и террейну.
+        for (const PointLight& l : transientLights_) {
+            const glm::vec2 d(l.pos.x - camPos.x, l.pos.z - camPos.z);
+            if (!l.inMesh && glm::dot(d, d) > lightRange * lightRange) continue;
+            lights_.addTransient(l);
+        }
 
         PointLight chosen[MAX_GPU_LIGHTS];
         const u32 n = lights_.nearest(camPos, chosen, lightBudget);
-        camera_.setLights(chosen, n);
+        camera_.setLights(chosen, n, lights_.carriedIn(n));
     }
     gfx_.lights = camera_.lightCount();
 

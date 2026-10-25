@@ -65,6 +65,17 @@ constexpr u8 WATER_FLOW_TURB_MASK = 0xC0;
 
 static_assert(sizeof(VoxelVertex) == 8, "VoxelVertex должен быть 8 байт");
 
+/// Свет светильников у вершины — вторым потоком (ROADMAP 3.5.10): r, g,
+/// b — корень из линейной яркости (world::CornerLight), шейдер возводит
+/// в квадрат; a не читается. Отдельно от VoxelVertex, а не в ней: свет
+/// есть у немногих чанков — у деревни, пещеры с лавой, — и вершина
+/// остальных не растёт ни на байт; чанк без света рисуется с общим
+/// буфером нулей (ChunkRenderer).
+struct VoxelLight {
+    u8 r, g, b, a;
+};
+static_assert(sizeof(VoxelLight) == 4, "VoxelLight — 4 байта");
+
 /// Индексы квада от его первой вершины — одни у всех квадов меша
 /// чанка: разрез по диагонали выбирают порядком вершин (emitQuad), а не
 /// индексами. Поэтому индексы всех чанков — один общий буфер
@@ -94,11 +105,14 @@ constexpr glm::ivec3 FACE_NORMAL[6] = {
     { 1, 0, 0}, {-1, 0, 0}, {0,  1, 0}, {0, -1, 0}, {0, 0,  1}, {0, 0, -1},
 };
 
+/// outLight — свет вершин в том же порядке, что outVerts; пустой, если
+/// ни у одного квада света нет (чанк без светильников рядом).
 void buildChunkVertices(const world::Chunk& chunk,
                         const std::vector<world::Quad>& quads,
                         std::vector<VoxelVertex>& outVerts,
                         std::vector<u32>& outIndices,
                         u32& outOpaqueIndices,
-                        glm::vec3* outBlendCenter = nullptr);
+                        glm::vec3* outBlendCenter = nullptr,
+                        std::vector<VoxelLight>* outLight = nullptr);
 
 } // namespace render

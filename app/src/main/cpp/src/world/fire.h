@@ -46,6 +46,10 @@ struct FireGlow {
     glm::vec3 pos{0.f};
     f32 power  = 0.f;
     f32 radius = 0.f;
+    /// Пятно на поверхности: стоит на месте, и террейну его свет
+    /// запечён в сетку (FireField::LIGHT_FUEL). Горящее тело и струя
+    /// из ладони движутся — их свет точечный.
+    bool fixed = false;
 };
 
 /// Весь огонь в мире: пятна на поверхностях, горящие существа и
@@ -68,6 +72,18 @@ public:
     static constexpr f32 HURT_DAMAGE = 3.f;
     static constexpr f32 HURT_BURN_TIME = 2.5f;
     static constexpr f32 HURT_BURN_DPS  = 4.f;
+
+    /// Свет пятна в сетке чанка (ROADMAP 3.5.10): уровень на горючем и
+    /// на камне — и дальность, и яркость, как у светильника-блока; цвет —
+    /// пламени, sRGB (RGBA, как BlockDef::color). Уровень подобран под
+    /// прежний точечный свет пятна вблизи (радиус 7 и 5, яркость 0.55 и
+    /// 0.4).
+    static constexpr u8         LIGHT_FUEL  = 10;
+    static constexpr u8         LIGHT_BARE  = 8;
+    static constexpr BlockColor LIGHT_COLOR = bcolor(255, 158, 71);
+    /// Сетки вокруг огня перестраиваются не чаще раза в столько секунд:
+    /// пожар меняет пятна каждый кадр, а перестройка сетки дорогая.
+    static constexpr f32 LIGHT_EVERY = 1.f;
 
     void reset();
 
@@ -111,6 +127,10 @@ private:
     std::vector<FireSpot> spots_;
     std::vector<FireGlow> glows_;
     std::vector<FireGlow> pending_;
+    /// Свет пятен для сетки (VoxelWorld::setLightSources) и сколько
+    /// прошло с последней его смены.
+    std::vector<LightSeed> lightSeeds_;
+    f32 sinceLight_ = LIGHT_EVERY;
     u32 rng_ = 0x9E3779B9u;
     /// Зерно и такт — из реестра, при каждом update.
     u64 seed_ = 0, tick_ = 0;

@@ -227,6 +227,8 @@ private:
     struct Tile { u32 x, y, w, h; };
     struct ChunkMeshGpu {
         vk::Buffer vb, ib;
+        /// Свет светильников у вершин (VoxelLight); у чанка без света — нули.
+        vk::Buffer lb;
         u32 opaqueIndices = 0;
         u32 totalIndices  = 0;
         VkIndexType indexType = VK_INDEX_TYPE_UINT16;
@@ -325,6 +327,7 @@ private:
     // выделять их заново на каждый чанк.
     std::vector<world::Quad>  scratchQuads_;
     std::vector<VoxelVertex>  scratchVerts_;
+    std::vector<VoxelLight>   scratchLight_;
     std::vector<u32>          scratchIdx_;
     std::vector<u16>          scratchIdx16_;
     std::vector<u8>           tileRgba_;

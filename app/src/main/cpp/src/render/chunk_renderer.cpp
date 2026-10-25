@@ -27,10 +27,12 @@ void ChunkRenderer::shutdown() {
     for (auto& [_, m] : meshes_) {
         auto& g = m.mesh;
         if (g.valid) { g.vb.destroy(); g.ib.destroy(); }
+        g.lb.destroy();
     }
     meshes_.clear();
     sharedIndices_.destroy();
     sharedIndicesReady_ = false;
+    zeroLight_.destroy();
 
     // Здесь уже всё дождались: устройство простаивает.
     for (auto& r : retired_) {
@@ -80,6 +82,19 @@ bool ChunkRenderer::ensureSharedIndices(VkCommandBuffer cmd) {
     return true;
 }
 
+bool ChunkRenderer::ensureZeroLight(VkCommandBuffer cmd, u64 bytes) {
+    if (zeroLight_.handle() != VK_NULL_HANDLE && zeroLight_.size() >= bytes) return true;
+    // С запасом: буфер растёт редко, по самому большому мешу без света.
+    u64 cap = std::max<u64>(bytes + bytes / 2, 256u * 1024u);
+    if (zeroLight_.handle() != VK_NULL_HANDLE) {
+        cap = std::max(cap, zeroLight_.size() * 2);
+        retire(zeroLight_);
+    }
+    if (!zeroLight_.create(dev_, phys_, cap, vk::BufferUsage::Vertex, false)) return false;
+    vkCmdFillBuffer(cmd, zeroLight_.handle(), 0, VK_WHOLE_SIZE, 0u);
+    return true;
+}
+
 void ChunkRenderer::bindIndices(VkCommandBuffer cmd, const GpuMesh& m) const {
     if (m.sharedIndices) vkCmdBindIndexBuffer(cmd, sharedIndices_.handle(), 0, VK_INDEX_TYPE_UINT16);
     else                 vkCmdBindIndexBuffer(cmd, m.ib.handle(), 0, m.indexType);
@@ -93,6 +108,7 @@ void ChunkRenderer::forgetChunk(world::ChunkCoord c) {
     {
         auto& g = it->second.mesh;
         if (g.valid) { retire(g.vb); retire(g.ib); }
+        retire(g.lb);
     }
     meshes_.erase(it);
 }
@@ -116,7 +132,7 @@ ChunkRenderer::Upload ChunkRenderer::uploadMesh(vk::Context& ctx,
         if (!chunk.mesh.built) return Upload::Nothing;
         buildChunkVertices(chunk, chunk.mesh.quads,
                            scratchVerts_, scratchIndices_, gm.opaqueIndices,
-                           &gm.blendCenter);
+                           &gm.blendCenter, &scratchLight_);
         // По каким вокселям построено то, что сейчас поедет в
         // видеопамять: по этому номеру видно, что лежащий меш устарел
         // после правки блоков.
@@ -192,6 +208,10 @@ ChunkRenderer::Upload ChunkRenderer::uploadMesh(vk::Context& ctx,
     if (narrow && !ensureSharedIndices(cmd)) return Upload::Failed;
     const u64 vbBytes = scratchVerts_.size() * sizeof(VoxelVertex);
     const u64 ibBytes = narrow ? 0 : scratchIndices_.size() * sizeof(u32);
+    // Свет: свой поток у освещённого чанка, общий буфер нулей у прочих.
+    const bool lit = !scratchLight_.empty();
+    const u64 lbBytes = scratchVerts_.size() * sizeof(VoxelLight);
+    if (!lit && !ensureZeroLight(cmd, lbBytes)) return Upload::Failed;
 
     if (gm.valid && (gm.vb.size() < vbBytes || gm.ib.size() < ibBytes)) {
         retire(gm.vb); retire(gm.ib);
@@ -213,12 +233,27 @@ ChunkRenderer::Upload ChunkRenderer::uploadMesh(vk::Context& ctx,
         gm.valid = true;
     }
 
+    if (lit && gm.lb.size() < lbBytes) {
+        retire(gm.lb);
+        if (!gm.lb.create(dev_, phys_, lbBytes + lbBytes / 4, vk::BufferUsage::Vertex, false))
+            return Upload::Failed;
+    }
+
     auto* sVb = staging_.acquire(vbBytes);
     if (!sVb) return Upload::Failed;
     vk::StagingBuffer* sIb = nullptr;
     if (!narrow) {
         sIb = staging_.acquire(ibBytes);
         if (!sIb) { staging_.retire(sVb); return Upload::Failed; }
+    }
+    vk::StagingBuffer* sLb = nullptr;
+    if (lit) {
+        sLb = staging_.acquire(lbBytes);
+        if (!sLb) {
+            staging_.retire(sVb);
+            if (sIb) staging_.retire(sIb);
+            return Upload::Failed;
+        }
     }
 
     std::memcpy(sVb->mapped, scratchVerts_.data(), vbBytes);
@@ -229,6 +264,15 @@ ChunkRenderer::Upload ChunkRenderer::uploadMesh(vk::Context& ctx,
         VkBufferCopy c2{0, 0, ibBytes};
         vkCmdCopyBuffer(cmd, sIb->buffer, gm.ib.handle(), 1, &c2);
     }
+    if (sLb) {
+        std::memcpy(sLb->mapped, scratchLight_.data(), lbBytes);
+        VkBufferCopy c3{0, 0, lbBytes};
+        vkCmdCopyBuffer(cmd, sLb->buffer, gm.lb.handle(), 1, &c3);
+    } else {
+        // Светильники отошли — свой поток больше не нужен.
+        retire(gm.lb);
+    }
+    gm.lit = lit;
     // Был широким, стал узким: свои индексы больше не нужны — отпускаем
     // только теперь, когда новый меш уже в пакете. Сорвись загрузка
     // раньше, прежний меш остался бы со своими индексами без буфера.
@@ -241,6 +285,7 @@ ChunkRenderer::Upload ChunkRenderer::uploadMesh(vk::Context& ctx,
     // GPU наверняка дочитает.
     pendingStaging_.push_back(sVb);
     if (sIb) pendingStaging_.push_back(sIb);
+    if (sLb) pendingStaging_.push_back(sLb);
 
     gm.totalIndices = (u32)scratchIndices_.size();
     gm.uploaded = true;
@@ -344,9 +389,9 @@ void ChunkRenderer::drawMesh(VkCommandBuffer cmd, VkPipelineLayout layout,
     const ChunkPush push{ glm::vec4(v.origin, 0.f) };
     vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT,
                        0, sizeof(push), &push);
-    const VkBuffer vb = v.mesh->vb.handle();
-    VkDeviceSize offsets[] = { 0 };
-    vkCmdBindVertexBuffers(cmd, 0, 1, &vb, offsets);
+    const VkBuffer vbs[2] = { v.mesh->vb.handle(), lightOf(*v.mesh) };
+    const VkDeviceSize offsets[2] = { 0, 0 };
+    vkCmdBindVertexBuffers(cmd, 0, 2, vbs, offsets);
     bindIndices(cmd, *v.mesh);
     vkCmdDrawIndexed(cmd, count, 1, first, 0, 0);
 }

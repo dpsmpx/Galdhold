@@ -4,6 +4,10 @@
 // в mesh_builder.h; там же лежит packVoxelPos, который её собирает.
 layout(location = 0) in uint inPacked;
 layout(location = 1) in vec4 inColor;   // цвет материала грани, sRGB
+// Свет светильников у вершины (render::VoxelLight, второй поток):
+// rgb — корень из линейной яркости, запечён мешером (world::ChunkLight);
+// у чанка без света — нули из общего буфера.
+layout(location = 2) in vec4 inLight;
 
 layout(set = 0, binding = 0) uniform CameraUbo {
     mat4 viewProj;
@@ -28,8 +32,10 @@ layout(set = 0, binding = 0) uniform CameraUbo {
 
     // ---- Точечные источники: факелы, фонари, огонь в руке ----
     //
-    // lightInfo.x — сколько источников прислали. Ноль — цикл в
-    // шейдере не выполняется ни разу.
+    // lightInfo.x — сколько источников прислали; y — сколько из них,
+    // первых, несомые (их террейн и берёт: свет блоков у него — в
+    // сетке); z — дальность света в сетке, блоков от камеры по
+    // горизонтали (0 — нет его); w — ширина, на которой он гаснет.
     vec4 lightInfo;
     vec4 lightPos[8];    // xyz — где, w — радиус гашения
     vec4 lightColor[8];  // rgb — цвет, линейный; w — яркость
@@ -91,6 +97,11 @@ layout(location = 4) out flat uint vSeed;
 // вдали от начала мира не теряет долей блока (см. liveWater).
 layout(location = 5) out vec2 vWaterPos;
 
+// Свет светильников из сетки, уже погашенный за дальностью света:
+// корень из линейной яркости — квадрат берёт фрагментный шейдер, и
+// между углами свет спадает, как прежний точечный, а не по прямой.
+layout(location = 6) out vec3 vLight;
+
 void main() {
     vec3 local = vec3(float( inPacked        & 63u),
                       float((inPacked >>  6) & 255u),
@@ -109,6 +120,14 @@ void main() {
     vWaterPos = (pc.chunkOrigin.xz - cam.waterOrigin.xy) + local.xz;
     vShade    = vec2(float(ao) * (1.0 / 3.0), float(sky) * (1.0 / 7.0));
     vInfo     = face | (jit << 3) | (waterTop << 5);
+    // Дальность света (ROADMAP 3.5.10, «Детализация объектов»): за ней
+    // свет сетки гаснет на ширине lightInfo.w. Сетка от дальности не
+    // зависит и не перестраивается.
+    float far  = length(world.xz - cam.cameraPos.xz);
+    float fade = cam.lightInfo.z > 0.0
+               ? 1.0 - smoothstep(cam.lightInfo.z - cam.lightInfo.w, cam.lightInfo.z, far)
+               : 0.0;
+    vLight    = inLight.rgb * fade;
     uint seed = uint(cam.wind.w);
     vSeed     = (seed ^ (seed / 1024u) ^ (seed / 1048576u)) & 1023u;
 }

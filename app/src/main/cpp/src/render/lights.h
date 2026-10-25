@@ -7,6 +7,7 @@
 #include "../world/voxel_world.h"
 #include "../world/block.h"
 #include <glm/glm.hpp>
+#include <algorithm>
 #include <vector>
 
 namespace render {
@@ -21,6 +22,10 @@ struct PointLight {
     f32 radius = 8.f;
     /// Яркость в центре.
     f32 power = 1.f;
+    /// Свет стоит на месте и запечён в сетку террейна (огонь мира,
+    /// world::FireGlow::fixed): террейну он идёт из сетки, моделям —
+    /// точечным, как светильники-блоки.
+    bool inMesh = false;
 };
 
 /// Сколько источников уходит на GPU за кадр.
@@ -57,18 +62,23 @@ public:
     void scan(world::VoxelWorld& world, const glm::vec3& around, f32 dt);
 
     /// Подвижный огонь на ЭТОТ кадр: факел в руке, горящий снаряд.
-    /// Живёт до следующего beginFrame.
+    /// Живёт до следующего beginFrame. Огонь, запечённый в сетку
+    /// (PointLight::inMesh), идёт не сюда, а к светильникам-блокам —
+    /// террейну он уже светит из сетки.
     void addTransient(const PointLight& l);
 
     /// Начало кадра: подвижные огни прошлого кадра забываются.
-    void beginFrame() { transient_.clear(); }
+    void beginFrame() { transient_.clear(); fixed_.clear(); }
 
-    /// Ближайшие к точке источники. Возвращает, сколько записал.
+    /// Ближайшие к точке источники. Возвращает, сколько записал:
+    /// первые carriedIn(n) из них — несомые.
     u32 nearest(const glm::vec3& to, PointLight* out, u32 maxOut) const;
+    /// Сколько несомых среди n первых, что вернул nearest.
+    u32 carriedIn(u32 n) const { return (u32)std::min<usize>(transient_.size(), n); }
 
     usize blockLightCount() const { return blocks_.size(); }
     usize transientCount()  const { return transient_.size(); }
-    void  clear() { blocks_.clear(); transient_.clear(); scanned_ = false; }
+    void  clear() { blocks_.clear(); transient_.clear(); fixed_.clear(); scanned_ = false; }
 
     /// Источник, которым светит этот блок. power = 0 — не светит.
     ///
@@ -134,6 +144,7 @@ public:
 private:
     std::vector<PointLight> blocks_;
     std::vector<PointLight> transient_;
+    std::vector<PointLight> fixed_;   ///< огонь в сетке на этот кадр
     glm::vec3 lastScan_{0.f};
     f32  timer_   = 0.f;
     bool scanned_ = false;

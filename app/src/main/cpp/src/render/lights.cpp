@@ -47,14 +47,16 @@ void LightField::scan(world::VoxelWorld& world, const glm::vec3& around,
 
 void LightField::addTransient(const PointLight& l) {
     if (l.power <= 0.f) return;
-    transient_.push_back(l);
+    (l.inMesh ? fixed_ : transient_).push_back(l);
 }
 
 u32 LightField::nearest(const glm::vec3& to, PointLight* out, u32 maxOut) const {
     if (!out || maxOut == 0) return 0;
 
     // Подвижные огни идут первыми и всегда: факел в руке не должен
-    // выбиваться из списка стеной факелов в двух шагах позади.
+    // выбиваться из списка стеной факелов в двух шагах позади. И
+    // террейн берёт из списка только их (carriedIn): свет блоков у
+    // него — в сетке.
     u32 n = 0;
     for (const PointLight& l : transient_) {
         if (n >= maxOut) return n;
@@ -64,13 +66,15 @@ u32 LightField::nearest(const glm::vec3& to, PointLight* out, u32 maxOut) const 
     // Блоки — по расстоянию до точки, ближние вперёд. Частичной
     // сортировкой: полная сортировка сотни светильников ради восьми
     // ближних — работа впустую.
+    // Огонь мира — с ними же: он стоит на месте, как светильник.
     struct Scored { f32 d2; const PointLight* l; };
     std::vector<Scored> scored;
-    scored.reserve(blocks_.size());
-    for (const PointLight& l : blocks_) {
-        const glm::vec3 d = l.pos - to;
-        scored.push_back({ glm::dot(d, d), &l });
-    }
+    scored.reserve(blocks_.size() + fixed_.size());
+    for (const std::vector<PointLight>* list : { &blocks_, &fixed_ })
+        for (const PointLight& l : *list) {
+            const glm::vec3 d = l.pos - to;
+            scored.push_back({ glm::dot(d, d), &l });
+        }
     const usize take = std::min<usize>(scored.size(), maxOut - n);
     std::partial_sort(scored.begin(), scored.begin() + (std::ptrdiff_t)take, scored.end(),
                       [](const Scored& a, const Scored& b) { return a.d2 < b.d2; });

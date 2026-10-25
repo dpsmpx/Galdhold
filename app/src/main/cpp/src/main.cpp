@@ -1343,6 +1343,7 @@ struct Engine final : platform::App {
         // Списки меша — свои, уходят вместе с замером.
         std::vector<world::Quad> quads;
         std::vector<render::VoxelVertex> verts;
+        std::vector<render::VoxelLight>  light;
         std::vector<u32> indices;
         world::ChunkCoord origin{};
 
@@ -1396,11 +1397,14 @@ struct Engine final : platform::App {
             const f64 t0 = dbg::now();
             world::buildGreedyMesh(*p.at(x, z), nb, p.quads);
             u32 opaque = 0;
-            render::buildChunkVertices(*p.at(x, z), p.quads, p.verts, p.indices, opaque);
+            render::buildChunkVertices(*p.at(x, z), p.quads, p.verts, p.indices, opaque,
+                                       nullptr, &p.light);
             p.meshMs.push_back((dbg::now() - t0) * 1000.0);
-            // В видеопамяти — вершины; индексы у меша до 65535 вершин —
-            // общие на все чанки (ChunkRenderer, QUAD_INDEX_PATTERN).
+            // В видеопамяти — вершины и свет светильников у чанка со
+            // светом; индексы у меша до 65535 вершин — общие на все
+            // чанки (ChunkRenderer, QUAD_INDEX_PATTERN).
             p.meshBytes += (f64)(p.verts.size() * sizeof(render::VoxelVertex) +
+                                 p.light.size() * sizeof(render::VoxelLight) +
                                  (p.verts.size() > 65535 ? p.indices.size() * sizeof(u32) : 0));
             ++p.meshed;
         }

@@ -228,6 +228,7 @@ void IsoSnapshot::releaseMeshes() {
         if (!m.valid) continue;
         m.vb.destroy();
         m.ib.destroy();
+        m.lb.destroy();
         m.valid = false;
     }
     meshes_.clear();
@@ -663,7 +664,7 @@ bool IsoSnapshot::buildOneMesh(world::VoxelWorld& world, usize index) {
         if (natureOn()) collectFlora(world.source(), *self, nb, meshes_[index]);
         buildChunkVertices(*self, scratchQuads_, scratchVerts_, scratchIdx_,
                            meshes_[index].opaqueIndices,
-                           &meshes_[index].blendCenter);
+                           &meshes_[index].blendCenter, &scratchLight_);
     }
 
     ChunkMeshGpu& m = meshes_[index];
@@ -688,14 +689,21 @@ bool IsoSnapshot::buildOneMesh(world::VoxelWorld& world, usize index) {
 
     // Буферы, видимые процессору: снимок строится один раз, и гонять
     // ради него staging-пул незачем.
+    const u64 lbBytes = scratchVerts_.size() * sizeof(VoxelLight);
     if (!m.vb.create(dev_, phys_, vbBytes, vk::BufferUsage::Vertex, true) ||
-        !m.ib.create(dev_, phys_, idxBytes, vk::BufferUsage::Index, true)) {
+        !m.ib.create(dev_, phys_, idxBytes, vk::BufferUsage::Index, true) ||
+        !m.lb.create(dev_, phys_, lbBytes, vk::BufferUsage::Vertex, true)) {
         LOGE("снимок: не хватило памяти на меш чанка %d,%d", c.x, c.z);
         error_ = IsoError::OutOfMemory;
         return false;
     }
     if (void* p = m.vb.map()) std::memcpy(p, scratchVerts_.data(), vbBytes);
     if (void* p = m.ib.map()) std::memcpy(p, idxSrc, idxBytes);
+    if (void* p = m.lb.map()) {
+        // Без светильников рядом второго потока у меша нет — нули.
+        if (scratchLight_.empty()) std::memset(p, 0, lbBytes);
+        else                       std::memcpy(p, scratchLight_.data(), lbBytes);
+    }
     m.valid = true;
     return true;
 }
@@ -1031,9 +1039,9 @@ bool IsoSnapshot::renderTile(const Tile& t) {
             const ChunkPush push{ glm::vec4(m.origin, 0.f) };
             vkCmdPushConstants(cmd_, opaquePipe_.layout(),
                                VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push), &push);
-            const VkBuffer vb = m.vb.handle();
-            VkDeviceSize off[] = { 0 };
-            vkCmdBindVertexBuffers(cmd_, 0, 1, &vb, off);
+            const VkBuffer vbs[2] = { m.vb.handle(), m.lb.handle() };
+            const VkDeviceSize off[2] = { 0, 0 };
+            vkCmdBindVertexBuffers(cmd_, 0, 2, vbs, off);
             vkCmdBindIndexBuffer(cmd_, m.ib.handle(), 0, m.indexType);
             vkCmdDrawIndexed(cmd_, count, 1, first, 0, 0);
         }

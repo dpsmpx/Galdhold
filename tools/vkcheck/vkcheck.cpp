@@ -685,7 +685,9 @@ int main(int argc, char** argv) {
     if (presentMode) presentEdits = present::buildEdits();
     // Радиус в чанках — как дальность прорисовки в игре.
     const int R = viewDist;
-    struct Mesh { vk::Buffer vb, ib; u32 opaque = 0, total = 0; glm::vec3 origin{0}; };
+    // lb — свет светильников у вершин (render::VoxelLight), второй поток
+    // конвейера террейна; у чанка без света — нули, как в игре.
+    struct Mesh { vk::Buffer vb, lb, ib; u32 opaque = 0, total = 0; glm::vec3 origin{0}; };
     std::vector<Mesh> meshes;
     std::vector<std::shared_ptr<world::Chunk>> chunks;
     std::vector<world::TerrainGenerator::Column> cols;
@@ -783,10 +785,14 @@ int main(int argc, char** argv) {
 
     std::vector<world::Quad> quads;
     std::vector<render::VoxelVertex> verts;
+    std::vector<render::VoxelLight> vlight;
     std::vector<u32> idx;
-    usize totalQuads = 0;
+    usize totalQuads = 0, litChunks = 0;
     // Толщу воды мешер считает для живой воды — как RenderSystem в игре.
     world::setMeshWaterDepth(gfx.liveWater());
+    // Свет светильников в сетке — как RenderSystem: «Источники света:
+    // Off» — его нет (ROADMAP 3.5.10).
+    world::setMeshLight(config::meshLightRange(gfx.lights, gfx.objectDetailNow()) > 0.f);
     // Статистика по ВСЕМ чанкам: то, что реально уходит на GPU.
     usize aoHist[4] = {}, skyHist[8] = {}, faceHist[8] = {}, vertTotal = 0;
     usize bySky[6][8] = {};
@@ -801,10 +807,12 @@ int main(int argc, char** argv) {
         nb.pxnz = findChunk(c->coord.x + 1, c->coord.z - 1);
         nb.nxpz = findChunk(c->coord.x - 1, c->coord.z + 1);
         nb.pxpz = findChunk(c->coord.x + 1, c->coord.z + 1);
-        world::buildGreedyMesh(*c, nb, quads);
+        world::MeshLightIo lio;
+        world::buildGreedyMesh(*c, nb, quads, &lio);
         u32 opaque = 0;
-        render::buildChunkVertices(*c, quads, verts, idx, opaque);
+        render::buildChunkVertices(*c, quads, verts, idx, opaque, nullptr, &vlight);
         totalQuads += quads.size();
+        if (!vlight.empty()) ++litChunks;
         for (const auto& v : verts) {
             ++aoHist[(v.packed >> 23) & 3u];
             ++skyHist[(v.packed >> 25) & 7u];
@@ -822,14 +830,18 @@ int main(int argc, char** argv) {
         m.total  = (u32)idx.size();
         if (!m.vb.create(dev, phys, verts.size() * sizeof(render::VoxelVertex),
                          vk::BufferUsage::Vertex, true)) return 1;
+        if (!m.lb.create(dev, phys, verts.size() * sizeof(render::VoxelLight),
+                         vk::BufferUsage::Vertex, true)) return 1;
         if (!m.ib.create(dev, phys, idx.size() * sizeof(u32),
                          vk::BufferUsage::Index, true)) return 1;
         m.vb.write(verts.data(), verts.size() * sizeof(render::VoxelVertex));
+        if (vlight.empty()) vlight.assign(verts.size(), render::VoxelLight{});
+        m.lb.write(vlight.data(), vlight.size() * sizeof(render::VoxelLight));
         m.ib.write(idx.data(), idx.size() * sizeof(u32));
         meshes.push_back(std::move(m));
     }
-    std::printf("vkcheck: чанков %zu, квадов %zu, мешей %zu\n",
-                chunks.size(), totalQuads, meshes.size());
+    std::printf("vkcheck: чанков %zu, квадов %zu, мешей %zu, со светом светильников %zu\n",
+                chunks.size(), totalQuads, meshes.size(), litChunks);
     {
         std::printf("  вершин всего %zu\n", vertTotal);
         std::printf("  AO   :"); for (int i = 0; i < 4; ++i) std::printf(" %zu", aoHist[i]);
@@ -962,7 +974,8 @@ int main(int argc, char** argv) {
         render::PointLight l = render::LightField::heldLight(
             world::TORCH, eye - glm::vec3(0.f, render::LightField::HAND_HEIGHT, 0.f));
         l.power *= torch;
-        cam.setLights(&l, 1);
+        // Несомый: террейн считает его попиксельно (lightInfo.y).
+        cam.setLights(&l, 1, 1);
         std::printf("vkcheck: факел — сила %.2f, радиус %.1f, цвет %.2f %.2f %.2f\n",
                     (double)l.power, (double)l.radius,
                     (double)l.color.r, (double)l.color.g, (double)l.color.b);
@@ -1580,8 +1593,9 @@ int main(int argc, char** argv) {
         const render::ChunkPush push{ glm::vec4(m.origin, 0.f) };
         vkCmdPushConstants(cmd, pipe.layout(), VK_SHADER_STAGE_VERTEX_BIT,
                            0, sizeof(push), &push);
-        VkBuffer vb = m.vb.handle(); VkDeviceSize off = 0;
-        vkCmdBindVertexBuffers(cmd, 0, 1, &vb, &off);
+        VkBuffer vbs[2] = { m.vb.handle(), m.lb.handle() };
+        VkDeviceSize offs[2] = { 0, 0 };
+        vkCmdBindVertexBuffers(cmd, 0, 2, vbs, offs);
         vkCmdBindIndexBuffer(cmd, m.ib.handle(), 0, VK_INDEX_TYPE_UINT32);
         vkCmdDrawIndexed(cmd, 3, 1, (u32)tri * 3, 0, 0);
     };
@@ -1597,8 +1611,9 @@ int main(int argc, char** argv) {
             const render::ChunkPush push{ glm::vec4(m.origin, 0.f) };
             vkCmdPushConstants(cmd, pipe.layout(), VK_SHADER_STAGE_VERTEX_BIT,
                                0, sizeof(push), &push);
-            VkBuffer vb = m.vb.handle(); VkDeviceSize off = 0;
-            vkCmdBindVertexBuffers(cmd, 0, 1, &vb, &off);
+            VkBuffer vbs[2] = { m.vb.handle(), m.lb.handle() };
+            VkDeviceSize offs[2] = { 0, 0 };
+            vkCmdBindVertexBuffers(cmd, 0, 2, vbs, offs);
             vkCmdBindIndexBuffer(cmd, m.ib.handle(), 0, VK_INDEX_TYPE_UINT32);
             vkCmdDrawIndexed(cmd, count, 1, first, 0, 0);
         }

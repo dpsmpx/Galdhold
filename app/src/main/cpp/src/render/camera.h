@@ -63,9 +63,13 @@ struct CameraUbo {
 
     /// Точечные источники: факелы, фонари, огонь в руке.
     ///
-    /// x — сколько их сейчас. Остальное — запас; отдельное поле
-    /// вместо свободной компоненты чужого вектора потому, что число
-    /// источников читает КАЖДЫЙ фрагмент, и прятать его негде.
+    /// x — сколько их сейчас; y — сколько из них, первых, несомые:
+    /// террейн берёт только их, свет блоков и огня мира у него в сетке
+    /// (ROADMAP 3.5.10); z — дальность света сетки, блоков от камеры по
+    /// горизонтали (0 — нет его); w — ширина, на которой он гаснет.
+    /// Отдельное поле вместо свободной компоненты чужого вектора
+    /// потому, что число источников читает КАЖДЫЙ фрагмент, и прятать
+    /// его негде.
     glm::vec4 lightInfo;
     /// xyz — где источник, w — где его свет гаснет, блоков.
     glm::vec4 lightPos[8];
@@ -192,11 +196,24 @@ public:
     /// Точечные источники на этот кадр. Собирает render::LightField,
     /// а камера только переводит цвет в линейное пространство — тем
     /// же правилом, что и весь остальной свет.
-    void setLights(const PointLight* l, u32 n) {
+    /// Первые `carried` из них — несомые (LightField::nearest кладёт их
+    /// вперёд): только их террейн и считает попиксельно.
+    void setLights(const PointLight* l, u32 n, u32 carried = 0) {
         lightCount_ = n < MAX_GPU_LIGHTS ? n : MAX_GPU_LIGHTS;
+        carriedCount_ = carried < lightCount_ ? carried : lightCount_;
         for (u32 i = 0; i < lightCount_; ++i) lights_[i] = l[i];
     }
     u32 lightCount() const { return lightCount_; }
+    u32 carriedLightCount() const { return carriedCount_; }
+
+    /// Дальность света в сетке, блоков от камеры по горизонтали: за ней
+    /// он гаснет на `fade` блоках. 0 — света сетки нет вовсе
+    /// («Источники света: Off»). См. config::meshLightRange.
+    void setMeshLightRange(f32 range, f32 fade) {
+        meshLightRange_ = range > 0.f ? range : 0.f;
+        meshLightFade_  = fade > 0.f ? fade : 0.f;
+    }
+    f32 meshLightRange() const { return meshLightRange_; }
 
     /// Погода: тучи, осадки, радуга, снег и ветер.
     /// Задаются раз в кадр из world::Weather.
@@ -520,7 +537,8 @@ public:
         u.clouds = glm::vec4((f32)cloudDrift_.x, (f32)cloudDrift_.y, 0.f, 0.f);
         setLiveWater(u, liveWaterUbo(waterOrigin(position_.x, position_.z), water_));
 
-        u.lightInfo = glm::vec4((f32)lightCount_, 0.f, 0.f, 0.f);
+        u.lightInfo = glm::vec4((f32)lightCount_, (f32)carriedCount_,
+                                meshLightRange_, meshLightFade_);
         for (u32 i = 0; i < MAX_GPU_LIGHTS; ++i) {
             if (i >= lightCount_) {
                 u.lightPos[i]   = glm::vec4(0.f);
@@ -571,6 +589,10 @@ private:
     f32 skyLight_  = 1.f;
     PointLight lights_[MAX_GPU_LIGHTS]{};
     u32        lightCount_ = 0;
+    u32        carriedCount_ = 0;
+    /// Свет сетки — без предела, пока рендер не задал дальность.
+    f32        meshLightRange_ = 1.0e9f;
+    f32        meshLightFade_  = 32.f;
     f32 timeOfDay_ = 0.3f;
 
     bool firstPerson_ = false;

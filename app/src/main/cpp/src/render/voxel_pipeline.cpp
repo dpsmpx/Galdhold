@@ -7,11 +7,18 @@
 
 namespace render {
 
-// Вершинный формат террейна — см. VoxelVertex в mesh_builder.h.
-static const vk::VertexBinding kVoxelBindings[1] = { { sizeof(VoxelVertex), false } };
-static const vk::VertexAttr kVoxelAttrs[2] = {
+// Вершинный формат террейна — см. VoxelVertex в mesh_builder.h. Второй
+// поток — свет светильников (VoxelLight): у чанка без света — общий
+// буфер нулей (ChunkRenderer). Проходы, которым свет не нужен (тень),
+// берут только первую привязку — VOXEL_GEOMETRY_BINDINGS.
+static const vk::VertexBinding kVoxelBindings[2] = {
+    { sizeof(VoxelVertex), false },
+    { sizeof(VoxelLight),  false },
+};
+static const vk::VertexAttr kVoxelAttrs[3] = {
     { 0, 0, VK_FORMAT_R32_UINT,       0 },   // inPacked: позиция, грань, AO, зерно
     { 1, 0, VK_FORMAT_R8G8B8A8_UNORM, 4 },   // inColor: цвет материала грани
+    { 2, 1, VK_FORMAT_R8G8B8A8_UNORM, 0 },   // inLight: свет светильников у вершины
 };
 
 vk::PipelineDesc voxelPipelineDesc(VkRenderPass rp, VkDescriptorSetLayout layout,
@@ -28,12 +35,18 @@ vk::PipelineDesc voxelPipelineDesc(VkRenderPass rp, VkDescriptorSetLayout layout
     d.depthWrite  = true;
     d.blend       = false;
     d.bindings     = kVoxelBindings;
-    d.bindingCount = 1;
+    d.bindingCount = 2;
     d.attrs        = kVoxelAttrs;
-    d.attrCount    = 2;
+    d.attrCount    = 3;
     d.pushConstantSize  = sizeof(ChunkPush);
     d.pushConstantStage = VK_SHADER_STAGE_VERTEX_BIT;
     return d;
+}
+
+// Только первая привязка и два первых входа: позиция и цвет.
+void keepVoxelGeometryOnly(vk::PipelineDesc& d) {
+    d.bindingCount = VOXEL_GEOMETRY_BINDINGS;
+    d.attrCount    = 2;
 }
 
 // Полупрозрачный проход. Глубину читаем, но не пишем: две поверхности

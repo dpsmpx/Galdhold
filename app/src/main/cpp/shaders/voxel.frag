@@ -50,6 +50,8 @@ layout(location = 3) in flat highp uint vInfo;
 layout(location = 4) in flat highp uint vSeed;
 /// Точка на воде от начала отсчёта шума живой воды — см. voxel.vert.
 layout(location = 5) in highp vec2  vWaterPos;
+/// Свет светильников из сетки, корнем из яркости — см. voxel.vert.
+layout(location = 6) in highp vec3  vLight;
 
 layout(set = 0, binding = 0) uniform CameraUbo {
     mat4 viewProj;
@@ -78,8 +80,12 @@ layout(set = 0, binding = 0) uniform CameraUbo {
     // фонарь объявлен с уровнем 13. Читать их было некому: ночью и в
     // пещере фонарь светил ровно столько же, сколько булыжник.
     //
-    // lightInfo.x — сколько источников прислали. Ноль — цикл не
-    // выполняется ни разу, и днём в чистом поле это ничего не стоит.
+    // lightInfo.x — сколько источников прислали; y — сколько из них,
+    // первых, несомые. Террейн берёт только несомые: свет блоков и огня
+    // мира у него запечён в сетку (vLight, ROADMAP 3.5.10). Ноль — цикл
+    // не выполняется ни разу, и днём в чистом поле это ничего не стоит.
+    // z, w — дальность света сетки и ширина, на которой он гаснет
+    // (считает voxel.vert).
     vec4 lightInfo;
     vec4 lightPos[8];    // xyz — где, w — радиус гашения
     vec4 lightColor[8];  // rgb — цвет, линейный; w — яркость
@@ -117,7 +123,7 @@ layout(location = 0) out vec4 outColor;
 // отвёрнутые от него: иначе стена, вдоль которой он висит, остаётся
 // чёрной, хотя пламя в полуметре.
 vec3 pointLights(highp vec3 P, vec3 N, float occl) {
-    int n = int(cam.lightInfo.x + 0.5);
+    int n = int(cam.lightInfo.y + 0.5);
     vec3 sum = vec3(0.0);
     for (int i = 0; i < n; ++i) {
         highp vec3 d = cam.lightPos[i].xyz - P;
@@ -637,10 +643,18 @@ void main() {
     float shadow = sunUp > 0.0 ? sunShadow(vWorldPos, N, ndl) : 1.0;
     vec3 sun     = sunTint * (ndl * 0.46 * sunUp * aoSun * skySun * shadow);
 
-    // Точечные источники. Затенение углов гасит их так же, как
+    // Свет светильников. Затенение углов гасит его так же, как
     // рассеянный: в щель свет факела не попадает. Открытость неба —
     // наоборот, не при чём: факел светит как раз там, где неба нет.
-    vec3 torch = pointLights(vWorldPos, N, ao);
+    //
+    // Факелы, фонари, лава и огонь мира — из сетки (vLight): он
+    // растекается по воздуху, стены его держат, и виден он на всей
+    // дальности света. Квадрат — назад в линейную яркость: мешер
+    // кладёт lin(цвет) · (уровень / 15)², то же затухание, что у
+    // прежнего точечного источника. Несомый свет — по-прежнему
+    // точечный (pointLights): он движется, а сетка — нет.
+    vec3 baked = vec3(vLight * vLight);
+    vec3 torch = pointLights(vWorldPos, N, ao) + baked * ao;
 
     vec3 lit = albedo * (ambient + sun + torch);
 
