@@ -4488,19 +4488,21 @@ struct Engine final : platform::App {
         window_.setTextInput(ui && ui->textEntryActive());
     }
 
-    /// Стики геймпада (ТЗ 5.2, опционально).
+    /// Стики геймпада: мёртвая зона по кругу (controls::stickDeadZone).
     void onPadAxes(const platform::PadAxes& a) override {
-        auto dead = [](f32 v) { return std::fabs(v) < 0.18f ? 0.f : v; };
-        if (dead(a.lx) != 0.f || dead(a.ly) != 0.f || dead(a.rx) != 0.f || dead(a.ry) != 0.f)
+        const controls::Stick mv = controls::stickDeadZone(a.lx, a.ly);
+        const controls::Stick lk = controls::stickDeadZone(a.rx, a.ry);
+        if (mv.x != 0.f || mv.y != 0.f || lk.x != 0.f || lk.y != 0.f)
             noteNonTouchInput();
         // Стики — состоянием: с клавишами движения и взгляда они
         // складываются каждый кадр (injectSticks).
-        padMove_ = { dead(a.lx), -dead(a.ly) };   // экранный Y вниз
-        padLook_ = { dead(a.rx), dead(a.ry) };
+        padMove_ = { mv.x, -mv.y };   // экранный Y вниз
+        padLook_ = { lk.x, lk.y };
     }
 
-    /// Движение и взгляд: стики и клавиши вместе, каждый кадр.
-    void injectSticks() {
+    /// Движение и взгляд: стики и клавиши вместе, каждый кадр; dt —
+    /// время кадра, взгляд — скоростью в секунду (PAD_LOOK_RATE).
+    void injectSticks(f32 dt) {
         using A = controls::Action;
         auto h = [this](A a) { return held_[(u32)a] ? 1.f : 0.f; };
         glm::vec2 mv = padMove_ + glm::vec2(h(A::MoveRight) - h(A::MoveLeft),
@@ -4509,9 +4511,9 @@ struct Engine final : platform::App {
         touch.injectGamepadMove(mv);
         const glm::vec2 lk = padLook_ + glm::vec2(h(A::LookRight) - h(A::LookLeft),
                                                   h(A::LookDown) - h(A::LookUp));
-        // Правый стик масштабируем так, чтобы чувствительность совпадала
-        // со свайпом: свайп нормирован на высоту экрана.
-        if (lk.x != 0.f || lk.y != 0.f) touch.injectGamepadLook(lk * 0.02f);
+        // В единицах свайпа (он нормирован на высоту экрана): та же
+        // чувствительность и инверсия, что у пальца и мыши.
+        if (lk.x != 0.f || lk.y != 0.f) touch.injectGamepadLook(lk * (controls::PAD_LOOK_RATE * dt));
     }
 
     /// Действие игрока с клавиши или кнопки геймпада — теми же путями,
@@ -4850,7 +4852,6 @@ struct Engine final : platform::App {
         settingsSweepTick();
 #endif
         updateMouseCapture();
-        injectSticks();
         const auto now = std::chrono::steady_clock::now();
         f32 dt = std::chrono::duration<f32>(now - lastTime).count();
         lastTime = now;
@@ -4859,6 +4860,7 @@ struct Engine final : platform::App {
         frameInterval_ = std::max(dt, 0.f);
         if (dt > 0.1f) dt = 0.1f;
         if (dt < 0.f)  dt = 0.f;
+        injectSticks(dt);
         menuNavTick(dt);
 
         // Время отсчитывается от старта приложения: секунды от

@@ -4,6 +4,7 @@ import android.app.NativeActivity;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.hardware.display.DisplayManager;
+import android.hardware.input.InputManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Display;
@@ -34,9 +35,12 @@ public class EngineActivity extends NativeActivity {
     private static native void nativeSafeInsets(int left, int top, int right, int bottom);
     /** Частота экрана, Гц (android_window.cpp): по ней цель частоты кадров. */
     private static native void nativeScreenRefresh(float hz);
+    /** Устройство ввода отключилось (android_runner.cpp): отпустить геймпад. */
+    private static native void nativeInputDeviceRemoved();
 
     private OnBackInvokedCallback backCallback;
     private DisplayManager.DisplayListener displayListener;
+    private InputManager.InputDeviceListener inputListener;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -46,6 +50,7 @@ public class EngineActivity extends NativeActivity {
         hideSystemBars();
         watchCutout();
         watchRefreshRate();
+        watchInputDevices();
         handleBack();
     }
 
@@ -56,6 +61,10 @@ public class EngineActivity extends NativeActivity {
         if (displayListener != null) {
             DisplayManager dm = (DisplayManager) getSystemService(DISPLAY_SERVICE);
             if (dm != null) dm.unregisterDisplayListener(displayListener);
+        }
+        if (inputListener != null) {
+            InputManager im = (InputManager) getSystemService(INPUT_SERVICE);
+            if (im != null) im.unregisterInputDeviceListener(inputListener);
         }
         super.onDestroy();
     }
@@ -139,6 +148,24 @@ public class EngineActivity extends NativeActivity {
             @Override public void onDisplayChanged(int displayId) { reportRefreshRate(); }
         };
         dm.registerDisplayListener(displayListener, null);
+    }
+
+    /**
+     * Отключение устройства ввода — в нативный код. Геймпад, севший или
+     * ушедший из Bluetooth, последнего положения стика не сбрасывает:
+     * система при отключении в ноль его не возвращает, и персонаж шёл бы
+     * до переподключения. Какое устройство ушло, не важно: нажатое на
+     * геймпаде отпускается, а оставшийся пришлёт свои оси заново.
+     */
+    private void watchInputDevices() {
+        InputManager im = (InputManager) getSystemService(INPUT_SERVICE);
+        if (im == null) return;
+        inputListener = new InputManager.InputDeviceListener() {
+            @Override public void onInputDeviceAdded(int deviceId) {}
+            @Override public void onInputDeviceRemoved(int deviceId) { nativeInputDeviceRemoved(); }
+            @Override public void onInputDeviceChanged(int deviceId) {}
+        };
+        im.registerInputDeviceListener(inputListener, null);
     }
 
     /**

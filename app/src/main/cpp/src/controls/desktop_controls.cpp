@@ -5,6 +5,7 @@
 #include "desktop_controls.h"
 #include "../config/settings.h"
 #include "../progression/abilities.h"
+#include <algorithm>
 #include <cmath>
 
 namespace controls {
@@ -50,6 +51,13 @@ i32 stickNavDir(f32 x, f32 y) {
     if (ax < STICK_NAV_THRESHOLD && ay < STICK_NAV_THRESHOLD) return NAV_NONE;
     if (ay >= ax) return y < 0.f ? 0 : 1;   // экранный Y вниз
     return x < 0.f ? 2 : 3;
+}
+
+Stick stickDeadZone(f32 x, f32 y) {
+    const f32 len = std::sqrt(x * x + y * y);
+    if (!(len > STICK_DEAD_ZONE)) return {};   // и NaN от платформы — ноль
+    const f32 out = std::min((len - STICK_DEAD_ZONE) / (1.f - STICK_DEAD_ZONE), 1.f);
+    return { x / len * out, y / len * out };
 }
 
 i32 MenuNavRepeat::update(i32 held, f32 dt) {

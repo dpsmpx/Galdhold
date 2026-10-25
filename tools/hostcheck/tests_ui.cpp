@@ -5363,6 +5363,33 @@ void testMenuFocusNavigation() {
               controls::stickNavDir(0.f, -0.9f) == 0 && controls::stickNavDir(0.9f, 0.2f) == 3,
               "стик: у центра — ничего, наклон — по преобладающей оси");
     }
+    // ---- 6. Мёртвая зона стика (3.5.6): по кругу, с растяжкой ----
+    {
+        using controls::stickDeadZone;
+        const auto len = [](controls::Stick v) { return std::sqrt(v.x * v.x + v.y * v.y); };
+        const controls::Stick still = stickDeadZone(0.12f, -0.1f);
+        check(still.x == 0.f && still.y == 0.f, "дрожь у центра — ноль");
+        const controls::Stick edge = stickDeadZone(controls::STICK_DEAD_ZONE + 0.01f, 0.f);
+        check(edge.x > 0.f && edge.x < 0.02f, "сразу за зоной — едва трогается, без скачка");
+        const controls::Stick diag = stickDeadZone(0.15f, -0.9f);
+        check(diag.x > 0.1f && diag.y < -0.8f,
+              "наклон чуть в сторону от «вперёд» — не прилипает к оси (по осям отдельно x стал бы нулём)");
+        check(std::fabs(len(stickDeadZone(1.f, 1.f)) - 1.f) < 1e-5f &&
+                  std::fabs(len(stickDeadZone(0.f, 1.f)) - 1.f) < 1e-5f,
+              "полный наклон — длина 1, и в углу квадратного хода тоже");
+        const controls::Stick nan = stickDeadZone(std::nanf(""), 0.5f);
+        check(nan.x == 0.f && nan.y == 0.f, "NaN от платформы — ноль, а не NaN во взгляд");
+        // Взгляд — в секунду: секунда наклона — одно и то же при 30 и 120 кадрах.
+        const f32 at30 = 30.f * controls::PAD_LOOK_RATE * (1.f / 30.f);
+        const f32 at120 = 120.f * controls::PAD_LOOK_RATE * (1.f / 120.f);
+        check(std::fabs(at30 - at120) < 1e-4f && std::fabs(at30 - 1.2f) < 1e-4f,
+              "взгляд стиком: секунда полного наклона — 1,2 высоты экрана при любой частоте кадров");
+        const std::string game = readSource("app/src/main/cpp/src/main.cpp");
+        check(game.find("injectGamepadLook(lk * (controls::PAD_LOOK_RATE * dt))") != std::string::npos &&
+                  game.find("injectSticks(dt);") != std::string::npos &&
+                  game.find("controls::stickDeadZone(a.lx, a.ly)") != std::string::npos,
+              "игра берёт взгляд стиком скоростью за время кадра, мёртвую зону — по кругу");
+    }
     config::settings() = savedCfg;
 }
 

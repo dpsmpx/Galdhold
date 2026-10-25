@@ -3598,29 +3598,75 @@ void testDeviceChoice() {
 // зовёт (проводку сверяет проверка ниже по исходнику).
 // ------------------------------------------------------------
 void testDesktopPadAndWindow() {
-    group("компьютер: геймпад отключился — всё отпущено; окно — в рабочей области");
+    group("геймпад: кнопки и курки состоянием, отключение отпускает всё; окно — в рабочей области");
     using platform::Key;
+    // Смены, которые дошли бы до приложения (App::onKey).
+    std::vector<std::pair<Key, bool>> ev;
+    const auto emit = [&](Key k, bool down) { ev.emplace_back(k, down); };
+    const auto got = [&](Key k, bool down) {
+        return std::find(ev.begin(), ev.end(), std::make_pair(k, down)) != ev.end();
+    };
     platform::PadState st;
     st.pad = { 0.9f, -0.4f, 0.3f, 0.f };
-    st.button(Key::PadA, true);
-    st.button(Key::PadThumbL, true);
-    check(st.trigger(false, 0.8f) && st.r2, "правый курок выжат — нажат");
-    check(!st.trigger(false, 0.9f), "выжат дальше — не новое нажатие");
+    st.buttons.button(Key::PadA, true, emit);
+    st.buttons.button(Key::PadThumbL, true, emit);
+    ev.clear();
+    st.buttons.trigger(false, 0.8f, emit);
+    check(ev.size() == 1 && got(Key::PadR2, true) && st.buttons.down(Key::PadR2),
+          "правый курок выжат — нажат, одним событием");
+    ev.clear();
+    st.buttons.trigger(false, 0.9f, emit);
+    st.buttons.trigger(false, 0.45f, emit);
+    check(ev.empty() && st.buttons.down(Key::PadR2),
+          "выжат дальше и чуть отпущен (выше порога отпускания) — не новое нажатие и не отпускание");
+    st.buttons.trigger(false, 0.2f, emit);
+    st.buttons.trigger(false, 0.45f, emit);
+    check(ev.size() == 1 && got(Key::PadR2, false) && !st.buttons.down(Key::PadR2),
+          "отпущен ниже порога — одно отпускание; до порога нажатия снова не нажат");
+    st.buttons.trigger(false, 0.8f, emit);
     check(st.key(platform::KeyCode::W, true), "W — клавиша стика");
-    std::vector<Key> rel;
-    st.padRemoved(rel);
-    const auto has = [&](Key k) { return std::find(rel.begin(), rel.end(), k) != rel.end(); };
-    check(rel.size() == 3 && has(Key::PadA) && has(Key::PadThumbL) && has(Key::PadR2),
+    ev.clear();
+    st.padRemoved([&](Key k, bool down) { emit(k, down); });
+    check(ev.size() == 3 && got(Key::PadA, false) && got(Key::PadThumbL, false) &&
+              got(Key::PadR2, false),
           "отключение отпускает нажатые кнопки и курок — и только их");
-    check(!st.r2 && !st.l2 && st.held == 0, "курки и кнопки — отпущены");
+    check(st.buttons.held() == 0, "курки и кнопки — отпущены");
     const platform::PadAxes left = st.sum();
     check(st.pad.lx == 0.f && st.pad.ly == 0.f && st.pad.rx == 0.f && st.pad.ry == 0.f &&
               left.ly == -1.f && left.lx == 0.f,
           "оси геймпада — в ноль, клавиатура (W) — на месте");
-    st.button(Key::PadB, true);
-    st.button(Key::PadB, false);
-    st.padRemoved(rel);
-    check(rel.empty(), "отпущенное раньше второй раз не отпускается");
+    st.buttons.button(Key::PadB, true, emit);
+    st.buttons.button(Key::PadB, false, emit);
+    ev.clear();
+    st.padRemoved(emit);
+    check(ev.empty(), "отпущенное раньше второй раз не отпускается");
+
+    // Android: у курка бывают и кнопка, и ось разом; крестовина — оси HAT.
+    platform::PadButtons pb;
+    ev.clear();
+    pb.button(Key::PadL2, true, emit);
+    pb.trigger(true, 0.9f, emit);
+    pb.button(Key::PadL2, false, emit);
+    check(ev.size() == 1 && got(Key::PadL2, true),
+          "курок кнопкой и осью — одно нажатие; кнопку отпустили, ось держит — не отпущен");
+    pb.trigger(true, 0.f, emit);
+    check(ev.size() == 2 && got(Key::PadL2, false), "ось отпустили — теперь отпущен, один раз");
+    ev.clear();
+    pb.hat(0.f, -1.f, emit);
+    pb.hat(1.f, -1.f, emit);
+    check(ev.size() == 2 && got(Key::PadUp, true) && got(Key::PadRight, true),
+          "крестовина осями: вверх, затем вверх-вправо — два нажатия");
+    ev.clear();
+    pb.hat(1.f, 0.f, emit);
+    check(ev.size() == 1 && got(Key::PadUp, false) && pb.down(Key::PadRight),
+          "вверх отпустили — отпущено только «вверх»");
+    pb.button(Key::PadRight, true, emit);
+    pb.hat(0.f, 0.f, emit);
+    check(pb.down(Key::PadRight), "крестовина и кнопкой DPAD — держит, пока держит кнопка");
+    ev.clear();
+    pb.removed(emit);
+    check(ev.size() == 1 && got(Key::PadRight, false) && pb.held() == 0,
+          "отключение отпускает и нажатое осью");
 
     using platform::fitWindow;
     // Ноутбук 1366×768: рабочая область без панели задач 1366×728,
@@ -3639,8 +3685,30 @@ void testDesktopPadAndWindow() {
     const std::string sdl = readSource("app/src/main/cpp/src/platform/sdl/sdl_platform.cpp");
     check(sdl.find("case SDL_EVENT_GAMEPAD_REMOVED:") != std::string::npos &&
               sdl.find("SDL_CloseGamepad(") != std::string::npos &&
-              sdl.find("sticks.padRemoved(released)") != std::string::npos,
+              sdl.find("sticks.padRemoved(") != std::string::npos,
           "цикл SDL закрывает отключённый геймпад и отпускает нажатое");
+    check(sdl.find("sticks.buttons.button(") != std::string::npos &&
+              sdl.find("sticks.buttons.trigger(") != std::string::npos,
+          "кнопки и курки SDL — через PadButtons");
+    // Android (3.5.6): проводка цикла — по исходнику, логика — выше.
+    const std::string droid = readSource("app/src/main/cpp/src/platform/android/android_runner.cpp");
+    check(droid.find("AKeyEvent_getRepeatCount(e) > 0) return 1") != std::string::npos,
+          "Android: повтор удержанной кнопки отбрасывается — сумка не мигает, A в меню не жмёт снова");
+    check(droid.find("gPadButtons.hat(padAxis(e, AMOTION_EVENT_AXIS_HAT_X)") != std::string::npos &&
+              droid.find("AMOTION_EVENT_AXIS_LTRIGGER") != std::string::npos &&
+              droid.find("AMOTION_EVENT_AXIS_BRAKE") != std::string::npos &&
+              droid.find("AMOTION_EVENT_AXIS_GAS") != std::string::npos,
+          "Android: крестовина осями HAT и курки осями доходят кнопками");
+    check(droid.find("gInputRemoved.exchange(0) > 0") != std::string::npos &&
+              droid.find("gPadButtons.removed(") != std::string::npos &&
+              droid.find("Java_voxel_engine_EngineActivity_nativeInputDeviceRemoved") != std::string::npos,
+          "Android: отключение устройства отпускает нажатое и стики");
+    const std::string act = readSource(
+        "app/src/main/cpp/src/platform/android/java/voxel/engine/EngineActivity.java");
+    check(act.find("registerInputDeviceListener(") != std::string::npos &&
+              act.find("unregisterInputDeviceListener(") != std::string::npos &&
+              act.find("nativeInputDeviceRemoved();") != std::string::npos,
+          "Android: активность слушает отключение устройств ввода");
     check(sdl.find("SDL_SetWindowMinimumSize(w, MIN_WINDOW_W, MIN_WINDOW_H)") != std::string::npos &&
               sdl.find("SDL_GetDisplayUsableBounds") != std::string::npos &&
               sdl.find("fitWindow(") != std::string::npos,

@@ -32,7 +32,9 @@ Console или на телефоне с Android 16:
     оттуда, а не пишут своей строкой;
   * резервная копия игры (check_backup; решение автора 25 октября 2026,
     аудит ИБ, Б5): сохранения и настройки — в копии, журнал и отчёт о
-    падении — нет; правила — и для Android 12+, и для старых.
+    падении — нет; правила — и для Android 12+, и для старых;
+  * у каждого native-метода Java игры и движка — функция JNI в C++
+    (check_jni): иначе падение при первом вызове, а не при сборке.
 
 Собранный APK проверяет check_apk.py (build_gradle.sh зовёт её после
 сборки); её самопроверка идёт здесь.
@@ -345,6 +347,37 @@ def backup_self_test():
     return sum(1 for case in cases if backup_problems(*case)), len(cases)
 
 
+# Java игры и движка: у каждого native-метода — своя функция JNI в C++.
+# Без неё сборка проходит, а первый же вызов из Java (отключили геймпад,
+# выбрали файл мира) — UnsatisfiedLinkError и падение игры.
+JAVA_DIRS = [os.path.join(PROJ, 'app', 'src', 'main', 'java'),
+             os.path.join(SRC, 'platform', 'android', 'java')]
+
+
+def check_jni():
+    cpp = ''
+    for root, _dirs, files in os.walk(SRC):
+        for name in files:
+            if name.endswith('.cpp'):
+                cpp += read(os.path.join(root, name))
+    bad, count = [], 0
+    for base in JAVA_DIRS:
+        for root, _dirs, files in os.walk(base):
+            for name in files:
+                if not name.endswith('.java'):
+                    continue
+                path = os.path.join(root, name)
+                java = strip_noise(read(path))
+                pkg = re.search(r'^\s*package\s+([\w.]+)\s*;', java, re.M)
+                prefix = 'Java_%s_%s_' % (pkg.group(1).replace('.', '_') if pkg else '', name[:-5])
+                for method in re.findall(r'\bnative\s+[\w<>\[\]]+\s+(\w+)\s*\(', java):
+                    count += 1
+                    if not re.search(r'\b%s%s\s*\(' % (prefix, method), cpp):
+                        bad.append('%s: native %s — нет %s%s в C++'
+                                   % (os.path.relpath(path, PROJ), method, prefix, method))
+    return bad, count
+
+
 def java_body(java, head):
     """Тело метода, чей заголовок подходит под head, — до парной «}»."""
     m = re.search(head + r'[^{;]*\{', java)
@@ -384,6 +417,13 @@ def main():
     if store:
         print('  ✗ сборка не отвечает требованиям магазина:')
         for p in store:
+            print('      ' + p)
+        return 1
+
+    jni, natives = check_jni()
+    if jni:
+        print('  ✗ native-методы Java без функции JNI (падение при первом вызове):')
+        for p in jni:
             print('      ' + p)
         return 1
 
@@ -445,8 +485,9 @@ def main():
     print('  вызовов NDK проверено: %d, минимальный API %d — расхождений нет; '
           'targetSdk %d, страницы 16 КБ, «Назад» и вырез — по требованиям магазина; '
           'applicationId — из appId; резервная копия без журнала (самопроверка %d случаев); '
+          'native-методов Java с функцией JNI: %d; '
           'System.loadLibrary — до super.onCreate; проверка APK — самопроверка %d случаев'
-          % (checked, target, STORE_TARGET_SDK, cases, apk_cases))
+          % (checked, target, STORE_TARGET_SDK, cases, natives, apk_cases))
     return 0
 
 
