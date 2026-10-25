@@ -268,12 +268,16 @@ constexpr TuneStep LADDER[] = {
     { TuneKnob::RenderScale,    80 },
     { TuneKnob::Shadows,        (i32)ShadowQuality::Off },
     { TuneKnob::RenderScale,    70 },
-    { TuneKnob::Ao,             (i32)AoQuality::Low },
     { TuneKnob::Vegetation,     (i32)VegetationQuality::Low },
     { TuneKnob::VegetationAnim, 0 },
     { TuneKnob::ObjectDetail,   (i32)ObjectDetail::Low },
     { TuneKnob::Sky,            (i32)SkyQuality::Low },
     { TuneKnob::RenderScale,    TUNE_MIN_RENDER_SCALE },
+    // Углы — после разрешения 60%: с тех пор как жители рвут растения у
+    // колодца (3.4.14, шаг 8), ночная сцена у деревни изменилась, и
+    // разрешение 60% во всех четырёх сценах однозначно менее заметно
+    // углов (25 октября 2026).
+    { TuneKnob::Ao,             (i32)AoQuality::Low },
     { TuneKnob::AntiAliasing,   (i32)AntiAliasing::Off },
     // В конце — то, что игрок видит в игре, а не вид картинки:
     // существа вдали и дальность прорисовки (ответ автора 24 октября
