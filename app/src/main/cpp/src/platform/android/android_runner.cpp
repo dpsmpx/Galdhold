@@ -213,7 +213,7 @@ void runAndroid(android_app* app, AndroidPlatform& platform, App& a) {
         }
 
         // Геймпад отключился: стики — в ноль, нажатое — отпустить (как
-        // SDL_EVENT_GAMEPAD_REMOVED, Н9), игре — onPadRemoved (пауза).
+        // SDL_EVENT_GAMEPAD_REMOVED, Н9), приложению — onPadRemoved.
         // Какой из двух ушёл, не важно: оставшийся пришлёт свои оси и
         // кнопки заново при первом же движении.
         if (gPadRemoved.exchange(0) > 0) {

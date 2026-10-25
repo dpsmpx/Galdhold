@@ -36,7 +36,7 @@ public class EngineActivity extends NativeActivity {
     private static native void nativeSafeInsets(int left, int top, int right, int bottom);
     /** Частота экрана, Гц (android_window.cpp): по ней цель частоты кадров. */
     private static native void nativeScreenRefresh(float hz);
-    /** Геймпад отключился (android_runner.cpp): отпустить нажатое, пауза. */
+    /** Геймпад отключился (android_runner.cpp): отпустить нажатое, сказать приложению. */
     private static native void nativePadRemoved();
 
     private OnBackInvokedCallback backCallback;
