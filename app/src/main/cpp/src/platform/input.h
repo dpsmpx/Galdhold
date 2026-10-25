@@ -96,7 +96,7 @@ struct PadButtons {
         set(fromKey, axis, emit);
     }
     /// Геймпад отключился (сел, ушёл из Bluetooth): всё нажатое
-    /// отпускается. Иначе персонаж шёл бы, а курок «держал» защиту до
+    /// отпускается. Иначе нажатое осталось бы нажатым до
     /// переподключения.
     template <class Emit> void removed(Emit&& emit) { set(0u, 0u, emit); }
 

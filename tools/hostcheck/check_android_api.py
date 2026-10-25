@@ -328,21 +328,27 @@ def check_backup():
 
 
 def backup_self_test():
-    """Ловит ли check_backup поломки: число пойманных из подсунутых."""
+    """Ловит ли check_backup поломки: число пойманных из подсунутых.
+    Портятся файлы, которые назвал манифест, — не первые по алфавиту в
+    res/xml: другой XML там самопроверку не собьёт."""
     manifest = read(GAME_MANIFEST)
-    rules = {name: read(os.path.join(GAME_RES_XML, name)) for name in os.listdir(GAME_RES_XML)}
+    names = {attr: re.search(r'android:%s="@xml/(\w+)"' % attr, manifest).group(1) + '.xml'
+             for attr, _root, _sections in BACKUP_RULES}
+    rules = {n: read(os.path.join(GAME_RES_XML, n)) for n in names.values()}
     log = game_log_name()
-    first = next(iter(sorted(rules)))
+    full, extract = names['fullBackupContent'], names['dataExtractionRules']
+    ladder = '<exclude domain="file" path="ladder_look" />'
+    head, _, tail = rules[extract].partition('<device-transfer>')
     cases = [
         (manifest.replace('android:dataExtractionRules', 'android:x'), rules, log),
         (manifest.replace('android:allowBackup="true"', 'android:allowBackup="false"'), rules, log),
-        (manifest, {**rules, first: rules[first].replace(log, 'other.log')}, log),
-        (manifest, {**rules, first: rules[first].replace('<exclude domain="file" path="ladder_look" />',
-                                                         '<include domain="file" path="saves" />')}, log),
-        (manifest, {**rules, first: rules[first].replace(
-            '<exclude domain="file" path="ladder_look" />',
-            '<exclude domain="file" path="ladder_look" /><exclude domain="file" path="saves" />')}, log),
-        (manifest, {**rules, first: None}, log),
+        (manifest, {**rules, full: rules[full].replace(log, 'other.log')}, log),
+        (manifest, {**rules, full: rules[full].replace(ladder, '<include domain="file" path="saves" />')}, log),
+        (manifest, {**rules, full: rules[full].replace(
+            ladder, ladder + '<exclude domain="file" path="saves" />')}, log),
+        (manifest, {**rules, full: None}, log),
+        # Перенос на новый телефон — свой раздел: журнал там тоже не нужен.
+        (manifest, {**rules, extract: head + '<device-transfer>' + tail.replace(log, 'other.log')}, log),
     ]
     return sum(1 for case in cases if backup_problems(*case)), len(cases)
 

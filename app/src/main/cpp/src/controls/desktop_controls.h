@@ -74,9 +74,10 @@ bool padSlotNeeded(u32 slot, const PadNeeds& n, bool layoutEditor);
 constexpr i32 NAV_NONE = -1;
 
 /// Сторона левого стика в меню: наклон дальше порога, по преобладающей
-/// оси; ближе — никакой (стик у центра дрожит).
+/// оси; ближе — никакой (стик у центра дрожит). Наклон — уже после
+/// мёртвой зоны (stickDeadZone): 0,5 — около 0,6 сырого.
 i32 stickNavDir(f32 x, f32 y);
-constexpr f32 STICK_NAV_THRESHOLD = 0.6f;
+constexpr f32 STICK_NAV_THRESHOLD = 0.5f;
 
 /// Стик после мёртвой зоны: -1..1 по осям, длина — не больше 1.
 struct Stick { f32 x = 0.f, y = 0.f; };

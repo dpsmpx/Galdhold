@@ -2485,8 +2485,15 @@ struct Engine final : platform::App {
 
     /// Ввод не пальцем — кнопки на экране больше не нужны.
     void noteNonTouchInput() { touchLast_ = false; setPadLast(false); }
-    /// Ввод с геймпада: кнопки на экране прячутся, как от клавиатуры.
-    void notePadInput() { touchLast_ = false; setPadLast(true); }
+    /// Ввод с геймпада: кнопки на экране прячутся, как от клавиатуры, —
+    /// сразу, а не в следующем кадре: пояс по крестовине считает ячейки
+    /// по раскладке без кнопок.
+    void notePadInput() {
+        const bool was = touchLast_;
+        touchLast_ = false;
+        setPadLast(true);
+        if (was) syncPadButtons(padBlocked_);
+    }
     /// Играют геймпадом — интерфейс показывает крестовину в игре.
     void setPadLast(bool on) {
         padLast_ = on;
@@ -2569,8 +2576,12 @@ struct Engine final : platform::App {
             navKey_ = controls::NAV_NONE;
             return;
         }
+        // Карта крупно: левый стик её ведёт, правый — масштаб (3.5.6);
+        // по меткам и кнопкам — крестовина.
+        const bool onMap = ui->screen == ui::Screen::Map;
+        if (onMap) ui->mapStick(padMove_.x, padMove_.y, padLook_.y, dt);
         i32 held = navKey_;
-        if (held == controls::NAV_NONE) {
+        if (held == controls::NAV_NONE && !onMap) {
             held = controls::stickNavDir(padMove_.x, -padMove_.y);
             if (held != controls::NAV_NONE) ui->noteNavSource(ui::UiSystem::NavSource::Pad);
         }
@@ -4604,7 +4615,7 @@ struct Engine final : platform::App {
         // «Назад» на телефоне — жест пальцем, а не клавиатура. Только
         // нажатие: отпускания приходят и от отключения геймпада, а оно
         // не значит, что им играют.
-        if (k != Key::Back && down) notePadInput();
+        if (k != Key::Back && k != Key::Debug && down) notePadInput();
         // Под экраном загрузки меню не видно — и нажимать в нём нечего.
         if (ui && ui->bootScreen.active()) return true;
         // Экран «Клавиши и кнопки» ждёт кнопку: «Назад» — отмена.

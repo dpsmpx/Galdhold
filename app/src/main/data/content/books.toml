@@ -67,7 +67,7 @@ text = [
     "Look at a villager, a workbench or a plant and press Interact: to talk, to work at a station, to pick berries.",
     "The belt is the lower row of the bag: what lies there is at hand. In the settings the buttons can be moved and the stick put on the right; on a computer, keys and mouse buttons are set there too, on the Keys and buttons screen.",
     "The round map shows only the land you have walked and the places you have found. Touch a mark for its name, touch it again for more; touch the map elsewhere to open it large, where a finger drags it and a pinch zooms. On a computer M opens the large map, the wheel zooms and the mouse drags it; hold Tab to point at the marks of the small one. It can be turned off on the UI tab of the settings.",
-    "With a gamepad the left stick moves you and the right one turns the view. In play the cross pad steps along the belt with left and right, opens the bag with down and the large map with up; in a menu it moves between buttons. Start opens the pause menu, where the bag, the quest log and the map are too. If the gamepad switches off in play, the game pauses.",
+    "With a gamepad the left stick moves you and the right one turns the view. In play the cross pad steps along the belt with left and right, opens the bag with down and the large map with up; in a menu it moves between buttons. On the large map the left stick moves it and the right one zooms. Start opens the pause menu, where the bag, the quest log and the map are too. If the gamepad switches off in play, the game pauses.",
 ]
 
 [[guide.chapter]]
