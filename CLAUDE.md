@@ -132,7 +132,9 @@ AAA-ROADMAP и план защиты), `TODO.md` и документы в `docs/
 - Растровых картинок (текстур, спрайтов, иконок) нет ни в репозитории,
   ни в APK: графика — воксели, палитра и шейдеры — в репозитории
   `repo.layout` DP Verify (Р21), в APK и архиве Windows —
-  `tools/hostcheck/check_raster.py`.
+  `tools/hostcheck/check_raster.py`. Исключение — значок в ресурсах
+  `.exe`: сборка рисует его из вектора монограммы (решение автора
+  25 октября 2026).
 - Чужое — по `docs/ORIGINALITY.md`: новая зависимость — с уведомлением
   в `app/src/main/legal/THIRD_PARTY_NOTICES.txt` (`check_notices.py`) и
   строкой в `docs/PROVENANCE.md`.
