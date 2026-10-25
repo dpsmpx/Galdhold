@@ -380,16 +380,6 @@ public:
         glm::vec3         at{ 0.f };
     };
     Gathered takeGathered() { const Gathered g = gathered_; gathered_ = {}; return g; }
-    /// Места растений, сорванных или срезанных спелыми (pickPlant,
-    /// cutBush), — для поселений: у колодца деревни сорванное игроком
-    /// убавляет её заросли (ROADMAP 3.4.14, шаг 8). Забирает такт
-    /// симуляции, а не представление: тактов на кадр бывает несколько, и
-    /// takeGathered видит только последний.
-    std::vector<glm::ivec3> takePlantsTaken() {
-        std::vector<glm::ivec3> v;
-        v.swap(plantsTaken_);
-        return v;
-    }
 
     /// Применить предмет. Метательное бросается по направлению
     /// взгляда — для этого и нужен мир.
@@ -722,7 +712,6 @@ private:
     LookTarget     look_{};
     PendingUse     pendingUse_{};
     Gathered       gathered_{};
-    std::vector<glm::ivec3> plantsTaken_;
     glm::vec3      lookDir_{0, 0, -1};
     /// Сдвиг точки прицела от третьего лица вверх по камере: луч через
     /// поднятый прицел проходит над головой, на дальности камеры выше

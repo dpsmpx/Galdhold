@@ -22,8 +22,6 @@
 #include "../settlement/settlement.h"
 #include "../quests/quest.h"
 #include "../items/gathering.h"
-#include "../world/flora.h"
-#include "../world/flora_types.h"
 #include <cmath>
 #include <algorithm>
 #include <vector>
@@ -59,65 +57,9 @@ constexpr f32 IDLE_MIN = 2.0f;
 constexpr f32 WORK_SECONDS  = 12.f;
 constexpr f32 WORK_GIVE_UP  = 180.f;
 constexpr f32 WORK_ARRIVE   = 1.6f;
-/// Сколько житель рвёт одно растение в зарослях — как рука игрока.
+/// Сколько житель рвёт одно растение у колодца — как рука игрока.
 constexpr f32 GATHER_SECONDS = 1.5f;
 
-/// Ближайшее к `from` спелое растение у колодца (ROADMAP 3.4.14, шаг 8):
-/// ягодный куст с ягодами, цветок, трава, папоротник — в построенных
-/// чанках не дальше `radius` от колодца. Чанки вдали не строятся: их
-/// растения ждут, пока к ним придёт игрок (мир догоняет запись, 8.3).
-/// Растения, чья земля вскопана или место застроено, не в счёт — их не
-/// видно и игроку (world::floraStillStands). Записи — копией
-/// (floraOf): под замком forEachFlora воксели не читаются.
-bool findPlant(const world::ChunkManager& world, const glm::vec3& well, f32 radius,
-               const glm::vec3& from, glm::ivec3& cell, world::FloraKind& kind) {
-    const i32 x0 = (i32)std::floor(well.x - radius) >> 5, x1 = (i32)std::floor(well.x + radius) >> 5;
-    const i32 z0 = (i32)std::floor(well.z - radius) >> 5, z1 = (i32)std::floor(well.z + radius) >> 5;
-    bool found = false;
-    f32 best = 0.f;
-    std::vector<world::FloraInstance> flora;
-    for (i32 cz = z0; cz <= z1; ++cz)
-        for (i32 cx = x0; cx <= x1; ++cx) {
-            if (!world.floraOf({ cx, cz }, flora)) continue;
-            const i32 bx = cx * world::CHUNK_SIZE, bz = cz * world::CHUNK_SIZE;
-            const auto voxel = [&](i32 x, i32 y, i32 z) { return world.getVoxel(bx + x, y, bz + z); };
-            for (const world::FloraInstance& f : flora) {
-                if (!items::plantPickable(f.kind, f.variant)) continue;
-                const glm::ivec3 c{ bx + f.lx, f.y, bz + f.lz };
-                const f32 dx = (f32)c.x + 0.5f - well.x, dz = (f32)c.z + 0.5f - well.z;
-                if (dx * dx + dz * dz > radius * radius) continue;
-                const f32 ex = (f32)c.x + 0.5f - from.x, ez = (f32)c.z + 0.5f - from.z;
-                const f32 d = ex * ex + ez * ez;
-                // Ровня — по клетке: тот же ответ при любом порядке чанков.
-                if (found && !(d < best || (d == best && (c.x < cell.x || (c.x == cell.x && c.z < cell.z)))))
-                    continue;
-                if (!world::floraStillStands(f, voxel)) continue;
-                found = true;
-                best = d;
-                cell = c;
-                kind = f.kind;
-            }
-        }
-    return found;
-}
-
-/// Вариант растения вида `kind` в клетке сейчас; false — его там нет
-/// (или его земля вскопана, место застроено).
-bool plantAt(const world::ChunkManager& world, const glm::ivec3& cell, world::FloraKind kind, u8& variant) {
-    const world::ChunkCoord cc{ cell.x >> 5, cell.z >> 5 };
-    const u8 lx = (u8)(cell.x & 31), lz = (u8)(cell.z & 31);
-    std::vector<world::FloraInstance> flora;
-    if (!world.floraOf(cc, flora)) return false;
-    const i32 bx = cc.x * world::CHUNK_SIZE, bz = cc.z * world::CHUNK_SIZE;
-    const auto voxel = [&](i32 x, i32 y, i32 z) { return world.getVoxel(bx + x, y, bz + z); };
-    for (const world::FloraInstance& f : flora) {
-        if (f.kind != kind || f.lx != lx || f.lz != lz || f.y != (i16)cell.y) continue;
-        if (!world::floraStillStands(f, voxel)) return false;
-        variant = f.variant;
-        return true;
-    }
-    return false;
-}
 constexpr f32 IDLE_MAX = 5.0f;
 constexpr f32 WANDER_RADIUS = 6.f;
 physics::CreatureBody bodyOf(const NpcDef& def) {
@@ -602,6 +544,7 @@ void updateNpcs(world::ChunkManager& world,
         {
             if (threatNear(reg, pos, 10.f).valid()) {
                 ai->state = NpcAI::Flee;
+                ai->gathering = false;
                 ai->stateTime = 0.f;
             }
         }
@@ -674,20 +617,22 @@ void updateNpcs(world::ChunkManager& world,
                 // Вернулся в мир с грузом в руках (ушёл из виду по
                 // дороге) — он дома: груз на склад.
                 settlements->deliver(tag->home, tag->persistKey);
-                // Утро — в заросли (ROADMAP 3.4.14, шаг 8; решение
-                // автора 25 октября 2026): кому сбор выпал в эти сутки,
-                // идёт к настоящему спелому растению у колодца.
+                // Утро — к растениям у колодца (ROADMAP 3.4.14, шаг 8;
+                // решение автора 25 октября 2026): кому сбор выпал в эти
+                // сутки, идёт к тому растению, которое сорвала бы и
+                // полночь, — первому спелому в порядке суток.
                 glm::vec3 well;
                 u64 gday = 0;
                 if (!def.defender && settlements->gatherOrder(tag->home, tag->persistKey, well, gday) &&
                     ai->gatherDay != gday) {
                     ai->gatherDay = gday;
-                    world::FloraKind kind{};
-                    if (findPlant(world, well, items::gathering().villagers.radius, pos, ai->plantCell, kind)) {
+                    settlement::GatherPlant p;
+                    if (settlements->gatherTarget(tag->home, p)) {
                         ai->gathering = true;
-                        ai->plantKind = (u8)kind;
+                        ai->plantCell = p.cell;
+                        ai->plantKind = (u8)p.kind;
+                        ai->plantVariant = p.variant;
                         ai->plantsLeft = (u8)items::gathering().villagers.plants;
-                        ai->gatherWell = well;
                         ai->state = NpcAI::Work;
                         ai->workPhase = NpcAI::ToSite;
                         ai->workSpot = glm::vec3(ai->plantCell) + glm::vec3(0.5f, 0.f, 0.5f);
@@ -932,26 +877,21 @@ void updateNpcs(world::ChunkManager& world,
                 if (ai->holdAtWork) ai->stateTime = 0.f;
                 ai->workTimer -= dt;
                 if (ai->workTimer <= 0.f && !ai->holdAtWork && ai->gathering) {
-                    // Сорвать настоящее растение — той же правкой, что
-                    // рука игрока, с тем же сроком отрастания; в руки —
-                    // то, что оно даёт. Сорвали раньше — ищется другое.
-                    const world::FloraKind kind = (world::FloraKind)ai->plantKind;
-                    const glm::ivec3 c = ai->plantCell;
-                    u8 now = 0;
-                    if (plantAt(world, c, kind, now) && items::plantPickable(kind, now)) {
-                        const u64 where = ((u64)(u32)c.x << 40) ^ ((u64)(u32)c.y << 20) ^ (u64)(u32)c.z;
-                        const f64 hold = items::plantRegrowSeconds(
-                            kind, false, sim::randomKey(reg.sim().seed, content::RAND_REGROW, where, reg.sim().tick));
-                        u8 was = 0;
-                        if (world.editFlora(c.x, c.y, c.z, kind, items::plantAfterPick(kind, now), hold, &was) &&
-                            was == now)
-                            settlements->gatherPick(tag->home, tag->persistKey, kind, now);
-                    }
-                    if (ai->plantsLeft > 0) --ai->plantsLeft;
-                    world::FloraKind next{};
-                    if (ai->plantsLeft > 0 &&
-                        findPlant(world, ai->gatherWell, items::gathering().villagers.radius, pos, ai->plantCell, next)) {
-                        ai->plantKind = (u8)next;
+                    // Сорвать растение — правкой мира, как у полуночи, со
+                    // сроком отрастания от этой минуты; в руки — то, что
+                    // оно даёт. Сорвали раньше — оно не в счёт, и житель
+                    // идёт к следующему по порядку суток; правка не легла
+                    // — к нему же он не возвращается.
+                    const settlement::GatherPlant p{ ai->plantCell, (world::FloraKind)ai->plantKind,
+                                                     ai->plantVariant };
+                    if (settlements->gatherPick(tag->home, tag->persistKey, p) && ai->plantsLeft > 0)
+                        --ai->plantsLeft;
+                    settlement::GatherPlant next;
+                    if (ai->plantsLeft > 0 && settlements->gatherTarget(tag->home, next) &&
+                        next.cell != p.cell) {
+                        ai->plantCell = next.cell;
+                        ai->plantKind = (u8)next.kind;
+                        ai->plantVariant = next.variant;
                         ai->workSpot = glm::vec3(ai->plantCell) + glm::vec3(0.5f, 0.f, 0.5f);
                         ai->workPhase = NpcAI::ToSite;
                     } else {

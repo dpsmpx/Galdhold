@@ -9,20 +9,10 @@
 #include "../sim/participants.h"
 #include "../settlement/settlement.h"
 #include "../content/living_range.h"
-#include <unordered_set>
+#include "gather_world.h"
 #include <vector>
 
 namespace npc {
-
-/// Мир догоняет запись (ROADMAP 3.4.14, шаг 8): у деревни `s` обобрано
-/// столько настоящих растений у колодца, сколько не хватает в её
-/// зарослях (запас против полного), — по группам, как их делит запись:
-/// ягодные кусты, цветы, трава. Недостающее дорывается в порядке ключа
-/// места, сроки отрастания — вразбивку, чтобы растения возвращались по
-/// одному; уже обобранное не трогается. false — не все чанки у колодца
-/// построены, догонять рано. Возвращает, сколько сорвано, через `picked`.
-bool catchUpThicket(world::ChunkManager& world, const settlement::Settlement& s, u64 worldSeed,
-                    u32* picked = nullptr);
 
 /// Постоянный ключ жителя: super-chunk X, super-chunk Z и номер в
 /// деревне. Одна функция на всех, кто про этот ключ спрашивает.
@@ -115,6 +105,10 @@ public:
     settlement::Settlements&       settlements()       { return settlements_; }
     const settlement::Settlements& settlements() const { return settlements_; }
 
+    /// Хранилище правок мира, в которое жители рвут растения у колодца
+    /// (ROADMAP 3.4.14, шаг 8; WorldGather). Без него сбора нет.
+    void setWorldDelta(save::WorldDeltaStore* store) { worldDelta_ = store; }
+
     /// Умер ли житель поселения home. Убитый житель удалялся через три
     /// секунды, а деревня считалась заселённой, пока жив хотя бы один
     /// её NPC: отойдя и вернувшись, игрок заставал её в полном составе.
@@ -146,13 +140,12 @@ private:
     bool wide_ = false;
 
     f32 caravanTimer_ = 0.f;
-    /// Деревни, у которых мир уже догнал запись зарослей за этот приход
-    /// (catchUpThicket): ушла из виду — снова догонится, когда придут.
-    std::unordered_set<settlement::SettlementId> caughtUp_;
     f32 spawnTimer_ = 0.f;
     f32 despawnTimer_ = 0.f;
     u32 activeCount_ = 0;
 
+    save::WorldDeltaStore* worldDelta_ = nullptr;
+    WorldGather gather_;
     settlement::Settlements settlements_;
 };
 

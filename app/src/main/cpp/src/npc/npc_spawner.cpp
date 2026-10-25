@@ -15,12 +15,8 @@
 #include "../trade/trade.h"
 #include "../books/book.h"
 #include "../world/features.h"
-#include "../items/gathering.h"
 #include "../items/item_def.h"
 #include "../items/item_pickup.h"
-#include "../content/random_streams.h"
-#include "../world/flora.h"
-#include "../world/flora_types.h"
 #include "../world/block_types.h"
 #include "../core/log.h"
 #include <algorithm>
@@ -243,86 +239,6 @@ ecs::Entity spawnMigrant(world::ChunkManager& world, ecs::Registry& reg,
 
 } // namespace
 
-bool catchUpThicket(world::ChunkManager& world, const settlement::Settlement& s, u64 worldSeed,
-                    u32* picked) {
-    if (picked) *picked = 0;
-    const settlement::Site* t = s.siteOf(settlement::SiteKind::Thicket);
-    if (!t) return true;
-    const items::GatheringDef& g = items::gathering();
-    const f32 radius = g.villagers.radius;
-    const glm::vec2 well{ (f32)s.site.center.x + 0.5f, (f32)s.site.center.z + 0.5f };
-
-    // Растения у колодца — по группам записи: кусты, цветы, трава.
-    struct Plant { glm::ivec3 cell; world::FloraKind kind; u8 variant; u64 key; };
-    auto groupOf = [](world::FloraKind k) {
-        switch (k) {
-            case world::FloraKind::BerryBush: return 0;
-            case world::FloraKind::Flowers:   return 1;
-            case world::FloraKind::Grass:
-            case world::FloraKind::TallGrass:
-            case world::FloraKind::Fern:      return 2;
-            default:                          return -1;
-        }
-    };
-    std::vector<Plant> ripe[3];
-    u32 bare[3] = {};
-    const i32 x0 = (i32)std::floor(well.x - radius) >> 5, x1 = (i32)std::floor(well.x + radius) >> 5;
-    const i32 z0 = (i32)std::floor(well.y - radius) >> 5, z1 = (i32)std::floor(well.y + radius) >> 5;
-    // Записи — копией (floraOf): под замком forEachFlora воксели не
-    // читаются, а растение с вскопанной землёй или на застроенном месте
-    // (world::floraStillStands) не в счёт — ни спелым, ни обобранным.
-    std::vector<world::FloraInstance> flora;
-    for (i32 cz = z0; cz <= z1; ++cz)
-        for (i32 cx = x0; cx <= x1; ++cx) {
-            if (!world.floraOf({ cx, cz }, flora)) return false;
-            const i32 bx = cx * world::CHUNK_SIZE, bz = cz * world::CHUNK_SIZE;
-            const auto voxel = [&](i32 x, i32 y, i32 z) { return world.getVoxel(bx + x, y, bz + z); };
-            for (const world::FloraInstance& f : flora) {
-                const int grp = groupOf(f.kind);
-                if (grp < 0) continue;
-                const glm::ivec3 c{ bx + f.lx, f.y, bz + f.lz };
-                const f32 dx = (f32)c.x + 0.5f - well.x, dz = (f32)c.z + 0.5f - well.y;
-                if (dx * dx + dz * dz > radius * radius) continue;
-                const bool pickable = items::plantPickable(f.kind, f.variant);
-                // Сорванное (FLORA_GONE) floraStillStands не держит, а
-                // обобранным оно считается: проверка — по земле и месту.
-                world::FloraInstance standing = f;
-                if (standing.variant == world::FLORA_GONE) standing.variant = 0;
-                if (!world::floraStillStands(standing, voxel)) continue;
-                if (!pickable) { ++bare[grp]; continue; }
-                const u64 where = ((u64)(u32)c.x << 40) ^ ((u64)(u32)c.y << 20) ^ (u64)(u32)c.z;
-                ripe[grp].push_back({ c, f.kind, f.variant,
-                                      sim::randomKey(worldSeed, content::RAND_GATHER, s.id, 0, where) });
-            }
-        }
-
-    // Нехватка в зарослях — по группам, как запись делит взятое.
-    const u32 deficit = t->max > t->amount ? t->max - t->amount : 0u;
-    const u32 wb = s.gatherBerry != items::ITEM_NONE ? g.villagers.bushWeight : 0u;
-    const u32 total = wb + g.villagers.flowerWeight + g.villagers.grassWeight;
-    if (deficit == 0 || total == 0) return true;
-    u32 want[3];
-    want[0] = deficit * wb / total;
-    want[1] = deficit * g.villagers.flowerWeight / total;
-    want[2] = deficit - want[0] - want[1];
-    for (int grp = 0; grp < 3; ++grp) {
-        if (want[grp] <= bare[grp]) continue;
-        std::vector<Plant>& v = ripe[grp];
-        std::sort(v.begin(), v.end(), [](const Plant& a, const Plant& b) { return a.key < b.key; });
-        const u32 n = std::min<u32>(want[grp] - bare[grp], (u32)v.size());
-        for (u32 i = 0; i < n; ++i) {
-            const Plant& p = v[i];
-            // Рвали за прошлые сутки — отрастают по очереди, а не разом.
-            const f64 hold = items::plantRegrowSeconds(p.kind, false, p.key) * (f64)(i + 1) / (f64)(n + 1);
-            u8 was = 0;
-            if (world.editFlora(p.cell.x, p.cell.y, p.cell.z, p.kind, items::plantAfterPick(p.kind, p.variant),
-                                hold, &was) && picked)
-                ++*picked;
-        }
-    }
-    return true;
-}
-
 void NpcSpawner::update(world::ChunkManager& world,
                         ecs::Registry& reg,
                         sim::Participants who,
@@ -335,6 +251,10 @@ void NpcSpawner::update(world::ChunkManager& world,
     // торговца (trade::marketOf). Снимает её тот, кто уничтожает
     // спавнер.
     reg.setService(&settlements_);
+    // Жители рвут настоящие растения у колодца (3.4.14, шаг 8): мир и
+    // его правки — до того, как поселения проживут прошедшие сутки.
+    gather_.attach(&world, worldDelta_);
+    settlements_.setGatherWorld(worldDelta_ ? &gather_ : nullptr);
     despawnTimer_ += dt;
 
     // ---- Кто умер, тот больше не появится ----
@@ -465,14 +385,8 @@ void NpcSpawner::update(world::ChunkManager& world,
 
             // Не заселяем деревню, до которой далеко всем.
             if (home->residents.empty() ||
-                sim::nearestParticipantDist2(who, home->residents[0].home) > spawnDist() * spawnDist()) {
-                caughtUp_.erase(home->id);
+                sim::nearestParticipantDist2(who, home->residents[0].home) > spawnDist() * spawnDist())
                 continue;
-            }
-            // Пришли к деревне — мир догоняет её заросли (3.4.14, шаг 8):
-            // раз за приход, когда чанки у колодца построены.
-            if (!caughtUp_.count(home->id) && catchUpThicket(world, *home, worldSeed))
-                caughtUp_.insert(home->id);
 
             // Каждый живой житель — ровно одна сущность. Раньше деревню
             // заселяли целиком, если в ней не было ни одного жителя, и

@@ -4734,7 +4734,8 @@ void testGathering() {
             "[pick.fern]\ndrops = [ { item = \"fiber\" } ]\n"
             "[cut.bush]\ndrops = [ { item = \"stick\" } ]\n"
             "[cut.dry_bush]\ndrops = [ { item = \"stick\" } ]\n"
-            "[cut.berry_bush]\ndrops = [ { item = \"stick\" } ]\n";
+            "[cut.berry_bush]\ndrops = [ { item = \"stick\" } ]\n"
+            "[villagers]\nshare = 0.5\nplants = 2\nradius = 20.0\nberries_per_bush = 4\nfiber = \"fiber\"\n";
         // Первая запись травы — палки, а не волокно, как в игре: подсказка
         // «Сорвать» обязана взять её из файла.
         mem.text = "blade_seconds = 6.0\n" + common +
@@ -4752,6 +4753,10 @@ void testGathering() {
         check(grass && berries && items::gathering().bladeSeconds == 6.f &&
               items::plantRegrowSeconds(FloraKind::BerryBush, false, 77) == 4.0 * D,
               "добыча, подсказка «Сорвать», время на куст и срок отрастания — из файла");
+        const items::GatheringDef::Villagers& vl = items::gathering().villagers;
+        check(vl.share == 0.5f && vl.plants == 2 && vl.radius == 20.f && vl.berriesPerBush == 4 &&
+                  vl.fiber == items::itemByKey("fiber"),
+              "сбор жителями — из файла: доля, растений за выход, радиус, ягод с куста, волокно");
 
         // Ошибки файла названы, и прежние числа остаются.
         mem.text = "blade_seconds = 2.0\n" + common +
@@ -4769,6 +4774,18 @@ void testGathering() {
         mem.text = "blade_seconds = 2.0\n" + common;
         data::Errors missing;
         check(!items::loadGathering(mem, missing), "растение без раздела — ошибка: с травы ничего бы не падало");
+        {
+            // Радиус сбора — не дальше, чем генератор строит растения у
+            // колодца без мира (npc::WorldGather).
+            std::string far = common;
+            far.replace(far.find("radius = 20.0"), 13, "radius = 80.0");
+            mem.text = "blade_seconds = 2.0\n" + far + "[pick.grass]\ndrops = [ { item = \"fiber\" } ]\n";
+            data::Errors wide;
+            bool named = false;
+            const bool read = items::loadGathering(mem, wide);
+            for (const std::string& e : wide.list()) named = named || e.find("radius") != std::string::npos;
+            check(!read && named, "радиус сбора больше 64 — ошибка файла");
+        }
 
         // Одна ошибка — одно сообщение: запись без item и время не числом.
         mem.text = "blade_seconds = \"долго\"\n" + common +
@@ -4998,11 +5015,6 @@ void testGathering() {
         const auto* gest = reg.get<player::Gesture>(pl.entity());
         check(g.any && g.kind == FloraKind::BerryBush && gest && gest->reach > 0.9f,
               "сбор отмечен для звука, рука тянется");
-        {
-            const std::vector<glm::ivec3> taken = pl.takePlantsTaken();
-            check(taken.size() == 1 && taken[0] == bush && pl.takePlantsTaken().empty(),
-                  "сорванное — и поселениям: место куста, один раз (3.4.14, шаг 8)");
-        }
         check(deltas.totalFloraMods() == 1, "правка в хранилище мира");
         look();
         pl.tryInteract(reg, mgr);
@@ -5037,7 +5049,6 @@ void testGathering() {
         check(variantIn(mgr) == world::FLORA_GONE, "куста нет");
         check(pickups(items::ITEM_STICK) == 2 && pickups(berry) == 0,
               "упали палки, ягод нет — куст был обобран");
-        check(pl.takePlantsTaken().empty(), "обобранный куст срезан — зарослям деревни не в убыль");
         const auto* eq = reg.get<combat::EquippedWeapon>(pl.entity());
         check(eq && eq->wear == 1, "кинжал износился на один");
         check(deltas.totalFloraMods() == 1, "в хранилище — та же правка, теперь «срезан»");

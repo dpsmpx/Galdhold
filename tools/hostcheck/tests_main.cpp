@@ -199,7 +199,7 @@ void testMigration();
 void testSettlementWork();
 void testNpcGoesToWork();
 void testVillagersGather();
-void testThicketCatchUp();
+void testGatherWorld();
 void testNpcGathers();
 void testVillagerRoutine();
 void testHallKeepers();
@@ -657,7 +657,7 @@ int main(int argc, char** argv) {
     RUN(testSettlementWork);
     RUN(testNpcGoesToWork);
     RUN(testVillagersGather);
-    RUN(testThicketCatchUp);
+    RUN(testGatherWorld);
     RUN(testNpcGathers);
     RUN(testVillagerRoutine);
     RUN(testHallKeepers);
