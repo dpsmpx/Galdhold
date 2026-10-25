@@ -3233,6 +3233,505 @@ void testNpcGoesToWork() {
 }
 
 // ------------------------------------------------------------
+// Сбор в свободное время (ROADMAP 3.4.14, шаг 8; решение автора
+// 25 октября 2026)
+// ------------------------------------------------------------
+//
+// Утром свободные жители — не стража — рвут растения в зарослях у
+// колодца. В записи — от состояния зарослей и числа свободных, без
+// броска по суткам: долгий догон сворачивается, как прежде. На глазах
+// — настоящие растения (gatherPick), и полночь второй раз их не берёт.
+namespace {
+
+/// Деревня для опытов сбора: с ягодами, стражей и хотя бы двумя
+/// сборщиками, не в тревоге.
+settlement::Settlement* gatherVillage(settlement::Settlements& store, const world::TerrainGenerator& gen,
+                                      u64 seed) {
+    for (i32 sz = -8; sz <= 8; ++sz)
+        for (i32 sx = -8; sx <= 8; ++sx)
+            if (settlement::Settlement* t = store.at(gen, sx, sz, seed);
+                t && t->gatherBerry != items::ITEM_NONE && t->count(settlement::Profession::Guard) > 0 &&
+                settlement::gatherersOf(*t) >= 2 && !store.alarmed(t->id, settlement::ALARM_DAYS))
+                return t;
+    return nullptr;
+}
+
+/// Склад без собранного и с вдоволь мяса: ягод не едят, и видно,
+/// сколько их принесли.
+void clearGathered(settlement::Settlement& s) {
+    const items::GatheringDef::Villagers& v = items::gathering().villagers;
+    setStock(s, s.gatherBerry, 0);
+    setStock(s, s.gatherFlower, 0);
+    setStock(s, v.fiber, 0);
+    setStock(s, items::ITEM_MEAT_RAW, 500);
+}
+
+} // namespace
+
+void testVillagersGather() {
+    group("поселение: сбор в свободное время — запись, наряд, на глазах без двойного счёта");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    using settlement::Profession;
+    using settlement::SiteKind;
+    constexpr u64 SEED = 0x71A6E;
+    constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    const f64 MORNING = 3.0 * DAY + 0.5 * (f64)(world::DayCycle::DAWN + settlement::WORK_FROM) * DAY;
+    const f64 MIDNIGHT = 4.0 * DAY + 1.0;
+    const items::GatheringDef::Villagers& v = items::gathering().villagers;
+    const u32 TH = (u32)SiteKind::Thicket;
+    world::TerrainGenerator gen(SEED);
+
+    settlement::Settlements store;
+    store.setTime(MORNING);
+    settlement::Settlement* s = gatherVillage(store, gen, SEED);
+    check(s != nullptr, "деревня с ягодами, стражей и сборщиками нашлась");
+    if (!s) return;
+    clearGathered(*s);
+
+    const settlement::Site* th = s->siteOf(SiteKind::Thicket);
+    check(th && th->max == v.thicket && th->amount > 0 && th->regrow > 0, "у деревни заросли, и они отрастают");
+    if (!th) return;
+    const u32 a0 = th->amount;
+    u32 free = 0;
+    for (const auto& r : s->residents) free += r.alive && r.job != Profession::Guard ? 1u : 0u;
+    const u32 n = settlement::gatherersOf(*s);
+    const u32 want = std::min(a0, n * v.plants);
+    char m[200];
+    std::snprintf(m, sizeof(m), "свободных %u, сборщиков %u (доля %.2f), растений за утро %u", free, n,
+                  (double)v.share, want);
+    check(n > 0 && n < free, m);
+
+    // ---- Наряд: утром — сборщикам, стража — на посту ----
+    u32 sent = 0;
+    bool guardSent = false;
+    u64 pickerKey = 0, guardKey = 0;
+    glm::vec3 well{ 0.f };
+    u64 gday = 0;
+    for (const auto& r : s->residents) {
+        if (r.job == Profession::Guard && !guardKey) guardKey = r.key;
+        if (!r.alive || !store.gatherOrder(s->id, r.key, well, gday)) continue;
+        ++sent;
+        guardSent = guardSent || r.job == Profession::Guard;
+        if (!pickerKey) pickerKey = r.key;
+    }
+    const glm::vec3 centre = glm::vec3(s->site.center) + glm::vec3(0.5f);
+    check(sent == n && !guardSent, "утром в заросли идут столько свободных, сколько велит доля; стража — нет");
+    check(gday == settlement::dayOf(MORNING) + 1 && glm::length(well - centre) < 0.01f,
+          "наряд — к колодцу своей деревни, на эти сутки");
+    {
+        settlement::Settlements noon;
+        noon.setTime(3.5 * DAY);
+        settlement::Settlement* t = noon.at(gen, s->sx, s->sz, SEED);
+        bool any = false;
+        for (const auto& r : t ? t->residents : std::vector<settlement::Resident>{})
+            any = any || noon.gatherOrder(t->id, r.key, well, gday);
+        check(t && !any, "днём в заросли не ходят — работают");
+    }
+
+    const settlement::Settlement twin = *s;   // та же деревня, где сбора не видели
+    const u32 total = v.bushWeight + v.flowerWeight + v.grassWeight;
+
+    // ---- Запись: полночь берёт из зарослей по растений на сборщика ----
+    {
+        settlement::Settlement a = twin;
+        const settlement::Report r = settlement::advance(a, MIDNIGHT);
+        const settlement::Flow* fb = r.flow(a.gatherBerry);
+        const settlement::Flow* ff = r.flow(a.gatherFlower);
+        const settlement::Flow* fg = r.flow(v.fiber);
+        const u32 bushes = want * v.bushWeight / total, flowers = want * v.flowerWeight / total;
+        check(r.extracted[TH] == want, "полночь: из зарослей — по растений на сборщика");
+        check(fb && fb->produced == (u64)bushes * v.berriesPerBush && ff && ff->produced == flowers && fg &&
+                  fg->produced == want - bushes - flowers,
+              "кусты — ягодами, по ягод с куста; цветы — цветами; трава — волокном");
+        check(a.siteOf(SiteKind::Thicket)->amount ==
+                  std::min(v.thicket, a0 - want + (u32)r.regrown[TH]),
+              "заросли поредели и за сутки подросли");
+        settlement::Settlement b = twin;
+        settlement::advance(b, MIDNIGHT);
+        check(sameSettlement(a, b), "те же сутки — тот же сбор");
+    }
+
+    // ---- Полный склад: растения целиком, на полный не рвут ----
+    {
+        settlement::Settlement a = twin;
+        setStock(a, a.gatherBerry, a.capacityOf(a.gatherBerry));
+        const settlement::Report r = settlement::advance(a, MIDNIGHT);
+        const settlement::Flow* fb = r.flow(a.gatherBerry);
+        const u32 bushes = want * v.bushWeight / total;
+        check((!fb || fb->produced == 0) && r.extracted[TH] == want - bushes,
+              "ягодам места нет — кусты не обирают, остальное рвут");
+    }
+
+    // ---- Тревога: убили жителя — в заросли не идёт никто ----
+    {
+        settlement::Settlements alarm;
+        alarm.setTime(MORNING);
+        settlement::Settlement* a = alarm.at(gen, s->sx, s->sz, SEED);
+        check(a && alarm.markDead(a->id, guardKey), "у деревни убит стражник");
+        bool any = false;
+        for (const auto& r : a ? a->residents : std::vector<settlement::Resident>{})
+            any = any || alarm.gatherOrder(a->id, r.key, well, gday);
+        check(!any, "в тревоге в заросли не идут");
+        if (a) {
+            clearGathered(*a);
+            // Те же сутки тревоги, что у распорядка (Settlements::alarmed):
+            // назавтра утром — ещё тревога, послезавтра — уже нет.
+            auto ordered = [&]() {
+                bool any = false;
+                for (const auto& r : a->residents) any = any || alarm.gatherOrder(a->id, r.key, well, gday);
+                return any;
+            };
+            const settlement::Report r1 = settlement::advance(*a, MIDNIGHT);
+            alarm.setTime(MIDNIGHT + 0.25 * DAY);
+            const bool day2 = alarm.alarmed(a->id, settlement::ALARM_DAYS) && !ordered();
+            const settlement::Report r2 = settlement::advance(*a, MIDNIGHT + DAY);
+            alarm.setTime(MIDNIGHT + 1.25 * DAY);
+            const bool day3 = !alarm.alarmed(a->id, settlement::ALARM_DAYS) && ordered();
+            const settlement::Report r3 = settlement::advance(*a, MIDNIGHT + 2.0 * DAY);
+            check(day2 && day3, "наряд в тревоге — те же сутки, что распорядок: назавтра нет, послезавтра снова");
+            std::snprintf(m, sizeof(m), "в записи — тоже: эти сутки %llu, завтра %llu, послезавтра %llu",
+                          (unsigned long long)r1.extracted[TH], (unsigned long long)r2.extracted[TH],
+                          (unsigned long long)r3.extracted[TH]);
+            check(r1.extracted[TH] == 0 && r2.extracted[TH] == 0 && r3.extracted[TH] > 0, m);
+        }
+    }
+
+    // ---- На глазах: сорванное в руки, полночь его второй раз не берёт ----
+    const settlement::Resident* picker = s->resident(pickerKey);
+    const u16 berry0 = items::gathering().berry[0];
+    check(picker && store.gatherPick(s->id, pickerKey, world::FloraKind::Grass, 0) &&
+              picker->carrying.size() == 1 && picker->carrying[0].itemId == v.fiber &&
+              s->gathered == 1 && s->siteOf(SiteKind::Thicket)->amount == a0 - 1,
+          "сорвал траву — волокно в руках, в зарослях растением меньше");
+    check(!store.gatherPick(s->id, pickerKey, world::FloraKind::BerryBush,
+                            world::berryBushVariant((world::Berry)0, true)),
+          "с обобранного куста — ничего");
+    check(store.gatherPick(s->id, pickerKey, world::FloraKind::BerryBush,
+                           world::berryBushVariant((world::Berry)0, false)) &&
+              s->gathered == 2,
+          "с ягодного куста — ягоды");
+    u32 inHands = 0;
+    for (const auto& st : picker->carrying) if (st.itemId == berry0) inHands = st.count;
+    check(inHands == v.berriesPerBush, "по ягод с куста, как в записи");
+    check(store.gatherOrder(s->id, pickerKey, well, gday), "норма не набрана — наряд в силе");
+    const u32 stockBefore = s->stockOf(v.fiber);
+    check(store.deliver(s->id, pickerKey) && picker->carrying.empty() && s->stockOf(v.fiber) == stockBefore + 1,
+          "дома сорванное — на складе");
+
+    // Сохранение помнит сорванное за сутки.
+    save::ByteWriter w;
+    store.write(w);
+    settlement::Settlements loaded;
+    save::ByteReader rd(w.data());
+    loaded.setTime(store.time());
+    settlement::Settlement* l = loaded.read(rd) ? loaded.at(gen, s->sx, s->sz, SEED) : nullptr;
+    check(l && l->gathered == 2 && l->gatherDay == gday &&
+              l->siteOf(SiteKind::Thicket)->amount == a0 - 2,
+          "после загрузки сорванное за сутки и заросли — те же");
+
+    {
+        settlement::Settlement b = twin;
+        const settlement::Report rs = settlement::advance(*s, MIDNIGHT);
+        const settlement::Report rb = settlement::advance(b, MIDNIGHT);
+        const settlement::Report rl = l ? settlement::advance(*l, MIDNIGHT) : settlement::Report{};
+        std::snprintf(m, sizeof(m), "полночь взяла %llu, без видимого сбора — %llu",
+                      (unsigned long long)rs.extracted[TH], (unsigned long long)rb.extracted[TH]);
+        check(rs.extracted[TH] + 2 == rb.extracted[TH], m);
+        check(s->siteOf(SiteKind::Thicket)->amount == b.siteOf(SiteKind::Thicket)->amount,
+              "к утру заросли те же, что у деревни, где сбора не видели");
+        check(rl.extracted[TH] == rs.extracted[TH], "и после загрузки — то же");
+    }
+
+    // ---- Норма набрана на глазах — наряда больше нет, полночь не берёт ----
+    {
+        settlement::Settlements next;
+        next.setTime(MORNING + DAY);
+        settlement::Settlement* t = next.at(gen, s->sx, s->sz, SEED);
+        u64 key = 0;
+        for (const auto& r : t ? t->residents : std::vector<settlement::Resident>{})
+            if (!key && next.gatherOrder(t->id, r.key, well, gday)) key = r.key;
+        u32 picked = 0;
+        for (u32 i = 0; key && i < want; ++i)
+            picked += next.gatherPick(t->id, key, world::FloraKind::Grass, 0) ? 1u : 0u;
+        bool any = false;
+        for (const auto& r : t ? t->residents : std::vector<settlement::Resident>{})
+            any = any || next.gatherOrder(t->id, r.key, well, gday);
+        check(key && picked == want && !any, "норма сорвана на глазах — больше никого не шлют");
+        if (t) {
+            next.deliver(t->id, key);
+            const settlement::Report r = settlement::advance(*t, MIDNIGHT + DAY);
+            check(r.extracted[TH] == 0, "и полночь из зарослей не берёт");
+        }
+    }
+
+    // ---- Сорванное не жителем у колодца — растением меньше ----
+    {
+        const u32 before = s->siteOf(SiteKind::Thicket)->amount;
+        const glm::ivec3 near = s->site.center + glm::ivec3(3, 0, -2);
+        const glm::ivec3 far = s->site.center + glm::ivec3((i32)v.radius + 2, 0, 0);
+        check(store.plantTaken(near) && s->siteOf(SiteKind::Thicket)->amount + 1 == before && s->touched,
+              "сорвали у колодца — в зарослях деревни растением меньше");
+        check(!store.plantTaken(far) && s->siteOf(SiteKind::Thicket)->amount + 1 == before,
+              "дальше зарослей — деревне не в убыль");
+        s->siteOf(SiteKind::Thicket)->amount = 0;
+        check(store.plantTaken(near) && s->siteOf(SiteKind::Thicket)->amount == 0,
+              "пустые заросли ниже нуля не уходят");
+    }
+
+    // ---- Долгий догон со сбором сворачивается ----
+    {
+        settlement::Settlement a = twin;
+        const settlement::Report r = settlement::advance(a, 4.0e6 * DAY);
+        std::snprintf(m, sizeof(m), "четыре миллиона суток: прожито %llu, взято из зарослей %llu",
+                      (unsigned long long)r.livedDays, (unsigned long long)r.extracted[TH]);
+        check(!r.truncated && r.livedDays < 2000 && r.extracted[TH] > 0 &&
+                  a.siteOf(SiteKind::Thicket)->amount <= v.thicket,
+              m);
+    }
+}
+
+// ------------------------------------------------------------
+// Пришли к деревне — мир догоняет её заросли (3.4.14, шаг 8.3)
+// ------------------------------------------------------------
+namespace {
+
+/// Сколько у колодца `well` спелых и обобранных растений по группам
+/// записи: кусты, цветы, трава.
+void thicketCensus(const world::ChunkManager& world, const glm::vec3& well, f32 radius, u32 ripe[3],
+                   u32 bare[3]) {
+    for (int i = 0; i < 3; ++i) ripe[i] = bare[i] = 0;
+    const i32 x0 = (i32)std::floor(well.x - radius) >> 5, x1 = (i32)std::floor(well.x + radius) >> 5;
+    const i32 z0 = (i32)std::floor(well.z - radius) >> 5, z1 = (i32)std::floor(well.z + radius) >> 5;
+    for (i32 cz = z0; cz <= z1; ++cz)
+        for (i32 cx = x0; cx <= x1; ++cx)
+            world.forEachFlora({ cx, cz }, [&](const world::FloraInstance& f) {
+                int g = -1;
+                switch (f.kind) {
+                    case world::FloraKind::BerryBush: g = 0; break;
+                    case world::FloraKind::Flowers:   g = 1; break;
+                    case world::FloraKind::Grass:
+                    case world::FloraKind::TallGrass:
+                    case world::FloraKind::Fern:      g = 2; break;
+                    default: break;
+                }
+                if (g < 0) return;
+                const f32 dx = (f32)(cx * world::CHUNK_SIZE + f.lx) + 0.5f - well.x;
+                const f32 dz = (f32)(cz * world::CHUNK_SIZE + f.lz) + 0.5f - well.z;
+                if (dx * dx + dz * dz > radius * radius) return;
+                ++(items::plantPickable(f.kind, f.variant) ? ripe : bare)[g];
+            });
+}
+
+/// Мир вокруг (8, 8), построенный радиусом 2 чанка.
+bool buildWorldAt8(world::ChunkManager& world) {
+    for (int i = 0; i < 900; ++i) {
+        world.update({ 8.f, 70.f, 8.f });
+        if (world.isReadyAt(8, 8) && world.pendingJobs() == 0) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return false;
+}
+
+} // namespace
+
+void testThicketCatchUp() {
+    group("заросли: пришли к деревне — у колодца обобрано столько, сколько не хватает в записи");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    constexpr u64 SEED = 0x71A6E;
+    constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    const items::GatheringDef::Villagers& v = items::gathering().villagers;
+
+    jobs::gJobs.start(2);
+    world::ChunkManager world(SEED, 2);
+    save::WorldDeltaStore deltas;
+    deltas.attach(world);
+    const bool ready = buildWorldAt8(world);
+    check(ready, "мир построен");
+    if (!ready) { jobs::gJobs.stop(); return; }
+
+    settlement::Settlements store;
+    store.setTime(2.4 * DAY);
+    settlement::Settlement* s = gatherVillage(store, world.generator(), SEED);
+    check(s != nullptr, "деревня нашлась");
+    if (!s) { jobs::gJobs.stop(); return; }
+    // Колодец — посреди построенного мира: растения вокруг настоящие.
+    s->site.center = { 8, world.generator().surfaceHeight(8, 8), 8 };
+    const glm::vec3 well = glm::vec3(s->site.center) + glm::vec3(0.5f);
+
+    u32 ripe0[3], bare0[3];
+    thicketCensus(world, well, v.radius, ripe0, bare0);
+    char m[200];
+    std::snprintf(m, sizeof(m), "у колодца спелых: кустов %u, цветов %u, травы %u; обобранных %u/%u/%u",
+                  ripe0[0], ripe0[1], ripe0[2], bare0[0], bare0[1], bare0[2]);
+    check(ripe0[0] + ripe0[1] + ripe0[2] > 0, m);
+
+    s->siteOf(settlement::SiteKind::Thicket)->amount = v.thicket;
+    u32 picked = 0;
+    check(npc::catchUpThicket(world, *s, SEED, &picked) && picked == 0,
+          "заросли полные — догонять нечего");
+
+    // В записи не хватает девяти растений — столько и обобрано, по
+    // группам, как запись делит взятое, сколько у колодца есть.
+    const u32 D = 9;
+    s->siteOf(settlement::SiteKind::Thicket)->amount = v.thicket - D;
+    const u32 total = v.bushWeight + v.flowerWeight + v.grassWeight;
+    u32 want[3] = { D * v.bushWeight / total, D * v.flowerWeight / total, 0 };
+    want[2] = D - want[0] - want[1];
+    u32 expect = 0, expectBare[3];
+    for (int g = 0; g < 3; ++g) {
+        expectBare[g] = std::max(bare0[g], std::min(want[g], bare0[g] + ripe0[g]));
+        expect += expectBare[g] - bare0[g];
+    }
+    deltas.setClock(1000.0);
+    check(npc::catchUpThicket(world, *s, SEED, &picked) && picked == expect, "обобрано недостающее");
+    u32 ripe1[3], bare1[3];
+    thicketCensus(world, well, v.radius, ripe1, bare1);
+    std::snprintf(m, sizeof(m), "обобранных стало %u/%u/%u (ждали %u/%u/%u)", bare1[0], bare1[1], bare1[2],
+                  expectBare[0], expectBare[1], expectBare[2]);
+    check(bare1[0] == expectBare[0] && bare1[1] == expectBare[1] && bare1[2] == expectBare[2], m);
+    check(npc::catchUpThicket(world, *s, SEED, &picked) && picked == 0,
+          "второй раз — ничего: обобранное уже на месте");
+    check(deltas.totalFloraMods() == expect, "правки — в хранилище мира, как сорванное рукой");
+
+    // Отрастают по одному, а не разом.
+    f64 longest = 0.0;
+    for (world::FloraKind k : { world::FloraKind::BerryBush, world::FloraKind::Flowers, world::FloraKind::Grass,
+                                world::FloraKind::TallGrass, world::FloraKind::Fern })
+        longest = std::max(longest, items::plantRegrowSeconds(k, false, 0) * 1.2);
+    u32 batches = 0, back = 0;
+    std::vector<save::FloraRegrowth> due;
+    for (int i = 1; i <= 40; ++i) {
+        deltas.regrow(1000.0 + longest * i / 40.0, due);
+        if (!due.empty()) ++batches;
+        back += (u32)due.size();
+        due.clear();
+    }
+    std::snprintf(m, sizeof(m), "отросли все %u — в %u приёмов из 40", back, batches);
+    check(back == expect && (expect < 3 || batches >= 3), m);
+
+    // Колодец, у которого мир не построен, — догонять рано.
+    settlement::Settlement far = *s;
+    far.site.center = { 4000, 60, 4000 };
+    far.siteOf(settlement::SiteKind::Thicket)->amount = 0;
+    check(!npc::catchUpThicket(world, far, SEED, &picked) && picked == 0,
+          "чанки у колодца не построены — не догоняет");
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+// Житель рвёт настоящее растение (3.4.14, шаг 8.2)
+// ------------------------------------------------------------
+void testNpcGathers() {
+    group("npc: утром житель рвёт настоящие растения у колодца и несёт домой");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    constexpr u64 SEED = 0x71A6E;
+    constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    const f32 TOD = 0.5f * (world::DayCycle::DAWN + settlement::WORK_FROM);
+    const items::GatheringDef::Villagers& v = items::gathering().villagers;
+
+    jobs::gJobs.start(2);
+    world::ChunkManager world(SEED, 2);
+    const bool ready = buildWorldAt8(world);
+    check(ready, "мир построен");
+    if (!ready) { jobs::gJobs.stop(); return; }
+
+    settlement::Settlements store;
+    store.setTime(2.0 * DAY + (f64)TOD * DAY);
+    settlement::Settlement* s = gatherVillage(store, world.generator(), SEED);
+    check(s != nullptr, "деревня нашлась");
+    if (!s) { jobs::gJobs.stop(); return; }
+    clearGathered(*s);
+    s->site.center = { 8, world.generator().surfaceHeight(8, 8), 8 };
+    const settlement::Settlement twin = *s;
+
+    // Сборщик этого утра — по наряду поселения.
+    const settlement::Resident* picker = nullptr;
+    glm::vec3 well{ 0.f };
+    u64 gday = 0;
+    for (const auto& r : s->residents)
+        if (!picker && r.alive && !npc::npcRegistry().get(r.npcType).defender &&
+            store.gatherOrder(s->id, r.key, well, gday))
+            picker = &r;
+    check(picker != nullptr, "утром сборщик есть");
+    if (!picker) { jobs::gJobs.stop(); return; }
+
+    const glm::vec3 home{ 12.5f, (f32)world.generator().surfaceHeight(12, 8) + 1.f, 8.5f };
+    ecs::Registry reg;
+    reg.setService(&store);
+    const ecs::Entity e = npc::spawnNpc(world, reg, picker->npcType, home, picker->key);
+    check(e.valid(), "сборщик поставлен у колодца");
+    if (!e.valid()) { jobs::gJobs.stop(); return; }
+    if (auto* tag = reg.get<npc::NpcTag>(e)) tag->home = s->id;
+
+    world::DayCycle day;
+    day.reset(TOD, 2);
+
+    const glm::vec3 nowhere{ 500.f, 70.f, 500.f };
+    bool went = false, carried = false, back = false;
+    glm::ivec3 first{ 0 };
+    world::FloraKind firstKind{};
+    const f32 dt = 1.f / 60.f;
+    for (f32 t = 0.f; t < 150.f && !back; t += dt) {
+        npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, nowhere }), day, dt);
+        const auto* ai = reg.get<npc::NpcAI>(e);
+        if (!ai) break;
+        if (ai->gathering && !went) {
+            went = true;
+            first = ai->plantCell;
+            firstKind = (world::FloraKind)ai->plantKind;
+        }
+        carried = carried || !picker->carrying.empty();
+        back = went && s->gathered > 0 && ai->state == npc::NpcAI::Idle;
+    }
+    jobs::gJobs.stop();
+
+    check(went, "утром житель пошёл к спелому растению у колодца");
+    u8 variant = 0;
+    bool still = false;
+    world.forEachFlora({ first.x >> 5, first.z >> 5 }, [&](const world::FloraInstance& f) {
+        if (f.kind == firstKind && f.lx == (first.x & 31) && f.lz == (first.z & 31) && f.y == first.y) {
+            variant = f.variant;
+            still = true;
+        }
+    });
+    check(still && !items::plantPickable(firstKind, variant), "растение сорвано по-настоящему");
+    char m[200];
+    std::snprintf(m, sizeof(m), "сорвал %u из %u за выход", s->gathered, v.plants);
+    check(s->gathered >= 1 && s->gathered <= v.plants && carried, m);
+    std::set<u16> kinds{ v.fiber };
+    for (u16 f : items::gathering().flower) kinds.insert(f);
+    for (u16 b : items::gathering().berry) kinds.insert(b);
+    i64 brought = 0;
+    for (u16 id : kinds) brought += (i64)s->stockOf(id) - (i64)twin.stockOf(id);
+    check(back && picker->carrying.empty() && brought > 0, "вернулся и сдал сорванное на склад");
+    check(s->siteOf(settlement::SiteKind::Thicket)->amount + s->gathered ==
+              twin.siteOf(settlement::SiteKind::Thicket)->amount,
+          "в зарослях — на сорванное меньше");
+
+    // Полночь: сорванное на глазах второй раз не берётся.
+    settlement::Settlement b = twin;
+    const u32 seen = s->gathered;
+    const settlement::Report rs = settlement::advance(*s, 3.0 * DAY + 1.0);
+    const settlement::Report rb = settlement::advance(b, 3.0 * DAY + 1.0);
+    const u32 TH = (u32)settlement::SiteKind::Thicket;
+    check(rs.extracted[TH] + seen == rb.extracted[TH] &&
+              s->siteOf(settlement::SiteKind::Thicket)->amount == b.siteOf(settlement::SiteKind::Thicket)->amount,
+          "полночь добрала только остаток нормы");
+}
+
+// ------------------------------------------------------------
 // Распорядок дня и реакции жителей (этап 3, шаг 3.10)
 // ------------------------------------------------------------
 //

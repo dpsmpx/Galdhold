@@ -678,14 +678,16 @@ u32 workOnce(Settlement& s, Resident& r, u64 day, DayLog& log, std::vector<Event
     return used;
 }
 
-/// Деревня настороже в сутки `day`: житель погиб или умер с голоду за
-/// последние ALARM_DAYS суток (как Settlements::alarmed).
+/// Деревня настороже в сутки `day` (номер, который закроет полночь):
+/// житель погиб или умер с голоду за последние ALARM_DAYS суток. Те же
+/// сутки, что у Settlements::alarmed посреди них: там — номер суток
+/// момента, на единицу меньше.
 bool alarmedOn(const Settlement& s, u64 day) {
     u64 last = 0;
     for (const Event& e : s.journal)
         if ((e.type == EventType::ResidentKilled || e.type == EventType::Starved) && e.day > last)
             last = e.day;
-    return last != 0 && last + ALARM_DAYS > day;
+    return last != 0 && last + ALARM_DAYS >= day;
 }
 
 /// Сбор в свободное время (ROADMAP 3.4.14, шаг 8; решение автора

@@ -4998,6 +4998,11 @@ void testGathering() {
         const auto* gest = reg.get<player::Gesture>(pl.entity());
         check(g.any && g.kind == FloraKind::BerryBush && gest && gest->reach > 0.9f,
               "сбор отмечен для звука, рука тянется");
+        {
+            const std::vector<glm::ivec3> taken = pl.takePlantsTaken();
+            check(taken.size() == 1 && taken[0] == bush && pl.takePlantsTaken().empty(),
+                  "сорванное — и поселениям: место куста, один раз (3.4.14, шаг 8)");
+        }
         check(deltas.totalFloraMods() == 1, "правка в хранилище мира");
         look();
         pl.tryInteract(reg, mgr);
@@ -5032,6 +5037,7 @@ void testGathering() {
         check(variantIn(mgr) == world::FLORA_GONE, "куста нет");
         check(pickups(items::ITEM_STICK) == 2 && pickups(berry) == 0,
               "упали палки, ягод нет — куст был обобран");
+        check(pl.takePlantsTaken().empty(), "обобранный куст срезан — зарослям деревни не в убыль");
         const auto* eq = reg.get<combat::EquippedWeapon>(pl.entity());
         check(eq && eq->wear == 1, "кинжал износился на один");
         check(deltas.totalFloraMods() == 1, "в хранилище — та же правка, теперь «срезан»");
