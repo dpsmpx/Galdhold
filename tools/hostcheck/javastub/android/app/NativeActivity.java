@@ -19,6 +19,7 @@ public class NativeActivity {
     public void runOnUiThread(Runnable r) {}
     public ContentResolver getContentResolver() { return null; }
     public File getFilesDir() { return null; }
+    public File getCacheDir() { return null; }
     public void onWindowFocusChanged(boolean hasFocus) {}
     public Window getWindow() { return null; }
     public Object getSystemService(String name) { return null; }

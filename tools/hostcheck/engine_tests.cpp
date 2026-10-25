@@ -4277,6 +4277,27 @@ void testTomlData() {
         check(allRefused, "«[» без имени таблицы — ошибка разбора с местом, а не падение");
     }
 
+    // ---- Значение массива, начатое концом значения ----
+    //
+    // «[}» и «[[}»: ключ после «=» toml++ 3.4.0 проверял сам, а элемент
+    // массива — нет, и parse_value это лишь утверждал (как выше). Нашёл
+    // фаззинг аудита ИБ (tools/fuzz, вложенные массивы с «}»); правка 3 —
+    // tools/patches/tomlplusplus-3.4.0.patch.
+    {
+        bool allRefused = true;
+        for (const char* text : { "a = [}]\n", "a = [[[}]]]\n", "a = [1, }]\n", "a = [[[[[[}\n" }) {
+            data::Errors err;
+            data::Document doc;
+            allRefused = allRefused && !doc.parse(text, "v.toml", err) && err.count() == 1 &&
+                         err.list()[0].rfind("v.toml:", 0) == 0;
+        }
+        data::Errors ok;
+        data::Document good;
+        check(allRefused && good.parse("a = [[1], [2, 3]]\n", "v.toml", ok) && ok.ok(),
+              "«}» на месте элемента массива — ошибка разбора с местом, а не падение; "
+              "вложенные массивы по-прежнему читаются");
+    }
+
     // ---- Массивы: списки записей и строк ----
     {
         data::Errors err;

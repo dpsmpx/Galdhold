@@ -119,8 +119,8 @@ get() {
         entt)           entt ;;
         # toml++ — разбор файлов контента (решение Р11). Заголовочная,
         # MIT; собирается в одной единице трансляции (src/data/toml.cpp).
-        # Правка — неопределённое поведение на кириллице (в ней же —
-        # подробно).
+        # Правка — три случая неопределённого поведения разбора (в ней
+        # же — подробно).
         tomlplusplus)   pinned "$TP/tomlplusplus" https://github.com/marzer/tomlplusplus.git "$TOML_COMMIT" \
                                "$PROJ/tools/patches/tomlplusplus-3.4.0.patch" ;;
         Vulkan-Headers) pinned "$TP/Vulkan-Headers" https://github.com/KhronosGroup/Vulkan-Headers.git "$VKH_COMMIT" ;;

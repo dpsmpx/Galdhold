@@ -393,6 +393,7 @@ static const char* EN[STR_KEY_COUNT] = {
     /* Transfer_ReadError */  "the file could not be read",
     /* Transfer_WriteError */ "the file could not be written; check free space",
     /* Transfer_BadFile */    "this is not a Galdhold world file, or it is from another version",
+    /* Transfer_TooLarge */   "the world file is too large",
 
     /* Start_NoVulkan */    "The game needs a graphics card with Vulkan 1.1 support, "
                             "and none was found.\n\n"
@@ -809,6 +810,7 @@ static const char* RU[STR_KEY_COUNT] = {
     /* Transfer_ReadError */  "файл не прочитался",
     /* Transfer_WriteError */ "файл не записался — проверьте свободное место",
     /* Transfer_BadFile */    "это не файл мира Galdhold или он другой версии",
+    /* Transfer_TooLarge */   "файл мира слишком большой",
 
     /* Start_NoVulkan */    "Игре нужна видеокарта с поддержкой Vulkan 1.1, "
                             "а такой не нашлось.\n\n"

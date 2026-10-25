@@ -13,6 +13,7 @@
 #include "../world/terrain.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <unordered_map>
 #include <vector>
 
@@ -439,6 +440,11 @@ bool read(save::ByteReader& r, KnownMap& m) {
     for (u32 i = 0; i < tiles; ++i) {
         i32 tx = 0, tz = 0;
         if (!r.i32v(tx) || !r.i32v(tz)) return false;
+        // Плитка — в пределах настоящей карты (TILE_MIN..TILE_MAX): иначе
+        // tx * TILE_CELLS ниже, а дальше рамка × CELL на экране карты
+        // переполняются (нашёл фаззинг аудита ИБ: подобранная координата
+        // из файла).
+        if (tx < TILE_MIN || tx > TILE_MAX || tz < TILE_MIN || tz > TILE_MAX) return false;
         std::vector<u16> t;
         t.reserve(TILE_LEN);
         while (t.size() < (usize)TILE_LEN) {
