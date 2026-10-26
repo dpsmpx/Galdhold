@@ -762,6 +762,38 @@ void testFailedUploadGoesBackToTheQueue() {
           "чанк без квадов в очередь не возвращается");
     check(tail(failed).find("requeueMesh") != std::string::npos,
           "неудавшаяся выгрузка возвращается в очередь");
+
+    // Сорванная выгрузка оставляет прежний меш, и он рисуется дальше —
+    // со своими числами. Число непрозрачных индексов, центр прозрачной
+    // геометрии и номер вокселей нового меша попадают в GpuMesh только
+    // после последнего срыва: иначе прежний буфер читается за краем.
+    const usize up = cr.find("ChunkRenderer::Upload ChunkRenderer::uploadMesh(");
+    check(up != std::string::npos, "ChunkRenderer::uploadMesh на месте");
+    if (up == std::string::npos) return;
+    const usize upEnd = cr.find("\n}\n", up);
+    check(upEnd != std::string::npos, "конец uploadMesh найден");
+    if (upEnd == std::string::npos) return;
+    const std::string mesh = cr.substr(up, upEnd - up);
+    const usize lastFail = mesh.rfind("return Upload::Failed");
+    check(lastFail != std::string::npos, "срывы выгрузки разобраны");
+    if (lastFail == std::string::npos) return;
+    // Пустой меш (ни одного индекса) — тоже успех, и он раньше срывов.
+    const usize empty = mesh.find("if (scratchIndices_.empty())");
+    check(empty != std::string::npos, "пустой меш разобран");
+    if (empty == std::string::npos) return;
+    const usize emptyEnd = mesh.find("return Upload::Done", empty);
+    for (const char* f : { "gm.opaqueIndices = ", "gm.blendCenter = ", "gm.revision = " }) {
+        bool written = false, early = false;
+        for (usize w = mesh.find(f); w != std::string::npos; w = mesh.find(f, w + 1)) {
+            written = true;
+            if (!(w > empty && w < emptyEnd) && w < lastFail) early = true;
+        }
+        check(written && !early,
+              (std::string(f) + "— только когда выгрузка удалась").c_str());
+    }
+    check(mesh.find("gm.opaqueIndices,") == std::string::npos &&
+              mesh.find("&gm.blendCenter") == std::string::npos,
+          "сборка вершин пишет числа не прямо в лежащий меш");
 }
 
 // ------------------------------------------------------------

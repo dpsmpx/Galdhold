@@ -471,14 +471,6 @@ Git и PR (`docs/CHANGELOG.md` — к выпуску и вехам), устро�
 Что из аудита связности отнесено к выпуску и после него —
 `docs/audits/COHERENCE_AUDIT_V1.md`, §3–4.
 
-- `М` **Сорванная загрузка меша чанка — старый меш с новыми числами**
-  (найдено проверяющим 26 октября 2026, до ROADMAP 3.5.10):
-  `ChunkRenderer::uploadMesh` пишет `opaqueIndices` и `blendCenter` в
-  `GpuMesh` до того, как загрузка удалась; сорвётся она на нехватке
-  памяти (`ensureSharedIndices`, `ensureZeroLight`, staging) — прежний
-  меш рисуется (и в тень) с новым числом индексов и может читать за
-  своим буфером. Исправление: писать их вместе с `uploaded`, после
-  успеха.
 - `М` **Хэш дистрибутива Gradle — внести** (аудит ИБ, Б2):
   `gradlew` сверяет архив с `distributionSha256Sum`
   (`gradle/wrapper/gradle-wrapper.properties`), а значения для
