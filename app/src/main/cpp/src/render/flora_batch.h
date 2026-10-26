@@ -5,7 +5,7 @@
  * Растение в чанке — запись в десять байт (world::FloraInstance), а
  * модель у вида одна на весь мир (render/flora_catalog.h). Кадр
  * собирается так: по видимым чанкам записи превращаются в экземпляры
- * по 16 байт, экземпляры раскладываются по мешам (модель × ступень
+ * по 20 байт, экземпляры раскладываются по мешам (модель × ступень
  * детальности), и каждый меш рисуется одним вызовом на все свои
  * экземпляры (render/flora_renderer.h).
  *
@@ -18,19 +18,24 @@
 #include "../core/types.h"
 #include "../world/flora_kinds.h"
 #include "../config/graphics.h"
+#include "../world/block_light.h"
 #include <glm/glm.hpp>
 #include <vector>
 
 namespace render {
 
-/// Экземпляр растения на видеокарте: 16 байт.
+/// Экземпляр растения на видеокарте: 20 байт.
 struct FloraGpuInstance {
     glm::vec3 pos;      ///< основание модели в мире
     /// Байты в порядке чтения видеокартой: поворот (доля оборота),
     /// размер (доля FLORA_MAX_SCALE), гибкость на ветру, оттенок.
     u32       params;
+    /// Свет светильников из сетки (ROADMAP 3.5.10): r, g, b — корень из
+    /// линейной яркости, как у вершины мира (render::VoxelLight); 0 —
+    /// растение в темноте или чанк без света.
+    u32       light = 0;
 };
-static_assert(sizeof(FloraGpuInstance) == 16);
+static_assert(sizeof(FloraGpuInstance) == 20);
 
 /// Наибольший размер экземпляра: байт размера — его доля. Совпадает
 /// с MAX_SCALE в shaders/flora.vert.
@@ -121,7 +126,10 @@ public:
     /// стволе, мелочь сдвинута внутри блока. origin — угол чанка.
     static glm::vec3 basePosition(const glm::vec3& origin, const world::FloraInstance& f);
     /// Растения чанка с началом origin (мировые координаты угла).
-    void addChunk(const glm::vec3& origin, const std::vector<world::FloraInstance>& list);
+    /// light — свет у каждого растения по порядку (ChunkMesh::floraLight);
+    /// nullptr или пусто — без света.
+    void addChunk(const glm::vec3& origin, const std::vector<world::FloraInstance>& list,
+                  const std::vector<world::CornerLight>* light = nullptr);
     /// Разложить по мешам. meshQuads — квадов в каждом меше (номер
     /// модели * FLORA_LODS + ступень): пустые меши
     /// пропускаются, сумма идёт в сводку. nullptr — не пропускать.

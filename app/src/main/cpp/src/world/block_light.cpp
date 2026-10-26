@@ -205,6 +205,19 @@ CornerLight ChunkLight::cell(i32 x, i32 y, i32 z) const {
     return ch(0) | (ch(1) << 8) | (ch(2) << 16);
 }
 
+CornerLight ChunkLight::standing(i32 x, i32 y, i32 z) const {
+    if (!lit()) return 0;
+    const i32 cells[6][3] = { { x, y, z }, { x - 1, y, z }, { x + 1, y, z },
+                              { x, y, z - 1 }, { x, y, z + 1 }, { x, y + 1, z } };
+    const i32* best = cells[0];
+    u8 bestLevel = 0;
+    for (const auto& p : cells) {
+        const u8 l = level(p[0], p[1], p[2]);
+        if (l > bestLevel) { bestLevel = l; best = p; }
+    }
+    return cell(best[0], best[1], best[2]);
+}
+
 void ChunkLight::face(const i32 n[3], i32 u, i32 v, CornerLight out[4]) const {
     if (!lit()) { out[0] = out[1] = out[2] = out[3] = 0; return; }
     // Девять клеток в плоскости перед гранью: (du, dv) от −1 до 1.

@@ -1077,11 +1077,13 @@ int main(int argc, char** argv) {
         d.bindings     = render::FLORA_BINDINGS;
         d.bindingCount = 2;
         d.attrs        = render::FLORA_ATTRS;
-        d.attrCount    = 5;
+        d.attrCount    = render::FLORA_ATTR_COUNT;
         if (!floraPipe.create(dev, shaders, d)) { std::printf("vkcheck: конвейер растений\n"); return 1; }
 
         usize records = 0;
         std::vector<world::FloraInstance> standing;
+        std::vector<world::CornerLight> standingLight;
+        world::ChunkLight floraField;
         floraBatch.begin(eye);
         for (auto& c : chunks) {
             records += c->flora.size();
@@ -1093,8 +1095,13 @@ int main(int argc, char** argv) {
             world::collectBlockModels(voxel, standing);   // факелы — как в игре
             for (const auto& f : c->flora)
                 if (world::floraStillStands(f, voxel)) standing.push_back(f);
+            // Свет светильников у растений — из поля света чанка, как в
+            // игре (MeshLightIo::floraLight, ROADMAP 3.5.10).
+            standingLight.clear();
+            if (world::meshLight() && floraField.compute(*c, nb, nullptr, {}))
+                for (const auto& f : standing) standingLight.push_back(floraField.standing(f.lx, f.y, f.lz));
             floraBatch.addChunk({ (float)c->coord.x * world::CHUNK_SIZE, 0.f,
-                                  (float)c->coord.z * world::CHUNK_SIZE }, standing);
+                                  (float)c->coord.z * world::CHUNK_SIZE }, standing, &standingLight);
         }
         floraBatch.finish(&fq);
         const auto& fin = floraBatch.instances();

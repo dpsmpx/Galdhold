@@ -112,10 +112,11 @@ public:
         }
     }
 
+    /// Растения видимых чанков и свет у каждого (пусто — без света).
     template <class Fn>
     void forEachVisibleFlora(Fn&& fn) const {
         for (const Visible& v : visible_)
-            if (!v.mesh->flora.empty()) fn(v.origin, v.mesh->flora);
+            if (!v.mesh->flora.empty()) fn(v.origin, v.mesh->flora, v.mesh->floraLight);
     }
 
     /// Метрики
@@ -179,6 +180,9 @@ private:
         /// Растения, видимые при этих вокселях: забираются из
         /// ChunkMesh::flora вместе с квадами. Рисует их FloraRenderer.
         std::vector<world::FloraInstance> flora;
+        /// Свет светильников у каждого растения (ChunkMesh::floraLight);
+        /// у чанка без света — пуст.
+        std::vector<world::CornerLight> floraLight;
     };
     struct ChunkGpu {
         GpuMesh                        mesh;

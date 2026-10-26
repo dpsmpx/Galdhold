@@ -33,6 +33,7 @@
 #include "render/shadow_map.h"
 #include "render/flora_models.h"
 #include "render/flora_batch.h"
+#include "render/flora_pipeline.h"
 #include "render/item_renderer.h"
 #include "ui/ui_atlas.h"
 #include "ui/game_atlas.h"

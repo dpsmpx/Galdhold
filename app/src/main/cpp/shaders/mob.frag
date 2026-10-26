@@ -9,6 +9,12 @@ precision highp int;
 layout(location = 0) in vec4 vColor;
 layout(location = 1) in vec3 vNormal;
 layout(location = 2) in vec3 vWorldPos;
+// Свет светильников из сетки, корнем из яркости (у растений, flora.vert;
+// у существ — нули) и какие точечные источники светят (бит i —
+// источник i): растению — только несомые, модели — те, от которых её не
+// закрывает стена (render::ModelLighting).
+layout(location = 3) in vec3 vBaked;
+layout(location = 4) flat in uint vLights;
 
 layout(set = 0, binding = 0) uniform CameraUbo {
     mat4 viewProj;
@@ -79,6 +85,7 @@ vec3 pointLights(highp vec3 P, vec3 N, float occl) {
     int n = int(cam.lightInfo.x + 0.5);
     vec3 sum = vec3(0.0);
     for (int i = 0; i < n; ++i) {
+        if ((vLights & (1u << uint(i))) == 0u) continue;
         highp vec3 d = cam.lightPos[i].xyz - P;
         highp float r = cam.lightPos[i].w;
         highp float d2 = dot(d, d);
@@ -199,7 +206,7 @@ void main() {
     float rimB  = 1.0 - clamp(dot(N, normalize(toEye)), 0.0, 1.0);
     float rim   = rimB * rimB * rimB;
 
-    vec3 torch = pointLights(vWorldPos, N, 1.0);
+    vec3 torch = pointLights(vWorldPos, N, 1.0) + vBaked * vBaked;
     vec3 lit = toLinear(vColor.rgb) * (faceLight * (ambient + sun + torch))
              + skyLin * rim * 0.22;
     // Плечо нужно из-за подсветки края: она прибавляется поверх

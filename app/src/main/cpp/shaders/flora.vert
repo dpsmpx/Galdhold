@@ -2,7 +2,7 @@
 // Растения и мелкие природные вещи: общие модели из мелких вокселей,
 // по экземпляру на растение (render/flora_renderer.h).
 //
-// Экземпляр — 16 байт: где стоит и четыре байта параметров. Поворот
+// Экземпляр — 20 байт: где стоит, четыре байта параметров и свет. Поворот
 // только вокруг вертикали — растения стоят, а не лежат, — и
 // кватернион тут был бы лишним весом в буфере, который пишется
 // каждый кадр. Фрагментный шейдер — mob.frag: растения освещаются так
@@ -16,6 +16,9 @@ layout(location = 3) in vec3 iPos;        // основание в мире
 // x — поворот (доля оборота), y — размер (доля FLORA_MAX_SCALE),
 // z — гибкость на ветру, w — оттенок (0.5 — как есть).
 layout(location = 4) in vec4 iParams;
+// Свет светильников из сетки чанка (ROADMAP 3.5.10): rgb — корень из
+// линейной яркости в клетке, где растение стоит (world::ChunkLight::standing).
+layout(location = 5) in vec4 iLight;
 
 layout(set = 0, binding = 0) uniform CameraUbo {
     mat4 viewProj;
@@ -68,6 +71,11 @@ layout(set = 0, binding = 0) uniform CameraUbo {
 layout(location = 0) out vec4 vColor;
 layout(location = 1) out vec3 vNormal;
 layout(location = 2) out vec3 vWorldPos;
+// Свет светильников из сетки, погашенный за дальностью света, — корень
+// из яркости, как у ландшафта (voxel.vert); у существ — нули.
+layout(location = 3) out vec3 vBaked;
+// Какие точечные источники светят: бит i — источник i (mob.frag).
+layout(location = 4) flat out uint vLights;
 
 // Совпадает с render::FLORA_MAX_SCALE.
 const float MAX_SCALE = 1.5;
@@ -96,4 +104,15 @@ void main() {
     vNormal   = n;
     vColor    = vec4(inColor.rgb * (0.8 + iParams.w * 0.4), 1.0);
     vWorldPos = world;
+
+    // Свет светильников — из сетки, как у земли под растением: виден на
+    // всей дальности света и за ней гаснет (voxel.vert). Из точечных —
+    // только несомые, первые lightInfo.y: светильники уже в сетке.
+    float far  = length(iPos.xz - cam.cameraPos.xz);
+    float fade = cam.lightInfo.z > 0.0
+               ? 1.0 - smoothstep(cam.lightInfo.z - cam.lightInfo.w, cam.lightInfo.z, far)
+               : 0.0;
+    vBaked  = iLight.rgb * fade;
+    uint carried = uint(cam.lightInfo.y + 0.5);
+    vLights = carried >= 32u ? 0xFFFFFFFFu : (1u << carried) - 1u;
 }

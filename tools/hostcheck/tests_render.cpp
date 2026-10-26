@@ -3327,6 +3327,26 @@ void testTorchesLightTheDark() {
                 check(!own->lightNearY(F), "и света у площадки снова нет");
             }
 
+            // Существа: точечный свет, но сквозь стены — нет.
+            {
+                const render::PointLight torchLight =
+                    render::LightField::lightOfBlock(world::TORCH, { tx, F, tz });
+                render::ModelLighting ml;
+                ml.world = &world;
+                ml.lights = &torchLight;
+                ml.count = 1;
+                const glm::vec3 at{ (f32)tx + 4.5f, (f32)F + 0.5f, (f32)tz + 0.5f };
+                check(ml.seen(at) == 1u, "модель на открытом месте факел видит");
+                world.setVoxel(tx + 2, F, tz, world::STONE);
+                check(ml.seen(at) == 0u, "за камнем — нет: сквозь стену свет не светит");
+                world.setVoxel(tx + 2, F, tz, world::AIR);
+                const glm::vec3 far{ (f32)tx + 30.5f, (f32)F + 0.5f, (f32)tz + 0.5f };
+                check(ml.seen(far) == 0u, "и дальше радиуса — не светит");
+                render::ModelLighting none;
+                check(none.seen(at) == ~0u, "без мира и источников — все биты");
+                settle();
+            }
+
             // Источники не блоком: тот же список — ничего не стоит.
             const world::LightSeed fire{ { tx, F, tz }, world::FireField::LIGHT_FUEL,
                                          world::FireField::LIGHT_COLOR };
@@ -3664,6 +3684,67 @@ void testBakedLight() {
         for (const auto& q : quads) anyLight |= (q.light[0] | q.light[1] | q.light[2] | q.light[3]) != 0;
         world::setMeshLight(true);
         check(io.seeds == 0 && !anyLight, "свет выключен — в сетке его нет");
+    }
+
+    // ---- 5а. Растения — свет из сетки (ответ автора 26 октября 2026) ----
+    {
+        auto c = floorWithTorch(16, 16);
+        std::vector<world::FloraInstance> plants(2);
+        plants[0].lx = 18; plants[0].lz = 16; plants[0].y = 10; plants[0].kind = world::FloraKind::Grass;
+        plants[1].lx = 1;  plants[1].lz = 1;  plants[1].y = 10; plants[1].kind = world::FloraKind::Grass;
+        std::vector<world::CornerLight> fl;
+        std::vector<world::Quad> quads;
+        world::MeshLightIo io;
+        io.flora = plants;
+        io.floraLight = &fl;
+        world::buildGreedyMesh(*c, nb, quads, &io);
+        check(fl.size() == plants.size(), "у каждого растения свой свет");
+        check(fl.size() == 2 && fl[0] != 0 && fl[1] == 0,
+              "трава у факела освещена, в дальнем углу — нет");
+
+        auto dark = floorWithTorch(-1, 0);
+        world::buildGreedyMesh(*dark, nb, quads, &io);
+        check(fl.empty(), "у чанка без света списка нет");
+
+        // Свет доезжает до экземпляра на видеокарте.
+        render::FloraBatch b;
+        b.beginOrtho(32.f);
+        const std::vector<world::CornerLight> two = { 0x00102030u, 0u };
+        b.addChunk({ 0.f, 0.f, 0.f }, plants, &two);
+        b.finish(nullptr);
+        bool got = false;
+        for (const auto& inst : b.instances()) got |= inst.light == 0x00102030u;
+        check(got, "экземпляр растения несёт свет своей клетки");
+        check(sizeof(render::FloraGpuInstance) == 20 &&
+              render::FLORA_ATTR_COUNT == 6 && render::FLORA_ATTRS[5].location == 5 &&
+              render::FLORA_ATTRS[5].offset == offsetof(render::FloraGpuInstance, light),
+              "конвейер растений читает свет пятым входом");
+
+        const std::string fv = readSource("app/src/main/cpp/shaders/flora.vert");
+        const std::string mf = readSource("app/src/main/cpp/shaders/mob.frag");
+        check(fv.find("layout(location = 5) in vec4 iLight;") != std::string::npos &&
+              fv.find("vBaked  = iLight.rgb * fade;") != std::string::npos,
+              "растения гасят свет сетки за дальностью света, как земля");
+        check(fv.find("(1u << carried) - 1u") != std::string::npos,
+              "из точечных растениям — только несомые");
+        check(mf.find("pointLights(vWorldPos, N, 1.0) + vBaked * vBaked") != std::string::npos &&
+              mf.find("(vLights & (1u << uint(i))) == 0u") != std::string::npos,
+              "mob.frag: свет сетки плюс точечные — по маске");
+    }
+
+    // ---- 5б. Существа: точечный свет, но не сквозь стены ----
+    {
+        check(render::VOXMODEL_ATTR_COUNT == 9 && render::VOXMODEL_ATTRS[8].location == 8 &&
+              render::VOXMODEL_ATTRS[8].format == VK_FORMAT_R32_UINT &&
+              render::VOXMODEL_ATTRS[8].offset == offsetof(render::VoxelModelInstance, lights),
+              "у экземпляра модели — маска видимых источников");
+        render::VoxelModelInstance inst{};
+        check(inst.lights == ~0u, "по умолчанию светят все: старые пути не темнеют");
+        const std::string vm = readSource("app/src/main/cpp/src/render/voxel_model_renderer.cpp");
+        const std::string rs = readSource("app/src/main/cpp/src/render/render_system.cpp");
+        check(vm.find("lighting_->seen(") != std::string::npos &&
+              rs.find("lf.lighting      = &modelLighting_;") != std::string::npos,
+              "маску ставит рендер моделей по источникам кадра");
     }
 
     // ---- 6. Дальность света — по «Детализации объектов» ----

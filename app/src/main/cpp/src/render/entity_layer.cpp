@@ -49,6 +49,11 @@ void EntityLayer::prepare(vk::Context& ctx, const SceneLayerFrame& f) {
     mob_.setDrawRange(f.range);
     npc_.setDrawRange(f.range);
     item_.setDrawRange(f.range);
+    // Свет моделям — не сквозь стены (ROADMAP 3.5.10).
+    mob_.modelRenderer().setLighting(f.lighting);
+    npc_.modelRenderer().setLighting(f.lighting);
+    item_.modelRenderer().setLighting(f.lighting);
+    proj_.modelRenderer().setLighting(f.lighting);
 
     mob_.rebuild(*f.registry, f.timeSec, f.alpha);
     mob_.upload(ctx);

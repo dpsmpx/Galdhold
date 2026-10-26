@@ -315,18 +315,22 @@ void VoxelWorld::jobMesh(void* data) {
         meshArena.reset();
         std::pmr::vector<Quad> quads{ &meshRes };
 
-        buildGreedyMesh(*c, nb, quads, &light);
-        c->lightSpan.store(light.seeds > 0 ? packLightSpan(light.yLo, light.yHi) : NO_LIGHT_SPAN,
-                           std::memory_order_relaxed);
-
         // Растения и модели — те, что стоят при нынешних вокселях:
         // срубленное дерево, вскопанная из-под травы земля, вода на
         // месте цветка отсеиваются здесь, по тем же вокселям, что и меш.
+        // До меша: свет у растений — из того же поля света, что у граней.
         static thread_local std::vector<FloraInstance> flora;
+        static thread_local std::vector<CornerLight>   floraLight;
         flora.clear();
         mgr->source_->models(*c, nb, flora);
         // Сорванное (editFlora) не рисуется, что бы ни вернул источник.
         std::erase_if(flora, [](const FloraInstance& f) { return f.variant == FLORA_GONE; });
+        light.flora = flora;
+        light.floraLight = &floraLight;
+
+        buildGreedyMesh(*c, nb, quads, &light);
+        c->lightSpan.store(light.seeds > 0 ? packLightSpan(light.yLo, light.yHi) : NO_LIGHT_SPAN,
+                           std::memory_order_relaxed);
 
         std::lock_guard mlk(c->meshMutex);
 
@@ -346,6 +350,7 @@ void VoxelWorld::jobMesh(void* data) {
         // Копия в обычный vector: меш переживает арену воркера.
         c->mesh.quads.assign(quads.begin(), quads.end());
         c->mesh.flora.assign(flora.begin(), flora.end());
+        c->mesh.floraLight.assign(floraLight.begin(), floraLight.end());
         c->mesh.revision = ctx->version;
         c->mesh.built    = true;
         c->mesh.ready.store(true, std::memory_order_release);

@@ -106,6 +106,10 @@ struct MeshLightIo {
     /// Свет не считать вовсе, даже если он включён: изометрическому
     /// снимку он не нужен (там его гасит шейдер), а квады он дробит.
     bool skip = false;
+    /// Растения чанка: свет клетки, где стоит каждое (render::FloraGpuInstance),
+    /// — в floraLight, по порядку; у чанка без света floraLight пуст.
+    std::span<const FloraInstance> flora;
+    std::vector<CornerLight>*      floraLight = nullptr;
     u32 seeds = 0;                      ///< выход: источников в поле с каймой
     i32 yLo = 1, yHi = 0;               ///< выход: высоты поля (ChunkLight::yLo)
 };
@@ -121,6 +125,9 @@ struct ChunkMesh {
     /// под которыми цела земля и у деревьев — ствол. Живут до выгрузки,
     /// как и квады: рендер забирает список к себе.
     std::vector<FloraInstance> flora;
+    /// Свет светильников у каждого растения flora, по порядку (ROADMAP
+    /// 3.5.10, MeshLightIo::floraLight); у чанка без света — пуст.
+    std::vector<CornerLight> floraLight;
     std::atomic<bool>  ready{false};   ///< есть неотправленные на GPU данные
     u64                revision = 0;   ///< Chunk::version на момент построения
     bool               built = false;  ///< quads заполнены хотя бы раз

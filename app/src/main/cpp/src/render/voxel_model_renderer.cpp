@@ -3,6 +3,7 @@
  * @brief Рендер: воксельные модели из мелких вокселей, по экземпляру на вещь.
  */
 #include "voxel_model_renderer.h"
+#include "lights.h"
 #include "../core/log.h"
 #include <algorithm>
 #include <utility>
@@ -130,6 +131,22 @@ void VoxelModelRenderer::upload(vk::Context& ctx) {
     pending_.erase(std::remove_if(pending_.begin(), pending_.end(),
                                   [&](const auto& p) { return meshes_.empty(p.first); }),
                    pending_.end());
+    // Свет — от тех источников, что видят модель: сквозь стены он не
+    // светит (ROADMAP 3.5.10). Маска — по клетке над началом модели:
+    // части одного существа почти всегда в одной-двух клетках.
+    if (lighting_) {
+        seen_.clear();
+        for (auto& [model, inst] : pending_) {
+            const glm::ivec3 cell = glm::ivec3(glm::floor(inst.pos + glm::vec3(0.f, 0.1f, 0.f)));
+            auto it = std::find_if(seen_.begin(), seen_.end(),
+                                   [&](const auto& s) { return s.first == cell; });
+            if (it == seen_.end()) {
+                seen_.push_back({ cell, lighting_->seen(glm::vec3(cell) + glm::vec3(0.5f)) });
+                it = seen_.end() - 1;
+            }
+            inst.lights = it->second;
+        }
+    }
     batch(pending_, sorted_, draws_);
     instanceCount_ = (u32)sorted_.size();
     // Прозрачные модели — в свои вызовы, после неба (renderBlended).

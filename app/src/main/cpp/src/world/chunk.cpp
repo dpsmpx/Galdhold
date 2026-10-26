@@ -520,6 +520,16 @@ u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
         light->seeds = lit ? lightField.seeds() : 0;
         light->yLo = lit ? lightField.yLo() : 1;
         light->yHi = lit ? lightField.yHi() : 0;
+        // Растения — свет клетки, где стоят (ChunkLight::standing), как
+        // грань — свет клетки перед собой.
+        if (light->floraLight) {
+            light->floraLight->clear();
+            if (lit) {
+                light->floraLight->reserve(light->flora.size());
+                for (const FloraInstance& f : light->flora)
+                    light->floraLight->push_back(lightField.standing(f.lx, f.y, f.lz));
+            }
+        }
     }
 
     for (u8 face = 0; face < 6; ++face) {

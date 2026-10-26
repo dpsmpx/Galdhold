@@ -236,6 +236,10 @@ private:
 
     Camera                camera_;
     LightField            lights_;
+    /// Источники кадра — те, что ушли в камеру, — и какие из них видят
+    /// модели (SceneLayerFrame::lighting).
+    PointLight            frameLights_[MAX_GPU_LIGHTS]{};
+    ModelLighting         modelLighting_{};
 
     SceneLayer*           layer_ = nullptr;
     config::EngineSettings* settings_ = nullptr;

@@ -23,6 +23,8 @@
 namespace render {
 
 /// Что нужно слою, чтобы собрать экземпляры кадра.
+struct ModelLighting;
+
 struct SceneLayerFrame {
     ecs::Registry* registry = nullptr;
     /// Монотонное время кадра: дыхание, мерцание.
@@ -38,6 +40,9 @@ struct SceneLayerFrame {
     /// Куда смотрит камера, радианы: поворот (как orient::yawFromDirection)
     /// и наклон, вверх — больше нуля.
     f32 eyeYaw = 0.f, eyePitch = 0.f;
+    /// Какие источники света кадра видят модели (render/lights.h): слой
+    /// отдаёт его своим VoxelModelRenderer (setLighting). nullptr — все.
+    const ModelLighting* lighting = nullptr;
 };
 
 class SceneLayer {

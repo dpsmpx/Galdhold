@@ -144,6 +144,7 @@ ChunkRenderer::Upload ChunkRenderer::uploadMesh(vk::Context& ctx,
         // встанет в очередь заново, список у чанка должен остаться.
         // Отпускается он вместе с квадами (releaseQuads).
         gm.flora = chunk.mesh.flora;
+        gm.floraLight = chunk.mesh.floraLight;
         chunk.mesh.ready.store(false, std::memory_order_release);
     }
 
@@ -306,6 +307,7 @@ static void releaseQuads(world::Chunk& chunk) {
     chunk.mesh.built = false;
     std::vector<world::Quad>().swap(chunk.mesh.quads);
     std::vector<world::FloraInstance>().swap(chunk.mesh.flora);
+    std::vector<world::CornerLight>().swap(chunk.mesh.floraLight);
 }
 
 // ============================================================
