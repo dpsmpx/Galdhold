@@ -164,9 +164,17 @@ bool validPartName(const std::string& name) {
 
 SaveStatus writeCatalog(const std::string& dir, const SlotMeta& meta,
                         const std::vector<CatalogPart>& parts,
-                        CatalogWriteStats* stats, bool commit)
+                        CatalogWriteStats* stats, bool commit, u64 maxBytes)
 {
     CatalogWriteStats st;
+    // Сумма — до первого файла: отказ не оставляет на диске ничего.
+    u64 total = 0;
+    for (const CatalogPart& p : parts) total += p.body.size();
+    if (total > maxBytes) {
+        LOGE("Каталог %s: мир %llu байт — больше предела %llu", dir.c_str(),
+             (unsigned long long)total, (unsigned long long)maxBytes);
+        return SaveStatus::WriteError;
+    }
     if (!sys::makeDir(dir.c_str())) {
         LOGE("Каталог %s не создан", dir.c_str());
         return SaveStatus::WriteError;
@@ -275,7 +283,7 @@ bool readCatalogMeta(const std::string& dir, SlotMeta& out) {
 }
 
 SaveStatus readCatalog(const std::string& dir, u32 expectedVersion,
-                       SlotMeta& meta, std::vector<CatalogPart>& parts)
+                       SlotMeta& meta, std::vector<CatalogPart>& parts, u64 maxBytes)
 {
     parts.clear();
     Manifest m;
@@ -284,6 +292,17 @@ SaveStatus readCatalog(const std::string& dir, u32 expectedVersion,
         return exists ? SaveStatus::CorruptedData : SaveStatus::FileNotFound;
     meta = m.meta;
     if (meta.version != expectedVersion) return SaveStatus::UnsupportedVersion;
+
+    // Сумма по манифесту — до первой части. Каждое тело потом сверяется
+    // с размером из манифеста, так что в памяти больше суммы не будет
+    // (плюс одна часть, которая не сошлась).
+    u64 total = 0;
+    for (const Entry& e : m.entries) total += e.size;
+    if (total > maxBytes) {
+        LOGE("Каталог %s: мир %llu байт — больше предела %llu", dir.c_str(),
+             (unsigned long long)total, (unsigned long long)maxBytes);
+        return SaveStatus::CorruptedData;
+    }
 
     parts.reserve(m.entries.size());
     for (const Entry& e : m.entries) {

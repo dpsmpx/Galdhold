@@ -4711,6 +4711,35 @@ void testWorldCatalog() {
     check(save::readCatalog(dir, 6, back, got) == save::SaveStatus::UnsupportedVersion,
           "чужая версия тел — честный отказ");
 
+    // Предел суммы тел (CATALOG_MAX_BYTES; здесь — малый, в байтах
+    // этого мира): мир читается целиком, и подобранный каталог из
+    // тысяч сжатых частей не должен просить гигабайты.
+    {
+        const u64 total = 300 + 900 + 5000 + 7000;
+        std::vector<std::string> was;
+        sys::listDir(dir.c_str(), was);
+        std::sort(was.begin(), was.end());
+        std::vector<save::CatalogPart> bigger = parts;
+        bigger[0].body = bytes(301, 1);
+        check(save::writeCatalog(dir, meta, bigger, &st, true, total) ==
+                  save::SaveStatus::WriteError,
+              "мир больше предела не пишется");
+        std::vector<std::string> now;
+        sys::listDir(dir.c_str(), now);
+        std::sort(now.begin(), now.end());
+        check(now == was && save::readCatalog(dir, 5, back, got) == save::SaveStatus::Ok &&
+                  got[0].body == parts[0].body,
+              "и на диске не тронуто ничего — прежний мир цел");
+        check(save::readCatalog(dir, 5, back, got, total - 1) ==
+                  save::SaveStatus::CorruptedData && got.empty(),
+              "сумма по манифесту больше предела — отказ до чтения частей");
+        check(save::readCatalog(dir, 5, back, got, total) == save::SaveStatus::Ok &&
+                  got.size() == 4,
+              "ровно предел — читается");
+        check(save::CATALOG_MAX_BYTES >= 4 * save::SAVE_PART_MAX_BYTES,
+              "предел мира — несколько частей наибольшего размера");
+    }
+
     // Меняется один регион — пишется один файл, старый убирается.
     parts[2].body[100] ^= 0x55;
     check(save::writeCatalog(dir, meta, parts, &st) == save::SaveStatus::Ok &&
