@@ -4890,11 +4890,19 @@ void testModelsAreVoxelsEverywhere() {
         for (i32 z = 0; z < world::CHUNK_SIZE; ++z)
             for (i32 x = 0; x < world::CHUNK_SIZE; ++x)
                 chunk->draft()[world::chunkIndex(x, 10, z)] = world::STONE;
+        // Геометрия — без света в сетке: свет факела дробит пол на квады
+        // (ROADMAP 3.5.10, testBakedLight), а граней он не добавляет.
+        world::setMeshLight(false);
         const u32 bare = world::buildGreedyMesh(*chunk, nb, quads);
         chunk->draft()[world::chunkIndex(7, 11, 9)] = world::TORCH;
         const u32 lit = world::buildGreedyMesh(*chunk, nb, quads);
+        world::setMeshLight(true);
         std::snprintf(m, sizeof(m), "квадов без факела %u, с факелом %u", bare, lit);
         check(bare == lit, m);
+        world::buildGreedyMesh(*chunk, nb, quads);
+        bool torchFace = false;
+        for (const auto& q : quads) torchFace |= q.v0.block == world::TORCH;
+        check(!torchFace, "и со светом ни одной грани факела в сетке нет");
 
         std::vector<world::FloraInstance> placed;
         auto voxel = [&](i32 x, i32 y, i32 z) -> u16 {
