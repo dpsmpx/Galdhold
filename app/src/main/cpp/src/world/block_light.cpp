@@ -225,12 +225,16 @@ void ChunkLight::face(const i32 n[3], i32 u, i32 v, CornerLight out[4]) const {
             sum[k][0] = s[0] * (u32)l; sum[k][1] = s[1] * (u32)l; sum[k][2] = s[2] * (u32)l;
         }
     // Угол — четыре клетки вокруг него: центр, по ребру u, по ребру v и
-    // диагональ (как у открытости неба, chunk.cpp, faceSky).
+    // диагональ (как у открытости неба, chunk.cpp, faceSky). Диагональ —
+    // только если открыто хотя бы одно ребро: между двумя стенами,
+    // стоящими углом, свет не просачивается.
     auto corner = [&](i32 su, i32 sv) -> CornerLight {
         const i32 ks[4] = { 4, 4 + su, 4 + sv * 3, 4 + sv * 3 + su };
+        const bool diag = ok[ks[1]] || ok[ks[2]];
         u32 r = 0, g = 0, b = 0, cnt = 0;
-        for (const i32 k : ks) {
-            if (!ok[k]) continue;
+        for (i32 j = 0; j < 4; ++j) {
+            const i32 k = ks[j];
+            if (!ok[k] || (j == 3 && !diag)) continue;
             r += sum[k][0]; g += sum[k][1]; b += sum[k][2]; ++cnt;
         }
         const u32 den = cnt * (u32)LIGHT_MAX;

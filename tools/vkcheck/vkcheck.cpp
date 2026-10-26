@@ -1008,6 +1008,9 @@ int main(int argc, char** argv) {
 
     // Угол обзора и каскады теней — тем же расчётом, что в игре.
     cam.setFov(gfx.fov);
+    // Дальность света в сетке — как в игре (RenderSystem::prepareFrame).
+    cam.setMeshLightRange(config::meshLightRange(gfx.lights, gfx.objectDetailNow()),
+                          config::MESH_LIGHT_FADE);
     render::ShadowSetup shadowSetup;
     if (shadowLayers && cam.toUbo(FRAME_TIME_SEC).sunLight.w > 0.01f) {
         render::ShadowView sv;

@@ -656,7 +656,11 @@ bool IsoSnapshot::buildOneMesh(world::VoxelWorld& world, usize index) {
         nb.nxnz = ready(nxnz); nb.pxnz = ready(pxnz);
         nb.nxpz = ready(nxpz); nb.pxpz = ready(pxpz);
 
-        world::buildGreedyMesh(*self, nb, scratchQuads_);
+        // Свет светильников снимку не нужен (lightInfo — нули): квады им
+        // не дробятся.
+        world::MeshLightIo noLight;
+        noLight.skip = true;
+        world::buildGreedyMesh(*self, nb, scratchQuads_, &noLight);
         clipQuadsToBox(req_.area, yMin_, c, scratchQuads_);
         appendAreaWalls(*self, c, scratchQuads_);
         meshes_[index].origin = glm::vec3((f32)(c.x * world::CHUNK_SIZE), 0.f,

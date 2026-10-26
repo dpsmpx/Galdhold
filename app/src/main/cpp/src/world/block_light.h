@@ -75,6 +75,10 @@ public:
     /// Сколько источников дошло до поля в последнем compute.
     u32 seeds() const { return seeds_; }
     bool lit() const { return seeds_ > 0; }
+    /// Высоты поля: от источников на полный путь света. Правка вокселя
+    /// вне них свет поля не меняет.
+    i32 yLo() const { return y0_; }
+    i32 yHi() const { return y0_ + height_ - 1; }
 
     /// Уровень света в клетке (координаты чанка), вне поля — 0.
     u8 level(i32 x, i32 y, i32 z) const;

@@ -3296,8 +3296,8 @@ void testTorchesLightTheDark() {
             const std::shared_ptr<world::Chunk> west = world.findChunk(cx - 1, cz);
             check(own && west, "чанк площадки и его сосед с запада построены");
             if (own && west) {
-                check(!own->lightNear.load(),
-                      "до площадки свет не доходит: правка в ней соседей не трогает");
+                check(!own->lightNearY(F),
+                      "на высоте площадки свет не доходит: правка в ней соседей не трогает");
                 u64 before = west->meshSeq.load();
                 world.setVoxel(tx, F, tz, world::STONE);
                 world.setVoxel(tx, F, tz, world::AIR);
@@ -3309,8 +3309,10 @@ void testTorchesLightTheDark() {
                 check(west->meshSeq.load() > before,
                       "факел в 11 блоках от края — сосед перестраивается");
                 settle();
-                check(own->lightNear.load() && west->lightNear.load(),
+                check(own->lightNearY(F) && west->lightNearY(F),
                       "и после меша свет у обоих чанков есть");
+                check(!own->lightNearY(F + world::LIGHT_MAX + 2) && !own->lightNearY(F - world::LIGHT_MAX - 2),
+                      "но только на высотах света: выше и ниже правка соседей не трогает");
 
                 before = west->meshSeq.load();
                 world.setVoxel(tx + 2, F, tz, world::STONE);
@@ -3322,7 +3324,7 @@ void testTorchesLightTheDark() {
                 world.setVoxel(tx, F, tz, world::AIR);
                 check(west->meshSeq.load() > before, "сломанный факел — сосед гаснет заново");
                 settle();
-                check(!own->lightNear.load(), "и света у площадки снова нет");
+                check(!own->lightNearY(F), "и света у площадки снова нет");
             }
 
             // Источники не блоком: тот же список — ничего не стоит.
@@ -3554,6 +3556,29 @@ void testBakedLight() {
         check(f.level(21, 10, 18) == TL - 7, "и за угол он заходит, слабея по пути");
     }
 
+    // ---- 2а. Угол грани: между двумя стенами углом свет не просачивается ----
+    {
+        // Пол освещён; клетка (20, 10, 20) отгорожена со всех сторон —
+        // стенами (21, 10, 20) и (20, 10, 21), стенами по x = 19 и z = 19 и
+        // сводом, а диагональная клетка (21, 10, 21) светлая.
+        auto c = floorWithTorch(24, 24);
+        c->draft()[world::chunkIndex(21, 10, 20)] = world::STONE;
+        c->draft()[world::chunkIndex(20, 10, 21)] = world::STONE;
+        c->draft()[world::chunkIndex(20, 11, 20)] = world::STONE;   // и свод над ней
+        for (i32 z = 10; z <= 30; ++z) c->draft()[world::chunkIndex(19, 10, z)] = world::STONE;
+        for (i32 x = 10; x <= 30; ++x) c->draft()[world::chunkIndex(x, 10, 19)] = world::STONE;
+        world::ChunkLight f;
+        f.compute(*c, nb, c->draftData(), none);
+        check(f.level(20, 10, 20) == 0 && f.level(21, 10, 21) > 0,
+              "клетка за стенами углом тёмная, диагональная — светлая");
+        // Верх пола под клеткой (20, 10, 20): клетка перед гранью — она,
+        // оси грани — X и Z. Угол +X+Z смотрит на две стены и диагональ.
+        const i32 n[3] = { 20, 10, 20 };
+        world::CornerLight out[4];
+        f.face(n, 0, 2, out);
+        check(out[2] == 0, "угол у двух стен свет диагонали не берёт");
+    }
+
     // ---- 3. Свет заходит в соседний чанк ----
     {
         auto a = floorWithTorch(31, 16);
@@ -3607,7 +3632,13 @@ void testBakedLight() {
             const f32 cx = q.v0.pos.x + 0.5f * (q.du.x + q.dv.x);
             const f32 cz = q.v0.pos.z + 0.5f * (q.du.z + q.dv.z);
             if (any && std::fabs(cx - 16.5f) < 2.f && std::fabs(cz - 16.5f) < 2.f) ++bright;
-            if (!any && (cx < 1.f || cz < 1.f)) ++darkFar;
+            // Квад, что накрывает угловую клетку (0, 0): до неё от факела
+            // 32 блока пути — темно.
+            const f32 x0 = std::min(q.v0.pos.x, q.v0.pos.x + q.du.x + q.dv.x);
+            const f32 x1 = std::max(q.v0.pos.x, q.v0.pos.x + q.du.x + q.dv.x);
+            const f32 z0 = std::min(q.v0.pos.z, q.v0.pos.z + q.du.z + q.dv.z);
+            const f32 z1 = std::max(q.v0.pos.z, q.v0.pos.z + q.du.z + q.dv.z);
+            if (!any && x0 < 0.5f && x1 > 0.5f && z0 < 0.5f && z1 > 0.5f) ++darkFar;
         }
         std::snprintf(m, sizeof(m), "верх пола: %zu квад без света, %zu со светом", topFlat, topLit);
         check(topFlat == 1 && topLit > topFlat, m);

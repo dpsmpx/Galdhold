@@ -514,9 +514,13 @@ u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
     // Поле света чанка с каймой из соседей. Один раз на чанк, как и
     // глубина воды: выключили посреди — этот меш закажут заново.
     static thread_local ChunkLight lightField;
-    const bool lit = meshLight() &&
+    const bool lit = meshLight() && !(light && light->skip) &&
         lightField.compute(chunk, nb, vol.raw, light ? light->extra : std::span<const LightSeed>{});
-    if (light) light->seeds = lit ? lightField.seeds() : 0;
+    if (light) {
+        light->seeds = lit ? lightField.seeds() : 0;
+        light->yLo = lit ? lightField.yLo() : 1;
+        light->yHi = lit ? lightField.yHi() : 0;
+    }
 
     for (u8 face = 0; face < 6; ++face) {
         const FaceAxes ax = FACES[face];

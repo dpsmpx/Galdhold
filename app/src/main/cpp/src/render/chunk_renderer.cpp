@@ -86,11 +86,13 @@ bool ChunkRenderer::ensureZeroLight(VkCommandBuffer cmd, u64 bytes) {
     if (zeroLight_.handle() != VK_NULL_HANDLE && zeroLight_.size() >= bytes) return true;
     // С запасом: буфер растёт редко, по самому большому мешу без света.
     u64 cap = std::max<u64>(bytes + bytes / 2, 256u * 1024u);
-    if (zeroLight_.handle() != VK_NULL_HANDLE) {
-        cap = std::max(cap, zeroLight_.size() * 2);
-        retire(zeroLight_);
-    }
-    if (!zeroLight_.create(dev_, phys_, cap, vk::BufferUsage::Vertex, false)) return false;
+    if (zeroLight_.handle() != VK_NULL_HANDLE) cap = std::max(cap, zeroLight_.size() * 2);
+    // Сначала новый, потом отставка прежнего: не выйдет создать — меши
+    // без света рисуются со старым, а не с пустым.
+    vk::Buffer grown;
+    if (!grown.create(dev_, phys_, cap, vk::BufferUsage::Vertex, false)) return false;
+    retire(zeroLight_);
+    zeroLight_ = grown;
     vkCmdFillBuffer(cmd, zeroLight_.handle(), 0, VK_WHOLE_SIZE, 0u);
     return true;
 }
@@ -234,9 +236,15 @@ ChunkRenderer::Upload ChunkRenderer::uploadMesh(vk::Context& ctx,
     }
 
     if (lit && gm.lb.size() < lbBytes) {
-        retire(gm.lb);
-        if (!gm.lb.create(dev_, phys_, lbBytes + lbBytes / 4, vk::BufferUsage::Vertex, false))
+        // Как с вершинами: прежнего потока больше нет, и до заливки
+        // нового меш не рисуется — ни с пустым буфером, ни с мусором.
+        vk::Buffer grown;
+        if (!grown.create(dev_, phys_, lbBytes + lbBytes / 4, vk::BufferUsage::Vertex, false))
             return Upload::Failed;
+        retire(gm.lb);
+        gm.lb = grown;
+        gm.totalIndices = 0;   // отбор рисует только меш с индексами
+        gm.uploaded = false;
     }
 
     auto* sVb = staging_.acquire(vbBytes);

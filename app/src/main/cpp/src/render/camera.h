@@ -590,8 +590,9 @@ private:
     PointLight lights_[MAX_GPU_LIGHTS]{};
     u32        lightCount_ = 0;
     u32        carriedCount_ = 0;
-    /// Свет сетки — без предела, пока рендер не задал дальность.
-    f32        meshLightRange_ = 1.0e9f;
+    /// Свет сетки — без предела, пока рендер не задал дальность: то же
+    /// число, что config::MESH_LIGHT_ALL (1e6 − ширина во float точна).
+    f32        meshLightRange_ = 1.0e6f;
     f32        meshLightFade_  = 32.f;
     f32 timeOfDay_ = 0.3f;
 

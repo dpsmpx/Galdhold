@@ -316,7 +316,8 @@ void VoxelWorld::jobMesh(void* data) {
         std::pmr::vector<Quad> quads{ &meshRes };
 
         buildGreedyMesh(*c, nb, quads, &light);
-        c->lightNear.store(light.seeds > 0, std::memory_order_relaxed);
+        c->lightSpan.store(light.seeds > 0 ? packLightSpan(light.yLo, light.yHi) : NO_LIGHT_SPAN,
+                           std::memory_order_relaxed);
 
         // Растения и модели — те, что стоят при нынешних вокселях:
         // срубленное дерево, вскопанная из-под травы земля, вода на
@@ -469,8 +470,16 @@ bool VoxelWorld::setLightSources(std::vector<LightSeed> seeds) {
                                       std::back_inserter(changed), seedBefore);
         lightSources_.swap(seeds);
     }
-    if (meshLight())
-        for (const LightSeed& s : changed) enqueueMeshAround(s.cell.x, s.cell.z, LIGHT_MARGIN);
+    if (!meshLight()) return true;
+    // Чанки — без повторов: пожар меняет десятки пятен разом, и почти
+    // все они задевают одни и те же чанки.
+    std::vector<ChunkCoord> touched;
+    for (const LightSeed& s : changed)
+        for (i32 cz = (s.cell.z - LIGHT_MARGIN) >> 5; cz <= (s.cell.z + LIGHT_MARGIN) >> 5; ++cz)
+            for (i32 cx = (s.cell.x - LIGHT_MARGIN) >> 5; cx <= (s.cell.x + LIGHT_MARGIN) >> 5; ++cx)
+                if (std::find(touched.begin(), touched.end(), ChunkCoord{ cx, cz }) == touched.end())
+                    touched.push_back({ cx, cz });
+    for (const ChunkCoord& c : touched) enqueueMesh(c);
     return true;
 }
 
@@ -832,11 +841,12 @@ u16 VoxelWorld::setOneVoxel(i32 wx, i32 wy, i32 wz, u16 block) {
     // светильник и правка там, куда свет доходит, сдвигают свет на
     // LIGHT_MARGIN блоков вокруг — сетки всех чанков, что их видят,
     // заново. Свет дальше каймы не уходит, а до чанка без источников
-    // в поле не доходит вовсе (Chunk::lightNear).
+    // в поле не доходит вовсе, а выше и ниже поля — не меняет его
+    // (Chunk::lightSpan).
     const BlockRegistry& reg = blocks();
     const bool lamp = blockLight(reg.get(block)) > 0 ||
                       (old != UNKNOWN && blockLight(reg.get(old)) > 0);
-    if (meshLight() && (lamp || c->lightNear.load(std::memory_order_relaxed))) {
+    if (meshLight() && (lamp || c->lightNearY(wy))) {
         enqueueMeshAround(wx, wz, LIGHT_MARGIN);
         return old;
     }
