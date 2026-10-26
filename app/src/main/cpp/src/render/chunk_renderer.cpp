@@ -134,7 +134,7 @@ ChunkRenderer::Upload ChunkRenderer::uploadMesh(vk::Context& ctx,
         if (!chunk.mesh.built) return Upload::Nothing;
         buildChunkVertices(chunk, chunk.mesh.quads,
                            scratchVerts_, scratchIndices_, gm.opaqueIndices,
-                           &gm.blendCenter, &scratchLight_);
+                           &gm.blendCenter, &scratchLight_, &scratchLit_);
         // По каким вокселям построено то, что сейчас поедет в
         // видеопамять: по этому номеру видно, что лежащий меш устарел
         // после правки блоков.
@@ -211,10 +211,11 @@ ChunkRenderer::Upload ChunkRenderer::uploadMesh(vk::Context& ctx,
     if (narrow && !ensureSharedIndices(cmd)) return Upload::Failed;
     const u64 vbBytes = scratchVerts_.size() * sizeof(VoxelVertex);
     const u64 ibBytes = narrow ? 0 : scratchIndices_.size() * sizeof(u32);
-    // Свет: свой поток у освещённого чанка, общий буфер нулей у прочих.
+    // Свет: свой поток — у освещённых квадов (LitRange), общий буфер
+    // нулей — у прочих, а они есть почти у каждого меша.
     const bool lit = !scratchLight_.empty();
-    const u64 lbBytes = scratchVerts_.size() * sizeof(VoxelLight);
-    if (!lit && !ensureZeroLight(cmd, lbBytes)) return Upload::Failed;
+    const u64 lbBytes = scratchLight_.size() * sizeof(VoxelLight);
+    if (!ensureZeroLight(cmd, scratchVerts_.size() * sizeof(VoxelLight))) return Upload::Failed;
 
     if (gm.valid && (gm.vb.size() < vbBytes || gm.ib.size() < ibBytes)) {
         retire(gm.vb); retire(gm.ib);
@@ -282,7 +283,7 @@ ChunkRenderer::Upload ChunkRenderer::uploadMesh(vk::Context& ctx,
         // Светильники отошли — свой поток больше не нужен.
         retire(gm.lb);
     }
-    gm.lit = lit;
+    gm.lit = lit ? scratchLit_ : LitRange{};
     // Был широким, стал узким: свои индексы больше не нужны — отпускаем
     // только теперь, когда новый меш уже в пакете. Сорвись загрузка
     // раньше, прежний меш остался бы со своими индексами без буфера.
@@ -400,11 +401,27 @@ void ChunkRenderer::drawMesh(VkCommandBuffer cmd, VkPipelineLayout layout,
     const ChunkPush push{ glm::vec4(v.origin, 0.f) };
     vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT,
                        0, sizeof(push), &push);
-    const VkBuffer vbs[2] = { v.mesh->vb.handle(), lightOf(*v.mesh) };
-    const VkDeviceSize offsets[2] = { 0, 0 };
-    vkCmdBindVertexBuffers(cmd, 0, 2, vbs, offsets);
     bindIndices(cmd, *v.mesh);
-    vkCmdDrawIndexed(cmd, count, 1, first, 0, 0);
+    // Освещённые квады — подряд (LitRange): кусок до них и после — с
+    // буфером нулей, они сами — со своим потоком света. Вершины для них
+    // привязаны со сдвигом на первую освещённую, а индексы сдвинуты
+    // назад на столько же: свет читается с начала своего буфера.
+    const GpuMesh& m = *v.mesh;
+    const u32 end = first + count;
+    const u32 a = std::clamp(m.lit.firstIndex, first, end);
+    const u32 c = std::clamp(m.lit.endIndex,   first, end);
+    auto piece = [&](u32 from, u32 to, bool lit) {
+        if (to <= from) return;
+        const VkBuffer vbs[2] = { m.vb.handle(), lit ? m.lb.handle() : zeroLight_.handle() };
+        const VkDeviceSize offsets[2] = {
+            lit ? (VkDeviceSize)m.lit.firstVertex * sizeof(VoxelVertex) : 0, 0 };
+        vkCmdBindVertexBuffers(cmd, 0, 2, vbs, offsets);
+        vkCmdDrawIndexed(cmd, to - from, 1, from, lit ? -(i32)m.lit.firstVertex : 0, 0);
+    };
+    if (m.lit.empty()) { piece(first, end, false); return; }
+    piece(first, a, false);
+    piece(a, c, true);
+    piece(c, end, false);
 }
 
 // ============================================================

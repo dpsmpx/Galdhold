@@ -68,13 +68,28 @@ static_assert(sizeof(VoxelVertex) == 8, "VoxelVertex должен быть 8 б�
 /// Свет светильников у вершины — вторым потоком (ROADMAP 3.5.10): r, g,
 /// b — корень из линейной яркости (world::CornerLight), шейдер возводит
 /// в квадрат; a не читается. Отдельно от VoxelVertex, а не в ней: свет
-/// есть у немногих чанков — у деревни, пещеры с лавой, — и вершина
-/// остальных не растёт ни на байт; чанк без света рисуется с общим
-/// буфером нулей (ChunkRenderer).
+/// есть у немногих квадов — у деревни, у лавы в пещере, — и вершина
+/// остальных не растёт ни на байт. Свет едет только у освещённых квадов
+/// (LitRange); прочие рисуются с общим буфером нулей (ChunkRenderer).
 struct VoxelLight {
     u8 r, g, b, a;
 };
 static_assert(sizeof(VoxelLight) == 4, "VoxelLight — 4 байта");
+
+/// Освещённые квады меша лежат подряд: в конце непрозрачной части и в
+/// начале полупрозрачной. Индексы [firstIndex, endIndex) — их; поток
+/// света (outLight) — только их вершины, первая — вершина firstVertex.
+/// Рисуются они отдельным вызовом: вершины привязаны со сдвигом
+/// firstVertex, а индексы сдвинуты назад на столько же (vertexOffset).
+/// Пусто (firstIndex == endIndex) — света у меша нет. Замер vkcheck
+/// 26 октября 2026 (225 чанков окрестности): свет есть у 211 чанков —
+/// лава в пещерах почти в каждом, — но лишь у 23 % вершин; поток на
+/// весь чанк стоил бы 3,8 МБ к 8 МБ вершин, на освещённые квады — 0,9.
+struct LitRange {
+    u32 firstIndex = 0, endIndex = 0;
+    u32 firstVertex = 0;
+    bool empty() const { return firstIndex == endIndex; }
+};
 
 /// Индексы квада от его первой вершины — одни у всех квадов меша
 /// чанка: разрез по диагонали выбирают порядком вершин (emitQuad), а не
@@ -105,14 +120,17 @@ constexpr glm::ivec3 FACE_NORMAL[6] = {
     { 1, 0, 0}, {-1, 0, 0}, {0,  1, 0}, {0, -1, 0}, {0, 0,  1}, {0, 0, -1},
 };
 
-/// outLight — свет вершин в том же порядке, что outVerts; пустой, если
-/// ни у одного квада света нет (чанк без светильников рядом).
+/// Порядок квадов: непрозрачные без света, непрозрачные со светом,
+/// полупрозрачные со светом, полупрозрачные без. outLight — свет
+/// вершин освещённых квадов по порядку (LitRange в outLit); пустой, если
+/// света нет ни у одного квада.
 void buildChunkVertices(const world::Chunk& chunk,
                         const std::vector<world::Quad>& quads,
                         std::vector<VoxelVertex>& outVerts,
                         std::vector<u32>& outIndices,
                         u32& outOpaqueIndices,
                         glm::vec3* outBlendCenter = nullptr,
-                        std::vector<VoxelLight>* outLight = nullptr);
+                        std::vector<VoxelLight>* outLight = nullptr,
+                        LitRange* outLit = nullptr);
 
 } // namespace render

@@ -3667,14 +3667,29 @@ void testBakedLight() {
         check(bright > 0, "у факела пол освещён");
         check(darkFar > 0, "а у дальнего края — нет");
 
-        // Поток вершины: у чанка со светом — по вершине, у прочих — пуст.
+        // Поток вершины — только у освещённых квадов, и они лежат подряд
+        // (LitRange); у чанка без света потока нет.
         std::vector<render::VoxelVertex> verts;
         std::vector<render::VoxelLight> vl;
         std::vector<u32> idx;
         u32 opaque = 0;
-        render::buildChunkVertices(*lit, quads, verts, idx, opaque, nullptr, &vl);
+        render::LitRange lr;
+        render::buildChunkVertices(*lit, quads, verts, idx, opaque, nullptr, &vl, &lr);
         check(sizeof(render::VoxelLight) == 4, "свет вершины — 4 байта");
-        check(!vl.empty() && vl.size() == verts.size(), "у чанка со светом — свет на каждую вершину");
+        std::snprintf(m, sizeof(m), "поток света — %zu вершин из %zu: только освещённые квады",
+                      vl.size(), verts.size());
+        check(!vl.empty() && vl.size() < verts.size(), m);
+        check(!lr.empty() && (lr.endIndex - lr.firstIndex) / 6 * 4 == vl.size() &&
+              lr.firstVertex == idx[lr.firstIndex] && lr.endIndex <= opaque,
+              "освещённые квады подряд: их индексы и вершины потока сходятся");
+        bool eachLit = true;
+        for (u32 i = lr.firstIndex; i < lr.endIndex; i += 6) {
+            const u32 b = idx[i] - lr.firstVertex;
+            u32 any = 0;
+            for (u32 k = 0; k < 4; ++k) any |= (u32)vl[b + k].r | vl[b + k].g | vl[b + k].b;
+            eachLit &= any != 0;
+        }
+        check(eachLit, "и у каждого из них свет есть");
         world::buildGreedyMesh(*flat, nb, quads);
         render::buildChunkVertices(*flat, quads, verts, idx, opaque, nullptr, &vl);
         check(vl.empty(), "у чанка без света потока нет: рендер берёт общий нулевой");

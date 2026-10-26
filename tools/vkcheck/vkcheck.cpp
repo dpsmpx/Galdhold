@@ -785,9 +785,9 @@ int main(int argc, char** argv) {
 
     std::vector<world::Quad> quads;
     std::vector<render::VoxelVertex> verts;
-    std::vector<render::VoxelLight> vlight;
+    std::vector<render::VoxelLight> vlight, vlightFull;
     std::vector<u32> idx;
-    usize totalQuads = 0, litChunks = 0;
+    usize totalQuads = 0, litChunks = 0, litVerts = 0, allVerts = 0;
     // Толщу воды мешер считает для живой воды — как RenderSystem в игре.
     world::setMeshWaterDepth(gfx.liveWater());
     // Свет светильников в сетке — как RenderSystem: «Источники света:
@@ -810,9 +810,17 @@ int main(int argc, char** argv) {
         world::MeshLightIo lio;
         world::buildGreedyMesh(*c, nb, quads, &lio);
         u32 opaque = 0;
-        render::buildChunkVertices(*c, quads, verts, idx, opaque, nullptr, &vlight);
+        render::LitRange litRange;
+        render::buildChunkVertices(*c, quads, verts, idx, opaque, nullptr, &vlight, &litRange);
         totalQuads += quads.size();
         if (!vlight.empty()) ++litChunks;
+        allVerts += verts.size();
+        litVerts += vlight.size();
+        // Игра рисует освещённые квады отдельным куском со своим потоком
+        // (ChunkRenderer::drawMesh); здесь — проще: поток на все вершины,
+        // нули у прочих. Картинка та же.
+        vlightFull.assign(verts.size(), render::VoxelLight{});
+        std::copy(vlight.begin(), vlight.end(), vlightFull.begin() + litRange.firstVertex);
         for (const auto& v : verts) {
             ++aoHist[(v.packed >> 23) & 3u];
             ++skyHist[(v.packed >> 25) & 7u];
@@ -835,13 +843,13 @@ int main(int argc, char** argv) {
         if (!m.ib.create(dev, phys, idx.size() * sizeof(u32),
                          vk::BufferUsage::Index, true)) return 1;
         m.vb.write(verts.data(), verts.size() * sizeof(render::VoxelVertex));
-        if (vlight.empty()) vlight.assign(verts.size(), render::VoxelLight{});
-        m.lb.write(vlight.data(), vlight.size() * sizeof(render::VoxelLight));
+        m.lb.write(vlightFull.data(), vlightFull.size() * sizeof(render::VoxelLight));
         m.ib.write(idx.data(), idx.size() * sizeof(u32));
         meshes.push_back(std::move(m));
     }
-    std::printf("vkcheck: чанков %zu, квадов %zu, мешей %zu, со светом светильников %zu\n",
-                chunks.size(), totalQuads, meshes.size(), litChunks);
+    std::printf("vkcheck: чанков %zu, квадов %zu, мешей %zu, со светом светильников %zu "
+                "(вершин со светом %zu из %zu)\n",
+                chunks.size(), totalQuads, meshes.size(), litChunks, litVerts, allVerts);
     {
         std::printf("  вершин всего %zu\n", vertTotal);
         std::printf("  AO   :"); for (int i = 0; i < 4; ++i) std::printf(" %zu", aoHist[i]);

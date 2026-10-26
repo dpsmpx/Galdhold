@@ -149,10 +149,11 @@ private:
     struct GpuMesh {
         vk::Buffer vb;
         vk::Buffer ib;
-        /// Свет светильников у вершин (VoxelLight) — только у освещённого
-        /// чанка; у прочих рисуется общий буфер нулей (zeroLight_).
+        /// Свет светильников у вершин освещённых квадов (VoxelLight,
+        /// LitRange); прочие квады рисуются с общим буфером нулей
+        /// (zeroLight_).
         vk::Buffer lb;
-        bool lit = false;
+        LitRange   lit{};
         /// Индексы непрозрачной части: [0, opaqueIndices).
         u32 opaqueIndices = 0;
         /// Всего индексов; хвост — полупрозрачные грани.
@@ -197,13 +198,10 @@ private:
     bool       sharedIndicesReady_ = false;
     /// Загрузить общие индексы в открытый пакет передачи — один раз.
     bool ensureSharedIndices(VkCommandBuffer cmd);
-    /// Свет чанка без светильников рядом — нули, один буфер на все такие
-    /// чанки; растёт до самого большого меша (ROADMAP 3.5.10).
+    /// Свет квадов без светильников рядом — нули, один буфер на все
+    /// меши; растёт до самого большого меша (ROADMAP 3.5.10).
     vk::Buffer zeroLight_;
     bool ensureZeroLight(VkCommandBuffer cmd, u64 bytes);
-    VkBuffer lightOf(const GpuMesh& m) const {
-        return m.lit ? m.lb.handle() : zeroLight_.handle();
-    }
     /// Привязать индексы меша: общие или свои.
     void bindIndices(VkCommandBuffer cmd, const GpuMesh& m) const;
 
@@ -262,6 +260,7 @@ private:
     std::vector<Blended>      blended_;
     std::vector<VoxelVertex>  scratchVerts_;
     std::vector<VoxelLight>   scratchLight_;
+    LitRange                  scratchLit_{};
     std::vector<u32>          scratchIndices_;
     std::vector<world::Quad>  scratchQuads_;
     /// Из них те, чей меш уже построен и правда грузится.
