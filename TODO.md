@@ -479,17 +479,6 @@ Git и PR (`docs/CHANGELOG.md` — к выпуску и вехам), устро�
   меш рисуется (и в тень) с новым числом индексов и может читать за
   своим буфером. Исправление: писать их вместе с `uploaded`, после
   успеха.
-- `М` **APK из `main` не собирается Gradle: glslc NDK r30 предупреждает
-  на `highp`** (найдено 25 октября 2026 при сборке 2026.10.25.40):
-  с 3cda01e1 (23 октября) `sky.frag` и `projectile.frag` копируют блок
-  камеры с `highp` в полях, а строки `precision` у них нет. glslc из
-  NDK r30 (shaderc 2022.3) пишет «all default precisions are highp», а
-  `gradle/compile-shaders.gradle` любое предупреждение считает ошибкой;
-  hostcheck идёт через glslangValidator и его не видит. SPIR-V с
-  предупреждением и с `precision highp float; precision highp int;`
-  побайтно один. Исправление — эти две строки в обоих шейдерах (или
-  проверка шейдеров в hostcheck тем же glslc, что в NDK).
-
 - `М` **Хэш дистрибутива Gradle — внести** (аудит ИБ, Б2):
   `gradlew` сверяет архив с `distributionSha256Sum`
   (`gradle/wrapper/gradle-wrapper.properties`), а значения для
