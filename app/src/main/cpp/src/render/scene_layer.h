@@ -22,9 +22,9 @@
 
 namespace render {
 
-/// Что нужно слою, чтобы собрать экземпляры кадра.
 struct ModelLighting;
 
+/// Что нужно слою, чтобы собрать экземпляры кадра.
 struct SceneLayerFrame {
     ecs::Registry* registry = nullptr;
     /// Монотонное время кадра: дыхание, мерцание.

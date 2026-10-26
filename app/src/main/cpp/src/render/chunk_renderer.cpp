@@ -219,6 +219,7 @@ ChunkRenderer::Upload ChunkRenderer::uploadMesh(vk::Context& ctx,
     if (gm.valid && (gm.vb.size() < vbBytes || gm.ib.size() < ibBytes)) {
         retire(gm.vb); retire(gm.ib);
         gm.valid = false;
+        gm.totalIndices = 0;
         // Буферов больше нет: если пересоздать их не удастся, меш
         // должен считаться незагруженным — иначе чанк останется
         // дырой, про которую все думают, что она нарисована.

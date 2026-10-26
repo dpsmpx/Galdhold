@@ -130,6 +130,8 @@ inline vk::PipelineDesc voxOutlinePipelineDesc(VkRenderPass rp, VkDescriptorSetL
     vk::PipelineDesc d = voxModelPipelineDesc(rp, layout, depth);
     d.vertName   = "shaders/voxmodel_outline.vert.spv";
     d.fragName   = "shaders/voxmodel_outline.frag.spv";
+    // Маска источников света (последний вход) обводке ни к чему.
+    d.attrCount  = VOXMODEL_ATTR_COUNT - 1;
     // Задние грани: передние раздутой оболочки закрыли бы саму модель.
     d.cullMode   = VK_CULL_MODE_FRONT_BIT;
     // Глубину пишет: небо и всё, что рисуется после моделей, проверяет

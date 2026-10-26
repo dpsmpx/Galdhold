@@ -329,8 +329,6 @@ void VoxelWorld::jobMesh(void* data) {
         light.floraLight = &floraLight;
 
         buildGreedyMesh(*c, nb, quads, &light);
-        c->lightSpan.store(light.seeds > 0 ? packLightSpan(light.yLo, light.yHi) : NO_LIGHT_SPAN,
-                           std::memory_order_relaxed);
 
         std::lock_guard mlk(c->meshMutex);
 
@@ -351,6 +349,10 @@ void VoxelWorld::jobMesh(void* data) {
         c->mesh.quads.assign(quads.begin(), quads.end());
         c->mesh.flora.assign(flora.begin(), flora.end());
         c->mesh.floraLight.assign(floraLight.begin(), floraLight.end());
+        // Высоты поля света — вместе с мешем, после сверки: устаревшая
+        // задача не затрёт свежие.
+        c->lightSpan.store(light.seeds > 0 ? packLightSpan(light.yLo, light.yHi) : NO_LIGHT_SPAN,
+                           std::memory_order_relaxed);
         c->mesh.revision = ctx->version;
         c->mesh.built    = true;
         c->mesh.ready.store(true, std::memory_order_release);

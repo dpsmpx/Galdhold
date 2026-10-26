@@ -3311,8 +3311,10 @@ void testTorchesLightTheDark() {
                 settle();
                 check(own->lightNearY(F) && west->lightNearY(F),
                       "и после меша свет у обоих чанков есть");
-                check(!own->lightNearY(F + world::LIGHT_MAX + 2) && !own->lightNearY(F - world::LIGHT_MAX - 2),
-                      "но только на высотах света: выше и ниже правка соседей не трогает");
+                // Ниже площадки поле может доходить до лавы в пещере —
+                // высоты поля одни на все его источники; выше — нет.
+                check(!own->lightNearY(F + world::LIGHT_MAX + 2),
+                      "но только на высотах света: выше них правка соседей не трогает");
 
                 before = west->meshSeq.load();
                 world.setVoxel(tx + 2, F, tz, world::STONE);
@@ -6231,7 +6233,9 @@ void testCreatureShadows() {
           "конвейер глубины: свой вершинный шейдер, без фрагментного, каскад в постоянной");
     // По содержимому, а не по адресу: таблицы форматов — static const
     // в заголовке, и у каждого файла своя копия.
-    bool sameLayout = d.bindingCount == m.bindingCount && d.attrCount == m.attrCount &&
+    // Входы тени — начало входов сцены: маску света (последний вход,
+    // ROADMAP 3.5.10) тень не читает, буферы те же.
+    bool sameLayout = d.bindingCount == m.bindingCount && d.attrCount + 1 == m.attrCount &&
                       d.bindings && d.attrs && m.bindings && m.attrs;
     for (u32 i = 0; sameLayout && i < d.bindingCount; ++i)
         sameLayout = d.bindings[i].stride == m.bindings[i].stride &&
