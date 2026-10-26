@@ -77,11 +77,11 @@
 
 ## research/steam-direct-and-stores-from-russia
 
-В работе (26 октября 2026, поручение автора): исследование — как
-оплатить Steam Direct и выпустить игру в Steam из России без
+Сделано (26 октября 2026, поручение автора, PR #213): исследование —
+как оплатить Steam Direct и выпустить игру в Steam из России без
 загранпаспорта, какие ещё площадки и как они привлекают аудиторию,
-платят и принимают игру. Итог — `docs/direction/PUBLISHING_AND_PAYOUTS.md`,
-материал к К4 (`ROADMAP/AAA-ROADMAP.md`). Код не трогается.
+платят и принимают игру — `docs/direction/PUBLISHING_AND_PAYOUTS.md`,
+материал к К4 и К10 (`ROADMAP/AAA-ROADMAP.md`) `f706cb39`. Код не тронут.
 
 ## Свободно
 
