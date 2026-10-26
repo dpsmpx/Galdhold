@@ -5,6 +5,7 @@
 #pragma once
 #include "../core/types.h"
 #include "block.h"
+#include "block_light.h"
 #include "flora_kinds.h"
 #include "voxel_layers.h"
 #include <array>
@@ -14,6 +15,7 @@
 #include <shared_mutex>
 #include <memory>
 #include <memory_resource>
+#include <span>
 #include <vector>
 
 namespace world {
@@ -65,6 +67,11 @@ struct Quad {
     /// её учитывает: склеиваются только клетки с одинаковыми углами, а
     /// общие углы соседей делают такую толщу ровной по всему кваду.
     u8         waterDepth[4] = {};
+    /// Свет светильников в углах p0..p3 (world::CornerLight: r, g, b по
+    /// байту — корень из линейной яркости; ROADMAP 3.5.10). Ноль — у
+    /// угла светильников нет. Слияние граней его учитывает, как и
+    /// затенение: квады с разным светом не склеиваются.
+    u32        light[4] = {};
 };
 
 /// Толща воды, глубже которой мешер не различает: дно пропадает к ней
@@ -79,9 +86,37 @@ constexpr u8 WATER_DEPTH_MAX = 10;
 void setMeshWaterDepth(bool on);
 bool meshWaterDepth();
 
+/// Запекать ли мешеру свет светильников (Quad::light, ROADMAP 3.5.10).
+/// Выключает рендер вместе с «Источниками света: Off» — тогда свет не
+/// считается вовсе; сменилось — загруженные чанки перемешиваются
+/// (VoxelWorld::remeshAll). По умолчанию включено.
+void setMeshLight(bool on);
+bool meshLight();
+
+/// Свет для мешера: источники не блоком (огонь мира) и сколько
+/// источников нашлось в поле чанка (по нему мир знает, что правка блока
+/// у чанка может сдвинуть свет соседей, VoxelWorld::setVoxel).
+/// Высоты [lo, hi] в одном слове — Chunk::lightSpan.
+constexpr u32 packLightSpan(i32 lo, i32 hi) { return (u32)(u16)lo | ((u32)(u16)hi << 16); }
+/// Пустые высоты: поля света нет.
+constexpr u32 NO_LIGHT_SPAN = packLightSpan(1, 0);
+
+struct MeshLightIo {
+    std::span<const LightSeed> extra;   ///< в клетках мира
+    /// Свет не считать вовсе, даже если он включён: изометрическому
+    /// снимку он не нужен (там его гасит шейдер), а квады он дробит.
+    bool skip = false;
+    /// Растения чанка: свет клетки, где стоит каждое (render::FloraGpuInstance),
+    /// — в floraLight, по порядку; у чанка без света floraLight пуст.
+    std::span<const FloraInstance> flora;
+    std::vector<CornerLight>*      floraLight = nullptr;
+    u32 seeds = 0;                      ///< выход: источников в поле с каймой
+    i32 yLo = 1, yHi = 0;               ///< выход: высоты поля (ChunkLight::yLo)
+};
+
 struct ChunkMesh {
     /// Квады живут только до выгрузки на GPU: сразу после неё список
-    /// освобождается. При 56 байтах на квад и десяти тысячах квадов на
+    /// освобождается. При 72 байтах на квад и десяти тысячах квадов на
     /// чанк держать их постоянно — это сотни мегабайт на телефоне ради
     /// данных, которые уже лежат в видеопамяти. Если уровень
     /// понадобится снова, чанк перемешивается заново, в фоне.
@@ -90,6 +125,9 @@ struct ChunkMesh {
     /// под которыми цела земля и у деревьев — ствол. Живут до выгрузки,
     /// как и квады: рендер забирает список к себе.
     std::vector<FloraInstance> flora;
+    /// Свет светильников у каждого растения flora, по порядку (ROADMAP
+    /// 3.5.10, MeshLightIo::floraLight); у чанка без света — пуст.
+    std::vector<CornerLight> floraLight;
     std::atomic<bool>  ready{false};   ///< есть неотправленные на GPU данные
     u64                revision = 0;   ///< Chunk::version на момент построения
     bool               built = false;  ///< quads заполнены хотя бы раз
@@ -195,6 +233,21 @@ struct Chunk {
     /// результат — уже прошлое, и записывать его нельзя. Без этой
     /// сверки старая задача затирала состояние более нового запроса.
     std::atomic<u64>  meshSeq{0};
+
+    /// Высоты поля света чанка (с каймой LIGHT_MARGIN) при последнем
+    /// меше: правка вокселя на этих высотах может сдвинуть свет и у
+    /// соседей (VoxelWorld::setVoxel), вне них — нет. Лава в пещере не
+    /// заставляет правку на поверхности перестраивать соседей, пока у
+    /// поверхности в том же поле нет своего света: высоты — одни на все
+    /// источники поля, от нижнего до верхнего (лишняя перестройка, не
+    /// ошибка). Без
+    /// источников — пусто (NO_LIGHT_SPAN); до первого меша — весь
+    /// столб: не знаем. Упаковка — packLightSpan.
+    std::atomic<u32> lightSpan{ packLightSpan(0, CHUNK_SIZE_Y - 1) };
+    bool lightNearY(i32 y) const {
+        const u32 s = lightSpan.load(std::memory_order_relaxed);
+        return y >= (i32)(s & 0xFFFFu) && y <= (i32)(s >> 16);
+    }
 
     /// ---- Для окна отладки ----
     /// Когда чанк заказан (dbg::now). Задержки «заказ → воксели» и
@@ -309,7 +362,7 @@ struct ChunkNeighbors {
 /// в std::pmr::vector поверх арены воркера, тесты — в обычный vector.
 template<typename QuadContainer>
 u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
-                        QuadContainer& outQuads);
+                        QuadContainer& outQuads, MeshLightIo* light = nullptr);
 
 /// Чтение вокселя с учётом границ чанка.
 ///
@@ -320,8 +373,8 @@ u32 buildGreedyMeshInto(const Chunk& chunk, const ChunkNeighbors& nb,
 u16 sampleVoxel(const Chunk& c, const ChunkNeighbors& nb, i32 x, i32 y, i32 z);
 
 u32 buildGreedyMesh(const Chunk& chunk, const ChunkNeighbors& nb,
-                    std::vector<Quad>& outQuads);
+                    std::vector<Quad>& outQuads, MeshLightIo* light = nullptr);
 u32 buildGreedyMesh(const Chunk& chunk, const ChunkNeighbors& nb,
-                    std::pmr::vector<Quad>& outQuads);
+                    std::pmr::vector<Quad>& outQuads, MeshLightIo* light = nullptr);
 
 } // namespace world

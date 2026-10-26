@@ -65,6 +65,55 @@ constexpr u8 WATER_FLOW_TURB_MASK = 0xC0;
 
 static_assert(sizeof(VoxelVertex) == 8, "VoxelVertex должен быть 8 байт");
 
+/// Свет светильников у вершины — вторым потоком (ROADMAP 3.5.10): r, g,
+/// b — корень из линейной яркости (world::CornerLight), шейдер возводит
+/// в квадрат; a не читается. Отдельно от VoxelVertex, а не в ней: свет
+/// есть у немногих квадов — у деревни, у лавы в пещере, — и вершина
+/// остальных не растёт ни на байт. Свет едет только у освещённых квадов
+/// (LitRange); прочие рисуются с общим буфером нулей (ChunkRenderer).
+struct VoxelLight {
+    u8 r, g, b, a;
+};
+static_assert(sizeof(VoxelLight) == 4, "VoxelLight — 4 байта");
+
+/// Освещённые квады меша лежат подряд: в конце непрозрачной части и в
+/// начале полупрозрачной. Индексы [firstIndex, endIndex) — их; поток
+/// света (outLight) — только их вершины, первая — вершина firstVertex.
+/// Рисуются они отдельным вызовом: вершины привязаны со сдвигом
+/// firstVertex, а индексы сдвинуты назад на столько же (vertexOffset).
+/// Пусто (firstIndex == endIndex) — света у меша нет. Замер vkcheck
+/// 26 октября 2026 (225 чанков окрестности): свет есть у 211 чанков —
+/// лава в пещерах почти в каждом, — но лишь у 23 % вершин; поток на
+/// весь освещённый чанк стоил бы около 3,7 МБ к 8 МБ вершин, на
+/// освещённые квады — 0,9.
+struct LitRange {
+    u32 firstIndex = 0, endIndex = 0;
+    u32 firstVertex = 0;
+    bool empty() const { return firstIndex == endIndex; }
+};
+
+/// Кусок вызова отрисовки меша: индексы [first, first + count) и со
+/// своим потоком света или с буфером нулей.
+struct LitPiece { u32 first = 0, count = 0; bool lit = false; };
+
+/// Разбить индексы [first, first + count) на куски без света, со светом
+/// и снова без (ChunkRenderer::drawMesh). Пустые куски не пишутся.
+/// Возвращает, сколько записал: от 0 до 3.
+inline u32 litPieces(u32 first, u32 count, const LitRange& r, LitPiece out[3]) {
+    const u32 end = first + count;
+    u32 n = 0;
+    auto put = [&](u32 from, u32 to, bool lit) {
+        if (to > from) out[n++] = { from, to - from, lit };
+    };
+    if (r.empty()) { put(first, end, false); return n; }
+    const u32 a = r.firstIndex < first ? first : (r.firstIndex > end ? end : r.firstIndex);
+    const u32 c = r.endIndex   < first ? first : (r.endIndex   > end ? end : r.endIndex);
+    put(first, a, false);
+    put(a, c, true);
+    put(c, end, false);
+    return n;
+}
+
 /// Индексы квада от его первой вершины — одни у всех квадов меша
 /// чанка: разрез по диагонали выбирают порядком вершин (emitQuad), а не
 /// индексами. Поэтому индексы всех чанков — один общий буфер
@@ -94,11 +143,17 @@ constexpr glm::ivec3 FACE_NORMAL[6] = {
     { 1, 0, 0}, {-1, 0, 0}, {0,  1, 0}, {0, -1, 0}, {0, 0,  1}, {0, 0, -1},
 };
 
+/// Порядок квадов: непрозрачные без света, непрозрачные со светом,
+/// полупрозрачные со светом, полупрозрачные без. outLight — свет
+/// вершин освещённых квадов по порядку (LitRange в outLit); пустой, если
+/// света нет ни у одного квада.
 void buildChunkVertices(const world::Chunk& chunk,
                         const std::vector<world::Quad>& quads,
                         std::vector<VoxelVertex>& outVerts,
                         std::vector<u32>& outIndices,
                         u32& outOpaqueIndices,
-                        glm::vec3* outBlendCenter = nullptr);
+                        glm::vec3* outBlendCenter = nullptr,
+                        std::vector<VoxelLight>* outLight = nullptr,
+                        LitRange* outLit = nullptr);
 
 } // namespace render

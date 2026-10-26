@@ -443,6 +443,11 @@ u32 lightBudget(LightQuality q) {
     }
 }
 
+f32 meshLightRange(LightQuality q, ObjectDetail d) {
+    if (q == LightQuality::Off) return 0.f;
+    return d == ObjectDetail::Low ? MESH_LIGHT_LOW : MESH_LIGHT_ALL;
+}
+
 f32 entityDrawDistance(EntityDistance e) {
     switch (e) {
         case EntityDistance::Short:  return 32.f;

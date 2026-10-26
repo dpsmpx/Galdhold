@@ -259,6 +259,19 @@ public:
     /// рисуются, пока не придут новые; заказ — от ближних к `near`.
     void remeshAll(const glm::vec3& near);
 
+    /// Источники света не блоком — огонь мира (ROADMAP 3.5.10): мешер
+    /// запекает их в сетку, как светильники-блоки. Список — весь сразу;
+    /// чанки, до которых дошёл появившийся или ушедший источник
+    /// (LIGHT_MARGIN блоков), перемешиваются. Тот же список — ничего не
+    /// стоит. Как часто звать — решает потребитель: каждый вызов с
+    /// новым списком — перестройка сеток.
+    ///
+    /// Возвращает, сменился ли список.
+    bool setLightSources(std::vector<LightSeed> seeds);
+    /// Источники не блоком, дошедшие до поля чанка (чанк с каймой
+    /// LIGHT_MARGIN). out очищается.
+    void lightSourcesNear(ChunkCoord coord, std::vector<LightSeed>& out) const;
+
     /// ---- Управление вокселями ----
     ///
     /// Ствол дерева (BlockDef::fellsWhole) держится целиком: тронули
@@ -545,6 +558,10 @@ private:
     /// Ставит задачу меширования чанка. Номер заказа фиксируется
     /// здесь и уезжает в задаче: по нему она узнаёт, не устарела ли.
     void enqueueMesh(ChunkCoord coord);
+    /// Меширует чанки в reach блоках от (wx, wz) по горизонтали. Сетка
+    /// чанка смотрит на клетку за своим краем (углы граней), и reach
+    /// её уже включает: у света — LIGHT_MARGIN.
+    void enqueueMeshAround(i32 wx, i32 wz, i32 reach);
 
     NeighborLease gatherNeighbors(i32 cx, i32 cz) const;
 
@@ -608,6 +625,11 @@ private:
     /// с картой ушёл и счётчик кадров, который вёлся только ради неё.
     std::vector<StreamOffset> streamOrder_;
     i32                       streamOrderFor_ = -1;   ///< для какой дальности построен
+
+    /// Источники света не блоком (setLightSources), по клеткам —
+    /// порядок задаёт сравнение списков. Читают задачи меширования.
+    std::vector<LightSeed>    lightSources_;
+    mutable std::mutex        lightMtx_;
 
     /// Callback (Phase 11)
     BlockModifyCallback       blockModifyCb_;

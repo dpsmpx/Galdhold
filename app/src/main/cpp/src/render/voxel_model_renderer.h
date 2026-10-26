@@ -19,8 +19,11 @@
 
 namespace render {
 
+struct ModelLighting;
+
 /// Экземпляр модели: где стоит, как повёрнута, во сколько раз
-/// увеличена, чем подкрашена и насколько вспыхнула. 48 байт.
+/// увеличена, чем подкрашена, насколько вспыхнула и какие источники
+/// света её видят. 48 байт.
 struct VoxelModelInstance {
     glm::vec3 pos;      ///< куда встаёт начало модели (низ, середина)
     f32       scale;
@@ -33,7 +36,12 @@ struct VoxelModelInstance {
     /// умножение тёмного волка на красный даёт почти чёрное, а
     /// вспышку обязано быть видно на любой шкуре.
     f32       flash;
-    f32       _pad[2];
+    /// Какие точечные источники кадра светят модели: бит i — источник i
+    /// камеры (Camera::setLights). Сквозь стены свет модели не светит
+    /// (ROADMAP 3.5.10): маску ставит VoxelModelRenderer::upload по
+    /// ModelLighting. По умолчанию — все.
+    u32       lights = ~0u;
+    f32       _pad = 0.f;
 };
 static_assert(sizeof(VoxelModelInstance) == 48);
 
@@ -45,7 +53,7 @@ static const vk::VertexBinding VOXMODEL_BINDINGS[2] = {
     { sizeof(VoxelModelVertex),   false },
     { sizeof(VoxelModelInstance), true  },
 };
-static const vk::VertexAttr VOXMODEL_ATTRS[8] = {
+static const vk::VertexAttr VOXMODEL_ATTRS[9] = {
     { 0, 0, VK_FORMAT_R32G32B32_SFLOAT,    0  },   // inPos
     { 1, 0, VK_FORMAT_R8G8B8A8_UNORM,      12 },   // inColor
     { 2, 0, VK_FORMAT_R32G32B32_SFLOAT,    16 },   // inNormal
@@ -54,6 +62,7 @@ static const vk::VertexAttr VOXMODEL_ATTRS[8] = {
     { 5, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 16 },   // iRot
     { 6, 1, VK_FORMAT_R8G8B8A8_UNORM,      32 },   // iTint
     { 7, 1, VK_FORMAT_R32_SFLOAT,          36 },   // iFlash
+    { 8, 1, VK_FORMAT_R32_UINT,            40 },   // iLights
 };
 static_assert(offsetof(VoxelModelVertex, pos)      ==  0);
 static_assert(offsetof(VoxelModelVertex, colorGpu) == 12);
@@ -63,8 +72,9 @@ static_assert(offsetof(VoxelModelInstance, scale)   == 12);
 static_assert(offsetof(VoxelModelInstance, rot)     == 16);
 static_assert(offsetof(VoxelModelInstance, tintGpu) == 32);
 static_assert(offsetof(VoxelModelInstance, flash)   == 36);
+static_assert(offsetof(VoxelModelInstance, lights)  == 40);
 constexpr u32 VOXMODEL_BINDING_COUNT = 2;
-constexpr u32 VOXMODEL_ATTR_COUNT    = 8;
+constexpr u32 VOXMODEL_ATTR_COUNT    = 9;
 
 /// Конвейер моделей для прохода сцены — общий у игры и tools/vkcheck:
 /// освещение mob.frag, запись глубины, отсечение тыльных граней.
@@ -120,6 +130,8 @@ inline vk::PipelineDesc voxOutlinePipelineDesc(VkRenderPass rp, VkDescriptorSetL
     vk::PipelineDesc d = voxModelPipelineDesc(rp, layout, depth);
     d.vertName   = "shaders/voxmodel_outline.vert.spv";
     d.fragName   = "shaders/voxmodel_outline.frag.spv";
+    // Маска источников света (последний вход) обводке ни к чему.
+    d.attrCount  = VOXMODEL_ATTR_COUNT - 1;
     // Задние грани: передние раздутой оболочки закрыли бы саму модель.
     d.cullMode   = VK_CULL_MODE_FRONT_BIT;
     // Глубину пишет: небо и всё, что рисуется после моделей, проверяет
@@ -186,6 +198,9 @@ public:
     std::vector<std::pair<u32, VoxelModelInstance>>& shadowOnly() { return shadowPending_; }
     const std::vector<std::pair<u32, VoxelModelInstance>>& modelShadowOnly() const { return shadowPending_; }
 
+    /// Какие источники света видят модели кадра (ModelLighting): маска
+    /// у каждого экземпляра ставится в upload. nullptr — светят все.
+    void setLighting(const ModelLighting* l) { lighting_ = l; }
     void upload(vk::Context& ctx);
     /// Непрозрачные модели — после ландшафта, до неба.
     void render(vk::Context& ctx, VkDescriptorSet set);
@@ -253,6 +268,10 @@ private:
     std::vector<VoxelModelInstance> shadowSorted_;
     std::vector<Draw> shadowDraws_;
     u32 shadowOnlyCount_ = 0;
+    /// Источники кадра для масок света и маски по клеткам за кадр: части
+    /// одного существа стоят в одной-двух клетках.
+    const ModelLighting* lighting_ = nullptr;
+    std::vector<std::pair<glm::ivec3, u32>> seen_;
 };
 
 } // namespace render

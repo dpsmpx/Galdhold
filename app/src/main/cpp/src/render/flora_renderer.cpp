@@ -37,8 +37,9 @@ void FloraRenderer::render(vk::Context& ctx, VkDescriptorSet set, const ChunkRen
                            const glm::vec3& cameraPos)
 {
     batch_.begin(cameraPos, quality_);
-    chunks.forEachVisibleFlora([&](const glm::vec3& origin, const std::vector<FloraInstance>& list) {
-        batch_.addChunk(origin, list);
+    chunks.forEachVisibleFlora([&](const glm::vec3& origin, const std::vector<FloraInstance>& list,
+                                   const std::vector<world::CornerLight>& light) {
+        batch_.addChunk(origin, list, &light);
     });
     batch_.finish(&meshQuads_);
 

@@ -27,10 +27,12 @@ void ChunkRenderer::shutdown() {
     for (auto& [_, m] : meshes_) {
         auto& g = m.mesh;
         if (g.valid) { g.vb.destroy(); g.ib.destroy(); }
+        g.lb.destroy();
     }
     meshes_.clear();
     sharedIndices_.destroy();
     sharedIndicesReady_ = false;
+    zeroLight_.destroy();
 
     // Здесь уже всё дождались: устройство простаивает.
     for (auto& r : retired_) {
@@ -80,6 +82,21 @@ bool ChunkRenderer::ensureSharedIndices(VkCommandBuffer cmd) {
     return true;
 }
 
+bool ChunkRenderer::ensureZeroLight(VkCommandBuffer cmd, u64 bytes) {
+    if (zeroLight_.handle() != VK_NULL_HANDLE && zeroLight_.size() >= bytes) return true;
+    // С запасом: буфер растёт редко, по самому большому мешу без света.
+    u64 cap = std::max<u64>(bytes + bytes / 2, 256u * 1024u);
+    if (zeroLight_.handle() != VK_NULL_HANDLE) cap = std::max(cap, zeroLight_.size() * 2);
+    // Сначала новый, потом отставка прежнего: не выйдет создать — меши
+    // без света рисуются со старым, а не с пустым.
+    vk::Buffer grown;
+    if (!grown.create(dev_, phys_, cap, vk::BufferUsage::Vertex, false)) return false;
+    retire(zeroLight_);
+    zeroLight_ = grown;
+    vkCmdFillBuffer(cmd, zeroLight_.handle(), 0, VK_WHOLE_SIZE, 0u);
+    return true;
+}
+
 void ChunkRenderer::bindIndices(VkCommandBuffer cmd, const GpuMesh& m) const {
     if (m.sharedIndices) vkCmdBindIndexBuffer(cmd, sharedIndices_.handle(), 0, VK_INDEX_TYPE_UINT16);
     else                 vkCmdBindIndexBuffer(cmd, m.ib.handle(), 0, m.indexType);
@@ -93,6 +110,7 @@ void ChunkRenderer::forgetChunk(world::ChunkCoord c) {
     {
         auto& g = it->second.mesh;
         if (g.valid) { retire(g.vb); retire(g.ib); }
+        retire(g.lb);
     }
     meshes_.erase(it);
 }
@@ -116,7 +134,7 @@ ChunkRenderer::Upload ChunkRenderer::uploadMesh(vk::Context& ctx,
         if (!chunk.mesh.built) return Upload::Nothing;
         buildChunkVertices(chunk, chunk.mesh.quads,
                            scratchVerts_, scratchIndices_, gm.opaqueIndices,
-                           &gm.blendCenter);
+                           &gm.blendCenter, &scratchLight_, &scratchLit_);
         // По каким вокселям построено то, что сейчас поедет в
         // видеопамять: по этому номеру видно, что лежащий меш устарел
         // после правки блоков.
@@ -126,6 +144,7 @@ ChunkRenderer::Upload ChunkRenderer::uploadMesh(vk::Context& ctx,
         // встанет в очередь заново, список у чанка должен остаться.
         // Отпускается он вместе с квадами (releaseQuads).
         gm.flora = chunk.mesh.flora;
+        gm.floraLight = chunk.mesh.floraLight;
         chunk.mesh.ready.store(false, std::memory_order_release);
     }
 
@@ -192,10 +211,16 @@ ChunkRenderer::Upload ChunkRenderer::uploadMesh(vk::Context& ctx,
     if (narrow && !ensureSharedIndices(cmd)) return Upload::Failed;
     const u64 vbBytes = scratchVerts_.size() * sizeof(VoxelVertex);
     const u64 ibBytes = narrow ? 0 : scratchIndices_.size() * sizeof(u32);
+    // Свет: свой поток — у освещённых квадов (LitRange), общий буфер
+    // нулей — у прочих, а они есть почти у каждого меша.
+    const bool lit = !scratchLight_.empty();
+    const u64 lbBytes = scratchLight_.size() * sizeof(VoxelLight);
+    if (!ensureZeroLight(cmd, scratchVerts_.size() * sizeof(VoxelLight))) return Upload::Failed;
 
     if (gm.valid && (gm.vb.size() < vbBytes || gm.ib.size() < ibBytes)) {
         retire(gm.vb); retire(gm.ib);
         gm.valid = false;
+        gm.totalIndices = 0;
         // Буферов больше нет: если пересоздать их не удастся, меш
         // должен считаться незагруженным — иначе чанк останется
         // дырой, про которую все думают, что она нарисована.
@@ -213,12 +238,33 @@ ChunkRenderer::Upload ChunkRenderer::uploadMesh(vk::Context& ctx,
         gm.valid = true;
     }
 
+    if (lit && gm.lb.size() < lbBytes) {
+        // Как с вершинами: прежнего потока больше нет, и до заливки
+        // нового меш не рисуется — ни с пустым буфером, ни с мусором.
+        vk::Buffer grown;
+        if (!grown.create(dev_, phys_, lbBytes + lbBytes / 4, vk::BufferUsage::Vertex, false))
+            return Upload::Failed;
+        retire(gm.lb);
+        gm.lb = grown;
+        gm.totalIndices = 0;   // отбор рисует только меш с индексами
+        gm.uploaded = false;
+    }
+
     auto* sVb = staging_.acquire(vbBytes);
     if (!sVb) return Upload::Failed;
     vk::StagingBuffer* sIb = nullptr;
     if (!narrow) {
         sIb = staging_.acquire(ibBytes);
         if (!sIb) { staging_.retire(sVb); return Upload::Failed; }
+    }
+    vk::StagingBuffer* sLb = nullptr;
+    if (lit) {
+        sLb = staging_.acquire(lbBytes);
+        if (!sLb) {
+            staging_.retire(sVb);
+            if (sIb) staging_.retire(sIb);
+            return Upload::Failed;
+        }
     }
 
     std::memcpy(sVb->mapped, scratchVerts_.data(), vbBytes);
@@ -229,6 +275,15 @@ ChunkRenderer::Upload ChunkRenderer::uploadMesh(vk::Context& ctx,
         VkBufferCopy c2{0, 0, ibBytes};
         vkCmdCopyBuffer(cmd, sIb->buffer, gm.ib.handle(), 1, &c2);
     }
+    if (sLb) {
+        std::memcpy(sLb->mapped, scratchLight_.data(), lbBytes);
+        VkBufferCopy c3{0, 0, lbBytes};
+        vkCmdCopyBuffer(cmd, sLb->buffer, gm.lb.handle(), 1, &c3);
+    } else {
+        // Светильники отошли — свой поток больше не нужен.
+        retire(gm.lb);
+    }
+    gm.lit = lit ? scratchLit_ : LitRange{};
     // Был широким, стал узким: свои индексы больше не нужны — отпускаем
     // только теперь, когда новый меш уже в пакете. Сорвись загрузка
     // раньше, прежний меш остался бы со своими индексами без буфера.
@@ -241,6 +296,7 @@ ChunkRenderer::Upload ChunkRenderer::uploadMesh(vk::Context& ctx,
     // GPU наверняка дочитает.
     pendingStaging_.push_back(sVb);
     if (sIb) pendingStaging_.push_back(sIb);
+    if (sLb) pendingStaging_.push_back(sLb);
 
     gm.totalIndices = (u32)scratchIndices_.size();
     gm.uploaded = true;
@@ -253,6 +309,7 @@ static void releaseQuads(world::Chunk& chunk) {
     chunk.mesh.built = false;
     std::vector<world::Quad>().swap(chunk.mesh.quads);
     std::vector<world::FloraInstance>().swap(chunk.mesh.flora);
+    std::vector<world::CornerLight>().swap(chunk.mesh.floraLight);
 }
 
 // ============================================================
@@ -337,18 +394,30 @@ void ChunkRenderer::uploadChunks(vk::Context& ctx, world::VoxelWorld& world,
 // Порядок в RenderSystem::render теперь такой: ландшафт, сущности,
 // трава, небо, вода, контур, интерфейс.
 // ============================================================
-void ChunkRenderer::drawMesh(VkCommandBuffer cmd, VkPipelineLayout layout,
-                             const Visible& v, u32 first, u32 count)
+u32 ChunkRenderer::drawMesh(VkCommandBuffer cmd, VkPipelineLayout layout,
+                            const Visible& v, u32 first, u32 count)
 {
-    if (count == 0) return;
+    if (count == 0) return 0;
     const ChunkPush push{ glm::vec4(v.origin, 0.f) };
     vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT,
                        0, sizeof(push), &push);
-    const VkBuffer vb = v.mesh->vb.handle();
-    VkDeviceSize offsets[] = { 0 };
-    vkCmdBindVertexBuffers(cmd, 0, 1, &vb, offsets);
     bindIndices(cmd, *v.mesh);
-    vkCmdDrawIndexed(cmd, count, 1, first, 0, 0);
+    // Освещённые квады — подряд (LitRange): кусок до них и после — с
+    // буфером нулей, они сами — со своим потоком света. Вершины для них
+    // привязаны со сдвигом на первую освещённую, а индексы сдвинуты
+    // назад на столько же: свет читается с начала своего буфера.
+    const GpuMesh& m = *v.mesh;
+    LitPiece pieces[3];
+    const u32 n = litPieces(first, count, m.lit, pieces);
+    for (u32 i = 0; i < n; ++i) {
+        const LitPiece& p = pieces[i];
+        const VkBuffer vbs[2] = { m.vb.handle(), p.lit ? m.lb.handle() : zeroLight_.handle() };
+        const VkDeviceSize offsets[2] = {
+            p.lit ? (VkDeviceSize)m.lit.firstVertex * sizeof(VoxelVertex) : 0, 0 };
+        vkCmdBindVertexBuffers(cmd, 0, 2, vbs, offsets);
+        vkCmdDrawIndexed(cmd, p.count, 1, p.first, p.lit ? -(i32)m.lit.firstVertex : 0, 0);
+    }
+    return n;
 }
 
 // ============================================================
@@ -443,13 +512,14 @@ void ChunkRenderer::renderOpaque(vk::Context& ctx,
     ctx.setFullViewport(cmd);
 
     cull(frustum, cameraPos);
+    lastDrawCalls_ = 0;
     if (visible_.empty()) return;
 
     // Непрозрачное, от ближнего к дальнему: порядок задал cull().
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, opaquePipe);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout,
                             0, 1, &set, 0, nullptr);
-    for (const auto& v : visible_) drawMesh(cmd, layout, v, 0, v.mesh->opaqueIndices);
+    for (const auto& v : visible_) lastDrawCalls_ += drawMesh(cmd, layout, v, 0, v.mesh->opaqueIndices);
 }
 
 u32 ChunkRenderer::renderShadow(VkCommandBuffer cmd, VkPipeline pipe, VkPipelineLayout layout,
@@ -513,6 +583,7 @@ void ChunkRenderer::renderBlended(vk::Context& ctx,
     //
     // Сортируется отдельный список: порядок непрозрачного прохода
     // здесь не годится, он считан от центров чанков.
+    lastBlendedCalls_ = 0;
     if (blended_.empty()) return;
     VkCommandBuffer cmd = ctx.currentCmd();
     ctx.setFullViewport(cmd);
@@ -522,10 +593,11 @@ void ChunkRenderer::renderBlended(vk::Context& ctx,
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, blendPipe);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout,
                             0, 1, &set, 0, nullptr);
+    lastBlendedCalls_ = 0;
     for (const auto& b : blended_) {
         const Visible v{ b.mesh, b.origin, b.distSq };
-        drawMesh(cmd, layout, v, b.mesh->opaqueIndices,
-                 b.mesh->totalIndices - b.mesh->opaqueIndices);
+        lastBlendedCalls_ += drawMesh(cmd, layout, v, b.mesh->opaqueIndices,
+                                      b.mesh->totalIndices - b.mesh->opaqueIndices);
     }
 }
 

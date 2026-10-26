@@ -130,6 +130,8 @@ void FireField::reset() {
     spots_.clear();
     glows_.clear();
     pending_.clear();
+    lightSeeds_.clear();
+    sinceLight_ = LIGHT_EVERY;
 }
 
 u64 FireField::key(const glm::ivec3& cell, u64 what) const {
@@ -310,7 +312,7 @@ void FireField::update(ChunkManager& world, ecs::Registry& reg, f32 rain, f32 dt
 
         glows_.push_back({ face + n * 0.4f + glm::vec3(0.f, 0.3f, 0.f),
                            (s.fuel ? 0.55f : 0.4f) * fade,
-                           s.fuel ? 7.f : 5.f });
+                           s.fuel ? 7.f : 5.f, true });
 
         // ---- Ожог стоящим в пламени ----
         s.hurt -= dt;
@@ -388,6 +390,21 @@ void FireField::update(ChunkManager& world, ecs::Registry& reg, f32 rain, f32 dt
     }
 
     burnBodies(world, reg, dt);
+
+    // ---- Свет пятен — в сетку чанков (ROADMAP 3.5.10) ----
+    //
+    // Пятно светит из своей клетки, как светильник-блок: стены свет
+    // держат, и издали горящий лес виден. Сетки вокруг перестраиваются
+    // не чаще LIGHT_EVERY: первый огонь после тишины — сразу, дальше
+    // пожар копит перемены до следующей смены.
+    sinceLight_ += dt;
+    if (sinceLight_ >= LIGHT_EVERY) {
+        lightSeeds_.clear();
+        for (const FireSpot& s : spots_)
+            if (s.alive)
+                lightSeeds_.push_back({ s.cell, s.fuel ? LIGHT_FUEL : LIGHT_BARE, LIGHT_COLOR });
+        if (world.setLightSources(lightSeeds_)) sinceLight_ = 0.f;
+    }
 }
 
 void FireField::burnBodies(ChunkManager& world, ecs::Registry& reg, f32 dt) {

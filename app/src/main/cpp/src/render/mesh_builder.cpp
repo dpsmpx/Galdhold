@@ -35,7 +35,7 @@ inline bool faceIsBlended(const world::BlockDef& def) {
 /// Выкладывает один квад: четыре вершины и шесть индексов.
 void emitQuad(const world::Quad& q, const world::BlockDef& def,
               std::vector<VoxelVertex>& verts, std::vector<u32>& idx,
-              bool forceOpaque = false)
+              std::vector<VoxelLight>* light, bool forceOpaque = false)
 {
     const u32 rgba = def.color;   // один со всех сторон (ROADMAP 3.5.8)
     const u8 cr = (u8)(rgba >> 24), cg = (u8)(rgba >> 16);
@@ -79,6 +79,10 @@ void emitQuad(const world::Quad& q, const world::BlockDef& def,
             packVoxelPos((u32)p.x, (u32)p.y, (u32)p.z,
                          q.v0.face, q.ao[c], q.sky[c], def.colorJitter, waterTop),
             r, cg, cb, ca });
+        if (light) {
+            const u32 l = q.light[c];
+            light->push_back({ (u8)l, (u8)(l >> 8), (u8)(l >> 16), 0 });
+        }
     }
     for (const u32 i : QUAD_INDEX_PATTERN) idx.push_back(base + i);
 }
@@ -90,7 +94,9 @@ void buildChunkVertices(const world::Chunk& chunk,
                         std::vector<VoxelVertex>& outVerts,
                         std::vector<u32>& outIndices,
                         u32& outOpaqueIndices,
-                        glm::vec3* outBlendCenter)
+                        glm::vec3* outBlendCenter,
+                        std::vector<VoxelLight>* outLight,
+                        LitRange* outLit)
 {
     (void)chunk;   // позиции локальные: смещение чанка добавляет шейдер
     // Прозрачное смешивается всегда: уровней детализации, на дальних
@@ -101,26 +107,46 @@ void buildChunkVertices(const world::Chunk& chunk,
     outIndices.clear();
     outVerts.reserve(quads.size() * 4);
     outIndices.reserve(quads.size() * 6);
+    if (outLight) outLight->clear();
+    auto lit = [](const world::Quad& q) {
+        return (q.light[0] | q.light[1] | q.light[2] | q.light[3]) != 0;
+    };
 
     auto& reg = world::blocks();
 
-    // Два прохода по одному списку: сначала непрозрачное, потом всё
-    // остальное. Порядок в буфере и есть порядок отрисовки.
-    for (const auto& q : quads) {
-        const world::BlockDef& def = reg.get(q.v0.block);
-        const bool blended = faceIsBlended(def);
-        if (blended && blendAllowed) continue;
-        emitQuad(q, def, outVerts, outIndices, blended);
+    // Четыре прохода по одному списку: непрозрачное без света и со
+    // светом, полупрозрачное со светом и без. Порядок в буфере и есть
+    // порядок отрисовки; освещённые квады — подряд (LitRange): свет едет
+    // только у них.
+    for (int withLight = 0; withLight < 2; ++withLight) {
+        if (withLight) {
+            if (outLit) {
+                outLit->firstIndex = (u32)outIndices.size();
+                outLit->firstVertex = (u32)outVerts.size();
+            }
+        }
+        for (const auto& q : quads) {
+            if (lit(q) != (withLight != 0)) continue;
+            const world::BlockDef& def = reg.get(q.v0.block);
+            const bool blended = faceIsBlended(def);
+            if (blended && blendAllowed) continue;
+            emitQuad(q, def, outVerts, outIndices, withLight ? outLight : nullptr, blended);
+        }
     }
     outOpaqueIndices = (u32)outIndices.size();
+    if (outLit) outLit->endIndex = outOpaqueIndices;
     if (!blendAllowed) return;   // полупрозрачного хвоста на огрублённых нет
 
     glm::dvec3 blendSum(0.0);
     f64 blendArea = 0.0;
+    for (int pass = 0; pass < 2; ++pass)
     for (const auto& q : quads) {
+        // Сначала освещённые — они продолжают освещённый кусок.
+        if (lit(q) != (pass == 0)) continue;
         const world::BlockDef& def = reg.get(q.v0.block);
         if (!faceIsBlended(def)) continue;
-        emitQuad(q, def, outVerts, outIndices);
+        emitQuad(q, def, outVerts, outIndices, pass == 0 ? outLight : nullptr);
+        if (pass == 0 && outLit) outLit->endIndex = (u32)outIndices.size();
         // Взвешиваем площадью: слитый greedy-квад в сотню блоков
         // должен значить больше одинокого квада на краю пруда.
         const glm::vec3 c = q.v0.pos + (q.du + q.dv) * 0.5f;

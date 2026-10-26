@@ -10,8 +10,9 @@ layout(location = 0) in vec3 inPos;       // вершина модели
 layout(location = 1) in vec4 inColor;     // цвет вокселя, u8x4 UNORM
 layout(location = 2) in vec3 inNormal;    // осевая нормаль грани
 
-// Экземпляр — формат VoxelModelInstance целиком: привязка общая с
-// основным проходом. Подкраска и вспышка тени не меняют.
+// Экземпляр — формат VoxelModelInstance без маски света (её конвейер
+// не подаёт, shadowModelDesc): привязка общая с основным проходом.
+// Подкраска и вспышка тени не меняют.
 layout(location = 3) in vec3 iPos;
 layout(location = 4) in float iScale;
 layout(location = 5) in vec4 iRot;        // кватернион (x, y, z, w)

@@ -3279,6 +3279,90 @@ void testTorchesLightTheDark() {
         lf.scan(world, at, 1.f);
         check(lf.blockLightCount() == 0, "на пустой площадке источников нет");
 
+        // ---- 4а. Свет в сетке: правка у света перестраивает соседей ----
+        //
+        // Свет доходит на LIGHT_MARGIN блоков: факел в 11 блоках от края
+        // чанка светит и в соседний, и его сетка — заново. Камень там,
+        // куда свет не доходит, — только свой чанк (и соседи у края).
+        {
+            auto settle = [&]() {
+                for (int i = 0; i < 2000 && world.pendingJobs() > 0; ++i)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            };
+            settle();
+            const i32 tx = OX + 10, tz = OZ + 8;
+            const i32 cx = tx >> 5, cz = tz >> 5;
+            const std::shared_ptr<world::Chunk> own = world.findChunk(cx, cz);
+            const std::shared_ptr<world::Chunk> west = world.findChunk(cx - 1, cz);
+            check(own && west, "чанк площадки и его сосед с запада построены");
+            if (own && west) {
+                check(!own->lightNearY(F),
+                      "на высоте площадки свет не доходит: правка в ней соседей не трогает");
+                u64 before = west->meshSeq.load();
+                world.setVoxel(tx, F, tz, world::STONE);
+                world.setVoxel(tx, F, tz, world::AIR);
+                check(west->meshSeq.load() == before,
+                      "камень в середине чанка без света — сетка соседа прежняя");
+
+                before = west->meshSeq.load();
+                world.setVoxel(tx, F, tz, world::TORCH);
+                check(west->meshSeq.load() > before,
+                      "факел в 11 блоках от края — сосед перестраивается");
+                settle();
+                check(own->lightNearY(F) && west->lightNearY(F),
+                      "и после меша свет у обоих чанков есть");
+                // Ниже площадки поле может доходить до лавы в пещере —
+                // высоты поля одни на все его источники; выше — нет.
+                check(!own->lightNearY(F + world::LIGHT_MAX + 2),
+                      "но только на высотах света: выше них правка соседей не трогает");
+
+                before = west->meshSeq.load();
+                world.setVoxel(tx + 2, F, tz, world::STONE);
+                check(west->meshSeq.load() > before,
+                      "камень у света — тоже: свет обходит его иначе");
+                world.setVoxel(tx + 2, F, tz, world::AIR);
+
+                before = west->meshSeq.load();
+                world.setVoxel(tx, F, tz, world::AIR);
+                check(west->meshSeq.load() > before, "сломанный факел — сосед гаснет заново");
+                settle();
+                check(!own->lightNearY(F), "и света у площадки снова нет");
+            }
+
+            // Существа: точечный свет, но сквозь стены — нет.
+            {
+                const render::PointLight torchLight =
+                    render::LightField::lightOfBlock(world::TORCH, { tx, F, tz });
+                render::ModelLighting ml;
+                ml.world = &world;
+                ml.lights = &torchLight;
+                ml.count = 1;
+                const glm::vec3 at{ (f32)tx + 4.5f, (f32)F + 0.5f, (f32)tz + 0.5f };
+                check(ml.seen(at) == 1u, "модель на открытом месте факел видит");
+                world.setVoxel(tx + 2, F, tz, world::STONE);
+                check(ml.seen(at) == 0u, "за камнем — нет: сквозь стену свет не светит");
+                world.setVoxel(tx + 2, F, tz, world::AIR);
+                const glm::vec3 far{ (f32)tx + 30.5f, (f32)F + 0.5f, (f32)tz + 0.5f };
+                check(ml.seen(far) == 0u, "и дальше радиуса — не светит");
+                render::ModelLighting none;
+                check(none.seen(at) == ~0u, "без мира и источников — все биты");
+                settle();
+            }
+
+            // Источники не блоком: тот же список — ничего не стоит.
+            const world::LightSeed fire{ { tx, F, tz }, world::FireField::LIGHT_FUEL,
+                                         world::FireField::LIGHT_COLOR };
+            check(world.setLightSources({ fire }), "огонь мира — новый список");
+            check(!world.setLightSources({ fire }), "тот же список — без перестройки");
+            std::vector<world::LightSeed> near;
+            world.lightSourcesNear({ cx - 1, cz }, near);
+            check(near.size() == 1 && near[0] == fire, "до поля соседа он доходит");
+            world.lightSourcesNear({ cx + 2, cz }, near);
+            check(near.empty(), "а до чанка за два — нет");
+            check(world.setLightSources({}), "погас — список пуст");
+            settle();
+        }
+
         // Три факела рядом и один далеко за радиусом обхода.
         world.setVoxel(OX + 10, F, OZ + 8, world::TORCH);
         world.setVoxel(OX + 6,  F, OZ + 8, world::TORCH);
@@ -3372,20 +3456,28 @@ void testTorchesLightTheDark() {
     }
 
     // ---- 8. Шейдеры и правда складывают этот свет ----
+    //
+    // Существа берут весь список; террейн — только несомые, первые
+    // lightInfo.y: свет блоков и огня мира у него — в сетке (vLight,
+    // ROADMAP 3.5.10).
     {
         const std::string vox = readSource("app/src/main/cpp/shaders/voxel.frag");
         const std::string mob = readSource("app/src/main/cpp/shaders/mob.frag");
         check(!vox.empty() && !mob.empty(), "шейдеры прочитались");
-        for (const auto& [name, src] :
-             { std::pair<const char*, const std::string&>{ "террейн", vox },
-               std::pair<const char*, const std::string&>{ "существа", mob } })
+        for (const auto& [name, src, count] :
+             { std::tuple<const char*, const std::string&, const char*>{ "террейн", vox, "cam.lightInfo.y" },
+               std::tuple<const char*, const std::string&, const char*>{ "существа", mob, "cam.lightInfo.x" } })
         {
-            std::snprintf(m, sizeof(m), "%s: точечные источники считаются", name);
-            check(src.find("cam.lightInfo.x") != std::string::npos &&
+            std::snprintf(m, sizeof(m), "%s: точечные источники считаются (%s)", name, count);
+            check(src.find(count) != std::string::npos &&
                   src.find("cam.lightPos[i]") != std::string::npos, m);
             std::snprintf(m, sizeof(m), "%s: и попадают в итоговый цвет", name);
             check(src.find("+ torch)") != std::string::npos, m);
         }
+        check(vox.find("cam.lightInfo.x") == std::string::npos,
+              "террейн не берёт светильники точечными поверх сетки");
+        check(vox.find("vec3 torch = pointLights(vWorldPos, N, ao) + baked * ao;") != std::string::npos,
+              "террейн: свет сетки — вместе с несомым, под затенением углов");
     }
 
     // ---- 9. Факел можно взять с собой ----
@@ -3406,6 +3498,378 @@ void testTorchesLightTheDark() {
                 r.station == crafting::StationType::None && r.output.count > 1)
                 inField = true;
         check(inField, "и крафтится в поле, пачкой, без верстака");
+    }
+}
+
+// ------------------------------------------------------------
+// Свет в сетке чанка (ROADMAP 3.5.10): светильники видны на всей
+// дальности прорисовки. Поле — заливка по воздуху от источника, на
+// блок слабее; стены свет держат; угол квада — свет клеток у угла.
+// ------------------------------------------------------------
+void testBakedLight() {
+    group("свет в сетке: светильники видны на всей дальности");
+
+    world::blocks();
+    char m[220];
+    const u8 TL = world::blockLight(world::blocks().get(world::TORCH));
+    check(TL > 10 && TL <= world::LIGHT_MAX, "факел — светильник уровня больше десяти");
+    check(world::blockLight(world::blocks().get(world::STONE)) == 0, "камень не светит");
+
+    const std::span<const world::LightSeed> none{};
+    world::ChunkNeighbors nb;
+
+    // Пол из камня по y < 10, факел над ним в середине чанка.
+    auto floorWithTorch = [&](i32 tx, i32 tz) {
+        auto c = std::make_unique<world::Chunk>();
+        c->coord = { 0, 0, 0 };
+        fillFlat(*c, 10, world::STONE);
+        if (tx >= 0) c->draft()[world::chunkIndex(tx, 10, tz)] = world::TORCH;
+        return c;
+    };
+
+    // ---- 1. Заливка: на блок слабее, в камне — нет ----
+    {
+        auto c = floorWithTorch(16, 16);
+        world::ChunkLight f;
+        check(f.compute(*c, nb, c->draftData(), none) && f.seeds() == 1,
+              "факел — единственный источник поля");
+        std::snprintf(m, sizeof(m), "у факела уровень %u, рядом — %u и %u, в пяти блоках — %u",
+                      f.level(16, 10, 16), f.level(17, 10, 16), f.level(16, 11, 16),
+                      f.level(21, 10, 16));
+        check(f.level(16, 10, 16) == TL && f.level(17, 10, 16) == TL - 1 &&
+              f.level(16, 11, 16) == TL - 1 && f.level(21, 10, 16) == TL - 5, m);
+        check(f.level(16, 9, 16) == 0, "в камне пола света нет");
+        check(f.level(16 + TL, 10, 16) == 0, "дальше уровня свет не доходит");
+
+        // Цвет — пламени, тёплый; слабее — по каналам в той же доле.
+        const world::CornerLight a = f.cell(16, 10, 16), b = f.cell(21, 10, 16);
+        const u32 ar = a & 0xFFu, ab = (a >> 16) & 0xFFu, br = b & 0xFFu;
+        std::snprintf(m, sizeof(m), "свет тёплый: красный %u, синий %u", ar, ab);
+        check(ar > ab, m);
+        const f32 want = (f32)ar * (f32)(TL - 5) / (f32)TL;
+        std::snprintf(m, sizeof(m), "в пяти блоках красный %u, ждали %.1f", br, (double)want);
+        check(std::fabs((f32)br - want) <= 1.f, m);
+
+        world::ChunkLight dark;
+        auto empty = floorWithTorch(-1, 0);
+        check(!dark.compute(*empty, nb, empty->draftData(), none) && !dark.lit(),
+              "без светильников поле не освещено");
+        check(dark.cell(16, 10, 16) == 0, "и света в нём нет");
+    }
+
+    // ---- 2. Стены держат свет, щель пропускает ----
+    {
+        auto c = floorWithTorch(16, 16);
+        // Комната 5×5 изнутри, стены и свод — камень.
+        for (i32 y = 10; y <= 14; ++y)
+            for (i32 z = 13; z <= 19; ++z)
+                for (i32 x = 13; x <= 19; ++x) {
+                    const bool wall = x == 13 || x == 19 || z == 13 || z == 19 || y == 14;
+                    if (wall) c->draft()[world::chunkIndex(x, y, z)] = world::STONE;
+                }
+        world::ChunkLight f;
+        f.compute(*c, nb, c->draftData(), none);
+        check(f.level(18, 10, 16) == TL - 2, "внутри комнаты светло");
+        check(f.level(21, 10, 16) == 0, "за стеной — темно: свет сквозь неё не идёт");
+
+        c->draft()[world::chunkIndex(19, 10, 16)] = world::AIR;   // щель
+        f.compute(*c, nb, c->draftData(), none);
+        check(f.level(21, 10, 16) == TL - 5, "щель в стене свет пропускает");
+        check(f.level(21, 10, 18) == TL - 7, "и за угол он заходит, слабея по пути");
+    }
+
+    // ---- 2а. Угол грани: между двумя стенами углом свет не просачивается ----
+    {
+        // Пол освещён; клетка (20, 10, 20) отгорожена со всех сторон —
+        // стенами (21, 10, 20) и (20, 10, 21), стенами по x = 19 и z = 19 и
+        // сводом, а диагональная клетка (21, 10, 21) светлая.
+        auto c = floorWithTorch(24, 24);
+        c->draft()[world::chunkIndex(21, 10, 20)] = world::STONE;
+        c->draft()[world::chunkIndex(20, 10, 21)] = world::STONE;
+        c->draft()[world::chunkIndex(20, 11, 20)] = world::STONE;   // и свод над ней
+        for (i32 z = 10; z <= 30; ++z) c->draft()[world::chunkIndex(19, 10, z)] = world::STONE;
+        for (i32 x = 10; x <= 30; ++x) c->draft()[world::chunkIndex(x, 10, 19)] = world::STONE;
+        world::ChunkLight f;
+        f.compute(*c, nb, c->draftData(), none);
+        check(f.level(20, 10, 20) == 0 && f.level(21, 10, 21) > 0,
+              "клетка за стенами углом тёмная, диагональная — светлая");
+        // Верх пола под клеткой (20, 10, 20): клетка перед гранью — она,
+        // оси грани — X и Z. Угол +X+Z смотрит на две стены и диагональ.
+        const i32 n[3] = { 20, 10, 20 };
+        world::CornerLight out[4];
+        f.face(n, 0, 2, out);
+        check(out[2] == 0, "угол у двух стен свет диагонали не берёт");
+    }
+
+    // ---- 3. Свет заходит в соседний чанк ----
+    {
+        auto a = floorWithTorch(31, 16);
+        auto b = floorWithTorch(-1, 0);
+        b->coord = { 1, 0, 0 };
+        world::ChunkNeighbors nbB;
+        nbB.nx = a.get();
+        world::ChunkLight f;
+        check(f.compute(*b, nbB, b->draftData(), none), "факел соседа — источник и этого поля");
+        std::snprintf(m, sizeof(m), "за границей чанка: %u у края, %u в кайме",
+                      f.level(0, 10, 16), f.level(-1, 10, 16));
+        check(f.level(0, 10, 16) == TL - 1 && f.level(-1, 10, 16) == TL, m);
+
+        world::ChunkLight alone;
+        alone.compute(*a, nb, a->draftData(), none);
+        check(alone.level(32, 10, 16) == 0,
+              "соседа нет — его клетки свет не пропускают: когда он встанет, чанк перестроится");
+    }
+
+    // ---- 4. Источник не блоком — огонь мира ----
+    {
+        auto c = floorWithTorch(-1, 0);
+        const world::LightSeed fire[1] = { { { 8, 10, 8 }, world::FireField::LIGHT_FUEL,
+                                             world::FireField::LIGHT_COLOR } };
+        world::ChunkLight f;
+        check(f.compute(*c, nb, c->draftData(), fire) && f.level(8, 10, 8) == world::FireField::LIGHT_FUEL,
+              "огонь мира светит в поле своим уровнем");
+        const world::LightSeed far[1] = { { { 8 + 32 + world::LIGHT_MARGIN, 10, 8 }, 15,
+                                            world::FireField::LIGHT_COLOR } };
+        check(!f.compute(*c, nb, c->draftData(), far), "дальше каймы — до чанка не достаёт");
+    }
+
+    // ---- 5. Сетка: свет в углах, квады с разным светом не сливаются ----
+    {
+        auto flat = floorWithTorch(-1, 0);
+        std::vector<world::Quad> quads;
+        world::MeshLightIo io;
+        world::buildGreedyMesh(*flat, nb, quads, &io);
+        usize topFlat = 0;
+        for (const auto& q : quads) if (q.v0.face == 2) ++topFlat;
+        check(io.seeds == 0, "у пола без светильников источников нет");
+
+        auto lit = floorWithTorch(16, 16);
+        world::buildGreedyMesh(*lit, nb, quads, &io);
+        check(io.seeds == 1, "мешер нашёл факел");
+        usize topLit = 0, bright = 0, darkFar = 0;
+        for (const auto& q : quads) {
+            if (q.v0.face != 2 || q.v0.pos.y != 10.f) continue;
+            ++topLit;
+            const bool any = (q.light[0] | q.light[1] | q.light[2] | q.light[3]) != 0;
+            const f32 cx = q.v0.pos.x + 0.5f * (q.du.x + q.dv.x);
+            const f32 cz = q.v0.pos.z + 0.5f * (q.du.z + q.dv.z);
+            if (any && std::fabs(cx - 16.5f) < 2.f && std::fabs(cz - 16.5f) < 2.f) ++bright;
+            // Квад, что накрывает угловую клетку (0, 0): до неё от факела
+            // 32 блока пути — темно.
+            const f32 x0 = std::min(q.v0.pos.x, q.v0.pos.x + q.du.x + q.dv.x);
+            const f32 x1 = std::max(q.v0.pos.x, q.v0.pos.x + q.du.x + q.dv.x);
+            const f32 z0 = std::min(q.v0.pos.z, q.v0.pos.z + q.du.z + q.dv.z);
+            const f32 z1 = std::max(q.v0.pos.z, q.v0.pos.z + q.du.z + q.dv.z);
+            if (!any && x0 < 0.5f && x1 > 0.5f && z0 < 0.5f && z1 > 0.5f) ++darkFar;
+        }
+        std::snprintf(m, sizeof(m), "верх пола: %zu квад без света, %zu со светом", topFlat, topLit);
+        check(topFlat == 1 && topLit > topFlat, m);
+        check(bright > 0, "у факела пол освещён");
+        check(darkFar > 0, "а у дальнего края — нет");
+
+        // Поток вершины — только у освещённых квадов, и они лежат подряд
+        // (LitRange); у чанка без света потока нет.
+        std::vector<render::VoxelVertex> verts;
+        std::vector<render::VoxelLight> vl;
+        std::vector<u32> idx;
+        u32 opaque = 0;
+        render::LitRange lr;
+        render::buildChunkVertices(*lit, quads, verts, idx, opaque, nullptr, &vl, &lr);
+        check(sizeof(render::VoxelLight) == 4, "свет вершины — 4 байта");
+        std::snprintf(m, sizeof(m), "поток света — %zu вершин из %zu: только освещённые квады",
+                      vl.size(), verts.size());
+        check(!vl.empty() && vl.size() < verts.size(), m);
+        const bool rangeOk = !lr.empty() && lr.endIndex <= idx.size() &&
+                             (lr.endIndex - lr.firstIndex) / 6 * 4 == vl.size() &&
+                             lr.firstVertex == idx[lr.firstIndex] && lr.endIndex <= opaque;
+        check(rangeOk, "освещённые квады подряд: их индексы и вершины потока сходятся");
+        bool eachLit = rangeOk;
+        for (u32 i = lr.firstIndex; rangeOk && i < lr.endIndex; i += 6) {
+            const u32 b = idx[i] - lr.firstVertex;
+            u32 any = 0;
+            for (u32 k = 0; k < 4; ++k) any |= (u32)vl[b + k].r | vl[b + k].g | vl[b + k].b;
+            eachLit &= any != 0;
+        }
+        check(eachLit, "и у каждого из них свет есть");
+        usize litQuads = 0;
+        for (const auto& q : quads) litQuads += (q.light[0] | q.light[1] | q.light[2] | q.light[3]) != 0;
+        check(litQuads * 6 == (usize)(lr.endIndex - lr.firstIndex),
+              "а вне куска освещённых квадов нет");
+
+        // Полупрозрачное со светом — вода у факела: кусок света переходит
+        // через границу непрозрачной части и продолжается в начале
+        // полупрозрачной.
+        {
+            auto pond = floorWithTorch(16, 16);
+            for (i32 z = 15; z <= 17; ++z)
+                for (i32 x = 18; x <= 20; ++x) pond->draft()[world::chunkIndex(x, 10, z)] = world::WATER;
+            std::vector<world::Quad> pq;
+            world::buildGreedyMesh(*pond, nb, pq);
+            std::vector<render::VoxelVertex> pv;
+            std::vector<render::VoxelLight> pl;
+            std::vector<u32> pi;
+            u32 pOpaque = 0;
+            render::LitRange pr;
+            render::buildChunkVertices(*pond, pq, pv, pi, pOpaque, nullptr, &pl, &pr);
+            std::snprintf(m, sizeof(m), "вода у факела в куске света: индексы %u..%u, непрозрачных %u из %zu",
+                          pr.firstIndex, pr.endIndex, pOpaque, pi.size());
+            check(pr.firstIndex < pOpaque && pr.endIndex > pOpaque && pr.endIndex <= pi.size(), m);
+            check((pr.endIndex - pr.firstIndex) / 6 * 4 == pl.size(),
+                  "и поток света — ровно его вершины");
+        }
+
+        // Куски вызова отрисовки (ChunkRenderer::drawMesh).
+        {
+            render::LitPiece pc[3];
+            render::LitRange r;
+            r.firstIndex = 60; r.endIndex = 120; r.firstVertex = 40;
+            u32 n = render::litPieces(0, 90, r, pc);   // непрозрачное: 0..90, свет 60..
+            check(n == 2 && !pc[0].lit && pc[0].first == 0 && pc[0].count == 60 &&
+                  pc[1].lit && pc[1].first == 60 && pc[1].count == 30,
+                  "непрозрачное: кусок без света, затем со светом");
+            n = render::litPieces(90, 60, r, pc);      // полупрозрачное: 90..150
+            check(n == 2 && pc[0].lit && pc[0].first == 90 && pc[0].count == 30 &&
+                  !pc[1].lit && pc[1].first == 120 && pc[1].count == 30,
+                  "полупрозрачное: кусок со светом, затем без");
+            n = render::litPieces(0, 200, r, pc);
+            check(n == 3 && !pc[0].lit && pc[1].lit && !pc[2].lit &&
+                  pc[0].count + pc[1].count + pc[2].count == 200, "весь меш — три куска без пропусков");
+            n = render::litPieces(0, 90, render::LitRange{}, pc);
+            check(n == 1 && !pc[0].lit && pc[0].count == 90, "без света — один вызов, как прежде");
+            check(render::litPieces(5, 0, r, pc) == 0, "пусто — ни одного");
+        }
+        world::buildGreedyMesh(*flat, nb, quads);
+        render::buildChunkVertices(*flat, quads, verts, idx, opaque, nullptr, &vl);
+        check(vl.empty(), "у чанка без света потока нет: рендер берёт общий нулевой");
+
+        // «Источники света: Off» — мешер свет не считает.
+        world::setMeshLight(false);
+        world::buildGreedyMesh(*lit, nb, quads, &io);
+        bool anyLight = false;
+        for (const auto& q : quads) anyLight |= (q.light[0] | q.light[1] | q.light[2] | q.light[3]) != 0;
+        world::setMeshLight(true);
+        check(io.seeds == 0 && !anyLight, "свет выключен — в сетке его нет");
+    }
+
+    // ---- 5а. Растения — свет из сетки (ответ автора 26 октября 2026) ----
+    {
+        auto c = floorWithTorch(16, 16);
+        std::vector<world::FloraInstance> plants(2);
+        plants[0].lx = 18; plants[0].lz = 16; plants[0].y = 10; plants[0].kind = world::FloraKind::Grass;
+        plants[1].lx = 1;  plants[1].lz = 1;  plants[1].y = 10; plants[1].kind = world::FloraKind::Grass;
+        std::vector<world::CornerLight> fl;
+        std::vector<world::Quad> quads;
+        world::MeshLightIo io;
+        io.flora = plants;
+        io.floraLight = &fl;
+        world::buildGreedyMesh(*c, nb, quads, &io);
+        check(fl.size() == plants.size(), "у каждого растения свой свет");
+        check(fl.size() == 2 && fl[0] != 0 && fl[1] == 0,
+              "трава у факела освещена, в дальнем углу — нет");
+
+        auto dark = floorWithTorch(-1, 0);
+        world::buildGreedyMesh(*dark, nb, quads, &io);
+        check(fl.empty(), "у чанка без света списка нет");
+
+        // Свет доезжает до экземпляра на видеокарте.
+        render::FloraBatch b;
+        b.beginOrtho(32.f);
+        const std::vector<world::CornerLight> two = { 0x00102030u, 0u };
+        b.addChunk({ 0.f, 0.f, 0.f }, plants, &two);
+        b.finish(nullptr);
+        bool got = false;
+        for (const auto& inst : b.instances()) got |= inst.light == 0x00102030u;
+        check(got, "экземпляр растения несёт свет своей клетки");
+        check(sizeof(render::FloraGpuInstance) == 20 &&
+              render::FLORA_ATTR_COUNT == 6 && render::FLORA_ATTRS[5].location == 5 &&
+              render::FLORA_ATTRS[5].offset == offsetof(render::FloraGpuInstance, light),
+              "конвейер растений читает свет пятым входом");
+
+        const std::string fv = readSource("app/src/main/cpp/shaders/flora.vert");
+        const std::string mf = readSource("app/src/main/cpp/shaders/mob.frag");
+        check(fv.find("layout(location = 5) in vec4 iLight;") != std::string::npos &&
+              fv.find("vBaked  = iLight.rgb * fade;") != std::string::npos,
+              "растения гасят свет сетки за дальностью света, как земля");
+        check(fv.find("(1u << carried) - 1u") != std::string::npos,
+              "из точечных растениям — только несомые");
+        check(mf.find("pointLights(vWorldPos, N, 1.0) + vBaked * vBaked") != std::string::npos &&
+              mf.find("(vLights & (1u << uint(i))) == 0u") != std::string::npos,
+              "mob.frag: свет сетки плюс точечные — по маске");
+    }
+
+    // ---- 5б. Существа: точечный свет, но не сквозь стены ----
+    {
+        check(render::VOXMODEL_ATTR_COUNT == 9 && render::VOXMODEL_ATTRS[8].location == 8 &&
+              render::VOXMODEL_ATTRS[8].format == VK_FORMAT_R32_UINT &&
+              render::VOXMODEL_ATTRS[8].offset == offsetof(render::VoxelModelInstance, lights),
+              "у экземпляра модели — маска видимых источников");
+        render::VoxelModelInstance inst{};
+        check(inst.lights == ~0u, "по умолчанию светят все: старые пути не темнеют");
+        const std::string vm = readSource("app/src/main/cpp/src/render/voxel_model_renderer.cpp");
+        const std::string rs = readSource("app/src/main/cpp/src/render/render_system.cpp");
+        check(vm.find("lighting_->seen(") != std::string::npos &&
+              rs.find("lf.lighting      = &modelLighting_;") != std::string::npos,
+              "маску ставит рендер моделей по источникам кадра");
+    }
+
+    // ---- 6. Дальность света — по «Детализации объектов» ----
+    {
+        using config::LightQuality; using config::ObjectDetail;
+        check(config::meshLightRange(LightQuality::Off, ObjectDetail::Full) == 0.f,
+              "«Источники света: Off» — света в сетке нет");
+        check(config::meshLightRange(LightQuality::High, ObjectDetail::Low) == 4.f * world::CHUNK_SIZE,
+              "детализация Low — четыре чанка");
+        check(config::meshLightRange(LightQuality::Low, ObjectDetail::High) >= 1.0e5f &&
+              config::meshLightRange(LightQuality::High, ObjectDetail::Full) >= 1.0e5f,
+              "High и «Полная» — вся дальность прорисовки");
+        check(config::meshLightRange(LightQuality::Low, ObjectDetail::Low) ==
+              config::meshLightRange(LightQuality::High, ObjectDetail::Low),
+              "Low и High источников — одна дальность: они про несомый свет");
+
+        render::Camera cam;
+        render::PointLight l[2];
+        l[0] = render::LightField::heldLight(world::TORCH, { 0.f, 64.f, 0.f });
+        l[1] = render::LightField::lightOfBlock(world::LANTERN, { 9, 9, 9 });
+        cam.setLights(l, 2, 1);
+        cam.setMeshLightRange(128.f, config::MESH_LIGHT_FADE);
+        const render::CameraUbo u = cam.toUbo(1.f);
+        check((i32)(u.lightInfo.x + 0.5f) == 2 && (i32)(u.lightInfo.y + 0.5f) == 1,
+              "шейдеру — сколько всего и сколько из них несомых");
+        check(u.lightInfo.z == 128.f && u.lightInfo.w == config::MESH_LIGHT_FADE,
+              "и дальность света сетки с шириной, на которой он гаснет");
+
+        render::LightField lf;
+        render::PointLight spot = l[1];
+        spot.inMesh = true;
+        lf.addTransient(l[0]);
+        lf.addTransient(spot);
+        render::PointLight got[render::MAX_GPU_LIGHTS];
+        const u32 n = lf.nearest({ 0.f, 64.f, 0.f }, got, render::MAX_GPU_LIGHTS);
+        check(n == 2 && lf.carriedIn(n) == 1 && lf.transientCount() == 1,
+              "огонь в сетке — не несомый: моделям светит, террейну — из сетки");
+    }
+
+    // ---- 7. Шейдеры: поток света доходит до фрагмента ----
+    {
+        const std::string vv = readSource("app/src/main/cpp/shaders/voxel.vert");
+        const std::string vf = readSource("app/src/main/cpp/shaders/voxel.frag");
+        check(vv.find("layout(location = 2) in vec4 inLight;") != std::string::npos &&
+              vv.find("layout(location = 6) out vec3 vLight;") != std::string::npos,
+              "вершинный шейдер берёт свет вторым потоком");
+        check(vv.find("smoothstep(cam.lightInfo.z - cam.lightInfo.w, cam.lightInfo.z, far)") !=
+              std::string::npos, "и гасит его за дальностью света");
+        check(vf.find("layout(location = 6) in highp vec3  vLight;") != std::string::npos &&
+              vf.find("vec3(vLight * vLight)") != std::string::npos,
+              "фрагментный возводит его в квадрат — обратно в линейную яркость");
+        const vk::PipelineDesc d = render::voxelPipelineDesc(VK_NULL_HANDLE, VK_NULL_HANDLE,
+                                                             VK_FORMAT_D32_SFLOAT);
+        check(d.bindingCount == 2 && d.attrCount == 3 && d.attrs[2].location == 2 &&
+              d.attrs[2].binding == 1 && d.bindings[1].stride == sizeof(render::VoxelLight),
+              "конвейер террейна: свет — второй привязкой, входом 2");
+        vk::PipelineDesc s = d;
+        render::keepVoxelGeometryOnly(s);
+        check(s.bindingCount == render::VOXEL_GEOMETRY_BINDINGS && s.attrCount == 2,
+              "тени берут только геометрию");
     }
 }
 
@@ -4603,11 +5067,19 @@ void testModelsAreVoxelsEverywhere() {
         for (i32 z = 0; z < world::CHUNK_SIZE; ++z)
             for (i32 x = 0; x < world::CHUNK_SIZE; ++x)
                 chunk->draft()[world::chunkIndex(x, 10, z)] = world::STONE;
+        // Геометрия — без света в сетке: свет факела дробит пол на квады
+        // (ROADMAP 3.5.10, testBakedLight), а граней он не добавляет.
+        world::setMeshLight(false);
         const u32 bare = world::buildGreedyMesh(*chunk, nb, quads);
         chunk->draft()[world::chunkIndex(7, 11, 9)] = world::TORCH;
         const u32 lit = world::buildGreedyMesh(*chunk, nb, quads);
+        world::setMeshLight(true);
         std::snprintf(m, sizeof(m), "квадов без факела %u, с факелом %u", bare, lit);
         check(bare == lit, m);
+        world::buildGreedyMesh(*chunk, nb, quads);
+        bool torchFace = false;
+        for (const auto& q : quads) torchFace |= q.v0.block == world::TORCH;
+        check(!torchFace, "и со светом ни одной грани факела в сетке нет");
 
         std::vector<world::FloraInstance> placed;
         auto voxel = [&](i32 x, i32 y, i32 z) -> u16 {
@@ -5824,7 +6296,9 @@ void testCreatureShadows() {
           "конвейер глубины: свой вершинный шейдер, без фрагментного, каскад в постоянной");
     // По содержимому, а не по адресу: таблицы форматов — static const
     // в заголовке, и у каждого файла своя копия.
-    bool sameLayout = d.bindingCount == m.bindingCount && d.attrCount == m.attrCount &&
+    // Входы тени — начало входов сцены: маску света (последний вход,
+    // ROADMAP 3.5.10) тень не читает, буферы те же.
+    bool sameLayout = d.bindingCount == m.bindingCount && d.attrCount + 1 == m.attrCount &&
                       d.bindings && d.attrs && m.bindings && m.attrs;
     for (u32 i = 0; sameLayout && i < d.bindingCount; ++i)
         sameLayout = d.bindings[i].stride == m.bindings[i].stride &&

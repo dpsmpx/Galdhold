@@ -112,10 +112,11 @@ public:
         }
     }
 
+    /// Растения видимых чанков и свет у каждого (пусто — без света).
     template <class Fn>
     void forEachVisibleFlora(Fn&& fn) const {
         for (const Visible& v : visible_)
-            if (!v.mesh->flora.empty()) fn(v.origin, v.mesh->flora);
+            if (!v.mesh->flora.empty()) fn(v.origin, v.mesh->flora, v.mesh->floraLight);
     }
 
     /// Метрики
@@ -129,6 +130,10 @@ public:
     u32 lastCulledChunks() const  { return lastCulledChunks_; }
     /// Чанки с полупрозрачной частью — по одному draw call на каждый.
     u32 lastBlendedChunks() const { return (u32)blended_.size(); }
+    /// Вызовов отрисовки ландшафта и воды в последнем кадре: у меша со
+    /// светом их до трёх на проход (LitRange, litPieces).
+    u32 lastDrawCalls() const    { return lastDrawCalls_; }
+    u32 lastBlendedCalls() const { return lastBlendedCalls_; }
     /// Вершин в нарисованном: по четыре на квад, как их кладёт мешер.
     u32 lastDrawnVertices() const { return lastDrawnVertices_; }
 
@@ -148,6 +153,11 @@ private:
     struct GpuMesh {
         vk::Buffer vb;
         vk::Buffer ib;
+        /// Свет светильников у вершин освещённых квадов (VoxelLight,
+        /// LitRange); прочие квады рисуются с общим буфером нулей
+        /// (zeroLight_).
+        vk::Buffer lb;
+        LitRange   lit{};
         /// Индексы непрозрачной части: [0, opaqueIndices).
         u32 opaqueIndices = 0;
         /// Всего индексов; хвост — полупрозрачные грани.
@@ -175,6 +185,9 @@ private:
         /// Растения, видимые при этих вокселях: забираются из
         /// ChunkMesh::flora вместе с квадами. Рисует их FloraRenderer.
         std::vector<world::FloraInstance> flora;
+        /// Свет светильников у каждого растения (ChunkMesh::floraLight);
+        /// у чанка без света — пуст.
+        std::vector<world::CornerLight> floraLight;
     };
     struct ChunkGpu {
         GpuMesh                        mesh;
@@ -189,6 +202,10 @@ private:
     bool       sharedIndicesReady_ = false;
     /// Загрузить общие индексы в открытый пакет передачи — один раз.
     bool ensureSharedIndices(VkCommandBuffer cmd);
+    /// Свет квадов без светильников рядом — нули, один буфер на все
+    /// меши; растёт до самого большого меша (ROADMAP 3.5.10).
+    vk::Buffer zeroLight_;
+    bool ensureZeroLight(VkCommandBuffer cmd, u64 bytes);
     /// Привязать индексы меша: общие или свои.
     void bindIndices(VkCommandBuffer cmd, const GpuMesh& m) const;
 
@@ -241,11 +258,14 @@ private:
     /// visible_ и blended_ и все счётчики кадра.
     void cull(const math::Frustum& frustum, const glm::vec3& cameraPos);
 
-    void drawMesh(VkCommandBuffer cmd, VkPipelineLayout layout,
+    /// Возвращает число вызовов отрисовки (кусков, litPieces).
+    u32 drawMesh(VkCommandBuffer cmd, VkPipelineLayout layout,
                   const Visible& v, u32 first, u32 count);
 
     std::vector<Blended>      blended_;
     std::vector<VoxelVertex>  scratchVerts_;
+    std::vector<VoxelLight>   scratchLight_;
+    LitRange                  scratchLit_{};
     std::vector<u32>          scratchIndices_;
     std::vector<world::Quad>  scratchQuads_;
     /// Из них те, чей меш уже построен и правда грузится.
@@ -263,6 +283,8 @@ private:
     /// См. setFarFirst. По умолчанию — от ближнего к дальнему.
     bool farFirst_ = false;
     u32 lastDrawnChunks_  = 0;
+    u32 lastDrawCalls_    = 0;
+    u32 lastBlendedCalls_ = 0;
     u32 lastDrawnIndices_ = 0;
     /// Чанки, попавшие в пирамиду видимости, но не нарисованные:
     /// геометрии нет. Ровно это и видно на экране как

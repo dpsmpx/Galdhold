@@ -112,7 +112,9 @@ u32 FloraBatch::orthoLod(world::FloraKind k, f32 pixelsPerBlock) {
     return lod;
 }
 
-void FloraBatch::addChunk(const glm::vec3& origin, const std::vector<FloraInstance>& list) {
+void FloraBatch::addChunk(const glm::vec3& origin, const std::vector<FloraInstance>& list,
+                          const std::vector<world::CornerLight>* light) {
+    const bool lit = light && light->size() == list.size();
     constexpr f32 CH = (f32)world::CHUNK_SIZE;
     // До ближней точки чанка: дальше дальности класса — весь класс
     // чанка мимо, и все следующие тоже (в чанке записи лежат по
@@ -125,7 +127,8 @@ void FloraBatch::addChunk(const glm::vec3& origin, const std::vector<FloraInstan
 
     const u32 cap = ortho_ ? ORTHO_MAX_INSTANCES : MAX_INSTANCES;
 
-    for (const FloraInstance& f : list) {
+    for (usize i = 0; i < list.size(); ++i) {
+        const FloraInstance& f = list[i];
         const world::FloraKindDef& kind = kinds.get(f.kind);
         const FloraClass cls = kind.cls;
         const u32 ci = (u32)cls;
@@ -188,6 +191,7 @@ void FloraBatch::addChunk(const glm::vec3& origin, const std::vector<FloraInstan
         p.key = lod * models + kinds.modelIndex(f);
         p.inst.pos = base;
         p.inst.params = yaw | (sc << 8) | (sway << 16) | (tone << 24);
+        p.inst.light  = lit ? (*light)[i] : 0u;
         pending_.push_back(p);
     }
 }

@@ -228,6 +228,7 @@ void IsoSnapshot::releaseMeshes() {
         if (!m.valid) continue;
         m.vb.destroy();
         m.ib.destroy();
+        m.lb.destroy();
         m.valid = false;
     }
     meshes_.clear();
@@ -655,7 +656,11 @@ bool IsoSnapshot::buildOneMesh(world::VoxelWorld& world, usize index) {
         nb.nxnz = ready(nxnz); nb.pxnz = ready(pxnz);
         nb.nxpz = ready(nxpz); nb.pxpz = ready(pxpz);
 
-        world::buildGreedyMesh(*self, nb, scratchQuads_);
+        // Свет светильников снимку не нужен (lightInfo — нули): квады им
+        // не дробятся.
+        world::MeshLightIo noLight;
+        noLight.skip = true;
+        world::buildGreedyMesh(*self, nb, scratchQuads_, &noLight);
         clipQuadsToBox(req_.area, yMin_, c, scratchQuads_);
         appendAreaWalls(*self, c, scratchQuads_);
         meshes_[index].origin = glm::vec3((f32)(c.x * world::CHUNK_SIZE), 0.f,
@@ -688,14 +693,19 @@ bool IsoSnapshot::buildOneMesh(world::VoxelWorld& world, usize index) {
 
     // Буферы, видимые процессору: снимок строится один раз, и гонять
     // ради него staging-пул незачем.
+    const u64 lbBytes = scratchVerts_.size() * sizeof(VoxelLight);
     if (!m.vb.create(dev_, phys_, vbBytes, vk::BufferUsage::Vertex, true) ||
-        !m.ib.create(dev_, phys_, idxBytes, vk::BufferUsage::Index, true)) {
+        !m.ib.create(dev_, phys_, idxBytes, vk::BufferUsage::Index, true) ||
+        !m.lb.create(dev_, phys_, lbBytes, vk::BufferUsage::Vertex, true)) {
         LOGE("снимок: не хватило памяти на меш чанка %d,%d", c.x, c.z);
         error_ = IsoError::OutOfMemory;
         return false;
     }
     if (void* p = m.vb.map()) std::memcpy(p, scratchVerts_.data(), vbBytes);
     if (void* p = m.ib.map()) std::memcpy(p, idxSrc, idxBytes);
+    // Свет снимку не нужен (MeshLightIo::skip, lightInfo — нули): поток —
+    // нули на все вершины.
+    if (void* p = m.lb.map()) std::memset(p, 0, lbBytes);
     m.valid = true;
     return true;
 }
@@ -1031,9 +1041,9 @@ bool IsoSnapshot::renderTile(const Tile& t) {
             const ChunkPush push{ glm::vec4(m.origin, 0.f) };
             vkCmdPushConstants(cmd_, opaquePipe_.layout(),
                                VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push), &push);
-            const VkBuffer vb = m.vb.handle();
-            VkDeviceSize off[] = { 0 };
-            vkCmdBindVertexBuffers(cmd_, 0, 1, &vb, off);
+            const VkBuffer vbs[2] = { m.vb.handle(), m.lb.handle() };
+            const VkDeviceSize off[2] = { 0, 0 };
+            vkCmdBindVertexBuffers(cmd_, 0, 2, vbs, off);
             vkCmdBindIndexBuffer(cmd_, m.ib.handle(), 0, m.indexType);
             vkCmdDrawIndexed(cmd_, count, 1, first, 0, 0);
         }

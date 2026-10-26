@@ -14,6 +14,7 @@
 #include <atomic>
 #include <chrono>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <memory_resource>
@@ -278,6 +279,13 @@ void VoxelWorld::jobMesh(void* data) {
 
     const NeighborLease lease = mgr->gatherNeighbors(ctx->coord.x, ctx->coord.z);
 
+    // Огонь мира и прочий свет не блоком у этого чанка — до замков
+    // вокселей: у списка свой замок, и держать их вместе незачем.
+    static thread_local std::vector<LightSeed> lightExtra;
+    mgr->lightSourcesNear(ctx->coord, lightExtra);
+    MeshLightIo light;
+    light.extra = lightExtra;
+
     // Чтение вокселей своего чанка и соседей — под shared-замками.
     // Захват строго в порядке возрастания адреса, иначе две задачи
     // на соседних чанках могут встать в клинч.
@@ -307,16 +315,20 @@ void VoxelWorld::jobMesh(void* data) {
         meshArena.reset();
         std::pmr::vector<Quad> quads{ &meshRes };
 
-        buildGreedyMesh(*c, nb, quads);
-
         // Растения и модели — те, что стоят при нынешних вокселях:
         // срубленное дерево, вскопанная из-под травы земля, вода на
         // месте цветка отсеиваются здесь, по тем же вокселям, что и меш.
+        // До меша: свет у растений — из того же поля света, что у граней.
         static thread_local std::vector<FloraInstance> flora;
+        static thread_local std::vector<CornerLight>   floraLight;
         flora.clear();
         mgr->source_->models(*c, nb, flora);
         // Сорванное (editFlora) не рисуется, что бы ни вернул источник.
         std::erase_if(flora, [](const FloraInstance& f) { return f.variant == FLORA_GONE; });
+        light.flora = flora;
+        light.floraLight = &floraLight;
+
+        buildGreedyMesh(*c, nb, quads, &light);
 
         std::lock_guard mlk(c->meshMutex);
 
@@ -336,6 +348,11 @@ void VoxelWorld::jobMesh(void* data) {
         // Копия в обычный vector: меш переживает арену воркера.
         c->mesh.quads.assign(quads.begin(), quads.end());
         c->mesh.flora.assign(flora.begin(), flora.end());
+        c->mesh.floraLight.assign(floraLight.begin(), floraLight.end());
+        // Высоты поля света — вместе с мешем, после сверки: устаревшая
+        // задача не затрёт свежие.
+        c->lightSpan.store(light.seeds > 0 ? packLightSpan(light.yLo, light.yHi) : NO_LIGHT_SPAN,
+                           std::memory_order_relaxed);
         c->mesh.revision = ctx->version;
         c->mesh.built    = true;
         c->mesh.ready.store(true, std::memory_order_release);
@@ -424,6 +441,62 @@ void VoxelWorld::remeshAll(const glm::vec3& near) {
         return da != db ? da < db : (a.x != b.x ? a.x < b.x : a.z < b.z);
     });
     for (const ChunkCoord& c : coords) enqueueMesh(c);
+}
+
+void VoxelWorld::enqueueMeshAround(i32 wx, i32 wz, i32 reach) {
+    for (i32 cz = (wz - reach) >> 5; cz <= (wz + reach) >> 5; ++cz)
+        for (i32 cx = (wx - reach) >> 5; cx <= (wx + reach) >> 5; ++cx)
+            enqueueMesh({ cx, cz });
+}
+
+namespace {
+
+/// Порядок источников в списке: по клетке. Один список — одна запись,
+/// и сравнение списков не зависит от того, в каком порядке их собрали.
+bool seedBefore(const LightSeed& a, const LightSeed& b) {
+    if (a.cell.x != b.cell.x) return a.cell.x < b.cell.x;
+    if (a.cell.z != b.cell.z) return a.cell.z < b.cell.z;
+    if (a.cell.y != b.cell.y) return a.cell.y < b.cell.y;
+    if (a.level != b.level) return a.level < b.level;
+    return a.color < b.color;
+}
+
+} // namespace
+
+bool VoxelWorld::setLightSources(std::vector<LightSeed> seeds) {
+    std::erase_if(seeds, [](const LightSeed& s) { return s.level == 0; });
+    std::sort(seeds.begin(), seeds.end(), seedBefore);
+    // Что появилось и что ушло — сравнением двух упорядоченных списков:
+    // перемешивать стоит только вокруг них.
+    std::vector<LightSeed> changed;
+    {
+        std::lock_guard lk(lightMtx_);
+        if (seeds == lightSources_) return false;
+        std::set_symmetric_difference(lightSources_.begin(), lightSources_.end(),
+                                      seeds.begin(), seeds.end(),
+                                      std::back_inserter(changed), seedBefore);
+        lightSources_.swap(seeds);
+    }
+    if (!meshLight()) return true;
+    // Чанки — без повторов: пожар меняет десятки пятен разом, и почти
+    // все они задевают одни и те же чанки.
+    std::vector<ChunkCoord> touched;
+    for (const LightSeed& s : changed)
+        for (i32 cz = (s.cell.z - LIGHT_MARGIN) >> 5; cz <= (s.cell.z + LIGHT_MARGIN) >> 5; ++cz)
+            for (i32 cx = (s.cell.x - LIGHT_MARGIN) >> 5; cx <= (s.cell.x + LIGHT_MARGIN) >> 5; ++cx)
+                if (std::find(touched.begin(), touched.end(), ChunkCoord{ cx, cz }) == touched.end())
+                    touched.push_back({ cx, cz });
+    for (const ChunkCoord& c : touched) enqueueMesh(c);
+    return true;
+}
+
+void VoxelWorld::lightSourcesNear(ChunkCoord coord, std::vector<LightSeed>& out) const {
+    out.clear();
+    const i32 x0 = coord.x * CHUNK_SIZE - LIGHT_MARGIN, x1 = (coord.x + 1) * CHUNK_SIZE + LIGHT_MARGIN;
+    const i32 z0 = coord.z * CHUNK_SIZE - LIGHT_MARGIN, z1 = (coord.z + 1) * CHUNK_SIZE + LIGHT_MARGIN;
+    std::lock_guard lk(lightMtx_);
+    for (const LightSeed& s : lightSources_)
+        if (s.cell.x >= x0 && s.cell.x < x1 && s.cell.z >= z0 && s.cell.z < z1) out.push_back(s);
 }
 
 void VoxelWorld::requeueMesh(const std::shared_ptr<Chunk>& chunk) {
@@ -769,6 +842,20 @@ u16 VoxelWorld::setOneVoxel(i32 wx, i32 wy, i32 wz, u16 block) {
     {
         std::lock_guard lk(callbackMtx_);
         if (blockModifyCb_) blockModifyCb_(wx, wy, wz, block, old);
+    }
+
+    // Свет светильников (ROADMAP 3.5.10): поставленный или сломанный
+    // светильник и правка там, куда свет доходит, сдвигают свет на
+    // LIGHT_MARGIN блоков вокруг — сетки всех чанков, что их видят,
+    // заново. Свет дальше каймы не уходит, а до чанка без источников
+    // в поле не доходит вовсе, а выше и ниже поля — не меняет его
+    // (Chunk::lightSpan).
+    const BlockRegistry& reg = blocks();
+    const bool lamp = blockLight(reg.get(block)) > 0 ||
+                      (old != UNKNOWN && blockLight(reg.get(old)) > 0);
+    if (meshLight() && (lamp || c->lightNearY(wy))) {
+        enqueueMeshAround(wx, wz, LIGHT_MARGIN);
+        return old;
     }
 
     // Перестраиваем свой чанк и соседей: изменение на границе меняет

@@ -16,6 +16,9 @@ layout(location = 4) in float iScale;
 layout(location = 5) in vec4 iRot;        // кватернион (x, y, z, w)
 layout(location = 6) in vec4 iTint;       // множитель цвета, u8x4 UNORM
 layout(location = 7) in float iFlash;     // вспышка урона, 0..1
+// Какие точечные источники видят модель: бит i — источник i
+// (render::ModelLighting). Сквозь стены свет модели не светит.
+layout(location = 8) in uint  iLights;
 
 layout(set = 0, binding = 0) uniform CameraUbo {
     mat4 viewProj;
@@ -68,6 +71,9 @@ layout(set = 0, binding = 0) uniform CameraUbo {
 layout(location = 0) out vec4 vColor;
 layout(location = 1) out vec3 vNormal;
 layout(location = 2) out vec3 vWorldPos;
+// Свет из сетки — только у растений (flora.vert); у моделей нули.
+layout(location = 3) out vec3 vBaked;
+layout(location = 4) flat out uint vLights;
 
 // Поворот вектора кватернионом — та же формула, что в mob.vert.
 vec3 qrot(vec4 q, vec3 v) {
@@ -83,4 +89,6 @@ void main() {
     vColor    = mix(inColor * iTint, vec4(1.0, 40.0 / 255.0, 40.0 / 255.0, 1.0),
                     clamp(iFlash, 0.0, 1.0));
     vWorldPos = world;
+    vBaked    = vec3(0.0);
+    vLights   = iLights;
 }

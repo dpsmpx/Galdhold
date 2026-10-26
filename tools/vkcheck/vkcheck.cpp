@@ -685,7 +685,9 @@ int main(int argc, char** argv) {
     if (presentMode) presentEdits = present::buildEdits();
     // Радиус в чанках — как дальность прорисовки в игре.
     const int R = viewDist;
-    struct Mesh { vk::Buffer vb, ib; u32 opaque = 0, total = 0; glm::vec3 origin{0}; };
+    // lb — свет светильников у вершин (render::VoxelLight), второй поток
+    // конвейера террейна; у чанка без света — нули, как в игре.
+    struct Mesh { vk::Buffer vb, lb, ib; u32 opaque = 0, total = 0; glm::vec3 origin{0}; };
     std::vector<Mesh> meshes;
     std::vector<std::shared_ptr<world::Chunk>> chunks;
     std::vector<world::TerrainGenerator::Column> cols;
@@ -783,10 +785,14 @@ int main(int argc, char** argv) {
 
     std::vector<world::Quad> quads;
     std::vector<render::VoxelVertex> verts;
+    std::vector<render::VoxelLight> vlight, vlightFull;
     std::vector<u32> idx;
-    usize totalQuads = 0;
+    usize totalQuads = 0, litChunks = 0, litVerts = 0, allVerts = 0;
     // Толщу воды мешер считает для живой воды — как RenderSystem в игре.
     world::setMeshWaterDepth(gfx.liveWater());
+    // Свет светильников в сетке — как RenderSystem: «Источники света:
+    // Off» — его нет (ROADMAP 3.5.10).
+    world::setMeshLight(config::meshLightRange(gfx.lights, gfx.objectDetailNow()) > 0.f);
     // Статистика по ВСЕМ чанкам: то, что реально уходит на GPU.
     usize aoHist[4] = {}, skyHist[8] = {}, faceHist[8] = {}, vertTotal = 0;
     usize bySky[6][8] = {};
@@ -801,10 +807,20 @@ int main(int argc, char** argv) {
         nb.pxnz = findChunk(c->coord.x + 1, c->coord.z - 1);
         nb.nxpz = findChunk(c->coord.x - 1, c->coord.z + 1);
         nb.pxpz = findChunk(c->coord.x + 1, c->coord.z + 1);
-        world::buildGreedyMesh(*c, nb, quads);
+        world::MeshLightIo lio;
+        world::buildGreedyMesh(*c, nb, quads, &lio);
         u32 opaque = 0;
-        render::buildChunkVertices(*c, quads, verts, idx, opaque);
+        render::LitRange litRange;
+        render::buildChunkVertices(*c, quads, verts, idx, opaque, nullptr, &vlight, &litRange);
         totalQuads += quads.size();
+        if (!vlight.empty()) ++litChunks;
+        allVerts += verts.size();
+        litVerts += vlight.size();
+        // Игра рисует освещённые квады отдельным куском со своим потоком
+        // (ChunkRenderer::drawMesh); здесь — проще: поток на все вершины,
+        // нули у прочих. Картинка та же.
+        vlightFull.assign(verts.size(), render::VoxelLight{});
+        std::copy(vlight.begin(), vlight.end(), vlightFull.begin() + litRange.firstVertex);
         for (const auto& v : verts) {
             ++aoHist[(v.packed >> 23) & 3u];
             ++skyHist[(v.packed >> 25) & 7u];
@@ -822,14 +838,18 @@ int main(int argc, char** argv) {
         m.total  = (u32)idx.size();
         if (!m.vb.create(dev, phys, verts.size() * sizeof(render::VoxelVertex),
                          vk::BufferUsage::Vertex, true)) return 1;
+        if (!m.lb.create(dev, phys, verts.size() * sizeof(render::VoxelLight),
+                         vk::BufferUsage::Vertex, true)) return 1;
         if (!m.ib.create(dev, phys, idx.size() * sizeof(u32),
                          vk::BufferUsage::Index, true)) return 1;
         m.vb.write(verts.data(), verts.size() * sizeof(render::VoxelVertex));
+        m.lb.write(vlightFull.data(), vlightFull.size() * sizeof(render::VoxelLight));
         m.ib.write(idx.data(), idx.size() * sizeof(u32));
         meshes.push_back(std::move(m));
     }
-    std::printf("vkcheck: чанков %zu, квадов %zu, мешей %zu\n",
-                chunks.size(), totalQuads, meshes.size());
+    std::printf("vkcheck: чанков %zu, квадов %zu, мешей %zu, со светом светильников %zu "
+                "(вершин со светом %zu из %zu)\n",
+                chunks.size(), totalQuads, meshes.size(), litChunks, litVerts, allVerts);
     {
         std::printf("  вершин всего %zu\n", vertTotal);
         std::printf("  AO   :"); for (int i = 0; i < 4; ++i) std::printf(" %zu", aoHist[i]);
@@ -962,7 +982,8 @@ int main(int argc, char** argv) {
         render::PointLight l = render::LightField::heldLight(
             world::TORCH, eye - glm::vec3(0.f, render::LightField::HAND_HEIGHT, 0.f));
         l.power *= torch;
-        cam.setLights(&l, 1);
+        // Несомый: террейн считает его попиксельно (lightInfo.y).
+        cam.setLights(&l, 1, 1);
         std::printf("vkcheck: факел — сила %.2f, радиус %.1f, цвет %.2f %.2f %.2f\n",
                     (double)l.power, (double)l.radius,
                     (double)l.color.r, (double)l.color.g, (double)l.color.b);
@@ -995,6 +1016,9 @@ int main(int argc, char** argv) {
 
     // Угол обзора и каскады теней — тем же расчётом, что в игре.
     cam.setFov(gfx.fov);
+    // Дальность света в сетке — как в игре (RenderSystem::prepareFrame).
+    cam.setMeshLightRange(config::meshLightRange(gfx.lights, gfx.objectDetailNow()),
+                          config::MESH_LIGHT_FADE);
     render::ShadowSetup shadowSetup;
     if (shadowLayers && cam.toUbo(FRAME_TIME_SEC).sunLight.w > 0.01f) {
         render::ShadowView sv;
@@ -1061,11 +1085,13 @@ int main(int argc, char** argv) {
         d.bindings     = render::FLORA_BINDINGS;
         d.bindingCount = 2;
         d.attrs        = render::FLORA_ATTRS;
-        d.attrCount    = 5;
+        d.attrCount    = render::FLORA_ATTR_COUNT;
         if (!floraPipe.create(dev, shaders, d)) { std::printf("vkcheck: конвейер растений\n"); return 1; }
 
         usize records = 0;
         std::vector<world::FloraInstance> standing;
+        std::vector<world::CornerLight> standingLight;
+        world::ChunkLight floraField;
         floraBatch.begin(eye);
         for (auto& c : chunks) {
             records += c->flora.size();
@@ -1077,8 +1103,13 @@ int main(int argc, char** argv) {
             world::collectBlockModels(voxel, standing);   // факелы — как в игре
             for (const auto& f : c->flora)
                 if (world::floraStillStands(f, voxel)) standing.push_back(f);
+            // Свет светильников у растений — из поля света чанка, как в
+            // игре (MeshLightIo::floraLight, ROADMAP 3.5.10).
+            standingLight.clear();
+            if (world::meshLight() && floraField.compute(*c, nb, nullptr, {}))
+                for (const auto& f : standing) standingLight.push_back(floraField.standing(f.lx, f.y, f.lz));
             floraBatch.addChunk({ (float)c->coord.x * world::CHUNK_SIZE, 0.f,
-                                  (float)c->coord.z * world::CHUNK_SIZE }, standing);
+                                  (float)c->coord.z * world::CHUNK_SIZE }, standing, &standingLight);
         }
         floraBatch.finish(&fq);
         const auto& fin = floraBatch.instances();
@@ -1580,8 +1611,9 @@ int main(int argc, char** argv) {
         const render::ChunkPush push{ glm::vec4(m.origin, 0.f) };
         vkCmdPushConstants(cmd, pipe.layout(), VK_SHADER_STAGE_VERTEX_BIT,
                            0, sizeof(push), &push);
-        VkBuffer vb = m.vb.handle(); VkDeviceSize off = 0;
-        vkCmdBindVertexBuffers(cmd, 0, 1, &vb, &off);
+        VkBuffer vbs[2] = { m.vb.handle(), m.lb.handle() };
+        VkDeviceSize offs[2] = { 0, 0 };
+        vkCmdBindVertexBuffers(cmd, 0, 2, vbs, offs);
         vkCmdBindIndexBuffer(cmd, m.ib.handle(), 0, VK_INDEX_TYPE_UINT32);
         vkCmdDrawIndexed(cmd, 3, 1, (u32)tri * 3, 0, 0);
     };
@@ -1597,8 +1629,9 @@ int main(int argc, char** argv) {
             const render::ChunkPush push{ glm::vec4(m.origin, 0.f) };
             vkCmdPushConstants(cmd, pipe.layout(), VK_SHADER_STAGE_VERTEX_BIT,
                                0, sizeof(push), &push);
-            VkBuffer vb = m.vb.handle(); VkDeviceSize off = 0;
-            vkCmdBindVertexBuffers(cmd, 0, 1, &vb, &off);
+            VkBuffer vbs[2] = { m.vb.handle(), m.lb.handle() };
+            VkDeviceSize offs[2] = { 0, 0 };
+            vkCmdBindVertexBuffers(cmd, 0, 2, vbs, offs);
             vkCmdBindIndexBuffer(cmd, m.ib.handle(), 0, VK_INDEX_TYPE_UINT32);
             vkCmdDrawIndexed(cmd, count, 1, first, 0, 0);
         }

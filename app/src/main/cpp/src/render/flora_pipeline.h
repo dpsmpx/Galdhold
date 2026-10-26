@@ -21,15 +21,18 @@ static const vk::VertexBinding FLORA_BINDINGS[2] = {
     { sizeof(VoxelModelVertex), false },
     { sizeof(FloraGpuInstance), true  },
 };
-static const vk::VertexAttr FLORA_ATTRS[5] = {
+static const vk::VertexAttr FLORA_ATTRS[6] = {
     { 0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0  },   // inPos
     { 1, 0, VK_FORMAT_R8G8B8A8_UNORM,   12 },   // inColor
     { 2, 0, VK_FORMAT_R32G32B32_SFLOAT, 16 },   // inNormal
     { 3, 1, VK_FORMAT_R32G32B32_SFLOAT, 0  },   // iPos
     { 4, 1, VK_FORMAT_R8G8B8A8_UNORM,   12 },   // iParams
+    { 5, 1, VK_FORMAT_R8G8B8A8_UNORM,   16 },   // iLight: свет светильников из сетки
 };
+constexpr u32 FLORA_ATTR_COUNT = 6;
 static_assert(offsetof(FloraGpuInstance, pos)    == 0);
 static_assert(offsetof(FloraGpuInstance, params) == 12);
+static_assert(offsetof(FloraGpuInstance, light)  == 16);
 
 /// Конвейер растений: вершины модели и экземпляры, свет существ
 /// (mob.frag) — растения стоят на тех же блоках под тем же солнцем.
@@ -50,7 +53,7 @@ inline vk::PipelineDesc floraPipelineDesc(VkRenderPass renderPass,
     d.bindings     = FLORA_BINDINGS;
     d.bindingCount = 2;
     d.attrs        = FLORA_ATTRS;
-    d.attrCount    = 5;
+    d.attrCount    = FLORA_ATTR_COUNT;
     return d;
 }
 

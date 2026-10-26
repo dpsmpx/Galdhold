@@ -227,6 +227,8 @@ private:
     struct Tile { u32 x, y, w, h; };
     struct ChunkMeshGpu {
         vk::Buffer vb, ib;
+        /// Свет светильников у вершин (VoxelLight); у чанка без света — нули.
+        vk::Buffer lb;
         u32 opaqueIndices = 0;
         u32 totalIndices  = 0;
         VkIndexType indexType = VK_INDEX_TYPE_UINT16;

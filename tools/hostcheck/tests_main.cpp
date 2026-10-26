@@ -310,6 +310,7 @@ void testPickupReadability();
 void testInteractPromptClearsPickups();
 void testBlockOutline();
 void testTorchesLightTheDark();
+void testBakedLight();
 void testGuardsDefendTheVillage();
 void testCreaturesWalkClimbAndDrop();
 void testBiomeAndVillageMusic();
@@ -745,6 +746,7 @@ int main(int argc, char** argv) {
     RUN(testInteractPromptClearsPickups);
     RUN(testBlockOutline);
     RUN(testTorchesLightTheDark);
+    RUN(testBakedLight);
     RUN(testGuardsDefendTheVillage);
     RUN(testCreaturesWalkClimbAndDrop);
     RUN(testBiomeAndVillageMusic);

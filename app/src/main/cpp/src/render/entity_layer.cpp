@@ -49,6 +49,11 @@ void EntityLayer::prepare(vk::Context& ctx, const SceneLayerFrame& f) {
     mob_.setDrawRange(f.range);
     npc_.setDrawRange(f.range);
     item_.setDrawRange(f.range);
+    // Свет моделям — не сквозь стены (ROADMAP 3.5.10).
+    mob_.modelRenderer().setLighting(f.lighting);
+    npc_.modelRenderer().setLighting(f.lighting);
+    item_.modelRenderer().setLighting(f.lighting);
+    proj_.modelRenderer().setLighting(f.lighting);
 
     mob_.rebuild(*f.registry, f.timeSec, f.alpha);
     mob_.upload(ctx);
@@ -203,13 +208,19 @@ void gameLights(const ecs::Registry& reg, sim::Participants who, std::vector<Poi
     out.clear();
     for (const sim::ParticipantView& p : who)
         if (p.entity.valid()) carriedLights(reg, p.entity, p.position, out);
+    // Цвет пламени — тот же, что у огня в сетке чанка.
+    constexpr world::BlockColor fc = world::FireField::LIGHT_COLOR;
+    const glm::vec3 flame = glm::vec3((f32)((fc >> 24) & 0xFFu), (f32)((fc >> 16) & 0xFFu),
+                                      (f32)((fc >> 8) & 0xFFu)) / 255.f;
     for (const world::FireGlow& fg : world::fires().glows()) {
         if (fg.power <= 0.f) continue;
         PointLight l;
         l.pos    = fg.pos;
-        l.color  = glm::vec3(1.f, 0.62f, 0.28f);
+        l.color  = flame;
         l.radius = fg.radius;
         l.power  = fg.power;
+        // Пятно на поверхности террейну светит из сетки (ROADMAP 3.5.10).
+        l.inMesh = fg.fixed;
         out.push_back(l);
     }
 }

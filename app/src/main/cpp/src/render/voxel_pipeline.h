@@ -3,6 +3,7 @@
  * @brief Рендер: меширование чанков, отсечение, инстансинг, камера.
  */
 #pragma once
+#include "../core/types.h"
 #include "../vk/vk_pipeline.h"
 
 namespace render {
@@ -21,5 +22,12 @@ vk::PipelineDesc voxelPipelineDesc(VkRenderPass rp, VkDescriptorSetLayout layout
 
 /// Превращает описание непрозрачного прохода в описание прохода воды.
 void makeVoxelBlendDesc(vk::PipelineDesc& d);
+
+/// Привязок вершин у прохода без света светильников — одна, геометрия
+/// (VoxelVertex); у террейна — две, вторая — свет (VoxelLight).
+constexpr u32 VOXEL_GEOMETRY_BINDINGS = 1;
+/// Оставить в описании только геометрию: проходу тени свет ни к чему,
+/// и второй поток он не привязывает.
+void keepVoxelGeometryOnly(vk::PipelineDesc& d);
 
 } // namespace render

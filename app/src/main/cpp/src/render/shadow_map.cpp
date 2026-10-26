@@ -219,6 +219,7 @@ void ShadowMap::destroy() {
 
 vk::PipelineDesc shadowTerrainDesc(VkRenderPass rp, VkDescriptorSetLayout layout, VkFormat depth) {
     vk::PipelineDesc d = voxelPipelineDesc(rp, layout, depth);
+    keepVoxelGeometryOnly(d);   // тени свет светильников ни к чему
     d.vertName  = "shaders/shadow.vert.spv";
     d.fragName  = nullptr;
     d.depthOnly = true;
@@ -233,6 +234,9 @@ vk::PipelineDesc shadowFloraDesc(VkRenderPass rp, VkDescriptorSetLayout layout, 
     vk::PipelineDesc d = floraPipelineDesc(rp, layout, depth);
     d.vertName  = "shaders/flora_shadow.vert.spv";
     d.fragName  = nullptr;
+    // Свет растения (последний вход) тени ни к чему: привязка та же,
+    // входом меньше — иначе слой проверки предупреждает о лишнем.
+    d.attrCount = FLORA_ATTR_COUNT - 1;
     d.depthOnly = true;
     d.depthCompare = VK_COMPARE_OP_LESS_OR_EQUAL;
     d.cullMode  = VK_CULL_MODE_FRONT_BIT;
@@ -247,6 +251,8 @@ vk::PipelineDesc shadowModelDesc(VkRenderPass rp, VkDescriptorSetLayout layout, 
     vk::PipelineDesc d = voxModelPipelineDesc(rp, layout, depth);
     d.vertName  = "shaders/voxmodel_shadow.vert.spv";
     d.fragName  = nullptr;
+    // Маска источников света (последний вход) тени ни к чему.
+    d.attrCount = VOXMODEL_ATTR_COUNT - 1;
     d.depthOnly = true;
     d.depthCompare = VK_COMPARE_OP_LESS_OR_EQUAL;
     d.cullMode  = VK_CULL_MODE_FRONT_BIT;

@@ -104,6 +104,56 @@ void RenderSystem::prepareFrame(vk::Context& ctx,
         world.remeshAll(camera_.position());
     }
 
+    // ---- Источники света ----
+    //
+    // Собираются здесь, а не в шейдере и не в мире: шейдеру нужен
+    // готовый короткий список ближних, а мир о свете не знает вовсе.
+    // Блоки-светильники перебираются не каждый кадр — они не
+    // двигаются; факел в руке и огонь добавляет потребитель каждый
+    // кадр (setTransientLights), потому что они двигаются.
+    // Источники света из настроек: Off — ни перебора блоков, ни цикла в
+    // шейдере (lightInfo.x = 0); Low — три ближних; High — все восемь.
+    // Солнце к ним не относится и светит всегда.
+    //
+    // Террейну свет светильников и огня мира запечён в сетку чанков
+    // (ROADMAP 3.5.10): Off — мешер его не считает (сетки заново), а
+    // видно его до дальности света — по «Детализации объектов». Список
+    // ближних террейн и растения берут только для несомого света; модели
+    // — весь (светильники вокруг игрока для них по-прежнему ищет scan),
+    // но лишь те источники, от которых их не закрывает стена
+    // (ModelLighting, SceneLayerFrame::lighting). Поэтому список — до
+    // моделей слоя.
+    const glm::vec3 lightEye = camera_.position();
+    const f32 lightRange = config::meshLightRange(g.lights, g.objectDetailNow());
+    if ((lightRange > 0.f) != world::meshLight()) {
+        world::setMeshLight(lightRange > 0.f);
+        world.remeshAll(lightEye);
+    }
+    camera_.setMeshLightRange(lightRange, config::MESH_LIGHT_FADE);
+    const u32 lightBudget = std::min<u32>(config::lightBudget(g.lights), MAX_GPU_LIGHTS);
+    modelLighting_ = ModelLighting{};
+    modelLighting_.world  = &world;
+    modelLighting_.lights = frameLights_;
+    if (lightBudget == 0) {
+        camera_.setLights(nullptr, 0);
+    } else {
+        lights_.beginFrame();
+        lights_.scan(world, lightEye, dt);
+        // Отбирать ближние здесь незачем — nearest() ниже выберет их
+        // вместе со светильниками мира по одному правилу. Несомый
+        // дальше дальности света не светит и террейну.
+        for (const PointLight& l : transientLights_) {
+            const glm::vec2 d(l.pos.x - lightEye.x, l.pos.z - lightEye.z);
+            if (!l.inMesh && glm::dot(d, d) > lightRange * lightRange) continue;
+            lights_.addTransient(l);
+        }
+
+        const u32 n = lights_.nearest(lightEye, frameLights_, lightBudget);
+        camera_.setLights(frameLights_, n, lights_.carriedIn(n));
+        modelLighting_.count = n;
+    }
+    gfx_.lights = camera_.lightCount();
+
     // Модели слоя — до теней: тень рисуется по этому кадру, а не по
     // прошлому.
     if (layer_) {
@@ -117,6 +167,7 @@ void RenderSystem::prepareFrame(vk::Context& ctx,
         lf.cameraInEyes  = camera_.firstPerson();
         lf.eyeYaw        = camera_.yaw();
         lf.eyePitch      = camera_.pitch();
+        lf.lighting      = &modelLighting_;
         layer_->prepare(ctx, lf);
     }
 
@@ -151,31 +202,6 @@ void RenderSystem::prepareFrame(vk::Context& ctx,
     // загрузки расходился с порядком отрисовки на половину чанка.
     world.setCameraPosition(camPos);
 
-    // ---- Источники света ----
-    //
-    // Собираются здесь, а не в шейдере и не в мире: шейдеру нужен
-    // готовый короткий список ближних, а мир о свете не знает вовсе.
-    // Блоки-светильники перебираются не каждый кадр — они не
-    // двигаются; факел в руке и огонь добавляет потребитель каждый
-    // кадр (setTransientLights), потому что они двигаются.
-    // Источники света из настроек: Off — ни перебора блоков, ни цикла в
-    // шейдере (lightInfo.x = 0); Low — три ближних; High — все восемь.
-    // Солнце к ним не относится и светит всегда.
-    const u32 lightBudget = std::min<u32>(config::lightBudget(g.lights), MAX_GPU_LIGHTS);
-    if (lightBudget == 0) {
-        camera_.setLights(nullptr, 0);
-    } else {
-        lights_.beginFrame();
-        lights_.scan(world, camPos, dt);
-        // Отбирать ближние здесь незачем — nearest() ниже выберет их
-        // вместе со светильниками мира по одному правилу.
-        for (const PointLight& l : transientLights_) lights_.addTransient(l);
-
-        PointLight chosen[MAX_GPU_LIGHTS];
-        const u32 n = lights_.nearest(camPos, chosen, lightBudget);
-        camera_.setLights(chosen, n);
-    }
-    gfx_.lights = camera_.lightCount();
 
     // Камера в буфер здесь НЕ пишется — см. render(). Эта функция
     // выполняется до vkWaitForFences на заборе текущего кадра, то есть
@@ -295,7 +321,7 @@ void RenderSystem::render(vk::Context& ctx) {
         // что отобран.
         floraRenderer_.render(ctx, ds, chunkRenderer_, camera_.position());
         stats_.drawCalls[(u32)Pass::Terrain] =
-            chunkRenderer_.lastDrawnChunks() + floraRenderer_.drawCount();
+            chunkRenderer_.lastDrawCalls() + floraRenderer_.drawCount();
     } else {
         // Отбор всё равно нужен: по нему считаются видимые чанки, и
         // без него выключение прохода меняло бы не только рисование,
@@ -326,7 +352,7 @@ void RenderSystem::render(vk::Context& ctx) {
         chunkRenderer_.renderBlended(ctx, voxelBlendPipeline_.handle(),
                                      voxelPipeline_.layout(), ds);
         const u32 glow = layer_ ? layer_->renderTransparent(ctx, ds) : 0u;
-        stats_.drawCalls[(u32)Pass::Water] = models + chunkRenderer_.lastBlendedChunks() + glow;
+        stats_.drawCalls[(u32)Pass::Water] = models + chunkRenderer_.lastBlendedCalls() + glow;
     }
     ctx.markPass(Pass::Water);
 
