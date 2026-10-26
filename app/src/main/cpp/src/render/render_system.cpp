@@ -321,7 +321,7 @@ void RenderSystem::render(vk::Context& ctx) {
         // что отобран.
         floraRenderer_.render(ctx, ds, chunkRenderer_, camera_.position());
         stats_.drawCalls[(u32)Pass::Terrain] =
-            chunkRenderer_.lastDrawnChunks() + floraRenderer_.drawCount();
+            chunkRenderer_.lastDrawCalls() + floraRenderer_.drawCount();
     } else {
         // Отбор всё равно нужен: по нему считаются видимые чанки, и
         // без него выключение прохода меняло бы не только рисование,
@@ -352,7 +352,7 @@ void RenderSystem::render(vk::Context& ctx) {
         chunkRenderer_.renderBlended(ctx, voxelBlendPipeline_.handle(),
                                      voxelPipeline_.layout(), ds);
         const u32 glow = layer_ ? layer_->renderTransparent(ctx, ds) : 0u;
-        stats_.drawCalls[(u32)Pass::Water] = models + chunkRenderer_.lastBlendedChunks() + glow;
+        stats_.drawCalls[(u32)Pass::Water] = models + chunkRenderer_.lastBlendedCalls() + glow;
     }
     ctx.markPass(Pass::Water);
 

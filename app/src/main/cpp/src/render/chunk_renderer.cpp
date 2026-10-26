@@ -394,10 +394,10 @@ void ChunkRenderer::uploadChunks(vk::Context& ctx, world::VoxelWorld& world,
 // Порядок в RenderSystem::render теперь такой: ландшафт, сущности,
 // трава, небо, вода, контур, интерфейс.
 // ============================================================
-void ChunkRenderer::drawMesh(VkCommandBuffer cmd, VkPipelineLayout layout,
-                             const Visible& v, u32 first, u32 count)
+u32 ChunkRenderer::drawMesh(VkCommandBuffer cmd, VkPipelineLayout layout,
+                            const Visible& v, u32 first, u32 count)
 {
-    if (count == 0) return;
+    if (count == 0) return 0;
     const ChunkPush push{ glm::vec4(v.origin, 0.f) };
     vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT,
                        0, sizeof(push), &push);
@@ -407,21 +407,17 @@ void ChunkRenderer::drawMesh(VkCommandBuffer cmd, VkPipelineLayout layout,
     // привязаны со сдвигом на первую освещённую, а индексы сдвинуты
     // назад на столько же: свет читается с начала своего буфера.
     const GpuMesh& m = *v.mesh;
-    const u32 end = first + count;
-    const u32 a = std::clamp(m.lit.firstIndex, first, end);
-    const u32 c = std::clamp(m.lit.endIndex,   first, end);
-    auto piece = [&](u32 from, u32 to, bool lit) {
-        if (to <= from) return;
-        const VkBuffer vbs[2] = { m.vb.handle(), lit ? m.lb.handle() : zeroLight_.handle() };
+    LitPiece pieces[3];
+    const u32 n = litPieces(first, count, m.lit, pieces);
+    for (u32 i = 0; i < n; ++i) {
+        const LitPiece& p = pieces[i];
+        const VkBuffer vbs[2] = { m.vb.handle(), p.lit ? m.lb.handle() : zeroLight_.handle() };
         const VkDeviceSize offsets[2] = {
-            lit ? (VkDeviceSize)m.lit.firstVertex * sizeof(VoxelVertex) : 0, 0 };
+            p.lit ? (VkDeviceSize)m.lit.firstVertex * sizeof(VoxelVertex) : 0, 0 };
         vkCmdBindVertexBuffers(cmd, 0, 2, vbs, offsets);
-        vkCmdDrawIndexed(cmd, to - from, 1, from, lit ? -(i32)m.lit.firstVertex : 0, 0);
-    };
-    if (m.lit.empty()) { piece(first, end, false); return; }
-    piece(first, a, false);
-    piece(a, c, true);
-    piece(c, end, false);
+        vkCmdDrawIndexed(cmd, p.count, 1, p.first, p.lit ? -(i32)m.lit.firstVertex : 0, 0);
+    }
+    return n;
 }
 
 // ============================================================
@@ -516,13 +512,14 @@ void ChunkRenderer::renderOpaque(vk::Context& ctx,
     ctx.setFullViewport(cmd);
 
     cull(frustum, cameraPos);
+    lastDrawCalls_ = 0;
     if (visible_.empty()) return;
 
     // Непрозрачное, от ближнего к дальнему: порядок задал cull().
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, opaquePipe);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout,
                             0, 1, &set, 0, nullptr);
-    for (const auto& v : visible_) drawMesh(cmd, layout, v, 0, v.mesh->opaqueIndices);
+    for (const auto& v : visible_) lastDrawCalls_ += drawMesh(cmd, layout, v, 0, v.mesh->opaqueIndices);
 }
 
 u32 ChunkRenderer::renderShadow(VkCommandBuffer cmd, VkPipeline pipe, VkPipelineLayout layout,
@@ -586,6 +583,7 @@ void ChunkRenderer::renderBlended(vk::Context& ctx,
     //
     // Сортируется отдельный список: порядок непрозрачного прохода
     // здесь не годится, он считан от центров чанков.
+    lastBlendedCalls_ = 0;
     if (blended_.empty()) return;
     VkCommandBuffer cmd = ctx.currentCmd();
     ctx.setFullViewport(cmd);
@@ -595,10 +593,11 @@ void ChunkRenderer::renderBlended(vk::Context& ctx,
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, blendPipe);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout,
                             0, 1, &set, 0, nullptr);
+    lastBlendedCalls_ = 0;
     for (const auto& b : blended_) {
         const Visible v{ b.mesh, b.origin, b.distSq };
-        drawMesh(cmd, layout, v, b.mesh->opaqueIndices,
-                 b.mesh->totalIndices - b.mesh->opaqueIndices);
+        lastBlendedCalls_ += drawMesh(cmd, layout, v, b.mesh->opaqueIndices,
+                                      b.mesh->totalIndices - b.mesh->opaqueIndices);
     }
 }
 

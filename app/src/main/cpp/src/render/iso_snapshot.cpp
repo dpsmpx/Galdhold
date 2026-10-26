@@ -668,7 +668,7 @@ bool IsoSnapshot::buildOneMesh(world::VoxelWorld& world, usize index) {
         if (natureOn()) collectFlora(world.source(), *self, nb, meshes_[index]);
         buildChunkVertices(*self, scratchQuads_, scratchVerts_, scratchIdx_,
                            meshes_[index].opaqueIndices,
-                           &meshes_[index].blendCenter, &scratchLight_);
+                           &meshes_[index].blendCenter);
     }
 
     ChunkMeshGpu& m = meshes_[index];
@@ -703,11 +703,9 @@ bool IsoSnapshot::buildOneMesh(world::VoxelWorld& world, usize index) {
     }
     if (void* p = m.vb.map()) std::memcpy(p, scratchVerts_.data(), vbBytes);
     if (void* p = m.ib.map()) std::memcpy(p, idxSrc, idxBytes);
-    if (void* p = m.lb.map()) {
-        // Без светильников рядом второго потока у меша нет — нули.
-        if (scratchLight_.empty()) std::memset(p, 0, lbBytes);
-        else                       std::memcpy(p, scratchLight_.data(), lbBytes);
-    }
+    // Свет снимку не нужен (MeshLightIo::skip, lightInfo — нули): поток —
+    // нули на все вершины.
+    if (void* p = m.lb.map()) std::memset(p, 0, lbBytes);
     m.valid = true;
     return true;
 }

@@ -130,6 +130,10 @@ public:
     u32 lastCulledChunks() const  { return lastCulledChunks_; }
     /// Чанки с полупрозрачной частью — по одному draw call на каждый.
     u32 lastBlendedChunks() const { return (u32)blended_.size(); }
+    /// Вызовов отрисовки ландшафта и воды в последнем кадре: у меша со
+    /// светом их до трёх на проход (LitRange, litPieces).
+    u32 lastDrawCalls() const    { return lastDrawCalls_; }
+    u32 lastBlendedCalls() const { return lastBlendedCalls_; }
     /// Вершин в нарисованном: по четыре на квад, как их кладёт мешер.
     u32 lastDrawnVertices() const { return lastDrawnVertices_; }
 
@@ -254,7 +258,8 @@ private:
     /// visible_ и blended_ и все счётчики кадра.
     void cull(const math::Frustum& frustum, const glm::vec3& cameraPos);
 
-    void drawMesh(VkCommandBuffer cmd, VkPipelineLayout layout,
+    /// Возвращает число вызовов отрисовки (кусков, litPieces).
+    u32 drawMesh(VkCommandBuffer cmd, VkPipelineLayout layout,
                   const Visible& v, u32 first, u32 count);
 
     std::vector<Blended>      blended_;
@@ -278,6 +283,8 @@ private:
     /// См. setFarFirst. По умолчанию — от ближнего к дальнему.
     bool farFirst_ = false;
     u32 lastDrawnChunks_  = 0;
+    u32 lastDrawCalls_    = 0;
+    u32 lastBlendedCalls_ = 0;
     u32 lastDrawnIndices_ = 0;
     /// Чанки, попавшие в пирамиду видимости, но не нарисованные:
     /// геометрии нет. Ровно это и видно на экране как

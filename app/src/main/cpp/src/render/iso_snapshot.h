@@ -327,7 +327,6 @@ private:
     // выделять их заново на каждый чанк.
     std::vector<world::Quad>  scratchQuads_;
     std::vector<VoxelVertex>  scratchVerts_;
-    std::vector<VoxelLight>   scratchLight_;
     std::vector<u32>          scratchIdx_;
     std::vector<u16>          scratchIdx16_;
     std::vector<u8>           tileRgba_;

@@ -3679,17 +3679,65 @@ void testBakedLight() {
         std::snprintf(m, sizeof(m), "поток света — %zu вершин из %zu: только освещённые квады",
                       vl.size(), verts.size());
         check(!vl.empty() && vl.size() < verts.size(), m);
-        check(!lr.empty() && (lr.endIndex - lr.firstIndex) / 6 * 4 == vl.size() &&
-              lr.firstVertex == idx[lr.firstIndex] && lr.endIndex <= opaque,
-              "освещённые квады подряд: их индексы и вершины потока сходятся");
-        bool eachLit = true;
-        for (u32 i = lr.firstIndex; i < lr.endIndex; i += 6) {
+        const bool rangeOk = !lr.empty() && lr.endIndex <= idx.size() &&
+                             (lr.endIndex - lr.firstIndex) / 6 * 4 == vl.size() &&
+                             lr.firstVertex == idx[lr.firstIndex] && lr.endIndex <= opaque;
+        check(rangeOk, "освещённые квады подряд: их индексы и вершины потока сходятся");
+        bool eachLit = rangeOk;
+        for (u32 i = lr.firstIndex; rangeOk && i < lr.endIndex; i += 6) {
             const u32 b = idx[i] - lr.firstVertex;
             u32 any = 0;
             for (u32 k = 0; k < 4; ++k) any |= (u32)vl[b + k].r | vl[b + k].g | vl[b + k].b;
             eachLit &= any != 0;
         }
         check(eachLit, "и у каждого из них свет есть");
+        usize litQuads = 0;
+        for (const auto& q : quads) litQuads += (q.light[0] | q.light[1] | q.light[2] | q.light[3]) != 0;
+        check(litQuads * 6 == (usize)(lr.endIndex - lr.firstIndex),
+              "а вне куска освещённых квадов нет");
+
+        // Полупрозрачное со светом — вода у факела: кусок света переходит
+        // через границу непрозрачной части и продолжается в начале
+        // полупрозрачной.
+        {
+            auto pond = floorWithTorch(16, 16);
+            for (i32 z = 15; z <= 17; ++z)
+                for (i32 x = 18; x <= 20; ++x) pond->draft()[world::chunkIndex(x, 10, z)] = world::WATER;
+            std::vector<world::Quad> pq;
+            world::buildGreedyMesh(*pond, nb, pq);
+            std::vector<render::VoxelVertex> pv;
+            std::vector<render::VoxelLight> pl;
+            std::vector<u32> pi;
+            u32 pOpaque = 0;
+            render::LitRange pr;
+            render::buildChunkVertices(*pond, pq, pv, pi, pOpaque, nullptr, &pl, &pr);
+            std::snprintf(m, sizeof(m), "вода у факела в куске света: индексы %u..%u, непрозрачных %u из %zu",
+                          pr.firstIndex, pr.endIndex, pOpaque, pi.size());
+            check(pr.firstIndex < pOpaque && pr.endIndex > pOpaque && pr.endIndex <= pi.size(), m);
+            check((pr.endIndex - pr.firstIndex) / 6 * 4 == pl.size(),
+                  "и поток света — ровно его вершины");
+        }
+
+        // Куски вызова отрисовки (ChunkRenderer::drawMesh).
+        {
+            render::LitPiece pc[3];
+            render::LitRange r;
+            r.firstIndex = 60; r.endIndex = 120; r.firstVertex = 40;
+            u32 n = render::litPieces(0, 90, r, pc);   // непрозрачное: 0..90, свет 60..
+            check(n == 2 && !pc[0].lit && pc[0].first == 0 && pc[0].count == 60 &&
+                  pc[1].lit && pc[1].first == 60 && pc[1].count == 30,
+                  "непрозрачное: кусок без света, затем со светом");
+            n = render::litPieces(90, 60, r, pc);      // полупрозрачное: 90..150
+            check(n == 2 && pc[0].lit && pc[0].first == 90 && pc[0].count == 30 &&
+                  !pc[1].lit && pc[1].first == 120 && pc[1].count == 30,
+                  "полупрозрачное: кусок со светом, затем без");
+            n = render::litPieces(0, 200, r, pc);
+            check(n == 3 && !pc[0].lit && pc[1].lit && !pc[2].lit &&
+                  pc[0].count + pc[1].count + pc[2].count == 200, "весь меш — три куска без пропусков");
+            n = render::litPieces(0, 90, render::LitRange{}, pc);
+            check(n == 1 && !pc[0].lit && pc[0].count == 90, "без света — один вызов, как прежде");
+            check(render::litPieces(5, 0, r, pc) == 0, "пусто — ни одного");
+        }
         world::buildGreedyMesh(*flat, nb, quads);
         render::buildChunkVertices(*flat, quads, verts, idx, opaque, nullptr, &vl);
         check(vl.empty(), "у чанка без света потока нет: рендер берёт общий нулевой");

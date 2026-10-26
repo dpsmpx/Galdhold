@@ -84,12 +84,35 @@ static_assert(sizeof(VoxelLight) == 4, "VoxelLight — 4 байта");
 /// Пусто (firstIndex == endIndex) — света у меша нет. Замер vkcheck
 /// 26 октября 2026 (225 чанков окрестности): свет есть у 211 чанков —
 /// лава в пещерах почти в каждом, — но лишь у 23 % вершин; поток на
-/// весь чанк стоил бы 3,8 МБ к 8 МБ вершин, на освещённые квады — 0,9.
+/// весь освещённый чанк стоил бы около 3,7 МБ к 8 МБ вершин, на
+/// освещённые квады — 0,9.
 struct LitRange {
     u32 firstIndex = 0, endIndex = 0;
     u32 firstVertex = 0;
     bool empty() const { return firstIndex == endIndex; }
 };
+
+/// Кусок вызова отрисовки меша: индексы [first, first + count) и со
+/// своим потоком света или с буфером нулей.
+struct LitPiece { u32 first = 0, count = 0; bool lit = false; };
+
+/// Разбить индексы [first, first + count) на куски без света, со светом
+/// и снова без (ChunkRenderer::drawMesh). Пустые куски не пишутся.
+/// Возвращает, сколько записал: от 0 до 3.
+inline u32 litPieces(u32 first, u32 count, const LitRange& r, LitPiece out[3]) {
+    const u32 end = first + count;
+    u32 n = 0;
+    auto put = [&](u32 from, u32 to, bool lit) {
+        if (to > from) out[n++] = { from, to - from, lit };
+    };
+    if (r.empty()) { put(first, end, false); return n; }
+    const u32 a = r.firstIndex < first ? first : (r.firstIndex > end ? end : r.firstIndex);
+    const u32 c = r.endIndex   < first ? first : (r.endIndex   > end ? end : r.endIndex);
+    put(first, a, false);
+    put(a, c, true);
+    put(c, end, false);
+    return n;
+}
 
 /// Индексы квада от его первой вершины — одни у всех квадов меша
 /// чанка: разрез по диагонали выбирают порядком вершин (emitQuad), а не

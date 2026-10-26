@@ -8,8 +8,8 @@
 namespace render {
 
 // Вершинный формат террейна — см. VoxelVertex в mesh_builder.h. Второй
-// поток — свет светильников (VoxelLight): у чанка без света — общий
-// буфер нулей (ChunkRenderer). Проходы, которым свет не нужен (тень),
+// поток — свет светильников (VoxelLight): у квадов без света — общий
+// буфер нулей (ChunkRenderer, LitRange). Проходы, которым свет не нужен (тень),
 // берут только первую привязку — VOXEL_GEOMETRY_BINDINGS.
 static const vk::VertexBinding kVoxelBindings[2] = {
     { sizeof(VoxelVertex), false },
