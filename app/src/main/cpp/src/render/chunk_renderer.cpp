@@ -125,6 +125,15 @@ ChunkRenderer::Upload ChunkRenderer::uploadMesh(vk::Context& ctx,
 {
     auto& gm = gpu.mesh;
 
+    // Числа нового меша — в свои переменные, а в gm — только вместе с
+    // uploaded, когда загрузка удалась. Сорвись она на нехватке памяти
+    // (общие индексы, буфер нулей, staging), рисуется прежний меш — и
+    // в тень тоже, — и с новым числом непрозрачных индексов он читал
+    // бы за своим буфером.
+    u32 opaque = 0;
+    glm::vec3 blendCenter{ 0.f };
+    u64 revision = 0;
+
     // Вершины строим прямо из хранимых квадов, под замком меша.
     // Копия всего списка, которая была здесь раньше, ничего не давала:
     // замок всё равно нужен, а сотня килобайт на чанк переливалась
@@ -133,12 +142,12 @@ ChunkRenderer::Upload ChunkRenderer::uploadMesh(vk::Context& ctx,
         std::lock_guard lk(chunk.meshMutex);
         if (!chunk.mesh.built) return Upload::Nothing;
         buildChunkVertices(chunk, chunk.mesh.quads,
-                           scratchVerts_, scratchIndices_, gm.opaqueIndices,
-                           &gm.blendCenter, &scratchLight_, &scratchLit_);
+                           scratchVerts_, scratchIndices_, opaque,
+                           &blendCenter, &scratchLight_, &scratchLit_);
         // По каким вокселям построено то, что сейчас поедет в
         // видеопамять: по этому номеру видно, что лежащий меш устарел
         // после правки блоков.
-        gm.revision = chunk.mesh.revision;
+        revision = chunk.mesh.revision;
         // Растения едут вместе с мешем: список построен по тем же
         // вокселям. Копия, а не перенос: если выгрузка сорвётся и чанк
         // встанет в очередь заново, список у чанка должен остаться.
@@ -180,8 +189,8 @@ ChunkRenderer::Upload ChunkRenderer::uploadMesh(vk::Context& ctx,
                  "(непрозрачных %u, полупрозрачных %zu)",
                  chunk.coord.x, chunk.coord.z,
                  chunk.mesh.quads.size(), scratchVerts_.size(),
-                 scratchIndices_.size(), gm.opaqueIndices,
-                 scratchIndices_.size() - gm.opaqueIndices);
+                 scratchIndices_.size(), opaque,
+                 scratchIndices_.size() - opaque);
             LOGI("  небо 0..7: %zu %zu %zu %zu %zu %zu %zu %zu; AO 0..3: %zu %zu %zu %zu",
                  skyHist[0], skyHist[1], skyHist[2], skyHist[3],
                  skyHist[4], skyHist[5], skyHist[6], skyHist[7],
@@ -198,6 +207,8 @@ ChunkRenderer::Upload ChunkRenderer::uploadMesh(vk::Context& ctx,
         // Чанк целиком пустой (небо или толща камня внутри) — рисовать нечего.
         gm.totalIndices = 0;
         gm.opaqueIndices = 0;
+        gm.blendCenter = blendCenter;
+        gm.revision = revision;
         gm.uploaded = true;
         return Upload::Done;
     }
@@ -299,6 +310,9 @@ ChunkRenderer::Upload ChunkRenderer::uploadMesh(vk::Context& ctx,
     if (sLb) pendingStaging_.push_back(sLb);
 
     gm.totalIndices = (u32)scratchIndices_.size();
+    gm.opaqueIndices = opaque;
+    gm.blendCenter = blendCenter;
+    gm.revision = revision;
     gm.uploaded = true;
     return Upload::Done;
 }

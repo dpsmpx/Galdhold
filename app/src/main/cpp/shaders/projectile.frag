@@ -1,4 +1,11 @@
 #version 450
+// Точность объявлена ЯВНО, как в mob.frag. По умолчанию здесь и так всё
+// highp, но молча: в блоке камеры есть поля с highp, и glslc из NDK
+// (shaderc) на такое предупреждает, а сборка APK
+// (gradle/compile-shaders.gradle) считает предупреждение ошибкой.
+// Объявление ничего не меняет — SPIR-V тот же — и снимает вопрос.
+precision highp float;
+precision highp int;
 
 layout(location = 0) in vec4 vColor;
 layout(location = 1) in vec3 vWorldPos;
@@ -84,8 +91,8 @@ const float PRECIP_GAIN_NIGHT = 1.5;
 
 // Свет факелов в точке P с нормалью N — та же формула, что у мира и
 // существ (voxel.frag, mob.frag): затухание по доле радиуса, Ламберт
-// приподнят до 0.25. Квалификаторов точности нет: умолчаний precision
-// в файле нет, и всё в нём и так полной точности.
+// приподнят до 0.25. Квалификаторов точности нет: умолчания в файле —
+// highp (строки precision вверху), и всё в нём полной точности.
 vec3 pointLights(vec3 P, vec3 N) {
     int n = int(cam.lightInfo.x + 0.5);
     vec3 sum = vec3(0.0);

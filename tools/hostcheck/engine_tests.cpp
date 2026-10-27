@@ -762,6 +762,38 @@ void testFailedUploadGoesBackToTheQueue() {
           "чанк без квадов в очередь не возвращается");
     check(tail(failed).find("requeueMesh") != std::string::npos,
           "неудавшаяся выгрузка возвращается в очередь");
+
+    // Сорванная выгрузка оставляет прежний меш, и он рисуется дальше —
+    // со своими числами. Число непрозрачных индексов, центр прозрачной
+    // геометрии и номер вокселей нового меша попадают в GpuMesh только
+    // после последнего срыва: иначе прежний буфер читается за краем.
+    const usize up = cr.find("ChunkRenderer::Upload ChunkRenderer::uploadMesh(");
+    check(up != std::string::npos, "ChunkRenderer::uploadMesh на месте");
+    if (up == std::string::npos) return;
+    const usize upEnd = cr.find("\n}\n", up);
+    check(upEnd != std::string::npos, "конец uploadMesh найден");
+    if (upEnd == std::string::npos) return;
+    const std::string mesh = cr.substr(up, upEnd - up);
+    const usize lastFail = mesh.rfind("return Upload::Failed");
+    check(lastFail != std::string::npos, "срывы выгрузки разобраны");
+    if (lastFail == std::string::npos) return;
+    // Пустой меш (ни одного индекса) — тоже успех, и он раньше срывов.
+    const usize empty = mesh.find("if (scratchIndices_.empty())");
+    check(empty != std::string::npos, "пустой меш разобран");
+    if (empty == std::string::npos) return;
+    const usize emptyEnd = mesh.find("return Upload::Done", empty);
+    for (const char* f : { "gm.opaqueIndices = ", "gm.blendCenter = ", "gm.revision = " }) {
+        bool written = false, early = false;
+        for (usize w = mesh.find(f); w != std::string::npos; w = mesh.find(f, w + 1)) {
+            written = true;
+            if (!(w > empty && w < emptyEnd) && w < lastFail) early = true;
+        }
+        check(written && !early,
+              (std::string(f) + "— только когда выгрузка удалась").c_str());
+    }
+    check(mesh.find("gm.opaqueIndices,") == std::string::npos &&
+              mesh.find("&gm.blendCenter") == std::string::npos,
+          "сборка вершин пишет числа не прямо в лежащий меш");
 }
 
 // ------------------------------------------------------------
@@ -4678,6 +4710,35 @@ void testWorldCatalog() {
           "прочитано то, что записано, и метаданные при нём");
     check(save::readCatalog(dir, 6, back, got) == save::SaveStatus::UnsupportedVersion,
           "чужая версия тел — честный отказ");
+
+    // Предел суммы тел (CATALOG_MAX_BYTES; здесь — малый, в байтах
+    // этого мира): мир читается целиком, и подобранный каталог из
+    // тысяч сжатых частей не должен просить гигабайты.
+    {
+        const u64 total = 300 + 900 + 5000 + 7000;
+        std::vector<std::string> was;
+        sys::listDir(dir.c_str(), was);
+        std::sort(was.begin(), was.end());
+        std::vector<save::CatalogPart> bigger = parts;
+        bigger[0].body = bytes(301, 1);
+        check(save::writeCatalog(dir, meta, bigger, &st, true, total) ==
+                  save::SaveStatus::WriteError,
+              "мир больше предела не пишется");
+        std::vector<std::string> now;
+        sys::listDir(dir.c_str(), now);
+        std::sort(now.begin(), now.end());
+        check(now == was && save::readCatalog(dir, 5, back, got) == save::SaveStatus::Ok &&
+                  got[0].body == parts[0].body,
+              "и на диске не тронуто ничего — прежний мир цел");
+        check(save::readCatalog(dir, 5, back, got, total - 1) ==
+                  save::SaveStatus::CorruptedData && got.empty(),
+              "сумма по манифесту больше предела — отказ до чтения частей");
+        check(save::readCatalog(dir, 5, back, got, total) == save::SaveStatus::Ok &&
+                  got.size() == 4,
+              "ровно предел — читается");
+        check(save::CATALOG_MAX_BYTES >= 4 * save::SAVE_PART_MAX_BYTES,
+              "предел мира — несколько частей наибольшего размера");
+    }
 
     // Меняется один регион — пишется один файл, старый убирается.
     parts[2].body[100] ^= 0x55;
