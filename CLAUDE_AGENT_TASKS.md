@@ -119,6 +119,18 @@ PR #210 влит в `main` (`83790f18`); ветка — заново от нег
 платят и принимают игру — `docs/direction/PUBLISHING_AND_PAYOUTS.md`,
 материал к К4 и К10 (`ROADMAP/AAA-ROADMAP.md`) `f706cb39`. Код не тронут.
 
+## ccr-c1dd1da2-l1hs1t
+
+Сделано (27 октября 2026, поручение автора — взять наработки других
+веток): в ветку от `main` слиты `ccr-abb64cd1-cs6at9` и
+`research/steam-direct-and-stores-from-russia`; поздняя редакция
+исследования из `research/publishing-and-payouts` сведена в
+`docs/direction/PUBLISHING_AND_PAYOUTS.md`, её решения автора — в
+`DECISIONS.md` (Р2, история), К4, К10, К13 и `TODO.md` (ответ автора
+формой: «свести в один»). Ветки `claude/far-future-npc-quest-simulation*`
+не сливались: их содержание уже в «Диалогах и заданиях из состояния
+мира» (3.4.15). Код не тронут; полного прогона нет.
+
 ## Свободно
 
 Пункты `TODO.md` без хозяина, кроме перечисленных выше. Берёт тот, кто
