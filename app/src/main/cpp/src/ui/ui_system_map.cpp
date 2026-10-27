@@ -167,6 +167,33 @@ const UiSystem::MapMarkHit* UiSystem::mapMarkAt(const std::vector<MapMarkHit>& m
 }
 
 void UiSystem::mapTap(bool big, f32 x, f32 y, bool click) {
+    // Свои метки (3.3.11): в режиме меток касание метки — её редактор,
+    // мимо — новая метка там, куда коснулись; геймпадом — в середине
+    // карты, куда её подвёл стик. Вне режима касание метки — её подпись.
+    if (big) {
+        const i64 own = playerMarkAt(x, y);
+        if (mapMarkers_) {
+            auto* reg = actor_ ? actor_->registryHandle() : nullptr;
+            const map::KnownMap* km = reg ? reg->get<map::KnownMap>(actor_->entity()) : nullptr;
+            if (const map::Marker* mk = own >= 0 && km ? km->marker((u32)own) : nullptr) {
+                openMarkerEdit(*mk);
+                return;
+            }
+            const Rect a = mapScreenArea();
+            glm::vec2 p{ x, y };
+            if (pressSource_ == PressSource::Pad) p = { a.x + a.w * 0.5f, a.y + a.h * 0.5f };
+            const glm::vec2 w = mapOrigin_ + (p - glm::vec2(a.x + a.w * 0.5f, a.y + a.h * 0.5f)) / mapScale();
+            openMarkerCreate({ (i32)std::floor(w.x), (i32)std::floor(w.y) });
+            return;
+        }
+        if (own >= 0) {
+            markerPick_ = markerPick_ == own ? -1 : own;
+            mapPick_.on = false;
+            audio::events().uiClick();
+            return;
+        }
+        markerPick_ = -1;
+    }
     const MapMarkHit* m = mapMarkAt(big ? bigMapMarks_ : minimapMarks_, x, y);
     if (m) {
         const bool same = mapPick_.on && mapPick_.big == big && samePlace(mapPick_.place, m->place);
@@ -455,6 +482,15 @@ void UiSystem::drawMinimap(player::Player& player) {
         }
     }
 
+    // ---- Свои метки (3.3.11): на своём месте, за краем — на ободе в
+    // её сторону, как север, чуть меньше его ----
+    {
+        const f32 ts = theme::TEXT_LABEL;
+        const char* north = T(StrKey::Map_North);
+        const f32 northR = std::max(ui_.textWidth(north, ts), ui_.textHeight(ts)) * 0.5f + layout_.dp(2.f);
+        drawMinimapPlayerMarks(km, v, cx, cy, rad - rim, rad - northR, northR);
+    }
+
     // Касание и щелчок — только на чистом HUD: под меню миникарту не
     // трогают, а в «Раскладке интерфейса» её тащат.
     // Зона — квадрат вокруг круга, а сама карта — круг: касание в углу
@@ -554,11 +590,13 @@ bool UiSystem::mapGestureTouch(i32 id, f32 px, f32 py, int phase) {
     MapGesture& g = mapGesture_;
     i32 slot = g.id[0] == id ? 0 : g.id[1] == id ? 1 : -1;
     const glm::vec2 p{ px, py };
+    // Открыт редактор метки — карта под ним не ведётся.
+    if (markerEdit_.on) return false;
     if (phase == 0) {
         if (slot >= 0) return true;
-        // Кнопки масштаба жмут, а не тащат.
+        // Кнопки масштаба и меток жмут, а не тащат.
         if (!mapScreenArea().contains(px, py) || mapZoomButton(true).contains(px, py) ||
-            mapZoomButton(false).contains(px, py))
+            mapZoomButton(false).contains(px, py) || mapMarkersButton().contains(px, py))
             return false;
         slot = g.id[0] < 0 ? 0 : g.id[1] < 0 ? 1 : -1;
         if (slot < 0) return false;
@@ -630,7 +668,13 @@ void UiSystem::drawMapScreen(player::Player& player) {
     bigMapMarks_.clear();
     const Rect a = mapScreenArea();
     drawMenuBackdrop(T(StrKey::Map_Title), &a);
-    drawCloseButton([this]() { mapPick_.on = false; closeToPrevious(); });
+    drawCloseButton([this]() {
+        mapPick_.on = false;
+        mapMarkers_ = false;
+        markerPick_ = -1;
+        markerEditorClose();
+        closeToPrevious();
+    });
 
     auto* reg = player.registryHandle();
     const map::KnownMap* km = reg ? reg->get<map::KnownMap>(player.entity()) : nullptr;
@@ -699,6 +743,9 @@ void UiSystem::drawMapScreen(player::Player& player) {
         }
     }
 
+    // ---- Свои метки (3.3.11) ----
+    drawBigMapPlayerMarks(km, v, a);
+
     // ---- Игрок — стрелкой по взгляду ----
     {
         const glm::vec3 look = player.lookDir();
@@ -734,8 +781,17 @@ void UiSystem::drawMapScreen(player::Player& player) {
                [this, v]() { mapZoomAt(1.f / MAP_BUTTON_STEP, v.center.x, v.center.y); });
     drawButton(mapZoomButton(false), "-", ButtonTone::Normal, rz < mapRangeMax_ * 0.999f,
                [this, v]() { mapZoomAt(MAP_BUTTON_STEP, v.center.x, v.center.y); });
+    // «Метки» — выделить свои и ставить их касанием (3.3.11).
+    drawButton(mapMarkersButton(), T(StrKey::Map_Markers),
+               mapMarkers_ ? ButtonTone::Primary : ButtonTone::Normal, true, [this]() {
+                   mapMarkers_ = !mapMarkers_;
+                   markerPick_ = -1;
+                   mapPick_.on = false;
+                   audio::events().uiClick();
+               });
 
     drawMapInfo(player, bigMapMarks_, true, a);
+    drawMarkerEditor();
 }
 
 } // namespace ui

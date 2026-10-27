@@ -481,6 +481,17 @@ void UiSystem::showOutcome(player::Player& actor, const player::ScreenOutcome& o
     case K::SortBag:
         audio::events().uiClick();
         break;
+    case K::AddMarker:
+    case K::EditMarker:
+    case K::RemoveMarker:
+        // Своя метка на карте (3.3.11): меток уже предел — сказать.
+        if (o.result) {
+            audio::events().uiClick();
+        } else {
+            audio::events().uiError();
+            if (o.kind == K::AddMarker) notify(cfg::tr("Too many markers"), theme::NoticeKind::Danger);
+        }
+        break;
     case K::MoveItem:
         if (o.result) audio::events().uiClick();
         else          audio::events().uiError();

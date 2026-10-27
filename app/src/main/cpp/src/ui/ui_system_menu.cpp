@@ -1410,10 +1410,13 @@ bool UiSystem::typeKey(platform::KeyCode k) {
             activeField().backspace();
             return true;
         case platform::KeyCode::Tab:
+            // У метки поле одно.
+            if (markerEdit_.on) return true;
             newWorldField = newWorldField == WorldField::Name ? WorldField::Seed
                                                               : WorldField::Name;
             return true;
         case platform::KeyCode::Enter:
+            if (markerEdit_.on) { markerEditorConfirm(); return true; }
             if (onCreateWorld) onCreateWorld(newWorldName.text(), newWorldSeed.text());
             return true;
         default:

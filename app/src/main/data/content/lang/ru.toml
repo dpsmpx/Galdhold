@@ -1032,3 +1032,9 @@
 "High stone walls with towers, deep in a dark forest." = "Высокие каменные стены с башнями в глубине тёмного леса."
 "A tall square stone tower with a lantern on top, seen from afar and at night." = "Высокая квадратная каменная башня с фонарём наверху — видна издалека и ночью."
 "Broken stone walls of an old house, with fallen stones all around." = "Обрушенные каменные стены старого дома, вокруг — упавшие камни."
+
+# Свои метки игрока на карте (ROADMAP 3.3.11): стандартное название —
+# буква и номер (поручение автора 25 октября 2026), координаты в редакторе.
+"M%u" = "М%u"
+"X %d, Z %d" = "X %d, Z %d"
+"Too many markers" = "Слишком много меток"

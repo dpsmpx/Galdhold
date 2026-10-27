@@ -22,6 +22,7 @@
 #include "../ecs/entity.h"
 #include <cstdint>
 #include <glm/glm.hpp>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -118,6 +119,36 @@ struct KnownPlace {
     bool areaOnly() const { return (how & KNOWN_SEEN) == 0; }
 };
 
+// ---- Метки игрока (ROADMAP 3.3.11, поручение автора 25 октября 2026) ----
+//
+// Свои метки игрока на карте: название, цвет из палитры восьми, место.
+// Номер — по порядку созданных, с нуля; удаление номеров не сдвигает
+// (KnownMap::nextMarker помнит следующий). Название пусто — на экране
+// стандартное «М<номер>» (буква — из таблицы строк). У каждого игрока
+// свой набор в мире: метки — в его KnownMap и в сохранении участника.
+
+/// Цветов в палитре меток; первый — белый, стандартный (ответ автора).
+constexpr u32 MARKER_COLORS = 8;
+/// Пределы при создании и чтении сохранения: дальше — не своя карта, а
+/// подобранный файл.
+constexpr u32 MARKERS_MAX = 256;
+/// Название — не длиннее, байт UTF-8: столько же, сколько вмещает поле
+/// ввода (ui::TextEntry::CAP).
+constexpr u32 MARKER_NAME_MAX = 31;
+/// Колонка метки — в пределах настоящей карты, блоков (как TILE_MAX).
+constexpr i32 MARKER_COORD_MAX = TILE_MAX * TILE_CELLS * CELL;
+
+struct Marker {
+    u32 number = 0;          ///< по порядку созданных, с нуля
+    std::string name;        ///< пусто — стандартное «М<номер>»
+    u8 color = 0;            ///< номер в палитре, 0 — белый
+    glm::ivec2 at{ 0 };      ///< колонка (x, z), блоки
+};
+
+/// Название в пределах: не длиннее MARKER_NAME_MAX байт (по границе
+/// символа UTF-8), без управляющих символов, без пробелов по краям.
+std::string cleanMarkerName(const std::string& s);
+
 /// Что участник знает о мире (компонент ECS).
 struct KnownMap {
     /// Исследованная земля по плиткам: цвет ячейки (RGB565), 0 — не
@@ -145,6 +176,18 @@ struct KnownMap {
     /// Узнать о месте; true — узнал что-то новое. toldBy — кто рассказал
     /// (с KNOWN_HEARD): помнится первый рассказавший.
     bool learn(const Place& p, u8 how, u16 toldBy = 0);
+
+    /// Свои метки — по возрастанию номера.
+    std::vector<Marker> markers;
+    /// Номер следующей метки: удаление его не меняет.
+    u32 nextMarker = 0;
+    const Marker* marker(u32 number) const;
+    /// Новая метка; false — меток уже MARKERS_MAX, цвет вне палитры или
+    /// место вне карты. Номер — в *number.
+    bool addMarker(glm::ivec2 at, const std::string& name, u8 color, u32* number = nullptr);
+    /// Новое название и цвет; false — такой метки нет или цвет вне палитры.
+    bool editMarker(u32 number, const std::string& name, u8 color);
+    bool removeMarker(u32 number);
 };
 
 /// Ячейка карты, в которой лежит блок.
