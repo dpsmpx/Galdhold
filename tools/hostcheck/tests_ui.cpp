@@ -12670,6 +12670,159 @@ void testMinimapAndMap() {
 }
 
 // ------------------------------------------------------------
+// Свои метки игрока на карте (ROADMAP 3.3.11; поручение автора 25
+// октября 2026, ответ 27 октября): кнопка «Метки» выделяет их, меток
+// нет — подсказка, касание пустого места — новая метка, касание метки —
+// редактор; «Создать» без названия — «М<номер>» и белый; номера не
+// сдвигаются удалением; вне режима метки видны; на миникарте — на своём
+// месте или на ободе.
+// ------------------------------------------------------------
+void testPlayerMapMarkers() {
+    group("метки игрока на карте: кнопка, подсказка, создание, редактор, номера, миникарта");
+    const config::Settings savedCfg = config::settingsConst();
+    config::settings() = config::Settings{};
+
+    UiRig rig(2400, 1080, 420);
+    auto& sys = rig.sys;
+    const ecs::Entity pe = rig.pl.entity();
+    {
+        map::KnownMap km;
+        for (i32 cz = -40; cz <= 40; ++cz)
+            for (i32 cx = -40; cx <= 40; ++cx) km.setCell(cx, cz, map::mapColor(world::GRASS, 64));
+        rig.reg.add(pe, std::move(km));
+    }
+    // Другой участник со своей картой: чужие метки его не трогают (Р3).
+    const ecs::Entity other = rig.reg.create();
+    rig.reg.add(other, map::KnownMap{});
+    auto km = [&] { return rig.reg.get<map::KnownMap>(pe); };
+    sys.enterGame();
+    sys.openScreen(ui::Screen::Map);
+    rig.frame();
+
+    check(!sys.mapMarkersMode() && !sys.mapMarkersHintShown(), "карта открыта без режима меток и без подсказки");
+    rig.tap([&] { return sys.mapMarkersButton(); });
+    check(sys.mapMarkersMode() && sys.mapMarkersHintShown(),
+          "кнопка «Метки» — режим меток; меток нет — подсказка, как поставить");
+
+    // Касание пустого места — новая метка там, куда коснулись.
+    const ui::Rect a = sys.mapScreenArea();
+    const glm::vec2 tapAt{ a.x + a.w * 0.62f, a.y + a.h * 0.4f };
+    auto worldUnder = [&](glm::vec2 p) {
+        const glm::vec2 c{ a.x + a.w * 0.5f, a.y + a.h * 0.5f };
+        const f32 scale = a.h * 0.5f / sys.mapRange();
+        const glm::vec2 w = sys.mapOrigin() + (p - c) / scale;
+        return glm::ivec2((i32)std::floor(w.x), (i32)std::floor(w.y));
+    };
+    auto tapPoint = [&](glm::vec2 p) { rig.tap([p] { return ui::Rect{ p.x - 1.f, p.y - 1.f, 2.f, 2.f }; }); };
+    const glm::ivec2 expect = worldUnder(tapAt);
+    tapPoint(tapAt);
+    check(sys.markerEditorOn() && sys.markerEditorCreates() && sys.markerEditorNumber() == 0 &&
+              sys.markerEditorAt() == expect && sys.markerEditorColor() == 0,
+          "касание пустого места — редактор новой метки с номером 0, белой, там, куда коснулись");
+    check(sys.textEntryActive() && sys.markerEditLayout().keyboardShown,
+          "название набирают: касанием — клавиатура игры");
+    // «Назад» прячет клавиатуру, редактор остаётся.
+    sys.onBackPressed();
+    rig.frame();
+    check(sys.markerEditorOn() && !sys.markerEditLayout().keyboardShown, "«назад» сначала прячет клавиатуру");
+    rig.tap([&] { return sys.markerEditLayout().ok; });
+    check(!sys.markerEditorOn() && km()->markers.size() == 1 && km()->markers[0].number == 0 &&
+              km()->markers[0].name.empty() && km()->markers[0].color == 0 && km()->markers[0].at == expect,
+          "«Создать» без названия — метка 0, белая, со стандартным названием");
+    check(ui::UiSystem::markerTitle(km()->markers[0]) == ui::UiSystem::markerDefaultName(0) &&
+              ui::UiSystem::markerDefaultName(0) == "M0",
+          "стандартное название — «M0» (по-русски — «М0»)");
+    rig.frame();
+    check(!sys.mapMarkersHintShown() && sys.playerMarks(true).size() == 1, "метка на карте, подсказки больше нет");
+    check(rig.reg.get<map::KnownMap>(other)->markers.empty(), "у другого участника своих меток не прибавилось");
+
+    // Вторая — с названием и цветом.
+    const glm::vec2 tap2{ a.x + a.w * 0.35f, a.y + a.h * 0.65f };
+    tapPoint(tap2);
+    sys.onBackPressed();   // клавиатуру — прочь, печатают клавишами
+    sys.typeText("Шахта");
+    rig.tap([&] { return sys.markerEditLayout().colors[3]; });
+    check(sys.markerEditorColor() == 3, "кружок палитры — цвет метки");
+    rig.tap([&] { return sys.markerEditLayout().ok; });
+    check(km()->markers.size() == 2 && km()->markers[1].number == 1 && km()->markers[1].name == "Шахта" &&
+              km()->markers[1].color == 3,
+          "новая метка — номер 1, своё название и цвет");
+
+    // Касание метки — её редактор; «Удалить» — нет её.
+    auto markOnScreen = [&](u32 number, bool big, ui::UiSystem::PlayerMarkView& out) {
+        for (const auto& m : sys.playerMarks(big))
+            if (m.number == number) { out = m; return true; }
+        return false;
+    };
+    rig.frame();
+    ui::UiSystem::PlayerMarkView mv;
+    const bool shown0 = markOnScreen(0, true, mv);
+    tapPoint({ mv.x, mv.y });
+    check(shown0 && sys.markerEditorOn() && !sys.markerEditorCreates() && sys.markerEditorNumber() == 0,
+          "касание метки в режиме меток — её редактор");
+    rig.tap([&] { return sys.markerEditLayout().remove; });
+    check(!sys.markerEditorOn() && km()->markers.size() == 1 && !km()->marker(0), "«Удалить» убирает метку");
+
+    // Следующая — номер 2: удаление не сдвигает; стандартное — «M2».
+    tapPoint({ a.x + a.w * 0.5f + 40.f, a.y + a.h * 0.5f + 30.f });
+    rig.tap([&] { return sys.markerEditLayout().ok; });
+    check(km()->markers.size() == 2 && km()->markers.back().number == 2 &&
+              ui::UiSystem::markerTitle(km()->markers.back()) == "M2",
+          "после удаления новая метка — номер 2, «M2»");
+
+    // Правка: название и цвет.
+    rig.frame();
+    const bool shown1 = markOnScreen(1, true, mv);
+    tapPoint({ mv.x, mv.y });
+    sys.onBackPressed();
+    sys.typeKey(platform::KeyCode::Backspace);
+    sys.typeText("у");
+    rig.tap([&] { return sys.markerEditLayout().colors[5]; });
+    sys.typeKey(platform::KeyCode::Enter);
+    check(shown1 && !sys.markerEditorOn() && km()->marker(1) && km()->marker(1)->name == "Шахту" &&
+              km()->marker(1)->color == 5,
+          "правка метки: название и цвет; Enter — сохранить");
+
+    // Вне режима метки видны; касание — подпись, не редактор.
+    rig.tap([&] { return sys.mapMarkersButton(); });
+    check(!sys.mapMarkersMode() && sys.playerMarks(true).size() == 2, "вне режима меток метки на карте видны");
+    rig.frame();
+    markOnScreen(2, true, mv);
+    tapPoint({ mv.x, mv.y });
+    check(!sys.markerEditorOn(), "вне режима касание метки редактор не открывает");
+
+    // «Отмена» ничего не меняет.
+    rig.tap([&] { return sys.mapMarkersButton(); });
+    tapPoint({ a.x + a.w * 0.2f, a.y + a.h * 0.25f });
+    rig.tap([&] { return sys.markerEditLayout().cancel; });
+    check(!sys.markerEditorOn() && km()->markers.size() == 2, "«Отмена» — метки как были");
+
+    // ---- Миникарта: близкая — на месте, далёкая — на ободе ----
+    {
+        player::ScreenAction add;
+        add.kind = player::ScreenActionKind::AddMarker;
+        add.at = { 4000, 0 };   // далеко на востоке
+        player::perform({ rig.reg, rig.wd }, rig.pl, add);
+        add.at = { 6, -6 };     // рядом
+        player::perform({ rig.reg, rig.wd }, rig.pl, add);
+        sys.onBackPressed();
+        rig.frame();
+        check(sys.screen == ui::Screen::Hud, "«назад» с карты — в игру");
+        const ui::Rect mm = sys.layout().minimap();
+        const glm::vec2 c{ mm.x + mm.w * 0.5f, mm.y + mm.h * 0.5f };
+        ui::UiSystem::PlayerMarkView nearM, farM;
+        const bool hasNear = markOnScreen(4, false, nearM), hasFar = markOnScreen(3, false, farM);
+        const f32 dFar = glm::length(glm::vec2(farM.x, farM.y) - c);
+        check(hasNear && !nearM.rim && glm::length(glm::vec2(nearM.x, nearM.y) - c) < mm.w * 0.3f,
+              "на миникарте близкая метка — на своём месте");
+        check(hasFar && farM.rim && dFar > mm.w * 0.5f * 0.7f && dFar < mm.w * 0.5f,
+              "далёкая — на ободе, как север");
+        check(farM.r > 0.f && farM.r < mm.w * 0.5f * 0.12f, "знак метки на миникарте — небольшой");
+    }
+    config::settings() = savedCfg;
+}
+
+// ------------------------------------------------------------
 // В редакторе раскладки ни одной строки мельче Label
 // (docs/audits/UI_UX_AUDIT_NEW_SCREENS.md, Н3).
 //

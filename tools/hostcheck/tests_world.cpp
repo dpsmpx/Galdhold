@@ -9762,6 +9762,8 @@ void testKnownMap() {
             bw.writeI32(tz);
             bw.varU32((u32)map::TILE_LEN);      // одна серия на всю плитку
             bw.writeU16(1);
+            bw.varU32(0);                       // своих меток нет (3.3.11)
+            bw.varU32(0);
             save::ByteReader br(bw.data());
             map::KnownMap km;
             return map::read(br, km);
@@ -9769,6 +9771,68 @@ void testKnownMap() {
         check(!oneTile(INT32_MAX, 0) && !oneTile(0, INT32_MIN) && !oneTile(map::TILE_MAX + 1, 0) &&
                   !oneTile(0, map::TILE_MIN - 1) && oneTile(map::TILE_MAX, map::TILE_MIN) && oneTile(-1, 2),
               "плитка карты за пределом настоящей карты — ошибка чтения, край — читается");
+    }
+
+    // ---- 7. Свои метки (3.3.11): номера, удаление, сохранение ----
+    {
+        map::KnownMap km;
+        u32 n0 = 9, n1 = 9, n2 = 9, n3 = 9;
+        const bool made = km.addMarker({ 10, -20 }, "", 0, &n0) &&
+                          km.addMarker({ 300, 40 }, "  Шахта  ", 3, &n1) &&
+                          km.addMarker({ -5, 7 }, "Брод", 6, &n2);
+        check(made && n0 == 0 && n1 == 1 && n2 == 2, "номера меток — по порядку созданных, с нуля");
+        check(km.marker(1) && km.marker(1)->name == "Шахта", "название — без пробелов по краям");
+        km.removeMarker(1);
+        const bool after = km.addMarker({ 1, 1 }, "", 0, &n3);
+        check(after && n3 == 3 && !km.marker(1) && km.marker(2) && km.markers.size() == 3,
+              "удаление номеров не сдвигает: следующая — номер 3, номер 2 на месте");
+        check(!km.addMarker({ 0, 0 }, "", (u8)map::MARKER_COLORS) && !km.editMarker(0, "x", (u8)map::MARKER_COLORS) &&
+                  !km.editMarker(77, "x", 1) && !km.addMarker({ map::MARKER_COORD_MAX + 1, 0 }, "", 0),
+              "цвет вне палитры, чужой номер и место за картой — отказ");
+        check(km.editMarker(2, "Старый брод", 5) && km.marker(2)->name == "Старый брод" && km.marker(2)->color == 5,
+              "правка меняет название и цвет");
+        // Длинное название обрезается по символу, а не по байту.
+        km.editMarker(0, "Ооооооооооооооооооооооочень длинное", 0);
+        const std::string& cut = km.marker(0)->name;
+        check(cut.size() <= map::MARKER_NAME_MAX && cut.size() % 2 == 0 && map::cleanMarkerName(cut) == cut,
+              "длинное название — в пределах, по границе символа");
+        {
+            map::KnownMap many;
+            u32 ok = 0;
+            for (u32 i = 0; i < map::MARKERS_MAX + 5; ++i) ok += many.addMarker({ (i32)i, 0 }, "", 0) ? 1u : 0u;
+            check(ok == map::MARKERS_MAX, "меток не больше предела");
+        }
+        save::ByteWriter w;
+        map::write(w, km);
+        save::ByteReader r(w.data());
+        map::KnownMap back;
+        bool same = map::read(r, back) && back.nextMarker == km.nextMarker && back.markers.size() == km.markers.size();
+        for (usize i = 0; same && i < km.markers.size(); ++i)
+            same = back.markers[i].number == km.markers[i].number && back.markers[i].name == km.markers[i].name &&
+                   back.markers[i].color == km.markers[i].color && back.markers[i].at == km.markers[i].at;
+        check(same, "метки переживают сохранение: номера, следующий номер, названия, цвета, места");
+        // Подобранный файл: цвет вне палитры, номер не меньше следующего,
+        // номера не по возрастанию — ошибка чтения.
+        auto withMarkers = [](u32 next, std::initializer_list<std::pair<u32, u8>> ms) {
+            save::ByteWriter bw;
+            bw.varU32(0);
+            bw.varU32(0);
+            bw.varU32(next);
+            bw.varU32((u32)ms.size());
+            for (const auto& [num, col] : ms) {
+                bw.varU32(num);
+                bw.str("");
+                bw.writeU8(col);
+                bw.writeI32(0);
+                bw.writeI32(0);
+            }
+            save::ByteReader br(bw.data());
+            map::KnownMap out;
+            return map::read(br, out);
+        };
+        check(withMarkers(3, { { 0, 0 }, { 2, 7 } }) && !withMarkers(3, { { 0, (u8)map::MARKER_COLORS } }) &&
+                  !withMarkers(2, { { 2, 0 } }) && !withMarkers(5, { { 3, 0 }, { 1, 0 } }),
+              "метки из подобранного файла — ошибка чтения, свои — читаются");
     }
     jobs::gJobs.stop();
 }

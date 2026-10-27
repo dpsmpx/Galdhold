@@ -250,6 +250,11 @@ struct Opts {
     bool shelf = false;
     /// Карта участника для миникарты (3.3.9): пробная земля и места.
     bool knownMap = false;
+    /// Свои метки на этой карте (3.3.11): три рядом и одна далеко (на
+    /// ободе миникарты); markerMode — кнопка «Метки» нажата; markerEdit —
+    /// касание первой метки (редактор), markerNew — пустого места
+    /// (новая метка, с клавиатурой игры).
+    bool markers = false, markerMode = false, markerEdit = false, markerNew = false;
     /// Метка карты, по которой коснуться после первого кадра; details —
     /// дважды: описание, а не подпись.
     i32  pick = -1;
@@ -516,6 +521,10 @@ int main(int argc, char** argv) {
         else if (k == "--pickups") o.pickups = true;
         else if (k == "--shelf")  o.shelf = true;
         else if (k == "--map")    o.knownMap = true;
+        else if (k == "--markers")     { o.knownMap = true; o.markers = true; }
+        else if (k == "--marker-mode") { o.markerMode = true; }
+        else if (k == "--marker-edit") { o.markerMode = true; o.markerEdit = true; }
+        else if (k == "--marker-new")  { o.markerMode = true; o.markerNew = true; }
         else if (k == "--pick")   o.pick = std::atoi(next());
         else if (k == "--details") o.details = true;
         else if (k == "--wheel")  o.wheel = (f32)std::atof(next());
@@ -871,6 +880,12 @@ int main(int argc, char** argv) {
         map::nearestUntold(&km, WORLD_SEED, wd.generator(),
                            { (i32)feet.x, (i32)feet.y, (i32)feet.z }, goal);
         km.learn(goal, map::KNOWN_TOLD);
+        if (o.markers) {
+            km.addMarker({ 30, -40 }, "", 0);
+            km.addMarker({ -48, 20 }, "Шахта", 1);
+            km.addMarker({ 60, 52 }, "Брод", 6);
+            km.addMarker({ 900, -300 }, "Лагерь", 3);
+        }
         reg.add(pl.entity(), std::move(km));
         if (!reg.get<quests::QuestLog>(pl.entity())) reg.add(pl.entity(), quests::QuestLog{});
         const ecs::Entity qe = reg.create();
@@ -1123,6 +1138,25 @@ int main(int argc, char** argv) {
                 sys.routeTouch(1, cx + o.dragX * (f32)i / 8.f, cy + o.dragY * (f32)i / 8.f, 2);
             sys.routeTouch(1, cx + o.dragX, cy + o.dragY, 1);
             sys.buildFrame(pl, wd, 60.f);
+        }
+    }
+    // Свои метки (3.3.11): кнопка «Метки», затем касание метки или
+    // пустого места — тем же путём, что палец.
+    auto touchAt = [&](f32 x, f32 y) {
+        sys.routeTouch(1, x, y, 0);
+        sys.buildFrame(pl, wd, 60.f);
+        sys.routeTouch(1, x, y, 1);
+        sys.buildFrame(pl, wd, 60.f);
+    };
+    if (o.screen == ui::Screen::Map && o.markerMode) {
+        const ui::Rect b = sys.mapMarkersButton();
+        touchAt(b.x + b.w * 0.5f, b.y + b.h * 0.5f);
+        if (o.markerEdit) {
+            const auto own = sys.playerMarks(true);
+            if (!own.empty()) touchAt(own.front().x, own.front().y);
+        } else if (o.markerNew) {
+            const ui::Rect a = sys.mapScreenArea();
+            touchAt(a.x + a.w * 0.6f, a.y + a.h * 0.45f);
         }
     }
     // Касание метки карты — тем же путём, что палец: подпись, второе —
