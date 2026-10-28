@@ -5661,6 +5661,86 @@ void testItemCardBesideItsCell() {
 }
 
 // ------------------------------------------------------------
+// Карточка предмета говорит, что это за вещь (ROADMAP 3.3.2, решение
+// автора 28 октября 2026).
+//
+// По одному имени новичок не знал, зачем ему «руда» или «посох»:
+// у каждого предмета — строка `about` в items.toml, по-русски — своя,
+// в карточке — словами в ширину карточки, и карточка с самым длинным
+// описанием на малом экране не вылезает из подложки.
+// ------------------------------------------------------------
+void testItemCardSaysWhatItIs() {
+    group("сумка: в карточке — что это за вещь");
+
+    const RussianForTest ru;
+    u32 seen = 0, bad = 0;
+    const char* firstBad = nullptr;
+    u16 longest = items::ITEM_NONE;
+    size_t longestLen = 0;
+    for (u16 id = 1; id < items::ITEM_MAX_DEFS; ++id) {
+        const items::ItemDef& d = items::items().get(id);
+        if (!d.name) continue;
+        ++seen;
+        const bool has = d.about && d.about[0];
+        const std::string own = has ? config::tr(d.about) : std::string();
+        // Карточка компактная: описание — пара строк, а не абзац.
+        const bool ok = has && own != d.about && own.size() <= 160;
+        if (!ok) { ++bad; if (!firstBad) firstBad = d.name; }
+        if (ok && own.size() > longestLen) { longestLen = own.size(); longest = id; }
+    }
+    char m[200];
+    std::snprintf(m, sizeof(m), "у всех %u предметов — описание и его русский перевод%s%s",
+                  seen, firstBad ? "; нет у " : "", firstBad ? firstBad : "");
+    check(seen > 0 && bad == 0, m);
+    if (longest == items::ITEM_NONE) return;
+
+    // Слова описания — в карточке, по строкам, и карточка — в подложке.
+    struct Sz { i32 w, h, dpi; };
+    for (const Sz& sz : { Sz{ 1280, 720, 320 }, Sz{ 2400, 1080, 420 }, Sz{ 640, 360, 160 } }) {
+        UiRig rig(sz.w, sz.h, sz.dpi);
+        auto* inv = rig.pl.inventory();
+        if (!inv) { check(false, "у игрока нет сумки"); return; }
+        const u32 slot = items::INV_MAIN_OFFSET + 4;
+        items::ItemStack st;
+        st.itemId = longest;
+        st.count = 1;
+        inv->at(slot) = st;
+        rig.sys.screen = ui::Screen::Inventory;
+        rig.sys.selectedInvSlot = (i32)slot;
+        rig.frame();
+        std::vector<std::string> drawn;
+        rig.sys.setTextSink(&drawn);
+        rig.frame();
+        rig.sys.setTextSink(nullptr);
+
+        const std::string about = config::tr(items::items().get(longest).about);
+        std::string joined;
+        for (const std::string& s : drawn)
+            if (!s.empty() && about.find(s) != std::string::npos) joined += s + " ";
+        // Все слова описания нарисованы, и не одной строкой.
+        u32 lines = 0, missing = 0;
+        for (const std::string& s : drawn)
+            if (!s.empty() && s.size() >= 4 && about.find(s) != std::string::npos) ++lines;
+        size_t at = 0;
+        while (at < about.size()) {
+            const size_t sp = about.find(' ', at);
+            const std::string word = about.substr(at, sp == std::string::npos ? std::string::npos : sp - at);
+            if (!word.empty() && joined.find(word) == std::string::npos) ++missing;
+            if (sp == std::string::npos) break;
+            at = sp + 1;
+        }
+        const ui::Rect c = rig.sys.inventoryCardRect();
+        const ui::Rect sh = rig.sys.menuSheetRect();
+        const bool inside = c.w > 0.f && c.x >= sh.x - 0.5f && c.y >= sh.y - 0.5f &&
+                            c.x + c.w <= sh.x + sh.w + 0.5f && c.y + c.h <= sh.y + sh.h + 0.5f;
+        std::snprintf(m, sizeof(m), "%dx%d @%d: описание «%s» — строк %u, пропущено слов %u, "
+                      "карточка %s", sz.w, sz.h, sz.dpi, items::items().get(longest).name,
+                      lines, missing, inside ? "в подложке" : "вне подложки");
+        check(missing == 0 && lines >= 2 && inside, m);
+    }
+}
+
+// ------------------------------------------------------------
 // Сумка — компактным окном (решение автора, 3 октября 2026).
 //
 // Число ячеек постоянное, а окно было во весь экран: на мониторе сумка

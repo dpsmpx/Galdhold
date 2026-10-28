@@ -622,6 +622,14 @@ void UiSystem::drawItemDetails(player::Player& player, const Rect& cell, const R
         std::snprintf(info, sizeof(info), "%s   x%u", rn ? rn : "", (unsigned)st.count);
         lines.push_back({ info, theme::TEXT_LABEL, theme::TextSecondary });
     }
+    // Что это за вещь — словами (ROADMAP 3.3.2, решение автора 28
+    // октября 2026): по словам в ширину карточки, а не одной строкой,
+    // растягивающей её.
+    if (def.about && def.about[0])
+        for (std::string& part : ui_.wrappedLines(cfg::tr(def.about),
+                                                  layout_.dp(INV_CARD_MIN_W_DP - theme::SPACE_M_DP * 2.f),
+                                                  theme::TEXT_LABEL))
+            lines.push_back({ std::move(part), theme::TEXT_LABEL, theme::TextPrimary });
     // Прочность — числом: полоса на значке говорит «сколько примерно»,
     // а здесь решают, хватит ли кирки до конца пещеры.
     if (st.wears()) {

@@ -131,6 +131,7 @@ void testCompactMenuWindows();
 void testMenuFocusNavigation();
 void testEveryTouchTargetIsBigEnough();
 void testItemCardBesideItsCell();
+void testItemCardSaysWhatItIs();
 void testInventoryIsCompactWindow();
 void testOneLayoutOnEveryScreen();
 void testRussianTermsFromGlossary();
@@ -569,6 +570,7 @@ int main(int argc, char** argv) {
     RUN(testMenuFocusNavigation);
     RUN(testEveryTouchTargetIsBigEnough);
     RUN(testItemCardBesideItsCell);
+    RUN(testItemCardSaysWhatItIs);
     RUN(testInventoryIsCompactWindow);
     RUN(testOneLayoutOnEveryScreen);
     RUN(testRussianTermsFromGlossary);

@@ -9,6 +9,10 @@
 #
 # Поля (обязательные отмечены *):
 #   name*               английское имя, оно же ключ словаря перевода
+#   about*              что это за вещь — одной короткой фразой, по-
+#                       английски (ключ перевода); карточка предмета
+#                       показывает её под названием (ROADMAP 3.3.2,
+#                       решение автора 28 октября 2026)
 #   kind*               block | weapon | tool | potion | material | food |
 #                       key | currency | throwable | armor | book (книга:
 #                       что в ней — content/books.toml)
@@ -53,6 +57,7 @@
 # Очаг интерьера — сложен из камня, им и разбирается.
 [stone]
 name = "Stone"
+about = "Plain grey stone. Builds walls and the first sturdy tools."
 kind = "block"
 stack = 64
 value = 1
@@ -61,6 +66,7 @@ also_from = ["prop_hearth"]
 
 [dirt]
 name = "Dirt"
+about = "Loose earth. Fills holes and levels the ground."
 kind = "block"
 stack = 64
 value = 1
@@ -68,6 +74,7 @@ block = "dirt"
 
 [grass]
 name = "Grass"
+about = "Turf with living grass on top."
 kind = "block"
 stack = 64
 value = 1
@@ -77,6 +84,7 @@ block = "grass"
 # камнем: что добыл, то и поставишь (ROADMAP 3.5.9).
 [dry_grass]
 name = "Dry Grass"
+about = "Turf burnt yellow by the sun."
 kind = "block"
 stack = 64
 value = 1
@@ -86,6 +94,7 @@ block = "dry_grass"
 # (ответ автора 17 октября 2026); торговцы их не покупают.
 [dungeon_brick]
 name = "Dark Masonry"
+about = "Dark blocks from old halls underground. Serve as brick."
 kind = "block"
 stack = 64
 value = 3
@@ -94,6 +103,7 @@ craft_as = "brick"
 
 [mossy_brick]
 name = "Mossy Masonry"
+about = "Damp masonry overgrown with moss. Serves as brick."
 kind = "block"
 stack = 64
 value = 3
@@ -103,6 +113,7 @@ craft_as = "brick"
 # Застывшая лава подземелья (ROADMAP 3.2.10).
 [basalt]
 name = "Cooled Lava"
+about = "Lava that has set hard. Serves as stone."
 kind = "block"
 stack = 64
 value = 1
@@ -111,6 +122,7 @@ craft_as = "stone"
 
 [sand]
 name = "Sand"
+about = "Fine sand from banks and dunes."
 kind = "block"
 stack = 64
 value = 1
@@ -120,6 +132,7 @@ block = "sand"
 # (content/props.toml) разбирается ею же.
 [wood]
 name = "Wood"
+about = "Rough timber from trunks and broken furniture."
 kind = "block"
 stack = 64
 value = 2
@@ -133,12 +146,14 @@ also_from = ["trunk", "prop_table", "prop_chair", "prop_bench", "prop_bed", "pro
 # (items::harvestDrops); значок — россыпь листьев (item_models.cpp).
 [leaves]
 name = "Leaves"
+about = "A handful of leaves. Binds tools and goes into brews."
 kind = "material"
 stack = 64
 value = 1
 
 [snow]
 name = "Snow"
+about = "Packed snow from the cold lands."
 kind = "block"
 stack = 64
 value = 1
@@ -146,6 +161,7 @@ block = "snow"
 
 [ice]
 name = "Ice"
+about = "Clear ice. Holds the cold for frost magic."
 kind = "block"
 stack = 64
 value = 2
@@ -153,6 +169,7 @@ block = "ice"
 
 [iron_ore]
 name = "Iron Ore"
+about = "Rock streaked with iron. Smelt it into ingots."
 kind = "block"
 rarity = "uncommon"
 stack = 64
@@ -161,6 +178,7 @@ block = "iron_ore"
 
 [gold_ore]
 name = "Gold Ore"
+about = "Rock flecked with gold. Smelt it, or grind it for potions."
 kind = "block"
 rarity = "rare"
 stack = 64
@@ -170,6 +188,7 @@ block = "gold_ore"
 # Ствол кактуса рубится кактусом.
 [cactus]
 name = "Cactus"
+about = "A spiny desert stem. Mind your fingers."
 kind = "block"
 stack = 64
 value = 2
@@ -178,6 +197,7 @@ also_from = ["cactus_core"]
 
 [brick]
 name = "Brick"
+about = "Fired clay block. Builds warm, solid walls and the forge."
 kind = "block"
 stack = 64
 value = 3
@@ -187,6 +207,7 @@ block = "brick"
 # (аудит связности, §3.8; решение 17 октября 2026).
 [thatch]
 name = "Thatch"
+about = "Bundled straw for roofs."
 kind = "block"
 stack = 64
 value = 1
@@ -194,6 +215,7 @@ block = "thatch"
 
 [lantern]
 name = "Lantern"
+about = "A glass lamp that lights the place it stands."
 kind = "block"
 stack = 64
 value = 3
@@ -201,6 +223,7 @@ block = "lantern"
 
 [glass]
 name = "Glass"
+about = "A clear pane. Lets light in, keeps wind out."
 kind = "block"
 stack = 64
 value = 2
@@ -209,6 +232,7 @@ block = "glass"
 # Факел. Стопка большая: в пещеру их берут пачками.
 [torch]
 name = "Torch"
+about = "A burning stick. Set it down to push back the dark."
 kind = "block"
 stack = 64
 value = 2
@@ -216,6 +240,7 @@ block = "torch"
 
 [plank]
 name = "Plank"
+about = "Sawn boards for floors, walls and furniture."
 kind = "block"
 stack = 64
 value = 1
@@ -223,6 +248,7 @@ block = "plank"
 
 [workbench]
 name = "Workbench"
+about = "A table for joining parts into tools and gear."
 kind = "block"
 stack = 4
 value = 12
@@ -230,6 +256,7 @@ block = "workbench"
 
 [anvil]
 name = "Anvil"
+about = "Heavy iron to hammer weapons, armour and repairs on."
 kind = "block"
 rarity = "uncommon"
 stack = 4
@@ -238,6 +265,7 @@ block = "anvil"
 
 [alchemy_table]
 name = "Alchemy Table"
+about = "Bench of jars where herbs become potions."
 kind = "block"
 rarity = "uncommon"
 stack = 4
@@ -248,6 +276,7 @@ block = "alchemy_table"
 # модели, в сумку он не попадает.
 [enchant_altar]
 name = "Enchant Altar"
+about = "An old stone that wakes hidden power in gear."
 kind = "block"
 rarity = "epic"
 stack = 1
@@ -259,6 +288,7 @@ block = "enchant_altar"
 # Решётка подземелья — кованое железо: сломанная, отдаёт слиток.
 [iron_ingot]
 name = "Iron Ingot"
+about = "Smelted iron, ready for the anvil."
 kind = "material"
 rarity = "uncommon"
 stack = 64
@@ -267,6 +297,7 @@ also_from = ["prop_grate"]
 
 [gold_ingot]
 name = "Gold Ingot"
+about = "Soft bright metal for rings and magic tools."
 kind = "material"
 rarity = "rare"
 stack = 64
@@ -274,12 +305,14 @@ value = 50
 
 [leather]
 name = "Leather"
+about = "Tanned hide. Armour, bows and straps."
 kind = "material"
 stack = 64
 value = 8
 
 [bone]
 name = "Bone"
+about = "A dry bone. Charms and strong brews ask for it."
 kind = "material"
 stack = 64
 value = 5
@@ -287,6 +320,7 @@ also_from = ["prop_bones"]
 
 [cloth]
 name = "Cloth"
+about = "Woven twine. Lines leather armour."
 kind = "material"
 stack = 64
 value = 4
@@ -294,6 +328,7 @@ value = 4
 # С хозяина подземелья, и больше ниоткуда: торговцы его не держат.
 [deep_heart]
 name = "Heart of the Deep"
+about = "A warm stone from the lord of the hollow halls."
 kind = "material"
 rarity = "legendary"
 stack = 64
@@ -301,6 +336,7 @@ value = 400
 
 [stick]
 name = "Stick"
+about = "A straight branch. Every tool needs a handle."
 kind = "material"
 stack = 64
 value = 1
@@ -310,12 +346,14 @@ value = 1
 # него вьют бечёвку, а из бечёвки ткут ткань.
 [fiber]
 name = "Plant Fiber"
+about = "Tough plant strands. Twist them into twine."
 kind = "material"
 stack = 64
 value = 1
 
 [twine]
 name = "Twine"
+about = "Twisted fiber. Ties bandages, weaves cloth."
 kind = "material"
 stack = 64
 value = 2
@@ -323,24 +361,28 @@ value = 2
 # Цветы — сырьё алхимии: по цвету — своё зелье.
 [flower_red]
 name = "Red Flower"
+about = "A red bloom. Healers brew it into health potions."
 kind = "material"
 stack = 32
 value = 2
 
 [flower_yellow]
 name = "Yellow Flower"
+about = "A yellow bloom that wakes tired legs."
 kind = "material"
 stack = 32
 value = 2
 
 [flower_white]
 name = "White Flower"
+about = "A white bloom for bandages and calm of mind."
 kind = "material"
 stack = 32
 value = 2
 
 [flower_violet]
 name = "Violet Flower"
+about = "A violet bloom that restores the inner spark."
 kind = "material"
 stack = 32
 value = 3
@@ -348,6 +390,7 @@ value = 3
 # Щебень рассыпается кремнём (см. items::harvestDrops).
 [flint]
 name = "Flint"
+about = "A sharp stone that splits to an edge."
 kind = "material"
 stack = 64
 value = 2
@@ -361,6 +404,7 @@ also_from = ["gravel"]
 
 [flint_hatchet]
 name = "Flint Hatchet"
+about = "A first axe of flint and stick. Fells small trees."
 kind = "tool"
 value = 4
 tool = "axe"
@@ -369,6 +413,7 @@ durability = 60
 
 [flint_pickaxe]
 name = "Flint Pickaxe"
+about = "A first pick of flint and stick. Breaks stone."
 kind = "tool"
 value = 5
 tool = "pickaxe"
@@ -377,6 +422,7 @@ durability = 60
 
 [wooden_shovel]
 name = "Wooden Shovel"
+about = "A wooden blade for earth and sand."
 kind = "tool"
 value = 4
 tool = "shovel"
@@ -385,6 +431,7 @@ durability = 60
 
 [stone_pickaxe]
 name = "Stone Pickaxe"
+about = "A stone pick. Breaks iron ore."
 kind = "tool"
 value = 10
 tool = "pickaxe"
@@ -393,6 +440,7 @@ durability = 150
 
 [stone_axe]
 name = "Stone Axe"
+about = "A stone axe that bites deeper into wood."
 kind = "tool"
 value = 10
 tool = "axe"
@@ -401,6 +449,7 @@ durability = 150
 
 [stone_shovel]
 name = "Stone Shovel"
+about = "A stone shovel. Digs faster than wood."
 kind = "tool"
 value = 7
 tool = "shovel"
@@ -409,6 +458,7 @@ durability = 150
 
 [iron_pickaxe]
 name = "Iron Pickaxe"
+about = "An iron pick. Breaks anything worth breaking."
 kind = "tool"
 value = 55
 tool = "pickaxe"
@@ -417,6 +467,7 @@ durability = 400
 
 [iron_shovel]
 name = "Iron Shovel"
+about = "An iron shovel. Moves earth in a hurry."
 kind = "tool"
 value = 30
 tool = "shovel"
@@ -431,6 +482,7 @@ durability = 400
 # игры», §3.1).
 [gust_seal]
 name = "Gust Seal"
+about = "Thrown, it lies as a seal; whoever steps on it is tossed up."
 kind = "throwable"
 rarity = "uncommon"
 stack = 8
@@ -441,6 +493,7 @@ throw = "gust_seal"
 # сумку игрок не должен.
 [iron_dart]
 name = "Iron Dart"
+about = "A small iron dart to throw from cover."
 kind = "throwable"
 stack = 32
 value = 6
@@ -453,6 +506,7 @@ throw = "dart"
 
 [iron_sword]
 name = "Iron Sword"
+about = "A balanced blade for every kind of fight."
 kind = "weapon"
 value = 30
 weapon = "Iron Sword"
@@ -462,6 +516,7 @@ durability = 300
 # отдельного «железного топора для дров» заводить незачем.
 [iron_axe]
 name = "Iron Axe"
+about = "A heavy axe for both trees and foes."
 kind = "weapon"
 value = 35
 weapon = "Iron Axe"
@@ -471,6 +526,7 @@ durability = 400
 
 [iron_spear]
 name = "Iron Spear"
+about = "A long spear that keeps danger at arm's length."
 kind = "weapon"
 rarity = "uncommon"
 value = 40
@@ -479,6 +535,7 @@ durability = 280
 
 [iron_dagger]
 name = "Iron Dagger"
+about = "A quick blade for quick hands."
 kind = "weapon"
 value = 25
 weapon = "Iron Dagger"
@@ -486,6 +543,7 @@ durability = 250
 
 [hunting_bow]
 name = "Hunting Bow"
+about = "A light bow for game and distant foes."
 kind = "weapon"
 rarity = "uncommon"
 value = 45
@@ -494,6 +552,7 @@ durability = 220
 
 [heavy_crossbow]
 name = "Heavy Crossbow"
+about = "Slow to load, hard to stop."
 kind = "weapon"
 rarity = "rare"
 value = 120
@@ -502,6 +561,7 @@ durability = 260
 
 [throwing_knife]
 name = "Throwing Knife"
+about = "A knife balanced for the throw."
 kind = "weapon"
 value = 10
 weapon = "Throwing Knife"
@@ -509,6 +569,7 @@ durability = 120
 
 [fire_staff]
 name = "Fire Staff"
+about = "A staff that hurls flame. Costs mana."
 kind = "weapon"
 rarity = "rare"
 value = 150
@@ -517,6 +578,7 @@ durability = 180
 
 [frost_wand]
 name = "Frost Wand"
+about = "A wand that bursts frost all around you. Costs mana."
 kind = "weapon"
 rarity = "rare"
 value = 150
@@ -525,6 +587,7 @@ durability = 180
 
 [arcane_bracer]
 name = "Arcane Bracer"
+about = "A bracer that shields you with arcane force. Costs mana."
 kind = "weapon"
 rarity = "epic"
 value = 200
@@ -544,6 +607,7 @@ durability = 200
 
 [leather_cap]
 name = "Leather Cap"
+about = "A soft leather cap."
 kind = "armor"
 value = 20
 durability = 160
@@ -552,6 +616,7 @@ physical = 0.03
 
 [leather_tunic]
 name = "Leather Tunic"
+about = "A leather tunic. Light, quiet protection."
 kind = "armor"
 value = 40
 durability = 220
@@ -560,6 +625,7 @@ physical = 0.06
 
 [leather_pants]
 name = "Leather Pants"
+about = "Sturdy leather trousers."
 kind = "armor"
 value = 32
 durability = 200
@@ -568,6 +634,7 @@ physical = 0.05
 
 [leather_boots]
 name = "Leather Boots"
+about = "Leather boots for long roads."
 kind = "armor"
 value = 20
 durability = 160
@@ -576,6 +643,7 @@ physical = 0.03
 
 [iron_helmet]
 name = "Iron Helmet"
+about = "An iron helmet. Takes the blows meant for your head."
 kind = "armor"
 rarity = "uncommon"
 value = 70
@@ -586,6 +654,7 @@ magic = 0.01
 
 [iron_chestplate]
 name = "Iron Chestplate"
+about = "Iron plate for the chest. Heavy, and worth it."
 kind = "armor"
 rarity = "uncommon"
 value = 150
@@ -596,6 +665,7 @@ magic = 0.02
 
 [iron_greaves]
 name = "Iron Greaves"
+about = "Iron greaves that guard the legs."
 kind = "armor"
 rarity = "uncommon"
 value = 110
@@ -606,6 +676,7 @@ magic = 0.01
 
 [iron_boots]
 name = "Iron Boots"
+about = "Iron-shod boots. Firm footing in a fight."
 kind = "armor"
 rarity = "uncommon"
 value = 60
@@ -617,6 +688,7 @@ physical = 0.05
 # от чар и спокойная мана. Не изнашиваются.
 [gold_ring]
 name = "Gold Ring"
+about = "A gold ring. Sharper strikes, a little more life."
 kind = "armor"
 rarity = "rare"
 value = 140
@@ -626,6 +698,7 @@ max_health = 15.0
 
 [bone_amulet]
 name = "Bone Amulet"
+about = "A bone charm that wards off magic and refills mana."
 kind = "armor"
 rarity = "uncommon"
 value = 60
@@ -638,6 +711,7 @@ mana_regen = 1.0
 # последнего удара — серию не обязательно вести без передышки.
 [hollow_bell]
 name = "Hollow Lord's Bell"
+about = "Its echo keeps your Resonance alive longer."
 kind = "armor"
 rarity = "epic"
 value = 320
@@ -650,6 +724,7 @@ story = "A cracked iron bell the Hollow Lord\nwore on a chain. It still hums\naf
 # фонарь деревни: в подземелье и ночью факелы не нужны.
 [keeper_lantern]
 name = "Keeper's Lantern"
+about = "Worn on the belt, it lights your way."
 kind = "armor"
 rarity = "rare"
 value = 180
@@ -661,6 +736,7 @@ story = "The last keeper of the old post\nlit it every night. The post fell,\nye
 # который ещё не заметил, бьёт втрое (weapons.toml, ambush).
 [hunter_knife]
 name = "Hunter's Knife"
+about = "A hunter's blade. Deadly from hiding."
 kind = "weapon"
 rarity = "rare"
 value = 140
@@ -677,6 +753,7 @@ story = "A village hunter went after the\nbeasts of the den and never came\nback
 
 [rune_ice_needles]
 name = "Ice Needles Rune"
+about = "A learned rune: a volley of ice needles."
 kind = "weapon"
 rarity = "rare"
 value = 0
@@ -685,6 +762,7 @@ bound = true
 
 [rune_flame]
 name = "Flame Rune"
+about = "A learned rune: a burst of flame."
 kind = "weapon"
 rarity = "epic"
 value = 0
@@ -695,6 +773,7 @@ bound = true
 
 [potion_health_small]
 name = "Health Potion"
+about = "Heals wounds when drunk."
 kind = "potion"
 stack = 8
 value = 25
@@ -704,6 +783,7 @@ heal = 40.0
 # нужно — вяжется на ходу.
 [bandage]
 name = "Bandage"
+about = "A clean bandage. Heals a small wound."
 kind = "potion"
 stack = 16
 value = 6
@@ -711,6 +791,7 @@ heal = 15.0
 
 [potion_health_large]
 name = "Greater Health Potion"
+about = "A strong draught that heals deep wounds."
 kind = "potion"
 rarity = "uncommon"
 stack = 8
@@ -719,6 +800,7 @@ heal = 120.0
 
 [potion_mana_small]
 name = "Mana Potion"
+about = "Restores some mana."
 kind = "potion"
 stack = 8
 value = 25
@@ -726,6 +808,7 @@ mana = 40.0
 
 [potion_mana_large]
 name = "Greater Mana Potion"
+about = "Restores a great deal of mana."
 kind = "potion"
 rarity = "uncommon"
 stack = 8
@@ -734,6 +817,7 @@ mana = 120.0
 
 [potion_stamina]
 name = "Stamina Potion"
+about = "Brings back breath for running and fighting."
 kind = "potion"
 stack = 8
 value = 20
@@ -742,6 +826,7 @@ stamina = 100.0
 # Эликсиры не восстанавливают ничего, а поднимают атрибут на время.
 [elixir_strength]
 name = "Elixir of Strength"
+about = "For a minute, more strength."
 kind = "potion"
 rarity = "rare"
 stack = 8
@@ -752,6 +837,7 @@ duration = 60.0
 
 [elixir_agility]
 name = "Elixir of Agility"
+about = "For a minute, more agility."
 kind = "potion"
 rarity = "rare"
 stack = 8
@@ -762,6 +848,7 @@ duration = 60.0
 
 [elixir_intellect]
 name = "Elixir of Intellect"
+about = "For a minute, more intelligence."
 kind = "potion"
 rarity = "rare"
 stack = 8
@@ -772,6 +859,7 @@ duration = 60.0
 
 [elixir_endurance]
 name = "Elixir of Endurance"
+about = "For a minute, more endurance."
 kind = "potion"
 rarity = "rare"
 stack = 8
@@ -788,6 +876,7 @@ duration = 60.0
 # и золото на стол.
 [elixir_oblivion]
 name = "Elixir of Oblivion"
+about = "Forget your training and spend the points anew."
 kind = "potion"
 rarity = "legendary"
 value = 600
@@ -797,6 +886,7 @@ forgets_attributes = true
 
 [bread]
 name = "Bread"
+about = "A baked loaf. Fills the belly."
 kind = "food"
 stack = 16
 value = 5
@@ -805,6 +895,7 @@ stamina = 10.0
 
 [meat_raw]
 name = "Raw Meat"
+about = "Raw meat. Better cooked."
 kind = "food"
 stack = 16
 value = 4
@@ -813,6 +904,7 @@ stamina = 5.0
 
 [meat_cooked]
 name = "Cooked Meat"
+about = "Roasted meat. A proper meal."
 kind = "food"
 stack = 16
 value = 10
@@ -821,6 +913,7 @@ stamina = 20.0
 
 [apple]
 name = "Apple"
+about = "A crisp apple from the orchard."
 kind = "food"
 stack = 16
 value = 3
@@ -831,6 +924,7 @@ stamina = 5.0
 # куст обирается снова через двое суток.
 [berry_red]
 name = "Red Berries"
+about = "Sweet red berries from the bushes."
 kind = "food"
 stack = 32
 value = 2
@@ -839,6 +933,7 @@ stamina = 4.0
 
 [berry_blue]
 name = "Blue Berries"
+about = "Tart blue berries. A quick lift."
 kind = "food"
 stack = 32
 value = 2
@@ -847,6 +942,7 @@ stamina = 8.0
 
 [berry_yellow]
 name = "Yellow Berries"
+about = "Sour yellow berries. Healers like them."
 kind = "food"
 stack = 32
 value = 2
@@ -862,6 +958,7 @@ stamina = 2.0
 # её нет (решения автора 13 и 16 октября 2026, ROADMAP 3.3.7).
 [recipe_book]
 name = "Book of Recipes"
+about = "Every recipe you know, from the pause menu."
 kind = "book"
 value = 15
 bound = true
@@ -870,6 +967,7 @@ bound = true
 # сумке нового мира; не продаётся.
 [guide_book]
 name = "Traveller's Notes"
+about = "Notes on how this world works."
 kind = "book"
 value = 1
 bound = true
@@ -878,6 +976,7 @@ bound = true
 
 [gold_coin]
 name = "Gold"
+about = "Coins for trade in the villages."
 kind = "currency"
 stack = 9999
 value = 1
@@ -889,6 +988,7 @@ value = 1
 
 [prop_sack]
 name = "Sack"
+about = "A full sack to set down indoors."
 kind = "block"
 stack = 64
 value = 1
@@ -896,6 +996,7 @@ block = "prop_sack"
 
 [prop_bucket]
 name = "Bucket"
+about = "A wooden bucket to set down."
 kind = "block"
 stack = 64
 value = 2
@@ -903,6 +1004,7 @@ block = "prop_bucket"
 
 [prop_books]
 name = "Books"
+about = "A stack of books for a shelf or a table."
 kind = "block"
 stack = 64
 value = 3
@@ -910,6 +1012,7 @@ block = "prop_books"
 
 [prop_dishes]
 name = "Dishes"
+about = "Plates and cups for a table."
 kind = "block"
 stack = 64
 value = 2
@@ -917,6 +1020,7 @@ block = "prop_dishes"
 
 [prop_candle]
 name = "Candle"
+about = "A candle that gives a small light."
 kind = "block"
 stack = 64
 value = 1
@@ -924,6 +1028,7 @@ block = "prop_candle"
 
 [prop_herbs]
 name = "Drying Herbs"
+about = "Bundles of herbs hung up to dry."
 kind = "block"
 stack = 64
 value = 1
@@ -931,6 +1036,7 @@ block = "prop_herbs"
 
 [prop_sheaf]
 name = "Wheat Sheaf"
+about = "A sheaf of harvested wheat."
 kind = "block"
 stack = 64
 value = 1
@@ -938,6 +1044,7 @@ block = "prop_sheaf"
 
 [prop_ore_basket]
 name = "Ore Basket"
+about = "A basket heaped with ore."
 kind = "block"
 stack = 16
 value = 3
@@ -945,6 +1052,7 @@ block = "prop_ore_basket"
 
 [prop_pelts]
 name = "Stretched Hide"
+about = "A hide stretched on a frame to dry."
 kind = "block"
 stack = 16
 value = 3
@@ -952,6 +1060,7 @@ block = "prop_pelts"
 
 [prop_chain]
 name = "Chains"
+about = "Heavy chains to hang on a wall."
 kind = "block"
 stack = 64
 value = 2
