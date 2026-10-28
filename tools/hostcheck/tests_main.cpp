@@ -416,7 +416,27 @@ extern bool g_contentLoaded;
 // tools/hostcheck/quick.sh); без аргументов — все.
 static int    g_argc = 0;
 static char** g_argv = nullptr;
+// Доля прогона (поручение автора 28 октября 2026: полный прогон — по
+// частям, docs/PROCESS.md, «Полный прогон по частям»): HOSTCHECK_SHARD=k/n
+// — только каждая n-я группа, начиная с k-й, по порядку ниже. Номер
+// считает каждый RUN, и с фильтром по имени тоже: доли k=1…n вместе —
+// ровно все группы, без повторов.
+static int g_shardK = 0, g_shardN = 0, g_runIndex = 0;
+static bool shardFromEnv() {
+    const char* v = std::getenv("HOSTCHECK_SHARD");
+    if (!v || !*v) return true;
+    int k = 0, n = 0;
+    if (std::sscanf(v, "%d/%d", &k, &n) != 2 || n < 1 || k < 1 || k > n) {
+        std::printf("hostcheck: HOSTCHECK_SHARD=%s — нужно k/n, 1 <= k <= n\n", v);
+        return false;
+    }
+    g_shardK = k;
+    g_shardN = n;
+    return true;
+}
 static bool wanted(const char* name) {
+    const int index = g_runIndex++;
+    if (g_shardN > 0 && index % g_shardN != g_shardK - 1) return false;
     if (g_argc <= 1) return true;
     for (int i = 1; i < g_argc; ++i)
         if (std::strstr(name, g_argv[i])) return true;
@@ -440,12 +460,14 @@ static void runTimed(const char* name, void (*test)()) {
 int main(int argc, char** argv) {
     g_argc = argc;
     g_argv = argv;
+    if (!shardFromEnv()) return 2;
     // Содержимое игры — до первого мира; файлы контента — из исходников.
     {
         const platform::DirAssets gameData({ "app/src/main/data" });
         g_contentLoaded = content::registerAll(gameData);
     }
-    std::printf("hostcheck: проверки логики\n");
+    if (g_shardN > 0) std::printf("hostcheck: проверки логики, доля %d из %d\n", g_shardK, g_shardN);
+    else std::printf("hostcheck: проверки логики\n");
     RUN(testTerrain);
     RUN(testOreByBiomeAndDepth);
     RUN(testTundraWaterFreezes);

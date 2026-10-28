@@ -13,7 +13,8 @@
 - Журнал целиком — build/logs/<имя>-<коммит>[-dirty]-<время>.log и
   копия build/logs/<имя>-last.log; от каждой проверки хранятся
   последние десять. Первая строка журнала — «brief: ключи — …» (у
-  полного прогона — «нет»), последняя — «brief: код возврата N»; если
+  полного прогона — «нет», у его части — «--part N»: из ключей или из
+  HOSTCHECK_PART), последняя — «brief: код возврата N»; если
   во время прогона менялись коммит или дерево — перед ней строка об
   этом.
 - Зелёный: счёт — шаги (и какие пропущены), проверки «X из Y» — и путь
@@ -166,7 +167,13 @@ def main():
 
     # Ключи и состояние дерева в начале: по ним видно, полный ли это
     # прогон и проверил ли он ровно этот коммит (check_readme.py).
-    keys = " ".join(cmd[1:]) or "нет"
+    # Часть полного прогона, переданная окружением (run.sh --ci --part N
+    # через DP Verify), — тоже ключ: журнал части — не прогон целиком.
+    args = cmd[1:]
+    part = os.environ.get("HOSTCHECK_PART", "")
+    if part not in ("", "0") and "--part" not in args:
+        args = args + ["--part", part]
+    keys = " ".join(args) or "нет"
     state = (git("rev-parse", "HEAD"), git("status", "--porcelain", "--untracked-files=no"))
     begin = time.monotonic()
     with open(path, "wb") as out:
