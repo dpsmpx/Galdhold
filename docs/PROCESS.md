@@ -483,6 +483,13 @@ APK — в одной ветке. Собираются только по зап�
     `ndk/<версия>/shader-tools/linux-x86_64`; зависимости —
     `tools/hostcheck/run.sh --deps`. `build_gradle.sh` сам зовёт
     `tools/hostcheck/check_apk.py`.
+  - Зависимости Gradle сверяются по SHA-256 из
+    `gradle/verification-metadata.xml` (аудит ИБ, Б3): сменилась версия
+    плагина Android или его цепочки — сборка падает на новом артефакте
+    без строки. Тогда, где открыты Google Maven и Maven Central, файл
+    пересобирается командой из `tools/security/gradle-verification.gradle`
+    (она же без ключа записи — проверка), разница файла — одним
+    коммитом с правкой версии.
   - Gradle кладёт `app/build/outputs/apk/debug/app-debug.apk`; в ветку
     он идёт под именем `Galdhold-debug-<версия>-<коммит>.apk` (версия —
     «Версия игры»), APK полигона — `Polygon-debug-<версия>-<коммит>.apk`.

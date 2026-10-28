@@ -485,12 +485,6 @@ Git и PR (`docs/CHANGELOG.md` — к выпуску и вехам), устро�
   `docs/audits/SECURITY_AUDIT.md`, «Воспроизводимость сборок»); не
   сравнивались выпускной подписанный APK и сборка в другом каталоге —
   перед загрузкой в Steam и Google Play (W8, К10).
-- `М` **Зависимости сборки Android — закрепить хэшами** (аудит ИБ, Б3):
-  плагин Android Gradle 8.13.2 и его цепочка из Google Maven и Maven
-  Central закреплены только версией. Проверка зависимостей Gradle —
-  `./gradlew --write-verification-metadata sha256 help`, файл
-  `gradle/verification-metadata.xml` — там, где есть доступ к этим
-  хранилищам.
 
 ## Решения, требующие автора
 
