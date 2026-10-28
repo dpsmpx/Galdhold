@@ -170,6 +170,13 @@ void UiSystem::mapTap(bool big, f32 x, f32 y, bool click) {
     // Свои метки (3.3.11): в режиме меток касание метки — её редактор,
     // мимо — новая метка там, куда коснулись; геймпадом — в середине
     // карты, куда её подвёл стик. Вне режима касание метки — её подпись.
+    // Геймпад и клавиатура жмут карту кнопкой: цель — её середина, куда
+    // её подвёл стик (там — прицел, drawMapScreen).
+    if (big && (pressSource_ == PressSource::Pad || pressSource_ == PressSource::Keys)) {
+        const Rect a = mapScreenArea();
+        x = a.x + a.w * 0.5f;
+        y = a.y + a.h * 0.5f;
+    }
     if (big) {
         const i64 own = playerMarkAt(x, y);
         if (mapMarkers_) {
@@ -180,8 +187,7 @@ void UiSystem::mapTap(bool big, f32 x, f32 y, bool click) {
                 return;
             }
             const Rect a = mapScreenArea();
-            glm::vec2 p{ x, y };
-            if (pressSource_ == PressSource::Pad) p = { a.x + a.w * 0.5f, a.y + a.h * 0.5f };
+            const glm::vec2 p{ x, y };
             const glm::vec2 w = mapOrigin_ + (p - glm::vec2(a.x + a.w * 0.5f, a.y + a.h * 0.5f)) / mapScale();
             openMarkerCreate({ (i32)std::floor(w.x), (i32)std::floor(w.y) });
             return;
@@ -745,6 +751,17 @@ void UiSystem::drawMapScreen(player::Player& player) {
 
     // ---- Свои метки (3.3.11) ----
     drawBigMapPlayerMarks(km, v, a);
+
+    // Ходят фокусом (геймпад, клавиатура) — прицел в середине: кнопка
+    // жмёт карту там (mapTap).
+    if (ui_.focusVisible()) {
+        const f32 c = layout_.dp(10.f), t = layout_.dp(2.f);
+        const glm::vec2 m = v.center;
+        ui_.rect(m.x - c, m.y - t * 0.5f - t, c * 2.f, t * 2.f, theme::Ink);
+        ui_.rect(m.x - t * 0.5f - t, m.y - c, t * 2.f, c * 2.f, theme::Ink);
+        ui_.rect(m.x - c + t, m.y - t * 0.5f, c * 2.f - t * 2.f, t, theme::TextPrimary);
+        ui_.rect(m.x - t * 0.5f, m.y - c + t, t, c * 2.f - t * 2.f, theme::TextPrimary);
+    }
 
     // ---- Игрок — стрелкой по взгляду ----
     {

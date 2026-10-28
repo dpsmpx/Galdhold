@@ -95,6 +95,7 @@ void testButtonLayoutShowsButtons();
 void testInterfaceLayoutHudItems();
 void testMinimapAndMap();
 void testPlayerMapMarkers();
+void testGamepadReachesEverything();
 void testQuestTrackerGoalLine();
 void testQuestTrackerWidensForLine();
 void testPauseShowsWorldStats();
@@ -532,6 +533,7 @@ int main(int argc, char** argv) {
     RUN(testInterfaceLayoutHudItems);
     RUN(testMinimapAndMap);
     RUN(testPlayerMapMarkers);
+    RUN(testGamepadReachesEverything);
     RUN(testQuestTrackerGoalLine);
     RUN(testQuestTrackerWidensForLine);
     RUN(testPauseShowsWorldStats);

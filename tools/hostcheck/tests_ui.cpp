@@ -12670,6 +12670,143 @@ void testMinimapAndMap() {
 }
 
 // ------------------------------------------------------------
+// Вся игра с геймпада (ROADMAP 3.5.6; ответ автора 28 октября 2026):
+// что делали только пальцем или мышью — переложить и разделить вещь,
+// сдвинуть элемент HUD, выбрать место на карте, вид и дальность камеры, —
+// делается и кнопками.
+// ------------------------------------------------------------
+void testGamepadReachesEverything() {
+    group("геймпад: переложить и разделить, раскладка, карта, камера — без пальца");
+    const config::Settings savedCfg = config::settingsConst();
+    config::settings() = config::Settings{};
+    using ND = ui::UiSystem::NavDir;
+
+    UiRig rig(1600, 900, 400);
+    auto& sys = rig.sys;
+    auto* inv = rig.pl.inventory();
+    check(inv != nullptr, "сумка есть");
+    if (!inv) { config::settings() = savedCfg; return; }
+    inv->at(0) = items::ItemStack{};
+    inv->at(0).itemId = items::ITEM_STONE;
+    inv->at(0).count = 7;
+    sys.enterGame();
+    sys.openScreen(ui::Screen::Inventory);
+    rig.frame();
+    const auto grid = sys.inventoryLayout().bag;
+    // Нажать зону r кнопкой геймпада: фокус туда, A.
+    auto press = [&](const ui::Rect& r) {
+        sys.noteNavSource(ui::UiSystem::NavSource::Pad);
+        sys.focusAt(r);
+        sys.activateFocus();
+        rig.frame();
+    };
+    auto button = [&](const char* label, ui::Rect& out) {
+        for (const auto& b : sys.inventoryCardButtons())
+            if (b.label == label) { out = b.r; return true; }
+        return false;
+    };
+
+    // ---- Сумка: переложить целиком ----
+    press(grid.at(0));
+    ui::Rect mv{}, sp{};
+    check(button("MOVE", mv) && button("SPLIT", sp),
+          "в карточке с геймпада — «Переложить» и «Разделить»");
+    press(mv);
+    check(sys.padCarryOn() && sys.padCarryFrom() == 0 && sys.padCarryCount() == 7 &&
+              sys.inventoryCardRect().w == 0.f,
+          "«Переложить» — вещь несут целиком, карточка убрана");
+    press(grid.at(3));
+    check(!sys.padCarryOn() && inv->at(0).empty() && inv->at(3).itemId == items::ITEM_STONE &&
+              inv->at(3).count == 7,
+          "ячейка под фокусом — куда: стопка легла целиком");
+
+    // ---- Разделить, отмена «назад», разделить и положить ----
+    press(grid.at(3));
+    check(button("SPLIT", sp), "у стопки — «Разделить»");
+    press(sp);
+    check(sys.padCarryOn() && sys.padCarryCount() == 3, "«Разделить» — несут половину (семь — три)");
+    sys.onBackPressed();
+    rig.frame();
+    check(!sys.padCarryOn() && sys.screen == ui::Screen::Inventory && inv->at(3).count == 7,
+          "«назад» — несомое на месте, сумка открыта");
+    press(grid.at(3));
+    button("SPLIT", sp);
+    press(sp);
+    press(grid.at(5));
+    check(inv->at(3).count == 4 && inv->at(5).itemId == items::ITEM_STONE && inv->at(5).count == 3,
+          "разделённое легло: четыре и три");
+
+    // Пальцем — перенос, кнопок нет.
+    rig.tap([&] { return grid.at(3); });
+    ui::Rect none{};
+    check(sys.inventoryCardRect().w > 0.f && !button("MOVE", none),
+          "касанием «Переложить» в карточке нет — пальцем переносят");
+    sys.onBackPressed();
+    rig.frame();
+
+    // ---- Раскладка интерфейса: элемент HUD — кнопкой и крестовиной ----
+    sys.openButtonLayout();
+    rig.frame();
+    const ui::Rect mm0 = sys.layoutHudItem(ui::HudLayout::ITEM_MINIMAP);
+    press(mm0);
+    check(sys.layoutGrabbed(), "нажатие элемента HUD с геймпада берёт его");
+    sys.navigate(ND::Left);
+    sys.navigate(ND::Left);
+    rig.frame();
+    const ui::Rect mm1 = sys.layoutHudItem(ui::HudLayout::ITEM_MINIMAP);
+    check(mm1.x < mm0.x - 1.f && std::fabs(mm1.y - mm0.y) < 0.5f, "крестовина двигает взятое, а не фокус");
+    press(mm1);
+    check(!sys.layoutGrabbed(), "второе нажатие кладёт");
+    sys.navigate(ND::Left);
+    rig.frame();
+    check(std::fabs(sys.layoutHudItem(ui::HudLayout::ITEM_MINIMAP).x - mm1.x) < 0.5f,
+          "положенное стоит, крестовина снова ходит по фокусу");
+    press(sys.layoutHudItem(ui::HudLayout::ITEM_MINIMAP));
+    sys.onBackPressed();
+    check(!sys.layoutGrabbed() && sys.screen == ui::Screen::ButtonLayout, "«назад» кладёт взятое, экран остаётся");
+    sys.onBackPressed();
+    rig.frame();
+
+    // ---- Карта: кнопка жмёт её середину ----
+    {
+        map::KnownMap km;
+        for (i32 cz = -40; cz <= 40; ++cz)
+            for (i32 cx = -40; cx <= 40; ++cx) km.setCell(cx, cz, map::mapColor(world::GRASS, 64));
+        rig.reg.add(rig.pl.entity(), std::move(km));
+    }
+    sys.resetTo(ui::Screen::Hud);
+    sys.openScreen(ui::Screen::Map);
+    rig.frame();
+    press(sys.mapMarkersButton());
+    check(sys.mapMarkersMode(), "кнопка «Метки» — с геймпада");
+    press(sys.mapScreenArea());
+    const glm::vec2 o = sys.mapOrigin();
+    check(sys.markerEditorOn() && sys.markerEditorCreates() &&
+              sys.markerEditorAt() == glm::ivec2((i32)std::floor(o.x), (i32)std::floor(o.y)),
+          "A на карте — метка в её середине, куда подвёл стик");
+    sys.onBackPressed();
+    sys.onBackPressed();
+    rig.frame();
+
+    // ---- Камера и Select: проводка платформ и игры ----
+    const std::string ain = readSource("app/src/main/cpp/src/platform/android/android_input.cpp");
+    const std::string sdl = readSource("app/src/main/cpp/src/platform/sdl/sdl_platform.cpp");
+    check(ain.find("case AKEYCODE_BUTTON_SELECT: out = Key::PadSelect;") != std::string::npos &&
+              ain.find("case AKEYCODE_BACK:          out = Key::Back;") != std::string::npos &&
+              sdl.find("case SDL_GAMEPAD_BUTTON_BACK:           out = Key::PadSelect;") != std::string::npos,
+          "Select геймпада — своей клавишей: жест «Назад» на телефоне камеру не трогает");
+    const std::string game = readSource("app/src/main/cpp/src/main.cpp");
+    const usize sel = game.find("case Key::PadSelect:");
+    check(sel != std::string::npos &&
+              game.find("performAction(controls::Action::CameraView, true);", sel) != std::string::npos &&
+              game.find("player->zoomCamera(std::exp(padLook_.y * PAD_CAMERA_ZOOM_RATE * dt));") !=
+                  std::string::npos &&
+              game.find("case P::PadSelect:") != std::string::npos,
+          "в игре Select — вид камеры, с правым стиком — дальность; в меню — «назад»");
+    config::settings() = savedCfg;
+}
+
+// ------------------------------------------------------------
 // Свои метки игрока на карте (ROADMAP 3.3.11; поручение автора 25
 // октября 2026, ответ 27 октября): кнопка «Метки» выделяет их, меток
 // нет — подсказка, касание пустого места — новая метка, касание метки —
