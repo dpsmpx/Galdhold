@@ -8488,7 +8488,10 @@ void testSortButtonOnEveryScreen() {
     group("инвентарь: «Сортировать» есть на любом экране");
     char m[160];
     struct Sz { i32 w, h, dpi; };
-    const Sz sizes[] = { { 640, 360, 160 }, { 640, 360, 240 }, { 640, 360, 320 },
+    // 640x360 при 360 dpi — тесный: заголовок окна стал короче
+    // («BAG» вместо «INVENTORY», глоссарий 28 октября 2026), и при 320
+    // dpi кнопка теперь встаёт в строку заголовка.
+    const Sz sizes[] = { { 640, 360, 160 }, { 640, 360, 240 }, { 640, 360, 320 }, { 640, 360, 360 },
                          { 1280, 720, 320 }, { 2400, 1080, 420 } };
     bool fallbackSeen = false;
     for (const Sz& sz : sizes) {
@@ -12829,7 +12832,9 @@ void testGamepadReachesEverything() {
     rig.frame();
     check(!sys.padCarryOn() && inv->at(5).count == 3, "вне сумки несомое отпущено и лежит на месте");
 
-    // Пальцем — перенос, кнопок нет.
+    // Пальцем — перенос, кнопок нет. Касание игра отмечает так же
+    // (main.cpp, pointerInput) — до самого касания.
+    sys.pointerInput();
     rig.tap([&] { return grid.at(3); });
     ui::Rect none{};
     check(sys.inventoryCardRect().w > 0.f && !button("MOVE", none),
@@ -13030,7 +13035,7 @@ void testPlayerMapMarkers() {
     rig.frame();
     const bool shown1 = markOnScreen(1, true, mv);
     tapPoint({ mv.x, mv.y });
-    sys.onBackPressed();
+    // Клавиатура игры закрыта, поле берёт клавиши компьютера.
     sys.typeKey(platform::KeyCode::Backspace);
     sys.typeText("у");
     rig.tap([&] { return sys.markerEditLayout().colors[5]; });
@@ -13050,6 +13055,10 @@ void testPlayerMapMarkers() {
     // «Отмена» ничего не меняет.
     rig.tap([&] { return sys.mapMarkersButton(); });
     tapPoint({ a.x + a.w * 0.2f, a.y + a.h * 0.25f });
+    // Новая метка открывается с клавиатурой игры: при ней — только поле
+    // и «готово»; «Отмена» — когда клавиатура убрана.
+    sys.onBackPressed();
+    rig.frame();
     rig.tap([&] { return sys.markerEditLayout().cancel; });
     check(!sys.markerEditorOn() && km()->markers.size() == 2, "«Отмена» — метки как были");
 
