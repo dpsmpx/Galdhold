@@ -51,8 +51,9 @@ bool androidKey(i32 keyCode, Key& out) {
     switch (keyCode) {
         case AKEYCODE_BACK:          out = Key::Back;      return true;
         case AKEYCODE_BUTTON_START:  out = Key::Start;     return true;
-        // Кнопка «выбор» (Select, View) — «назад», как SDL_GAMEPAD_BUTTON_BACK.
-        case AKEYCODE_BUTTON_SELECT: out = Key::Back;      return true;
+        // Кнопка «выбор» (Select, View) — своей клавишей, как
+        // SDL_GAMEPAD_BUTTON_BACK: в меню «назад», в игре — камера.
+        case AKEYCODE_BUTTON_SELECT: out = Key::PadSelect; return true;
         case AKEYCODE_BUTTON_A:      out = Key::PadA;      return true;
         case AKEYCODE_BUTTON_B:      out = Key::PadB;      return true;
         case AKEYCODE_BUTTON_X:      out = Key::PadX;      return true;

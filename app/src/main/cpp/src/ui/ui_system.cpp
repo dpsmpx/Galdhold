@@ -849,6 +849,17 @@ void UiSystem::drawItemIcon(items::ItemStack& stack, float x, float y,
 }
 
 void UiSystem::drawDragOverlay() {
+    // Несомое с геймпада — у угла ячейки под фокусом: куда ляжет.
+    if (padCarry_.on && screen == Screen::Inventory && actor_ && actor_->inventory() &&
+        ui_.hasFocus()) {
+        items::ItemStack st = actor_->inventory()->at(padCarry_.from);
+        st.count = std::min(st.count, padCarry_.count);
+        if (!st.empty()) {
+            const Rect f = ui_.focusRect();
+            const f32 s = std::min(f.w, f.h) * 0.6f;
+            drawItemIcon(st, f.x + f.w - s * 0.6f, f.y - s * 0.4f, s, true);
+        }
+    }
     if (!drag.active || drag.stack.empty()) return;
     drawItemIcon(drag.stack, drag.pos.x - 30.f, drag.pos.y - 30.f, 60.f, true);
 }
@@ -1258,6 +1269,11 @@ bool UiSystem::scrollUnderFocus(NavDir d) {
 
 bool UiSystem::navigate(NavDir d) {
     if (!menuNavActive()) return false;
+    // Взятый элемент раскладки идёт за стрелками, фокус стоит.
+    if (screen == Screen::ButtonLayout && layoutGrab_) {
+        layoutNudge(d);
+        return true;
+    }
     if (!ui_.focusVisible() || !ui_.hasFocus()) {
         ui_.setFocusVisible(true);
         if (!ui_.hasFocus()) pickDefaultFocus();

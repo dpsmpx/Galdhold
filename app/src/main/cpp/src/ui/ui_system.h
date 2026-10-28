@@ -628,6 +628,16 @@ public:
     /// Карточка выбранного предмета и его ячейка в последнем кадре
     /// сумки (на экране, с прокруткой). Нулевая ширина — карточки нет.
     Rect inventoryCardRect() const { return invCard_; }
+    /// Кнопки карточки предмета последнего кадра: подпись и где.
+    struct CardButton { std::string label; Rect r; };
+    const std::vector<CardButton>& inventoryCardButtons() const { return invCardButtons_; }
+    /// Перенос с клавиатуры и геймпада (3.5.6): несут ли, откуда, сколько.
+    bool padCarryOn() const { return padCarry_.on; }
+    u32  padCarryFrom() const { return padCarry_.from; }
+    u16  padCarryCount() const { return padCarry_.count; }
+    /// Фокус — на зону r этого кадра, видимым (проверки и снимки:
+    /// фокус там, куда его привели бы стрелки).
+    void focusAt(const Rect& r) { ui_.setFocus(r); ui_.setFocusVisible(true); }
     /// Навыки: выбранный узел (номер SkillNodeId, -1 — нет), его
     /// карточка и кнопка «Изучить» в последнем кадре; ячейка узла по
     /// ветви и месту в ней — с прокруткой.
@@ -1521,6 +1531,13 @@ public:
     void layoutRevert();
     /// «По умолчанию»: все кнопки на штатных местах и штатного размера.
     void layoutDefaults();
+    /// Взят ли элемент HUD с клавиатуры или геймпада (3.5.6): тогда
+    /// стрелки и крестовина двигают его, а не фокус; A или «назад» —
+    /// положить.
+    bool layoutGrabbed() const { return layoutGrab_; }
+    /// Сдвинуть выбранный элемент HUD на шаг LAYOUT_NUDGE_DP.
+    void layoutNudge(NavDir d);
+    static constexpr f32 LAYOUT_NUDGE_DP = 8.f;
     /// Элемент HUD `item` (cfg::HudItemSlot) — выбранным: «−» и «+»
     /// меняют его размер.
     void layoutSelectHud(u32 item);
@@ -1693,6 +1710,16 @@ public:
             case Screen::NewWorld:
                 // Открытая клавиатура прячется первой — экран остаётся.
                 if (newWorldKeyboard) newWorldKeyboard = false;
+                else closeToPrevious();
+                break;
+            case Screen::ButtonLayout:
+                // Взятый с геймпада элемент кладётся первым.
+                if (layoutGrab_) layoutGrab_ = false;
+                else closeToPrevious();
+                break;
+            case Screen::Inventory:
+                // Несомое с геймпада кладётся обратно первым.
+                if (padCarry_.on) padCarry_.on = false;
                 else closeToPrevious();
                 break;
             case Screen::Map:
@@ -2011,6 +2038,8 @@ private:
         f32  grabX = 0.f, grabY = 0.f;
     };
     HudDrag hudDrag_{};
+    /// Элемент HUD взят с клавиатуры или геймпада (layoutGrabbed).
+    bool layoutGrab_ = false;
     /// Метка карты, как её нарисовали в этом кадре: для касаний и
     /// наведения (шаги 5–6 ROADMAP 3.3.9).
     struct MapMarkHit {
@@ -2210,6 +2239,14 @@ private:
     static constexpr f32 SORT_BUTTON_W_DP = 96.f;
     Rect invSortTarget_{};
     Rect invCard_{};
+    std::vector<CardButton> invCardButtons_;
+    /// Перенос с клавиатуры и геймпада (3.5.6; ответ автора 28 октября
+    /// 2026 — вся игра с геймпада): «Переложить» и «Разделить» в
+    /// карточке берут вещь целиком или половину; следующая ячейка,
+    /// нажатая фокусом, — куда положить (тем же DragItem, что палец);
+    /// «назад» — отмена. Из сумки вещь не вынута, как и у пальца.
+    struct PadCarry { bool on = false; u32 from = 0; u16 count = 0; };
+    PadCarry padCarry_{};
     Rect skillCard_{};
     Rect skillLearn_{};
     Rect invSelCell_{};

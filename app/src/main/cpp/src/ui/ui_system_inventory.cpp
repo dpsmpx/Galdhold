@@ -281,6 +281,19 @@ void UiSystem::drawSlotGrid(player::Player& player,
             // updateSlotDrag разберёт отпускание, поэтому drag.active
             // здесь ещё поднят.
             if (drag.active) return;
+            // Несут с геймпада — эта ячейка и есть цель; та же — отмена.
+            if (padCarry_.on) {
+                if (slot != padCarry_.from) {
+                    player::ScreenAction a; a.kind = player::ScreenActionKind::DragItem;
+                    a.slot = padCarry_.from; a.dst = (i32)slot; a.count = padCarry_.count;
+                    act(a);
+                } else {
+                    audio::events().uiBack();
+                }
+                padCarry_.on = false;
+                selectedInvSlot = -1;
+                return;
+            }
             selectedInvSlot = (selectedInvSlot == (i32)slot) ? -1 : (i32)slot;
         });
         const bool pressed  = ui_.isInteractivePressed(idx);
@@ -326,6 +339,15 @@ void UiSystem::drawSlotGrid(player::Player& player,
         if (drag.active && (i32)slot == (i32)drag.fromSlot) {
             if (st.count > drag.stack.count) st.count -= drag.stack.count;
             else                             st.clear();
+        }
+        if (padCarry_.on && slot == padCarry_.from) {
+            if (st.count > padCarry_.count) st.count -= padCarry_.count;
+            else                            st.clear();
+            // Откуда несут — в рамке акцента пунктиром не нарисуешь:
+            // кольцом снаружи.
+            ui_.cutRectOutline(r.x - layout_.dp(2.f), r.y - layout_.dp(2.f), r.w + layout_.dp(4.f),
+                               r.h + layout_.dp(4.f), layout_.dp(theme::CHAMFER_CELL_DP),
+                               layout_.dp(theme::STROKE_DP), theme::Accent);
         }
         if (!st.empty()) {
             const f32 pad = layout_.dp(theme::SPACE_XS_DP);
@@ -569,6 +591,7 @@ Rect UiSystem::sideCardRect(const Rect& cell, const Rect& area, const SideCard& 
 void UiSystem::drawItemDetails(player::Player& player, const Rect& cell, const Rect& view) {
     auto* inv = player.inventory();
     invCard_ = Rect{};
+    invCardButtons_.clear();
     invSelCell_ = cell;
 
     // Ничего не выбрано — карточки НЕТ вовсе.
@@ -717,6 +740,24 @@ void UiSystem::drawItemDetails(player::Player& player, const Rect& cell, const R
         }});
     }
 
+    // С клавиатуры и геймпада — переложить и разделить: пальцем и
+    // мышью это делает перенос (3.5.6, ответ автора 28 октября 2026 —
+    // вся игра с геймпада).
+    if (pressSource_ == PressSource::Pad || pressSource_ == PressSource::Keys) {
+        const u16 count = inv->at(slot).count;
+        acts.push_back({ cfg::tr("MOVE"), false, [this, slot, count]() {
+            padCarry_ = { true, slot, count };
+            selectedInvSlot = -1;
+            audio::events().uiClick();
+        }});
+        if (count >= 2)
+            acts.push_back({ cfg::tr("SPLIT"), false, [this, slot, count]() {
+                padCarry_ = { true, slot, (u16)(count / 2) };
+                selectedInvSlot = -1;
+                audio::events().uiClick();
+            }});
+    }
+
     // Выбросить необратимо — поэтому с вопросом и в опасном виде.
     // Привязанное (книги, руны навыков) не бросается
     // (items::dropItemFromSlot) — и кнопки у него нет: прежде после
@@ -793,6 +834,7 @@ void UiSystem::drawItemDetails(player::Player& player, const Rect& cell, const R
             ? Rect{ d.x + pad, d.y + d.h - pad - btnsH + (f32)i * (btnH + gap), bw, btnH }
             : Rect{ d.x + pad + (f32)i * (bw + gap), d.y + d.h - pad - btnH, bw, btnH };
         const int idx = ui_.pushInteractiveRect(r, acts[i].run);
+        invCardButtons_.push_back({ acts[i].label, r });
         const bool pressed = ui_.isInteractivePressed(idx);
         const UiColor accent = acts[i].danger ? theme::Danger : theme::Stroke;
 
