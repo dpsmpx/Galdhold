@@ -249,7 +249,7 @@
 "I came here not long ago. Still getting used to the place." = "Я здесь недавно. Ещё привыкаю."
 "We have new faces in the village. More hands, more mouths." = "В деревне новые лица. Больше рук — больше ртов."
 "There isn't enough food. We share what we have." = "Еды мало. Делимся тем, что есть."
-"The place I worked is empty now. I don't know what to do with my hands." = "Там, где я работал, всё опустело. Не знаю, куда деть руки."
+"The place I worked is empty now. I don't know what to do with my hands." = "Там, где была моя работа, всё опустело. Не знаю, куда деть руки."
 "The old diggings are empty now. Some of us have nothing to do." = "Старые выработки опустели. Кому-то из нас теперь нечем заняться."
 
 # ---- Обстоятельства деревни (dialogues.toml, раздел situation) ----
@@ -317,7 +317,7 @@
 "+5% magic resist per rank." = "+5% сопротивления магии за ранг."
 "+20% enchant power per rank." = "+20% силы зачарования за ранг."
 "+20% potion effect per rank." = "+20% действия зелий за ранг."
-"Recipes count you 1 level higher." = "Рецепты считают вас на уровень выше."
+"Recipes count you 1 level higher." = "Рецепты считают тебя на уровень выше."
 "Cast a fan of ice needles made from mana; +1 needle per rank." = """\
     Веер ледяных игл, слепленных из маны; +1 игла за ранг."""
 "Breathe fire that sets foes and ground alight; longer and hotter per rank." = """\
@@ -515,7 +515,7 @@
 "Good day, traveller. The village is quiet today." = """\
     Доброго дня, странник. В деревне сегодня тихо."""
 "Good to see you again. The village remembers what you did." = """\
-    Рад тебя видеть. Деревня помнит, что ты для неё сделал."""
+    Хорошо, что ты снова здесь. Деревня помнит твою помощь."""
 "What is this place?" = "Что это за место?"
 "Anything to sell?" = "Продашь что-нибудь?"
 "We are a small settlement. The Elder might have work for you." = """\
@@ -531,7 +531,7 @@
 "Accept quest." = "Берусь."
 "Not now." = "Не сейчас."
 "Farewell." = "Прощай."
-"I have completed my task." = "Я выполнил поручение."
+"I have completed my task." = "Поручение выполнено."
 
 "Fine wares, friend. Interested?" = "Хороший товар, друг. Интересует?"
 "Show me your wares." = "Покажи товар."
@@ -553,7 +553,7 @@
     лук или посох разносят всё вокруг. Наполни её до краёв, отпусти — \
     и приходи, расскажешь, как она ответила."""
 "I heard it from the forge: the steel answered you. Now it will answer every time you earn it." = """\
-    Я слышал это из кузни: сталь тебе ответила. Теперь она будет \
+    Из кузни было слышно: сталь тебе ответила. Теперь она будет \
     отвечать всякий раз, как заслужишь."""
 "I'll try it." = "Попробую."
 "Can you craft for me?" = "Сделаешь кое-что?"
@@ -565,12 +565,12 @@
 "The rooms upstairs are for travellers. Mine is the last one by the stairs." = "Комнаты наверху — для путников. Моя — последняя, у лестницы."
 
 "Tools wear out, and I make new ones. Need something for the work?" = "Инструмент тупится, а я делаю новый. Нужно что-нибудь для работы?"
-"Show me what you've made." = "Покажи, что сделал."
+"Show me what you've made." = "Покажи, что у тебя получилось."
 "What do you make?" = "Что ты делаешь?"
 "Picks, axes, shovels — from the wood and stone the village brings me. Iron is the smith's work." = "Кирки, топоры, лопаты — из дерева и камня, что несёт деревня. Железо — это к кузнецу."
 "Good to know." = "Буду знать."
 
-"Halt. State your business." = "Стой. С чем пришёл?"
+"Halt. State your business." = "Стой. Зачем ты здесь?"
 "I mean no harm." = "Я без дурного."
 "None of yours." = "Не твоё дело."
 "Move along, then. Keep the peace." = "Тогда проходи. И не шуми."
@@ -611,7 +611,7 @@
 "Enchant: %s Lv%u" = "Зачарование: %s ур%u"
 "%u gold" = "%u золота"
 "ENCHANT" = "ЗАЧАРОВАТЬ"
-"Select an enchantment" = "Выберите зачарование"
+"Select an enchantment" = "Выбери зачарование"
 "TO BELT" = "НА ПОЯС"
 "Rank %u of %u" = "Ранг %u из %u"
 "First: %s" = "Сначала: %s"
@@ -623,35 +623,35 @@
 "%d min %d s" = "%d мин %d с"
 "%d m" = "%d м"
 "TAKE IN HAND" = "В РУКУ"
-"Lost %llu gold — it waits where you fell" = "Потеряно %llu золота — оно ждёт там, где вы пали"
+"Lost %llu gold — it waits where you fell" = "Потеряно %llu золота — оно ждёт на месте гибели"
 "Lost %llu gold and %llu XP — the gold waits where you fell" = """\
-    Потеряно %llu золота и %llu опыта — золото ждёт там, где вы пали"""
-"You died and lost %llu XP" = "Вы погибли и потеряли %llu опыта"
+    Потеряно %llu золота и %llu опыта — золото ждёт на месте гибели"""
+"You died and lost %llu XP" = "Смерть: потеряно %llu опыта"
 "The %llu gold left at your last death is gone" = "Золото с прошлой гибели (%llu) пропало"
 "Equipped" = "Надето"
 "Consumed" = "Использовано"
 "No effect" = "Не подействовало"
 "New spell: %s. Equip its rune and attack to cast." = """\
-    Новое заклинание: %s. Наденьте его руну и атакуйте, чтобы \
+    Новое заклинание: %s. Надень его руну и атакуй, чтобы \
     колдовать."""
 "Something answered your strike: Resonance woke." = """\
     Что-то отозвалось на удар: проснулся Резонанс."""
 "Guard learned: raise it to take a blow." = """\
-    Вы научились защищаться: поднимите защиту, чтобы принять удар."""
+    Защита освоена: подними её, чтобы принять удар."""
 "Parry learned: raise the guard just as the blow lands." = """\
-    Вы научились парировать: поднимите защиту в тот миг, когда \
+    Парирование освоено: подними защиту в тот миг, когда \
     приходит удар."""
 "Finisher: when the steel rings at its full, let it go." = """\
-    Добивание: когда сталь зазвенит в полную силу, отпустите её."""
+    Добивание: когда сталь зазвенит в полную силу, отпусти её."""
 "The steel answered." = "Сталь ответила."
 "Until you find a well, death brings you back here." = """\
-    Пока не найдёте колодец, смерть будет возвращать сюда."""
+    Пока не найдёшь колодец, смерть будет возвращать сюда."""
 "Touch the well: death will bring you back to it." = """\
-    Подойдите к колодцу — смерть будет возвращать к нему."""
+    Подойди к колодцу — смерть будет возвращать к нему."""
 "Dash learned: burst aside out of harm's way." = """\
-    Вы научились рывку: уйдите из-под удара."""
+    Рывок освоен: уйди из-под удара."""
 "You stood your ground with bare hands. Take this blade, and keep it between you and the teeth." = """\
-    Голыми руками — и устоял. Держи клинок, и пусть он будет между \
+    Устоять голыми руками — это надо уметь. Держи клинок, и пусть он будет между \
     тобой и зубами."""
 "Thank you." = "Спасибо."
 "A blade is half of it. Raise your guard to take a blow. Want to learn the other half?" = """\
@@ -664,7 +664,7 @@
     приходит удар: клинок, отведённый в последний миг, раскрывает \
     нападающего."""
 "I'll remember." = "Запомню."
-"The guard waves you over." = "Страж машет вам: подойдите."
+"The guard waves you over." = "Стражник машет тебе: подойди."
 "INV" = "СУМКА"
 "MENU" = "МЕНЮ"
 "FIRE" = "ЖАР"
@@ -703,8 +703,8 @@
 "Repaired" = "Починено"
 "In hand" = "В руке"
 "At: %s" = "Где: %s"
-"Broken — repair it first" = "Сломано — сначала почините"
-"%s broke — repair it" = "%s: сломано — почините"
+"Broken — repair it first" = "Сломано — сначала почини"
+"%s broke — repair it" = "%s: сломано — почини"
 "%s is almost broken" = "%s: вот-вот сломается"
 # Слои генерации мира (world/gen_layers.cpp).
 "Relief" = "Рельеф"
@@ -736,7 +736,7 @@
 # ---- Добыча ----
 "Needs %s or better" = "Нужно: %s или лучше"
 "This can't be mined" = "Это не добыть"
-"Hold the button to mine" = "Держите кнопку, чтобы добыть блок"
+"Hold the button to mine" = "Держи кнопку, чтобы добыть блок"
 "Branches break off by hand; fell the trunk with an axe" = "Ветки ломают руками, а ствол рубят топором"
 "A bush is cut down with an axe or a dagger" = "Куст срезают топором или кинжалом"
 "Inventory full" = "Сумка полна"
@@ -855,10 +855,10 @@
 "Weather" = "Погода"
 "Night" = "Ночь"
 "Finale" = "Финал"
-"Your story begins here" = "Ваша история начинается здесь"
+"Your story begins here" = "Твоя история начинается здесь"
 "Open world, crafting, combat, villages and quests. Build, explore, survive." = """\
-    Открытый мир, ремесло, бой, деревни и задания. Стройте, \
-    исследуйте, выживайте."""
+    Открытый мир, ремесло, бой, деревни и задания. Строй, \
+    исследуй, выживай."""
 
 # ---- Клавиши и кнопки: действия игрока (К5, W4) ----
 "Move forward" = "Идти вперёд"
@@ -920,15 +920,15 @@
 "Stone and sticks make a [item:stone_pickaxe] stone pickaxe, the first that breaks [item:iron_ore] iron ore. Ore turns into [item:iron_ingot] ingots at an [item:anvil] anvil." = "Из камня и палок — [item:stone_pickaxe] каменная кирка, первая, что отбивает [item:iron_ore] железную руду. Руда становится [item:iron_ingot] слитками у [item:anvil] наковальни."
 "Controls" = "Управление"
 "The stick on the left moves you; tap it twice to run. By the right thumb are Attack, Mine and Jump, with Finisher and Guard beside them; by the left, next to the stick, are Interact, Place block, Use item and Dash. Camera, Bag and Menu sit at the top of the screen." = "Стик слева — ходьба; двойное касание — бег. Под правым пальцем — «Удар», «Добыча» и «Прыжок», рядом «Добивание» и «Защита»; под левым, у стика, — «Действие», «Поставить блок», «Предмет» и «Рывок». «Камера», «Сумка» и «Меню» — вверху экрана."
-"Some buttons appear only when they are needed: Finisher once you have earned it, Guard and Dash when you learn them, Place block and Use item when your hand holds something to place or use. Holding a button shows its name." = "Иные кнопки появляются, когда в них есть нужда: «Добивание» — когда ты его заслужил, «Защита» и «Рывок» — когда научишься, «Поставить блок» и «Предмет» — когда в руке есть что ставить или чем пользоваться. Удержание кнопки показывает её имя."
+"Some buttons appear only when they are needed: Finisher once you have earned it, Guard and Dash when you learn them, Place block and Use item when your hand holds something to place or use. Holding a button shows its name." = "Иные кнопки появляются, когда в них есть нужда: «Добивание» — когда оно заслужено, «Защита» и «Рывок» — когда научишься, «Поставить блок» и «Предмет» — когда в руке есть что ставить или чем пользоваться. Удержание кнопки показывает её имя."
 "Look at a villager, a workbench or a plant and press Interact: to talk, to work at a station, to pick berries." = "Наведи взгляд на жителя, верстак или растение и нажми «Действие»: поговорить, поработать у станка, сорвать ягоды."
 "The belt is the lower row of the bag: what lies there is at hand. In the settings the buttons can be moved and the stick put on the right; on a computer, keys and mouse buttons are set there too, on the Keys and buttons screen." = "Пояс — нижний ряд сумки: что лежит там, то под рукой. В настройках кнопки можно переставить, а стик — перенести вправо; на компьютере там же, на экране «Клавиши и кнопки», задаются клавиши и кнопки мыши."
-"The round map shows only the land you have walked and the places you have found. Touch a mark for its name, touch it again for more; touch the map elsewhere to open it large, where a finger drags it and a pinch zooms. On a computer M opens the large map, the wheel zooms and the mouse drags it; hold Tab to point at the marks of the small one. It can be turned off on the UI tab of the settings." = "Круглая карта показывает только землю, где ты прошёл, и места, что ты нашёл. Коснись метки — будет имя, ещё раз — подробности; коснись карты мимо меток — она откроется крупно: там её ведут пальцем и приближают щипком. На компьютере крупную карту открывает M, колесо приближает её, а мышь ведёт; чтобы навести курсор на метки маленькой, держи Tab. Выключить её можно во вкладке «Интерфейс» настроек."
+"The round map shows only the land you have walked and the places you have found. Touch a mark for its name, touch it again for more; touch the map elsewhere to open it large, where a finger drags it and a pinch zooms. On a computer M opens the large map, the wheel zooms and the mouse drags it; hold Tab to point at the marks of the small one. It can be turned off on the UI tab of the settings." = "Круглая карта показывает только пройденную землю и найденные места. Коснись метки — будет имя, ещё раз — подробности; коснись карты мимо меток — она откроется крупно: там её ведут пальцем и приближают щипком. На компьютере крупную карту открывает M, колесо приближает её, а мышь ведёт; чтобы навести курсор на метки маленькой, держи Tab. Выключить её можно во вкладке «Интерфейс» настроек."
 "With a gamepad the left stick moves you and the right one turns the view. In play the cross pad steps along the belt with left and right, opens the bag with down and the large map with up; in a menu it moves between buttons. On the large map the left stick moves it and the right one zooms. Start opens the pause menu, where the bag, the quest log and the map are too. In play Select switches between your own eyes and the view from behind; hold it and push the right stick up or down to bring the view closer or farther. In the bag the card of a thing can move it or split the stack: pick the cell where it goes and press A. If the gamepad switches off in play, the game pauses." = "С геймпадом левый стик ведёт, правый поворачивает взгляд. В игре крестовина влево и вправо ходит по поясу, вниз открывает сумку, вверх — большую карту; в меню она ходит по кнопкам. Большую карту левый стик ведёт, правый приближает и отдаляет. Кнопка «Старт» открывает паузу — там тоже сумка, журнал заданий и карта. В игре кнопка «Выбор» меняет вид: своими глазами или из-за спины; держи её и веди правый стик вверх или вниз — взгляд ближе или дальше. В сумке карточка вещи может переложить её или разделить стопку: выбери ячейку, куда положить, и нажми A. Если геймпад выключился посреди игры, игра встаёт на паузу."
 "Health, stamina and death" = "Здоровье, выносливость и смерть"
 "Three bars: health, mana and stamina. Running and fighting tire you, and blocked blows cost stamina; under water you also have breath, and it runs out." = "Три полосы: здоровье, мана и выносливость. Бег и бой утомляют, а принятый на защиту удар стоит выносливости; под водой ещё и дыхание, и оно кончается."
 "Food heals: [item:bread] bread, an [item:apple] apple, [item:berry_red] berries, cooked meat. A [item:potion_health_small] health potion heals more, and other potions bring back mana and stamina." = "Еда лечит: [item:bread] хлеб, [item:apple] яблоко, [item:berry_red] ягоды, жареное мясо. [item:potion_health_small] Зелье здоровья лечит сильнее, а другие зелья возвращают ману и выносливость."
-"Touch a well, in a village or in the field, and death returns you there; until then it returns you to where you began. You come back with full bars." = "Коснись колодца — деревенского или полевого, — и смерть вернёт тебя к нему; до того — туда, где ты начал. Возвращаешься с полными полосами."
+"Touch a well, in a village or in the field, and death returns you there; until then it returns you to where you began. You come back with full bars." = "Коснись колодца — деревенского или полевого, — и смерть вернёт тебя к нему; до того — к началу пути. Возвращаешься с полными полосами."
 "Death costs half the [item:gold_coin] gold you carry: it stays where you fell, as a pouch to pick up. A pouch from an earlier death is lost. You also lose a fifth of the experience gained on this level, but never the level itself." = "Смерть стоит половины [item:gold_coin] золота при себе: оно остаётся на месте гибели узелком — его можно подобрать. Узелок от прошлой смерти пропадает. Ещё теряется пятая часть опыта, набранного на этом уровне, но не сам уровень."
 "Gathering and tools" = "Добыча и инструменты"
 "Each block wants its tool: a pickaxe for stone and ore, an axe for wood, a shovel for earth and sand. A better tool works faster: flint, then stone, then iron." = "Каждому блоку — свой инструмент: кирка — камню и руде, топор — дереву, лопата — земле и песку. Чем лучше инструмент, тем быстрее: кремень, потом камень, потом железо."
@@ -978,10 +978,10 @@
 "Hostile: expect a fight" = "Враждебное место: здесь будет бой"
 "Friendly: people, trade, tasks" = "Дружелюбное место: люди, торговля, задания"
 "Landmark: easy to spot from afar" = "Ориентир: виден издалека"
-"You have been here" = "Вы здесь бывали"
+"You have been here" = "Знакомые места"
 "Known from a task" = "Известно из задания"
-"Heard from the locals" = "Слышал от местных"
-"You are here" = "Вы здесь"
+"Heard from the locals" = "Со слов местных"
+"You are here" = "Ты здесь"
 "%d m %s" = "%d м %s"
 "to the north" = "к северу"
 "to the north-east" = "к северо-востоку"
@@ -998,19 +998,19 @@
 "%s (somewhere here)" = "%s (где-то здесь)"
 "From the task \"%s\"" = "Из задания «%s»"
 "Told by: %s" = "Со слов: %s"
-"You are in this area" = "Вы в этой области"
+"You are in this area" = "Ты в этой области"
 "About %d m %s" = "Около %d м %s"
-"Come closer to find the exact place" = "Подойдите ближе — место откроется"
+"Come closer to find the exact place" = "Подойди ближе — место откроется"
 "What is there around here?" = "Что тут поблизости?"
 "Around here? %s — %s, %s." = "Тут поблизости? %s — %s, %s."
 "close by" = "совсем рядом"
 "a fair walk away" = "неблизко"
 "far away" = "далеко"
 "Anything else nearby?" = "А ещё что-нибудь?"
-"I know of nothing nearby that you have not seen yourself." = "Поблизости нет ничего, чего бы вы сами не видели."
+"I know of nothing nearby that you have not seen yourself." = "Поблизости нет ничего такого, что тебе ещё не попадалось."
 # Где место — словами, без координат (3.3.4, шаг 6; решение автора
 # 21 октября 2026): map/place_words.h, content/places.toml.
-"%s: you are here." = "%s: вы здесь."
+"%s: you are here." = "%s: ты здесь."
 "%s: somewhere around here." = "%s: где-то здесь, в округе."
 "Sign: %s" = "Примета: %s"
 "The goal is right here." = "Цель — прямо здесь."
@@ -1113,7 +1113,7 @@
 "Iron plate for the chest. Heavy, and worth it." = "Железный нагрудник. Тяжёлый, но стоит того."
 "Iron greaves that guard the legs." = "Железные поножи берегут ноги."
 "Iron-shod boots. Firm footing in a fight." = "Окованные сапоги. Твёрдо стоишь в бою."
-"A gold ring. Sharper strikes, a little more life." = "Золотое кольцо. Точнее удар, чуть больше жизни."
+"A gold ring. Sharper strikes, a little more health." = "Золотое кольцо. Точнее удар, чуть больше здоровья."
 "A bone charm that wards off magic and refills mana." = "Костяной оберег: от чар и для маны."
 "Its echo keeps your Resonance alive longer." = "Его отзвук дольше держит Резонанс."
 "Worn on the belt, it lights your way." = "На поясе освещает путь."

@@ -688,7 +688,7 @@ physical = 0.05
 # от чар и спокойная мана. Не изнашиваются.
 [gold_ring]
 name = "Gold Ring"
-about = "A gold ring. Sharper strikes, a little more life."
+about = "A gold ring. Sharper strikes, a little more health."
 kind = "armor"
 rarity = "rare"
 value = 140

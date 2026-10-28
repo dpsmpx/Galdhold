@@ -46,7 +46,7 @@ static const char* EN[STR_KEY_COUNT] = {
     /* Menu_Quit */         "Quit",
     /* Menu_Pause */        "PAUSED",
     /* Menu_Resume */       "RESUME",
-    /* Menu_Inventory */    "INVENTORY",
+    /* Menu_Inventory */    "BAG",
     /* Menu_Skills */       "SKILLS",
     /* Menu_Attributes */   "ATTRIBUTES",
     /* Menu_Quests */       "QUEST LOG",
@@ -93,7 +93,7 @@ static const char* EN[STR_KEY_COUNT] = {
     /* Hud_ActiveQuests */  "Active quests",
     /* Hud_Air */           "Air",
 
-    /* Inv_Title */         "INVENTORY",
+    /* Inv_Title */         "BAG",
     /* Inv_Use */           "Use",
     /* Inv_Drop */          "Drop",
     /* Inv_Sort */          "Sort",
@@ -472,7 +472,7 @@ static const char* RU[STR_KEY_COUNT] = {
     /* Menu_Quit */         "Выход",
     /* Menu_Pause */        "ПАУЗА",
     /* Menu_Resume */       "ПРОДОЛЖИТЬ",
-    /* Menu_Inventory */    "ИНВЕНТАРЬ",
+    /* Menu_Inventory */    "СУМКА",
     /* Menu_Skills */       "НАВЫКИ",
     /* Menu_Attributes */   "АТРИБУТЫ",
     /* Menu_Quests */       "ЖУРНАЛ",
@@ -515,11 +515,11 @@ static const char* RU[STR_KEY_COUNT] = {
     /* Hud_Xp */            "ОПЫТ",
     /* Hud_Level */         "УР",
     /* Hud_Resonance */     "РЕЗОНАНС",
-    /* Hud_FinisherReady */ "ФИНИШЕР ГОТОВ!",
+    /* Hud_FinisherReady */ "ДОБИВАНИЕ ГОТОВО!",
     /* Hud_ActiveQuests */  "Активные задания",
     /* Hud_Air */           "Воздух",
 
-    /* Inv_Title */         "ИНВЕНТАРЬ",
+    /* Inv_Title */         "СУМКА",
     /* Inv_Use */           "Использовать",
     /* Inv_Drop */          "Выбросить",
     /* Inv_Sort */          "Сортировать",
@@ -538,7 +538,7 @@ static const char* RU[STR_KEY_COUNT] = {
     /* Craft_Ingredients */ "Ингредиенты",
     /* Craft_Required */    "Требуется",
     /* Craft_Button */      "СОЗДАТЬ",
-    /* Craft_Select */      "Выберите рецепт",
+    /* Craft_Select */      "Выбери рецепт",
 
     /* Trade_Title */       "ТОРГОВЛЯ",
     /* Trade_Buy */         "КУПИТЬ",
@@ -571,7 +571,7 @@ static const char* RU[STR_KEY_COUNT] = {
     /* Settings_ButtonScale */   "Размер кнопок",
     /* Settings_ButtonOpacity */ "Видимость кнопок",
     /* Settings_ButtonLayout */  "Раскладка интерфейса",
-    /* Settings_LayoutHint */    "Перетащите кнопку или панель. Коснитесь, чтобы изменить размер",
+    /* Settings_LayoutHint */    "Перетащи кнопку или панель. Коснись, чтобы изменить размер",
     /* Settings_ResetLayout */   "По умолчанию",
     /* Layout_UndoChanges */     "Отменить правки",
     /* Settings_LayoutSize */    "Размер",
@@ -582,7 +582,7 @@ static const char* RU[STR_KEY_COUNT] = {
     /* Map_North */         "С",
     /* Map_Title */         "КАРТА",
     /* Map_Markers */       "Метки",
-    /* Map_MarkersHint */   "Нажмите в любое место для добавления своей метки",
+    /* Map_MarkersHint */   "Нажми в любое место для добавления своей метки",
     /* Map_MarkerNew */     "Новая метка",
     /* Map_MarkerCreate */  "Создать",
     /* Map_MarkerSave */    "Сохранить",
@@ -697,7 +697,7 @@ static const char* RU[STR_KEY_COUNT] = {
     /* Legal_Open */        "Правовая информация",
     /* Legal_Copyright */   "Galdhold. Copyright (c) 2026 dpsmpx. Все права защищены.",
     /* Legal_Rights */      "Проприетарная программа. Права, прямо не предоставленные, сохраняются за правообладателем.",
-    /* Legal_PrivacyHead */ "Ваши данные",
+    /* Legal_PrivacyHead */ "Твои данные",
     /* Legal_Privacy */     "Игра не собирает и не передаёт персональные данные: доступа к сети у неё нет. Сохранения, настройки, журнал и отчёт о падении остаются на устройстве; журнал можно выключить в настройках.",
     /* Legal_ThirdParty */  "Сторонние компоненты и их лицензии",
     /* Legal_NoNotices */   "В этой сборке нет файла уведомлений.",
@@ -711,7 +711,7 @@ static const char* RU[STR_KEY_COUNT] = {
     /* Notif_Deleted */     "Удалено",
     /* Notif_RepGained */   "Репутация изменена",
     /* Notif_Loading */     "Генерация мира...",
-    /* Notif_Died */        "Вы погибли",
+    /* Notif_Died */        "Смерть настигла тебя",
     /* Notif_Respawned */   "Снова у колодца",
     /* Notif_WellBound */   "Колодец запомнен",
     /* Notif_LairWolves */    "Волчье логово — тут водятся одни волки",
@@ -720,7 +720,7 @@ static const char* RU[STR_KEY_COUNT] = {
     /* Notif_LairSlimes */    "Слизневая топь — тут водятся одни слизни",
     /* Notif_Fall */          "Тяжёлое приземление",
     /* Notif_Trap */          "Ловушка!",
-    /* Notif_Treasure */      "Тайник, и он ваш",
+    /* Notif_Treasure */      "Тайник — и он твой",
     /* Notif_VillageFarmstead */  "Хлебная деревня: хлеб и много народу",
     /* Notif_VillageStonemason */ "Каменная деревня: две кузни и торг",
     /* Notif_VillageGarrison */   "Сторожевая: кладка и двойная стража",
@@ -757,14 +757,14 @@ static const char* RU[STR_KEY_COUNT] = {
     /* Binds_Action */      "Действие",
     /* Binds_Key */         "Клавиша",
     /* Binds_Pad */         "Геймпад",
-    /* Binds_PressKey */    "Нажмите клавишу",
-    /* Binds_PressPad */    "Нажмите кнопку",
+    /* Binds_PressKey */    "Нажми клавишу",
+    /* Binds_PressPad */    "Нажми кнопку",
     /* Binds_CancelKey */   "Esc — отмена",
     /* Binds_CancelPad */   "Назад — отмена",
     /* Binds_Reserved */    "Эта занята игрой",
     /* Binds_ResetAsk */    "Вернуть клавиши и кнопки по умолчанию?",
     /* Binds_Mouse */       "Мышь",
-    /* Binds_PressMouse */  "Нажмите кнопку мыши",
+    /* Binds_PressMouse */  "Нажми кнопку мыши",
     /* Key_Space */         "Пробел",
     /* Key_Backspace */     "Стереть",
     /* Key_Delete */        "Del",
@@ -784,9 +784,9 @@ static const char* RU[STR_KEY_COUNT] = {
     /* Hint_Select */       "Выбрать",
     /* Hint_Tabs */         "Вкладки",
     /* Hint_Adjust */       "Изменить",
-    /* World_TapToType */   "Нажмите на поле, чтобы набрать",
-    /* World_TypeOnKeys */  "Печатайте на клавиатуре",
-    /* World_SelectToType */ "Выберите поле, чтобы набрать",
+    /* World_TapToType */   "Нажми на поле, чтобы набрать",
+    /* World_TypeOnKeys */  "Печатай на клавиатуре",
+    /* World_SelectToType */ "Выбери поле, чтобы набрать",
 
     /* Hud_Use */           "ИСПОЛЬЗОВАТЬ",
     /* Hud_Talk */          "ГОВОРИТЬ",
@@ -807,8 +807,8 @@ static const char* RU[STR_KEY_COUNT] = {
     /* Save_LoadDamaged */    "Мир повреждён и не открывается. Файлы мира не тронуты.",
     /* Save_LoadReadError */  "Мир не прочитался с диска. Файлы мира не тронуты.",
     /* Save_WriteFailed */    "Мир не сохранился: запись на диск не удалась. "
-                              "Проверьте, есть ли свободное место.",
-    /* Save_NoFreeSlot */     "Мир не сохранён: свободных слотов нет. Удалите "
+                              "Проверь, есть ли свободное место.",
+    /* Save_NoFreeSlot */     "Мир не сохранён: свободных слотов нет. Удали "
                               "ненужный мир на экране миров — занятый слот игра "
                               "сама не переписывает.",
     /* World_Damaged */       "Повреждённый мир",
@@ -820,19 +820,19 @@ static const char* RU[STR_KEY_COUNT] = {
     /* Transfer_NoSource */   "слот пуст",
     /* Transfer_NoTarget */   "общая папка недоступна",
     /* Transfer_ReadError */  "файл не прочитался",
-    /* Transfer_WriteError */ "файл не записался — проверьте свободное место",
+    /* Transfer_WriteError */ "файл не записался — проверь свободное место",
     /* Transfer_BadFile */    "это не файл мира Galdhold или он другой версии",
     /* Transfer_TooLarge */   "файл мира слишком большой",
 
     /* Start_NoVulkan */    "Игре нужна видеокарта с поддержкой Vulkan 1.1, "
                             "а такой не нашлось.\n\n"
-                            "Обновите драйвер видеокарты и запустите игру снова. "
+                            "Обнови драйвер видеокарты и запусти игру снова. "
                             "Если не поможет — видеокарта этого компьютера "
                             "игру не поддерживает.",
     /* Start_DeviceLost */  "Видеокарта перестала отвечать: её драйвер сбросился "
                             "уже несколько раз с запуска игры.\n\n"
-                            "Обновите драйвер видеокарты и запустите игру снова.",
-    /* Start_AlreadyRunning */ "Galdhold уже запущен. Переключитесь на его окно: "
+                            "Обнови драйвер видеокарты и запусти игру снова.",
+    /* Start_AlreadyRunning */ "Galdhold уже запущен. Переключись на его окно: "
                             "две копии затирали бы друг другу настройки и миры.",
 
     /* Boot_Graphics */     "Графика",
@@ -842,22 +842,22 @@ static const char* RU[STR_KEY_COUNT] = {
     /* Boot_SavedGame */    "Сохранение",
     /* Boot_Surroundings */ "Окрестности",
     /* Boot_Tip */          "Совет",
-    /* Tip_Parry */         "Поднимите защиту в последний миг перед ударом — и отобьёте его.",
+    /* Tip_Parry */         "Подними защиту в последний миг перед ударом — и отобьёшь его.",
     /* Tip_Momentum */      "Удары без передышки копят силу; полная шкала даёт "
                             "удар по всем вокруг.",
-    /* Tip_Well */          "Подойдите к колодцу деревни — после смерти вы вернётесь к нему.",
-    /* Tip_Gold */          "Золото остаётся там, где вы пали. Погибнете снова, "
+    /* Tip_Well */          "Подойди к колодцу деревни — после смерти вернёшься к нему.",
+    /* Tip_Gold */          "Золото остаётся на месте гибели. Погибнешь снова, "
                             "не забрав его, — пропадёт.",
     /* Tip_Mining */        "Добывают удержанием. Твёрдые блоки голыми руками "
                             "не взять — нужен инструмент.",
     /* Tip_FirstTools */    "Ветки ломаются с крон деревьев, кремень — из щебня: "
                             "с них начинаются первые инструменты.",
-    /* Tip_Wear */          "Инструменты и броня изнашиваются — чините их, пока не сломались.",
+    /* Tip_Wear */          "Инструменты и броня изнашиваются — чини их, пока не сломались.",
     /* Tip_Prices */        "Деревни торгуют своими запасами: чего мало, то и дороже.",
     /* Tip_Caravans */      "Караваны везут настоящий груз от деревни к деревне по дорогам.",
     /* Tip_Routine */       "У жителей свой распорядок: днём работа, вечером колодец, "
                             "ночью дом.",
-    /* Tip_Stamina */       "Бег и рывок тратят выносливость — оставьте немного на увёртку.",
+    /* Tip_Stamina */       "Бег и рывок тратят выносливость — оставь немного на увёртку.",
     /* Tip_Lairs */         "Логово принадлежит одной породе зверей: у волчьего — "
                             "только волки.",
 };
