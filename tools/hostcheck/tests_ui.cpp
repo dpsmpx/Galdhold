@@ -12816,6 +12816,19 @@ void testGamepadReachesEverything() {
     check(inv->at(3).count == 4 && inv->at(5).itemId == items::ITEM_STONE && inv->at(5).count == 3,
           "разделённое легло: четыре и три");
 
+    // Ушёл из сумки не «назад», а крестиком или в игру — несомое не
+    // ждёт следующего открытия: первое же нажатие там переложило бы из
+    // ячейки, где, может, лежит уже другая вещь (находка проверяющего).
+    press(grid.at(5));
+    button("MOVE", mv);
+    press(mv);
+    check(sys.padCarryOn(), "взяли перед уходом");
+    sys.resetTo(ui::Screen::Hud);
+    rig.frame();
+    sys.openInventory();
+    rig.frame();
+    check(!sys.padCarryOn() && inv->at(5).count == 3, "вне сумки несомое отпущено и лежит на месте");
+
     // Пальцем — перенос, кнопок нет.
     rig.tap([&] { return grid.at(3); });
     ui::Rect none{};
@@ -12844,6 +12857,12 @@ void testGamepadReachesEverything() {
     press(sys.layoutHudItem(ui::HudLayout::ITEM_MINIMAP));
     sys.onBackPressed();
     check(!sys.layoutGrabbed() && sys.screen == ui::Screen::ButtonLayout, "«назад» кладёт взятое, экран остаётся");
+    press(sys.layoutHudItem(ui::HudLayout::ITEM_MINIMAP));
+    sys.resetTo(ui::Screen::Hud);
+    rig.frame();
+    sys.openButtonLayout();
+    rig.frame();
+    check(!sys.layoutGrabbed(), "вне раскладки взятое отпущено");
     sys.onBackPressed();
     rig.frame();
 
@@ -12864,6 +12883,26 @@ void testGamepadReachesEverything() {
     check(sys.markerEditorOn() && sys.markerEditorCreates() &&
               sys.markerEditorAt() == glm::ivec2((i32)std::floor(o.x), (i32)std::floor(o.y)),
           "A на карте — метка в её середине, куда подвёл стик");
+    // Под редактором — крышка: крестовина ходит по его полям и кнопкам и
+    // не уводит фокус на карту, «Метки» и приближение под затемнением
+    // (находка проверяющего: там A открывал второй редактор поверх).
+    {
+        const ui::Rect under[] = { sys.mapScreenArea(), sys.mapMarkersButton(),
+                                   sys.mapZoomButton(true), sys.mapZoomButton(false) };
+        auto same = [](const ui::Rect& a, const ui::Rect& b) {
+            return std::fabs(a.x - b.x) < 0.5f && std::fabs(a.y - b.y) < 0.5f &&
+                   std::fabs(a.w - b.w) < 0.5f && std::fabs(a.h - b.h) < 0.5f;
+        };
+        int escaped = 0;
+        for (ND d : { ND::Down, ND::Down, ND::Right, ND::Right, ND::Down, ND::Down, ND::Left,
+                      ND::Left, ND::Up, ND::Up, ND::Up, ND::Up, ND::Right, ND::Down }) {
+            sys.navigate(d);
+            rig.frame();
+            for (const ui::Rect& u : under)
+                if (same(sys.focusRect(), u)) ++escaped;
+        }
+        check(escaped == 0 && sys.markerEditorOn(), "фокус не уходит под редактор метки");
+    }
     sys.onBackPressed();
     sys.onBackPressed();
     rig.frame();

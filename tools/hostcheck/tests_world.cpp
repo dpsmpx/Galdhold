@@ -9813,7 +9813,7 @@ void testKnownMap() {
         check(same, "метки переживают сохранение: номера, следующий номер, названия, цвета, места");
         // Подобранный файл: цвет вне палитры, номер не меньше следующего,
         // номера не по возрастанию — ошибка чтения.
-        auto withMarkers = [](u32 next, std::initializer_list<std::pair<u32, u8>> ms) {
+        auto withMarkers = [](u32 next, std::initializer_list<std::pair<u32, u8>> ms, i32 x = 0) {
             save::ByteWriter bw;
             bw.varU32(0);
             bw.varU32(0);
@@ -9823,7 +9823,7 @@ void testKnownMap() {
                 bw.varU32(num);
                 bw.str("");
                 bw.writeU8(col);
-                bw.writeI32(0);
+                bw.writeI32(x);
                 bw.writeI32(0);
             }
             save::ByteReader br(bw.data());
@@ -9833,6 +9833,12 @@ void testKnownMap() {
         check(withMarkers(3, { { 0, 0 }, { 2, 7 } }) && !withMarkers(3, { { 0, (u8)map::MARKER_COLORS } }) &&
                   !withMarkers(2, { { 2, 0 } }) && !withMarkers(5, { { 3, 0 }, { 1, 0 } }),
               "метки из подобранного файла — ошибка чтения, свои — читаются");
+        // Самое отрицательное i32: модуль его не определён, и проверка
+        // через std::abs его пропускала (находка проверяющего).
+        check(!withMarkers(1, { { 0, 0 } }, INT32_MIN) && !withMarkers(1, { { 0, 0 } }, -map::MARKER_COORD_MAX - 1) &&
+                  withMarkers(1, { { 0, 0 } }, -map::MARKER_COORD_MAX) &&
+                  !km.addMarker({ INT32_MIN, 0 }, "", 0) && !km.addMarker({ 0, INT32_MIN }, "", 0),
+              "место за картой с отрицательной стороны — отказ и в файле, и в команде");
     }
     jobs::gJobs.stop();
 }

@@ -408,6 +408,16 @@ std::string cleanMarkerName(const std::string& s) {
     return out.substr(b, out.find_last_not_of(' ') - b + 1);
 }
 
+namespace {
+// Колонка в пределах карты. Без std::abs: модуль INT32_MIN не
+// определён (на деле — отрицательный), и такая метка из подобранного
+// файла или чужой команды прошла бы проверку (находка проверяющего).
+bool markerCoordOk(glm::ivec2 at) {
+    return at.x >= -MARKER_COORD_MAX && at.x <= MARKER_COORD_MAX &&
+           at.y >= -MARKER_COORD_MAX && at.y <= MARKER_COORD_MAX;
+}
+} // namespace
+
 const Marker* KnownMap::marker(u32 number) const {
     for (const Marker& m : markers)
         if (m.number == number) return &m;
@@ -416,7 +426,7 @@ const Marker* KnownMap::marker(u32 number) const {
 
 bool KnownMap::addMarker(glm::ivec2 at, const std::string& name, u8 color, u32* number) {
     if (markers.size() >= MARKERS_MAX || color >= MARKER_COLORS || nextMarker == UINT32_MAX) return false;
-    if (std::abs(at.x) > MARKER_COORD_MAX || std::abs(at.y) > MARKER_COORD_MAX) return false;
+    if (!markerCoordOk(at)) return false;
     Marker m;
     m.number = nextMarker++;
     m.name = cleanMarkerName(name);
@@ -549,7 +559,7 @@ bool read(save::ByteReader& r, KnownMap& m) {
             return false;
         if (mk.color >= MARKER_COLORS || mk.name.size() > MARKER_NAME_MAX || cleanMarkerName(mk.name) != mk.name)
             return false;
-        if (std::abs(mk.at.x) > MARKER_COORD_MAX || std::abs(mk.at.y) > MARKER_COORD_MAX) return false;
+        if (!markerCoordOk(mk.at)) return false;
         m.markers.push_back(std::move(mk));
     }
     return r.ok();

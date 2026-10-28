@@ -29,7 +29,7 @@ const char* statusString(CraftStatus s) {
         case CraftStatus::MissingStation:    return config::tr("Requires station");
         case CraftStatus::LevelTooLow:       return config::tr("Level too low");
         case CraftStatus::MissingSkill:      return config::tr("Requires Craft Master");
-        case CraftStatus::InventoryFull:     return config::tr("Inventory full");
+        case CraftStatus::InventoryFull:     return config::tr("Bag full");
         case CraftStatus::OutputBlocked:     return config::tr("No space for output");
         case CraftStatus::MissingTool:       return config::tr("Requires a tool");
     }

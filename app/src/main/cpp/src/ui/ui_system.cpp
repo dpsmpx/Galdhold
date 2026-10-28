@@ -456,7 +456,7 @@ void UiSystem::showOutcome(player::Player& actor, const player::ScreenOutcome& o
             selectedInvSlot = -1;
         } else if (r == items::UseResult::NoRoom) {
             audio::events().uiError();
-            notify(cfg::tr("Inventory full"), theme::NoticeKind::Danger);
+            notify(cfg::tr("Bag full"), theme::NoticeKind::Danger);
         } else if (r == items::UseResult::NoEffect) {
             notify(cfg::tr("No effect"));
         } else if (r == items::UseResult::Consumed) {
@@ -561,6 +561,11 @@ void UiSystem::buildFrame(player::Player& player,
     actor_ = &player;
     world_ = &world;
     scrollMarks_.clear();
+    // Взятое с геймпада живёт, пока открыт его экран: ушёл крестиком,
+    // вкладкой или паузой — несомое остаётся на месте, взятая кнопка
+    // раскладки отпущена, а не ждут следующего открытия.
+    if (screen != Screen::Inventory) padCarry_.on = false;
+    if (screen != Screen::ButtonLayout) layoutGrab_ = false;
     const bool hadScrim = scrimDrawn_;
     scrimDrawn_ = false;
     if (screen != motionScreen_) {

@@ -231,11 +231,13 @@ void UiSystem::drawMarkerEditor() {
     if (!markerEdit_.on) return;
     const MarkerEditLayout L = markerEditLayout();
     const f32 pad = layout_.dp(theme::SPACE_M_DP);
-    // Под редактором карта не нажимается: касание мимо панели — мимо всего.
+    // Под редактором карта не нажимается: касание мимо панели — мимо
+    // всего. Крышка, а не пустая область: под ней и фокус геймпада не
+    // находит ни карты, ни «Меток», ни приближения (UiContext::focusable).
     {
         const Rect a = mapScreenArea();
         ui_.rect(a.x, a.y, a.w, a.h, withAlpha(theme::Ink, 120));
-        ui_.pushInteractiveRect(a, []() {});
+        ui_.pushCover(a);
     }
     ui_.cutRect(L.panel.x, L.panel.y, L.panel.w, L.panel.h, layout_.dp(theme::CHAMFER_PANEL_DP),
                 withAlpha(theme::Panel, theme::ALPHA_PANEL));

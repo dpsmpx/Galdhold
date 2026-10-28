@@ -33,7 +33,7 @@ const char* useResultString(UseResult r) {
         case UseResult::Failed:         return "Failed";
         case UseResult::Broken:         return "Broken";
         case UseResult::Unequipped:     return "Taken off";
-        case UseResult::NoRoom:         return "Inventory full";
+        case UseResult::NoRoom:         return "Bag full";
         case UseResult::Read:           return "Read";
     }
     return "?";
