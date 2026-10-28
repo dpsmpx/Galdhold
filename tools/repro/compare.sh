@@ -9,7 +9,10 @@
 # Сборки — те же, что для скачивания (docs/PROCESS.md, «Сборки для
 # скачивания»): tools/windows/build.sh и ./build_gradle.sh debug. Для
 # APK нужен Android SDK (ANDROID_HOME или sdk.dir) и glslc в PATH.
-# Итог — в build/repro/, код возврата 0 — байты совпали.
+# Итог — в build/repro/, код возврата 0 — байты совпали. Пока идёт
+# сравнение, исходники не править: сборки берут рабочее дерево, и
+# правка между ними — расхождение не сборки, а исходника (надёжнее —
+# в отдельном `git worktree` нужной ревизии).
 set -u
 PROJ="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="$PROJ/build/repro"
@@ -53,8 +56,7 @@ if [ "$WHAT" = windows ] || [ "$WHAT" = all ]; then
         cp "$PROJ/build/windows/Galdhold-windows.zip" "$OUT/Galdhold-windows-$i.zip"
     done
     same "Windows, Galdhold.exe" "$OUT/Galdhold-1.exe" "$OUT/Galdhold-2.exe"
-    same "Windows, архив" "$OUT/Galdhold-windows-1.zip" "$OUT/Galdhold-windows-2.zip" ||
-        true
+    same "Windows, архив" "$OUT/Galdhold-windows-1.zip" "$OUT/Galdhold-windows-2.zip"
     cmp -s "$OUT/Galdhold-windows-1.zip" "$OUT/Galdhold-windows-2.zip" ||
         zipdiff "$OUT/Galdhold-windows-1.zip" "$OUT/Galdhold-windows-2.zip"
 fi
