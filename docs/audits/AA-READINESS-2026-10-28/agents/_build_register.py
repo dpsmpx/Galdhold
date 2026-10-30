@@ -48,6 +48,10 @@ def main():
     recs = []
     for name in sorted(os.listdir(HERE)):
         if name.endswith(".md") and not name.startswith("_"):
+            # VER-* и REVIEW разбирают чужие находки: их заголовки — те же
+            # ID, и в счёте они были бы двойным счётом.
+            if name.startswith(("VER-", "REVIEW")):
+                continue
             recs += parse(os.path.join(HERE, name))
     order = {"S1": 1, "S2": 2, "S3": 3, "S4": 4}
     recs.sort(key=lambda r: (r["withdrawn"], order.get(r["sev"], 9), r["id"]))
