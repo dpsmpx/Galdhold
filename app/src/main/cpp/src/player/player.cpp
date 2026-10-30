@@ -1816,6 +1816,8 @@ void Player::tickDeath(world::ChunkManager& world, f32 dt) {
     }
     winded_ = false;
     if (auto* se = reg_->get<combat::StatusEffects>(entity_)) *se = {};
+    // Вернувшийся — снова цель (combat::Slain, INTEG-004).
+    reg_->remove<combat::Slain>(entity_);
 
     dead          = false;
     deathTimer    = 0.f;

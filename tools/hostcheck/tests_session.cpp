@@ -9,6 +9,10 @@
  */
 #include "tests_common.h"
 #include "game/world_session.h"
+#include "combat/components.h"
+#include "combat/status_effects.h"
+#include "factions/faction.h"
+#include "npc/npc_def.h"
 #include "player/player.h"
 #include "player/player_command.h"
 #include <cmath>
@@ -63,6 +67,7 @@ void testWorldSessionTick() {
     std::vector<game::TickParticipant> who(1);
     who[0].body = &host;
     game::TickReport rep;
+    game::TickReport& rep_ = rep;
     const f64 t0 = ws.dayCycle.worldSeconds();
     rig.run(who, 60, rep);
     check(ws.dayCycle.worldSeconds() > t0, "сутки идут тактами сеанса");
@@ -123,6 +128,48 @@ void testWorldSessionTick() {
               "пустая команда не двигает участника");
         check(!rep.participants[0].mine.hit && !rep.participants[0].mine.broke,
               "пустая команда не бьёт блок");
+    }
+
+    // ---- 4. Смерть жителя — один раз (INTEG-004, S1) ----
+    //
+    // Житель, подожжённый игроком, горит дольше, чем живёт: прежде он
+    // «умирал» каждый такт горения, и каждый такт снова падала
+    // репутация его фракции — до −27 300 за одно убийство. Сценарий
+    // идёт настоящим тактом сеанса (статусы, огонь, развитие), а не
+    // вызовом одной функции.
+    {
+        const factions::FactionId fac = npc::npcRegistry().get(npc::NPC_TRADER).faction;
+        const ecs::Entity villager = ws.registry.create();
+        ws.registry.add(villager, ecs::Transform{ glm::vec3(2.5f, (f32)Arena::FLOOR + 1.f, 2.5f) });
+        npc::NpcTag tag{};
+        tag.id = npc::NPC_TRADER;
+        ws.registry.add(villager, tag);
+        ecs::Health hp{};
+        hp.max = hp.current = 5.f;
+        ws.registry.add(villager, hp);
+        combat::StatusEffects se{};
+        se.burnTime = 6.f;        // горит шесть секунд, а живёт меньше одной
+        se.burnDps  = 8.f;
+        se.lastAttacker = (u32)host.entity();
+        ws.registry.add(villager, se);
+
+        const factions::Reputation* rep = host.reputation();
+        const i32 before = rep ? rep->get(fac) : 0;
+        rig.run(who, 60 * 4, rep_);
+        const i32 after = rep ? rep->get(fac) : 0;
+        std::snprintf(m, sizeof(m), "житель сгорел: репутация фракции %d → %d (штраф — %d один раз)",
+                      before, after, factions::REP_MURDER_PENALTY);
+        check(rep && fac != factions::FactionId::None &&
+                  after == before - factions::REP_MURDER_PENALTY, m);
+        check(ws.registry.has<combat::Slain>(villager), "павший житель отмечен павшим");
+
+        // По телу не проходит удар: ни урона, ни второй награды.
+        combat::DamageInstance hit{};
+        hit.amount = 50.f;
+        hit.sourceEntity = (u32)host.entity();
+        check(combat::applyDamage(ws.registry, villager, hit) == 0.f &&
+                  rep->get(fac) == after,
+              "удар по телу павшего ничего не даёт и ничего не стоит");
     }
 
     jobs::gJobs.stop();

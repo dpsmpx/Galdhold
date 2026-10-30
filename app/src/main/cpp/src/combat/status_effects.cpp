@@ -106,8 +106,12 @@ static void killTarget(ecs::Registry& reg, ecs::Entity target,
                        u32 killerEntity)
 {
     auto* agent = reg.get<ecs::AIAgent>(target);
-    const bool alreadyDead = agent && agent->state == ecs::AIAgent::Dead;
+    // Павший — по общей отметке (Slain), а не по состоянию ИИ: оно есть
+    // только у тварей, и житель без него «умирал» каждый такт горения.
+    const bool alreadyDead = reg.has<Slain>(target) ||
+                             (agent && agent->state == ecs::AIAgent::Dead);
     if (agent) agent->state = ecs::AIAgent::Dead;
+    reg.add(target, Slain{});
 
     // Умереть можно ОДИН раз, и всё, что ниже, полагается один раз.
     //
@@ -144,6 +148,9 @@ static void killTarget(ecs::Registry& reg, ecs::Entity target,
 f32 applyDamage(ecs::Registry& reg, ecs::Entity target, const DamageInstance& dmg) {
     auto* h = reg.get<ecs::Health>(target);
     if (!h) return 0.f;
+    // По павшему не проходит ничего: тело лежит, но это уже не цель
+    // (INTEG-004).
+    if (reg.has<Slain>(target)) return 0.f;
 
     if (h->invulnTime > 0.f) {
         if (dmg.burnTime <= 0.f && dmg.poisonTime <= 0.f) {
