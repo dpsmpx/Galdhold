@@ -1032,15 +1032,18 @@ void UiSystem::drawLostGoldMark(player::Player& player) {
     const auto* tf = reg->get<ecs::Transform>(player.entity());
     if (!tf) return;
 
-    // Ждущий узелок один: новая смерть сжигает прежний (DeathCost).
-    // Ищется всё же ближайший — так указателю не важно, сколько их.
+    // Свой узелок один: новая смерть сжигает прежний (DeathCost). Ищется
+    // всё же ближайший — так указателю не важно, сколько их. Добыча
+    // босса и клад тоже ждут, но указатель ведёт к узелку, и к своему
+    // (INTEG-005).
+    const u64 self = reg->stableId(player.entity());
     const glm::vec3* best = nullptr;
     f32 bestD2 = 0.f;
     auto& pool = reg->pool<items::ItemPickup>();
     for (usize i = 0; i < pool.size(); ++i) {
         const ecs::Entity e = pool.entityAt((u32)i);
         const auto* pk = pool.get(e);
-        if (!pk || !pk->waits) continue;
+        if (!pk || pk->deathOf == 0 || pk->deathOf != self) continue;
         const auto* ptf = reg->get<ecs::Transform>(e);
         if (!ptf) continue;
         const glm::vec3 d = ptf->position - tf->position;

@@ -2575,16 +2575,21 @@ void testLostGoldMarkOnScreen() {
         reg, glm::vec3(0.f, 64.f, -20.f), coins);
 
     const u32 decaying = ringVerts();
+    // Ждущее, но не узелок (добыча босса, клад) — указателя нет: он
+    // ведёт к своему узелку смерти (INTEG-005).
     if (auto* p = reg.get<items::ItemPickup>(e)) p->waits = true;
+    const u32 waitingLoot = ringVerts();
+    if (auto* p = reg.get<items::ItemPickup>(e)) p->deathOf = reg.stableId(pl.entity());
     const u32 waitingFar = ringVerts();
 
     char m[160];
     std::snprintf(m, sizeof(m),
-                  "вершин в кольце: пусто %u, истлевающее %u, ждущее %u",
-                  quiet, decaying, waitingFar);
+                  "вершин в кольце: пусто %u, истлевающее %u, ждущая добыча %u, узелок %u",
+                  quiet, decaying, waitingLoot, waitingFar);
     check(true, m);
     check(decaying == quiet, "истлевающий предмет указателя не даёт");
-    check(waitingFar > quiet, "а оставленное на месте гибели — даёт");
+    check(waitingLoot == quiet, "ждущая добыча — тоже: указатель — к узелку");
+    check(waitingFar > quiet, "а свой узелок на месте гибели — даёт");
 
     // Пришёл — указатель гаснет: узелок виден глазами.
     if (auto* tf = reg.get<ecs::Transform>(e))

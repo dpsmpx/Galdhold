@@ -196,7 +196,8 @@ void serializePickups(ByteWriter& w, ecs::Registry& reg) {
         w.writeU8(p->stack.enchant.level);
         w.writeF32(p->lifeRemaining);
         w.writeU64(p->currencyAmount);
-        w.writeU8((p->waits ? 1u : 0u) | (p->magnet ? 2u : 0u));
+        w.writeU8((p->waits ? 1u : 0u) | (p->magnet ? 2u : 0u) | (p->deathOf ? 4u : 0u));
+        if (p->deathOf) w.writeU64(p->deathOf);
     }
 }
 
@@ -211,6 +212,7 @@ bool deserializePickups(ByteReader& r, ecs::Registry& reg) {
         u64 currencyAmount = 0;
         bool waits = false;
         bool magnet = true;
+        u64 deathOf = 0;
     };
 
     u32 count = 0;
@@ -236,9 +238,12 @@ bool deserializePickups(ByteReader& r, ecs::Registry& reg) {
         if (!r.u64v(sp.currencyAmount)) return false;
         u8 flags = 0;
         if (!r.u8v(flags)) return false;
-        if (flags & ~3u) return false;
+        if (flags & ~7u) return false;
         sp.waits = (flags & 1u) != 0;
         sp.magnet = (flags & 2u) != 0;
+        if (flags & 4u) {
+            if (!r.u64v(sp.deathOf) || sp.deathOf == 0) return false;
+        }
         if (sp.id == 0 || sp.count == 0) return false;
         if (sp.id == items::ITEM_GOLD_COIN && sp.currencyAmount == 0) return false;
         saved.push_back(sp);
@@ -263,6 +268,7 @@ bool deserializePickups(ByteReader& r, ecs::Registry& reg) {
             p->lifeRemaining = sp.life;
             p->currencyAmount = sp.currencyAmount;
             p->waits = sp.waits;
+            p->deathOf = sp.deathOf;
             p->magnet = sp.magnet;
             p->pickDelay = 0.f;
         }

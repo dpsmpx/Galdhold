@@ -1744,13 +1744,16 @@ void Player::tickDeath(world::ChunkManager& world, f32 dt) {
         // стоила бы ничего сверх новой половины, а узелки копились бы
         // по миру, и вернуть их можно было бы когда-нибудь потом.
         lostGold = lostXp = burnedGold = 0;
+        // Сгорает только СВОЙ прежний узелок: добыча босса, клад, нож
+        // охотника и узелок другого участника ждут дальше (INTEG-005).
+        const u64 self = reg_->stableId(entity_);
         {
             auto& pool = reg_->pool<items::ItemPickup>();
             std::vector<ecs::Entity> old;
             for (usize i = 0; i < pool.size(); ++i) {
                 const ecs::Entity e = pool.entityAt((u32)i);
                 const auto* pk = pool.get(e);
-                if (!pk || !pk->waits) continue;
+                if (!pk || pk->deathOf == 0 || pk->deathOf != self) continue;
                 burnedGold += pk->currencyAmount;
                 old.push_back(e);
             }
@@ -1772,6 +1775,7 @@ void Player::tickDeath(world::ChunkManager& world, f32 dt) {
                 drop, glm::vec3(0.f, 2.f, 0.f));
             if (auto* pk = reg_->get<items::ItemPickup>(e)) {
                 pk->waits = true;
+                pk->deathOf = self;
                 pk->currencyAmount = cost.gold;
             }
             lostGold = cost.gold;

@@ -19,6 +19,70 @@
 // Теперь половина носимого золота остаётся там, где игрок пал, и
 // ждёт его столько, сколько нужно.
 // ------------------------------------------------------------
+// ------------------------------------------------------------
+// Сгорает только свой узелок (аудит AA-готовности, INTEG-005).
+//
+// Узелок смерти отличался одним флагом «ждёт», и новая смерть сжигала
+// всё ждущее: добычу хозяина подземелья, высыпанный клад, нож охотника
+// у логова — и узелок другого участника.
+// ------------------------------------------------------------
+void testDeathBurnsOnlyOwnBundle() {
+    group("смерть: сгорает только свой узелок — добыча босса и чужой ждут");
+    world::blocks();
+    items::items();
+    jobs::gJobs.start(2);
+    world::ChunkManager wd(0xB0D1Eull, 1);
+    ecs::Registry reg;
+    player::Player pl, other;
+    pl.init(reg, glm::vec3(0.5f, 80.f, 0.5f));
+    other.init(reg, glm::vec3(6.5f, 80.f, 6.5f), 1);
+
+    // Добыча босса: ждёт, но ничьим узелком не является.
+    items::ItemStack loot{};
+    loot.itemId = items::ITEM_IRON_INGOT;
+    loot.count  = 1;
+    const ecs::Entity bossLoot = items::spawnPickup(reg, glm::vec3(30.f, 64.f, 30.f), loot);
+    if (auto* pk = reg.get<items::ItemPickup>(bossLoot)) pk->waits = true;
+    // Узелок другого участника.
+    items::ItemStack coins{};
+    coins.itemId = items::ITEM_GOLD_COIN;
+    coins.count  = 10;
+    const ecs::Entity otherBundle = items::spawnPickup(reg, glm::vec3(-30.f, 64.f, 0.f), coins);
+    if (auto* pk = reg.get<items::ItemPickup>(otherBundle)) {
+        pk->waits = true;
+        pk->deathOf = reg.stableId(other.entity());
+        pk->currencyAmount = 10;
+    }
+
+    auto* hp = reg.get<ecs::Health>(pl.entity());
+    auto* wal = pl.wallet();
+    check(hp && wal, "у игрока есть здоровье и кошелёк");
+    if (!hp || !wal) { jobs::gJobs.stop(); return; }
+    auto ownBundles = [&]() {
+        u32 n = 0;
+        auto& pool = reg.pool<items::ItemPickup>();
+        for (usize i = 0; i < pool.size(); ++i)
+            if (const auto* p = pool.get(pool.entityAt((u32)i)); p && p->deathOf == reg.stableId(pl.entity()))
+                ++n;
+        return n;
+    };
+    // Две смерти подряд, с возвращением между ними.
+    for (int death = 0; death < 2; ++death) {
+        wal->receive(200);
+        hp->current = 0.f;
+        bool back = false;
+        for (int i = 0; i < 60 * 6 && !back; ++i) {
+            pl.update(wd, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+            if (pl.justRespawned) back = true;
+        }
+        check(back, death == 0 ? "первая смерть вернула игрока" : "вторая — тоже");
+    }
+    check(ownBundles() == 1, "свой узелок один: прежний сгорел при второй смерти");
+    check(reg.alive(bossLoot), "добыча босса пережила смерть игрока");
+    check(reg.alive(otherBundle), "и узелок другого участника — тоже");
+    jobs::gJobs.stop();
+}
+
 void testDeathCostsGold() {
     group("смерть: половина золота остаётся там, где пал");
 
