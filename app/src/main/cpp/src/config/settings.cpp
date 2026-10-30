@@ -332,6 +332,7 @@ bool Settings::save(const std::string& path) const {
     wi("render_scale",        g.renderScale);
     wi("view_distance",       g.viewDistance);
     wb("vsync",               g.vsync);
+    wi("fps_limit",           (i32)g.fpsLimit);
     wf("brightness",          g.brightness);
     w("dynamic_resolution",   toKey(g.dynamicRes));
     w("vegetation",           toKey(g.vegetation));
@@ -511,6 +512,7 @@ bool Settings::load(const std::string& path) {
         else if (gfx("render_scale", kv))    g.renderScale = readI32(kv.value, g.renderScale);
         else if (gfx("view_distance", kv))   g.viewDistance = readI32(kv.value, g.viewDistance);
         else if (gfx("vsync", kv))           g.vsync = readBool(kv.value, g.vsync);
+        else if (gfx("fps_limit", kv))       g.fpsLimit = (u32)std::max(0, readI32(kv.value, (i32)g.fpsLimit));
         else if (gfx("brightness", kv))      g.brightness = readF32(kv.value, g.brightness);
         else if (gfx("dynamic_resolution", kv)) fromKey(kv.value, g.dynamicRes);
         else if (gfx("vegetation", kv))      fromKey(kv.value, g.vegetation);

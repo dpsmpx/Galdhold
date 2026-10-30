@@ -115,6 +115,11 @@ void GraphicsSettings::clamp() {
     antiAliasing = clampEnum(antiAliasing);
     entityDistance = clampEnum(entityDistance);
     objectDetail = clampEnum(objectDetail);
+    {
+        bool known = false;
+        for (u32 v : FPS_LIMITS) known = known || v == fpsLimit;
+        if (!known) fpsLimit = FPS_LIMIT_DEFAULT;
+    }
 
     // NaN сравнения не проходит и сквозь std::clamp проскакивает как
     // есть — поле с мусором из файла возвращается к умолчанию.
@@ -263,12 +268,15 @@ constexpr TuneStep LADDER[] = {
     { TuneKnob::Shadows,        (i32)ShadowQuality::Low },
     { TuneKnob::Lights,         (i32)LightQuality::Low },
     { TuneKnob::Particles,      (i32)ParticleQuality::Low },
+    // Растительность Low — до разрешения 90% и FXAA: они во всех четырёх
+    // сценах однозначно заметнее (замер 30 октября 2026, ответ автора В16
+    // на вопросы аудита AA-готовности — порядок по правилу 24 октября).
+    { TuneKnob::Vegetation,     (i32)VegetationQuality::Low },
     { TuneKnob::RenderScale,    90 },
     { TuneKnob::AntiAliasing,   (i32)AntiAliasing::Fxaa },
     { TuneKnob::RenderScale,    80 },
     { TuneKnob::Shadows,        (i32)ShadowQuality::Off },
     { TuneKnob::RenderScale,    70 },
-    { TuneKnob::Vegetation,     (i32)VegetationQuality::Low },
     { TuneKnob::VegetationAnim, 0 },
     { TuneKnob::ObjectDetail,   (i32)ObjectDetail::Low },
     { TuneKnob::Sky,            (i32)SkyQuality::Low },
@@ -384,7 +392,7 @@ const char* tuneKnobName(TuneKnob k) {
     return (usize)k < (usize)TuneKnob::Count ? NAMES[(usize)k] : "?";
 }
 
-FramePacing framePacing(bool vsync, f32 refreshHz) {
+FramePacing framePacing(bool vsync, f32 refreshHz, u32 fpsLimit) {
     // NaN и мусор от платформы — «неизвестно».
     const bool known = refreshHz > 0.f && refreshHz < 1000.f;
     const f32 screen = known ? refreshHz : REFRESH_DEFAULT_HZ;
@@ -405,6 +413,16 @@ FramePacing framePacing(bool vsync, f32 refreshHz) {
         p.targetFps = std::max(screen * 0.5f, VSYNC_OFF_MIN_FPS);
         p.capFps = 0;
         p.hintHz = known ? screen : 0.f;
+    }
+    // Предел кадров (решение автора 30 октября 2026) — потолок всему:
+    // кадров не чаще него, автонастройка не держит больше, а экран
+    // просят не чаще — частому экрану незачем показывать 120 Гц при 60
+    // кадрах. С синхронизацией на экране не чаще предела он и так держит.
+    if (fpsLimit > 0) {
+        const f32 cap = (f32)fpsLimit;
+        if (!vsync || screen > cap + 0.5f) p.capFps = fpsLimit;
+        p.targetFps = std::min(p.targetFps, cap);
+        if (p.hintHz > cap) p.hintHz = cap;
     }
     return p;
 }

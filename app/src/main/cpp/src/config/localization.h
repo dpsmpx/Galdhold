@@ -103,6 +103,8 @@ enum class StrKey : u16 {
     Gfx_Fov,
     Gfx_RenderScale,
     Gfx_Vsync,
+    Gfx_FpsLimit,
+    Gfx_NoLimit,
     Gfx_Brightness,
     Gfx_DynamicRes,
     Gfx_Vegetation,

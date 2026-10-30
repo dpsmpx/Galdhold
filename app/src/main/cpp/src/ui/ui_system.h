@@ -405,7 +405,7 @@ u32 settingsRowCount(SettingsTab tab, bool desktop = false);
 /// Строки вкладки «Графика» по порядку (ui/settings_graphics.cpp).
 enum class GfxRow : u8 {
     // Основное
-    Preset = 0, AutoTune, Fov, RenderScale, ViewDistance, Vsync, Brightness, DynamicRes,
+    Preset = 0, AutoTune, Fov, RenderScale, ViewDistance, Vsync, FpsLimit, Brightness, DynamicRes,
     // Мир
     Vegetation, VegetationAnim, FloraFar, Sky, Particles,
     // Свет и тени

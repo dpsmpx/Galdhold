@@ -86,6 +86,7 @@ const Factor FACTORS[] = {
     { "view_distance", 3, [](Settings& s, u8 v) {
           s.graphics.viewDistance = v == 0 ? VIEW_DISTANCE_MIN : v == 1 ? 8 : VIEW_DISTANCE_SAFE; } },
     { "vsync", 2, [](Settings& s, u8 v) { s.graphics.vsync = v != 0; } },
+    { "fps_limit", 3, [](Settings& s, u8 v) { s.graphics.fpsLimit = FPS_LIMITS[v]; } },
     { "dynamic_resolution", 3, [](Settings& s, u8 v) { s.graphics.dynamicRes = (DynamicResolution)v; } },
     { "vegetation", 4, [](Settings& s, u8 v) { s.graphics.vegetation = (VegetationQuality)v; } },
     { "vegetation_animation", 2, [](Settings& s, u8 v) { s.graphics.vegetationAnim = v != 0; } },

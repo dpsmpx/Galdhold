@@ -787,6 +787,32 @@ void testVsyncSetting() {
             }
         }
         check(true, "неизвестная частота экрана — 60 кадров, экран не просим");
+        // Предел кадров (решение автора 30 октября 2026, Р15): потолок и
+        // предела, и цели, и просьбы к экрану — при любой синхронизации.
+        {
+            const config::FramePacing a = framePacing(false, 120.f, 60);
+            check(a.capFps == 60 && a.targetFps == 60.f && a.hintHz == 60.f,
+                  "предел 60 без синхронизации на 120 Гц — 60 кадров, экран просим о 60");
+            const config::FramePacing b = framePacing(true, 120.f, 60);
+            check(b.vsync && b.capFps == 60 && b.targetFps == 60.f && b.hintHz == 60.f,
+                  "предел 60 с синхронизацией на 120 Гц — тот же потолок");
+            const config::FramePacing c = framePacing(true, 60.f, 60);
+            check(c.capFps == 0 && c.targetFps == 60.f,
+                  "предел 60 с синхронизацией на 60 Гц — держит экран, программный не нужен");
+            const config::FramePacing d = framePacing(false, 60.f, 30);
+            check(d.capFps == 30 && d.targetFps == 30.f && d.hintHz == 30.f,
+                  "предел 30 — цель автонастройки 30");
+            const config::FramePacing e = framePacing(false, 120.f, 0);
+            check(e.capFps == 0 && e.targetFps == 60.f && e.hintHz == 120.f,
+                  "без предела — как прежде");
+            check(!config::vsyncLowersGraphics(framePacing(false, 120.f, 60), b,
+                                               config::GraphicsSettings{}),
+                  "с пределом 60 включённая синхронизация на 120 Гц графику не снижает");
+            config::GraphicsSettings g;
+            g.fpsLimit = 45;
+            g.clamp();
+            check(g.fpsLimit == config::FPS_LIMIT_DEFAULT, "предел не из списка — к умолчанию");
+        }
         check(render::frameBudgetMs(on.targetFps) == 1000.f / 120.f &&
               render::frameBudgetMs(0.f) == 1000.f / 60.f,
               "бюджет автонастройки — по цели кадра");

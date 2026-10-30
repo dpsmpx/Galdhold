@@ -651,14 +651,15 @@ struct Engine final : platform::App {
     void applyFrameRate() {
         pacingRefreshHz_ = window_.refreshRate();
         const cfg::FramePacing p = cfg::framePacing(cfg::settingsConst().graphics.vsync,
-                                                    pacingRefreshHz_);
+                                                    pacingRefreshHz_,
+                                                    cfg::settingsConst().graphics.fpsLimit);
         if (p.vsync != pacing_.vsync || p.capFps != pacing_.capFps ||
             p.targetFps != pacing_.targetFps)
             LOGI("Кадры: синхронизация %s, экран %.0f Гц%s — цель %.0f кадров%s",
                  p.vsync ? "включена" : "выключена", (double)pacingRefreshHz_,
                  pacingRefreshHz_ > 0.f ? "" : " (неизвестно, считаем 60)",
                  (double)p.targetFps,
-                 p.vsync ? ", держит экран" : p.capFps ? ", программный предел" : ", без предела");
+                 p.capFps ? ", программный предел" : p.vsync ? ", держит экран" : ", без предела");
         // Игрок включил синхронизацию на частом экране — автонастройка
         // будет держать его частоту ценой графики, и он должен это знать
         // (решение автора 12 октября 2026, Р15). Первая настройка запуска

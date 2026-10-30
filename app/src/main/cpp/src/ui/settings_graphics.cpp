@@ -340,6 +340,17 @@ void UiSystem::drawGraphicsTab(std::vector<Rect>& sliderRows) {
             toggleWidget(ui_, r, idx, &g.vsync, T(StrKey::Gfx_Vsync));
         }
     }
+    // Предел кадров — личный: потолок частоты, а не выбор частоты
+    // (решение автора 30 октября 2026, Р15); на телефоне по умолчанию 60.
+    {
+        const char* names[cfg::FPS_LIMIT_COUNT] = { T(StrKey::Gfx_NoLimit), "30", "60" };
+        static_assert(cfg::FPS_LIMIT_COUNT == 3, "подпись у каждого предела");
+        u32 cur = 0;
+        for (u32 i = 0; i < cfg::FPS_LIMIT_COUNT; ++i)
+            if (cfg::FPS_LIMITS[i] == g.fpsLimit) cur = i;
+        cycle(GfxRow::FpsLimit, StrKey::Gfx_FpsLimit, names, cfg::FPS_LIMIT_COUNT, cur,
+              [personal](u32 v) { cfg::settings().graphics.fpsLimit = cfg::FPS_LIMITS[v]; personal(); });
+    }
     // Яркость — в процентах: «105» понятнее, чем «1.05».
     slider(GfxRow::Brightness, StrKey::Gfx_Brightness, std::round(g.brightness * 100.f),
            cfg::BRIGHTNESS_MIN * 100.f, cfg::BRIGHTNESS_MAX * 100.f, cfg::BRIGHTNESS_STEP * 100.f,

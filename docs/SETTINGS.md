@@ -112,6 +112,7 @@ ROADMAP 4.2 «Полировка шрифтов и настроек», шаг 2:
 | `render_scale` | `renderScale` | 50 … 100 %, шаг 5 | пресета |
 | `view_distance` | `viewDistance` | 4 … предел устройства (не больше 32; «Дальше предела» — до 64) | пресета |
 | `vsync` | `vsync` | да / нет | личное |
+| `fps_limit` | `fpsLimit` | 0 (нет), 30, 60 | телефон — 60, компьютер — 0 (личное) |
 | `brightness` | `brightness` | 0,80 … 1,20, шаг 0,05 | 1,0 (личное) |
 | `dynamic_resolution` | `dynamicRes` | `off`, `balanced`, `performance` | личное |
 | `vegetation` | `vegetation` | `off`, `low`, `medium`, `high` | пресета |
