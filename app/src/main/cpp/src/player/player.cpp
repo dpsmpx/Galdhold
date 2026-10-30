@@ -361,7 +361,6 @@ void Player::tryInteract(ecs::Registry& reg, world::ChunkManager& world) {
 
     if (npc::startDialogue(reg, world, (u32)entity_, (u32)npcE, def.dialogueRoot)) {
         if (auto* ai = reg.get<npc::NpcAI>(npcE)) {
-            ai->inDialogue = true;
             ai->state = npc::NpcAI::Talk;
             ai->stateTime = 0.f;
         }

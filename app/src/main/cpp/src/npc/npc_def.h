@@ -271,9 +271,11 @@ struct NpcAI {
         std::erase_if(offers, [&](const QuestOffer& o) { return o.quest == quest; });
     }
     f32   offerCooldown = 0.f;
-
-    /// Диалог (когда активен)
-    bool  inDialogue = false;
+    // «В разговоре» — не флаг жителя, а разговор участника
+    // (ActiveDialogue: active и npcEntity — этот житель, npc::inDialogue).
+    // Флаг ставился и не снимался нигде: житель, с которым поговорили,
+    // застывал до ухода из мира, страж не защищал деревню (аудит
+    // AA-готовности, NPC-001).
 };
 
 } // namespace npc

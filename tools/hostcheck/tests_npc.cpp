@@ -5,6 +5,7 @@
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.
 // ============================================================
 #include "tests_common.h"
+#include "npc/dialogue.h"
 #include "content/identity.h"
 #include "entity/motion.h"
 
@@ -497,6 +498,45 @@ void testGuardsDefendTheVillage() {
                           wolfDead ? "убит" : "жив");
             check(wolfDead, m);
             check(guardFull > 0.f, "стражник при этом остался жив");
+        }
+
+        // ---- Стражник, с которым поговорили, защищает (NPC-001) ----
+        //
+        // «В разговоре» держал флаг жителя, который ставился и не
+        // снимался нигде: страж после «первого оружия» стоял до ухода
+        // из мира и волков не видел. Теперь разговор — у участника:
+        // пока он открыт, житель стоит; закрыт — живёт дальше.
+        {
+            ecs::Registry reg;
+            const ecs::Entity guard = npc::spawnNpc(
+                world, reg, npc::NPC_GUARD, { 8.5f, (f32)F, 8.5f }, 21);
+            const ecs::Entity talker = reg.create();
+            reg.add(talker, ecs::Transform{ glm::vec3(6.5f, (f32)F, 8.5f) });
+            npc::ActiveDialogue dlg{};
+            dlg.active = true;
+            dlg.npcEntity = (u32)guard;
+            dlg.playerEntity = (u32)talker;
+            reg.add(talker, dlg);
+            if (auto* ai = reg.get<npc::NpcAI>(guard)) ai->state = npc::NpcAI::Talk;
+            const sim::ParticipantView pv{ talker, glm::vec3(6.5f, (f32)F, 8.5f) };
+            const f32 dt = 1.f / 60.f;
+            for (int i = 0; i < 30; ++i) npc::updateNpcs(world, reg, sim::one(pv), day, dt);
+            const auto* ai = reg.get<npc::NpcAI>(guard);
+            check(guard.valid() && ai && ai->state == npc::NpcAI::Talk && npc::inDialogue(reg, sim::one(pv), guard),
+                  "пока разговор открыт, стражник в разговоре");
+            if (auto* d = reg.get<npc::ActiveDialogue>(talker)) d->active = false;
+            const ecs::Entity wolf = mobs::spawnMob(
+                world, reg, mobs::MOB_WOLF, { 18.5f, (f32)F, 8.5f });
+            for (f32 t = 0.f; t < 12.f; t += dt) {
+                npc::updateNpcs(world, reg, sim::one(pv), day, dt);
+                mobs::updateMobs(world, reg, sim::one(pv), dt);
+                combat::tickStatuses(reg, dt);
+            }
+            const bool wolfDead = !reg.has<ecs::Health>(wolf) ||
+                                  reg.get<ecs::Health>(wolf)->current <= 0.f;
+            ai = reg.get<npc::NpcAI>(guard);
+            check(ai && ai->state != npc::NpcAI::Talk, "разговор закрыт — стражник вышел из него");
+            check(wolf.valid() && wolfDead, "и защитил деревню от волка");
         }
 
         // ---- Бой идёт в ОБЕ стороны ----

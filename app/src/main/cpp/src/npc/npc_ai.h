@@ -19,7 +19,6 @@ namespace npc {
 ///   - QuestGiver / Trader / Blacksmith / Healer: Idle / Wander,
 ///     останавливаются при диалоге.
 ///   - Villager: Idle / Wander, убегают от врагов.
-///   - Все NPC: при получении урона переходят в Flee/Combat.
 ///
 /// `who` — участники: стража видит врагом любого из них, кто в ссоре
 /// с её фракцией, а житель бежит от ближайшего.
@@ -33,6 +32,11 @@ void updateNpcs(world::ChunkManager& world,
                 sim::Participants who,
                 const world::DayCycle& day,
                 f32 dt);
+
+/// Говорит ли с жителем хоть один участник (ActiveDialogue: active и
+/// npcEntity — он). Одна правда о разговоре — у участника, а не флагом
+/// у жителя (аудит AA-готовности, NPC-001).
+bool inDialogue(ecs::Registry& reg, sim::Participants who, ecs::Entity npc);
 
 /// Житель уходит из мира — деспавн, переезд, гибель, — и предложенные им
 /// и не взятые задания уходят вместе с ним. Иначе они лежали бы в

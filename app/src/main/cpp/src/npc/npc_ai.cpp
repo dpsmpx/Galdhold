@@ -3,6 +3,7 @@
  * @brief NPC: роли, диалоги с ветвлением, поведение жителей.
  */
 #include "npc_ai.h"
+#include "dialogue.h"
 #include "../settlement/memory.h"
 #include "../settlement/situation.h"
 #include "routine.h"
@@ -334,6 +335,15 @@ ecs::Entity threatNear(ecs::Registry& reg, const glm::vec3& pos, f32 radius) {
 
 } // namespace
 
+bool inDialogue(ecs::Registry& reg, sim::Participants who, ecs::Entity npc) {
+    for (const sim::ParticipantView& p : who) {
+        if (!p.entity.valid()) continue;
+        const ActiveDialogue* d = reg.get<ActiveDialogue>(p.entity);
+        if (d && d->active && d->npcEntity == (u32)npc) return true;
+    }
+    return false;
+}
+
 void updateNpcs(world::ChunkManager& world,
                 ecs::Registry& reg,
                 sim::Participants who,
@@ -450,12 +460,18 @@ void updateNpcs(world::ChunkManager& world,
 
         // Диалог — NPC стоит, но всё равно падает, если под ним
         // разобрали пол: гравитацию ведёт общий шаг в конце кадра.
-        if (ai->inDialogue) {
+        // «В разговоре» — пока хоть один участник с ним говорит
+        // (NPC-001): закрыли разговор все — житель живёт дальше.
+        if (inDialogue(reg, who, e)) {
             vel->linear.x *= std::exp(-8.f * dt);
             vel->linear.z *= std::exp(-8.f * dt);
             physics::stepCreature(world, ai->motion, tf->position, vel->linear,
                                   body, dt, false);
             continue;
+        }
+        if (ai->state == NpcAI::Talk) {
+            ai->state = NpcAI::Idle;
+            ai->stateTime = 0.f;
         }
 
         // ---- Угроза деревне ----
