@@ -1570,14 +1570,14 @@ Actions не используются (Р12, решение автора 3 ок�
 | [docs/direction/DECISIONS.md](docs/direction/DECISIONS.md) | архитектурные решения Р0–Р23, модель проекта, порядок этапов, отложенное и история решений |
 | [docs/direction/SAVE_COMPATIBILITY.md](docs/direction/SAVE_COMPATIBILITY.md) | совместимость сохранений с первого публичного Playtest: минимальный механизм под Р19 |
 | [docs/direction/WORLD_COORDINATES.md](docs/direction/WORLD_COORDINATES.md) | координаты мира: практически бесконечный мир — технический вывод |
-| [docs/direction/NAME_CANDIDATES.md](docs/direction/NAME_CANDIDATES.md) | название игры: кандидаты и проверка совпадений |
+| [docs/archive/direction/NAME_CANDIDATES.md](docs/archive/direction/NAME_CANDIDATES.md) | название игры: кандидаты и проверка совпадений |
 | [docs/direction/PROCEDURAL_VOICE.md](docs/direction/PROCEDURAL_VOICE.md) | процедурная озвучка: варианты, затраты, ценность |
-| [docs/direction/DEFERRED_TASKS_BY_EARLY_EASE.md](docs/direction/DEFERRED_TASKS_BY_EARLY_EASE.md) | отложенные задачи по критерию «раньше сделать проще» |
+| [docs/archive/direction/DEFERRED_TASKS_BY_EARLY_EASE.md](docs/archive/direction/DEFERRED_TASKS_BY_EARLY_EASE.md) | отложенные задачи по критерию «раньше сделать проще» |
 | [docs/direction/IDEAS.md](docs/direction/IDEAS.md) | идеи автора, которые ещё не стали задачами |
 | [docs/direction/ENGINE_SEPARATION.md](docs/direction/ENGINE_SEPARATION.md) | выделение движка из игры: движок и Galdhold как его первый потребитель |
 | [docs/direction/COMMERCIAL_STRATEGY.md](docs/direction/COMMERCIAL_STRATEGY.md) | рынок, бюджет разработки и цена — материал к отложенным решениям о выпуске |
 | [docs/direction/PROJECT_COSTS.md](docs/direction/PROJECT_COSTS.md) | деньги, потраченные на проект: подписки, пошлины — по датам, с итогом |
-| [docs/direction/AGENT_PROCESS_PROPOSALS.md](docs/direction/AGENT_PROCESS_PROPOSALS.md) | предложения автора по процессу работы ИИ-агента — изучить и применить до версии 1 |
+| [docs/archive/direction/AGENT_PROCESS_PROPOSALS.md](docs/archive/direction/AGENT_PROCESS_PROPOSALS.md) | предложения автора по процессу работы ИИ-агента — изучить и применить до версии 1 |
 
 ### Планы — `ROADMAP/`
 
