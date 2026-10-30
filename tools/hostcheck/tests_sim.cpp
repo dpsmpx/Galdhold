@@ -1284,8 +1284,8 @@ void testSimulationRandomIsKeyed() {
     check(harvestSame, "выпадение из блока: тот же ключ — то же");
 
     // ---- 3. Такт ставит цикл симуляции ----
-    const std::string mn = readSource("app/src/main/cpp/src/main.cpp");
-    const usize t = mn.find("void simTick(u64 tick, f32 dt, bool uiBlockingInput) {");
+    const std::string mn = readSource("app/src/main/cpp/src/game/world_session.cpp");
+    const usize t = mn.find("void WorldSession::tick(u64 tick, f32 dt,");
     check(t != std::string::npos &&
               mn.find("registry.sim() = { worldSeed, tick };", t) < mn.find("dayCycle.tick(dt);", t),
           "зерно и такт попадают в реестр в начале такта, до всех систем");
@@ -1303,11 +1303,13 @@ void testTickAndFrameInGame() {
 
     // ---- Игровой цикл разделён на такт и кадр ----
     //
-    // По исходнику: иначе проверить нечем — цикл живёт в main.cpp
-    // рядом с Vulkan. Симуляция обязана быть внутри simTick, всё,
-    // что только показывает, — внутри presentFrame.
+    // По исходнику: кадр живёт в main.cpp рядом с Vulkan. Симуляция —
+    // в конвейере сеанса мира (game/world_session.cpp), его зовёт
+    // simTick; всё, что только показывает, — внутри presentFrame.
+    // Сам конвейер гоняется без окна — testWorldSessionTick.
     {
         const std::string src = readSource("app/src/main/cpp/src/main.cpp");
+        const std::string ws = readSource("app/src/main/cpp/src/game/world_session.cpp");
         const usize tick = src.find("void simTick(u64 tick, f32 dt, bool uiBlockingInput)");
         const usize pres = src.find("void presentFrame(f32 dt, bool uiBlockingInput)");
         const usize next = pres == std::string::npos ? pres : src.find("void prepareFrame(", pres);
@@ -1317,16 +1319,18 @@ void testTickAndFrameInGame() {
         if (tick != std::string::npos && pres != std::string::npos && next != std::string::npos) {
             const std::string t = src.substr(tick, pres - tick);
             const std::string p = src.substr(pres, next - pres);
+            check(t.find("WorldSession::tick(tick, dt, tickWho_, tickReport_)") != std::string::npos,
+                  "такт игры — конвейер сеанса мира");
             static const char* SIM[] = {
-                "player->updateWithHash", "mobs::updateMobs", "npc::updateNpcs",
+                "updateWithHash", "mobs::updateMobs", "npc::updateNpcs",
                 "combat::updateProjectiles", "combat::tickStatuses",
                 "items::updatePickups", "world::fires().update", "dayCycle.tick",
-                "weather.update(", "spawner->update", "player->mine(",
+                "weather.update(", "spawner->update", ".mine(",
                 "ecs::rememberPositions(registry)",
             };
             for (const char* s : SIM) {
                 std::snprintf(m, sizeof(m), "%s — в такте, а не в кадре", s);
-                check(t.find(s) != std::string::npos && p.find(s) == std::string::npos, m);
+                check(ws.find(s) != std::string::npos && p.find(s) == std::string::npos, m);
             }
             static const char* VIEW[] = {
                 // Взгляд, фаза шага и походка тел — общий для игры и
@@ -1482,13 +1486,14 @@ void testCommands() {
     // ---- 2. Такт исполняет команды, а не кнопки ----
     {
         const std::string src = readSource("app/src/main/cpp/src/main.cpp");
-        const usize a = src.find("void act(const player::PlayerCommand& c, f32 dt)");
-        const usize p = src.find("void presentFrame(f32 dt, bool uiBlockingInput)");
-        const usize t = src.find("void simTick(u64 tick, f32 dt, bool uiBlockingInput)");
-        check(a != std::string::npos && p != std::string::npos && t != std::string::npos &&
-              t < a && a < p, "команду исполняет своя функция");
-        if (a != std::string::npos && p != std::string::npos && a < p) {
-            const std::string body = src.substr(a, p - a);
+        const std::string ws = readSource("app/src/main/cpp/src/game/world_session.cpp");
+        // Команду исполняет сеанс мира: тело участника и его действия
+        // (WorldSession::stepBody) — без экранного ввода и без кнопок.
+        const usize a = ws.find("void WorldSession::stepBody(");
+        const usize e = a == std::string::npos ? a : ws.find("void WorldSession::tickAround(", a);
+        check(a != std::string::npos && e != std::string::npos, "команду исполняет своя функция");
+        if (a != std::string::npos && e != std::string::npos) {
+            const std::string body = ws.substr(a, e - a);
             check(body.find("touch.") == std::string::npos,
                   "исполнение команды не трогает экранного ввода");
             check(body.find("evJump_") == std::string::npos &&
@@ -1498,12 +1503,16 @@ void testCommands() {
                   body.find("cameraYawPitch") == std::string::npos,
                   "ни нажатий, ни взгляда камеры — только поля команды");
         }
-        if (t != std::string::npos && a != std::string::npos && t < a) {
-            const std::string tick = src.substr(t, a - t);
-            check(tick.find("commands_.push(tick, sim::HOST_PARTICIPANT, sampleLocalCommand())")
+        const usize t = src.find("void simTick(u64 tick, f32 dt, bool uiBlockingInput)");
+        const usize tEnd = t == std::string::npos ? t : src.find("idleLocalCommand() const", t);
+        if (t != std::string::npos && tEnd != std::string::npos) {
+            const std::string tick = src.substr(t, tEnd - t);
+            check(tick.find("uiBlockingInput ? idleLocalCommand() : sampleLocalCommand()")
                       != std::string::npos &&
                   tick.find("commands_.drain(tick,") != std::string::npos,
-                  "такт берёт ввод командой и исполняет очередь");
+                  "такт берёт ввод командой и исполняет очередь; открыт экран — пустая команда");
+        } else {
+            check(false, "такт берёт ввод командой и исполняет очередь");
         }
     }
 }
@@ -1595,8 +1604,10 @@ void testScreenActionsAreCommands() {
           "экран кладёт действие в очередь, а не исполняет");
     const usize tick = m.find("void simTick(");
     const usize drain = m.find("screenActions_.drain(tick,");
+    const std::string ws = readSource("app/src/main/cpp/src/game/world_session.cpp");
     check(tick != std::string::npos && drain != std::string::npos && drain > tick &&
-          m.find("player::perform({ registry, *world }, *player, a)", drain) != std::string::npos,
+          m.find("host.actions.push_back(a)", drain) != std::string::npos &&
+          ws.find("player::perform({ registry, *world }, *who[i].body, a)") != std::string::npos,
           "такт исполняет очередь действий за участника");
     // Интерфейс сам мира не меняет: ни сортировки, ни переноса, ни
     // ответа жителю мимо действия.
@@ -1704,9 +1715,10 @@ void testParticipants() {
     // ---- 5. Игра отдаёт системам мира список участников ----
     {
         const std::string src = readSource("app/src/main/cpp/src/main.cpp");
-        check(src.find("mobs::updateMobs(*world, registry, participants_, dt)") != std::string::npos &&
-              src.find("npc::updateNpcs(*world, registry, participants_, dayCycle, dt)") != std::string::npos &&
-              src.find("items::updatePickups(*world, registry, participants_, dt, &pickedUp_)")
+        const std::string ws = readSource("app/src/main/cpp/src/game/world_session.cpp");
+        check(ws.find("mobs::updateMobs(*world, registry, participants_, dt)") != std::string::npos &&
+              ws.find("npc::updateNpcs(*world, registry, participants_, dayCycle, dt)") != std::string::npos &&
+              ws.find("items::updatePickups(*world, registry, participants_, dt, &pickedUp_)")
                   != std::string::npos &&
               src.find("world->update(participantCenters_)") != std::string::npos,
               "ИИ, подбор и подгрузка мира получают всех участников");

@@ -1,0 +1,362 @@
+/**
+ * @file world_session.cpp
+ * @brief Конвейер такта мира игры — один для игры и проверок.
+ */
+#include "world_session.h"
+#include "../audio/audio_events.h"
+#include "../combat/hurt_marks.h"
+#include "../combat/projectile.h"
+#include "../combat/status_effects.h"
+#include "../config/settings.h"
+#include "../core/debug_metrics.h"
+#include "../core/log.h"
+#include "../debug/game_metrics.h"
+#include "../ecs/interpolation.h"
+#include "../items/item_def.h"
+#include "../items/inventory.h"
+#include "../items/throwable.h"
+#include "../map/known_map.h"
+#include "../mobs/mob_ai.h"
+#include "../mobs/spawner.h"
+#include "../npc/npc_ai.h"
+#include "../npc/npc_spawner.h"
+#include "../progression/progression.h"
+#include "../quests/errands.h"
+#include "../quests/quest.h"
+#include "../quests/story.h"
+#include "../settlement/settlement.h"
+#include "../world/block_types.h"
+#include "../world/features.h"
+#include "../world/fire.h"
+#include "../world/particles.h"
+#include <cmath>
+
+namespace game {
+
+WorldSession::WorldSession() = default;
+WorldSession::~WorldSession() = default;
+
+void WorldSession::refreshParticipants(const std::vector<TickParticipant>& who) {
+    participants_.clear();
+    for (const TickParticipant& t : who)
+        if (t.body)
+            participants_.push_back({ t.body->entity(), t.body->controller.state().position,
+                                      t.body->lookDir() });
+}
+
+void WorldSession::tick(u64 tick, f32 dt, std::vector<TickParticipant>& who, TickReport& out) {
+    // Ключи случайности этого такта (sim/keyed_random.h): зерно мира и
+    // номер такта — из реестра, чей выбор — у каждой системы свой.
+    registry.sim() = { worldSeed, tick };
+    // Где всё было до такта: между этим и тем, что станет после,
+    // рисование и смешивает (ecs/interpolation.h).
+    ecs::rememberPositions(registry);
+
+    out.participants.assign(who.size(), ParticipantReport{});
+    for (usize i = 0; i < who.size(); ++i)
+        if (who[i].body) out.participants[i].who = who[i].body->entity();
+
+    dbg::Collector& dm = dbg::metrics();
+    f64 sysT0 = dbg::now();
+    auto lap = [&](u32 id) {
+        const f64 t = dbg::now();
+        dm.addAt(id, (f32)((t - sysT0) * 1000.0), t);
+        sysT0 = t;
+    };
+
+    playtime.tick(dt);
+    dayCycle.tick(dt);
+    // Сорванное и срезанное отрастает по часам мира (ROADMAP 3.4.14):
+    // хранилище отпускает правки с вышедшим сроком, и построенные чанки
+    // получают растение назад. Мост мира для сбора жителей — к хранилищу
+    // до отрастания: он говорит, какие правки у колодцев держать после
+    // срока (3.4.14, шаг 8), и после загрузки первый regrow иначе стёр
+    // бы их.
+    if (npcSpawner) npcSpawner->attachWorld(*world, &worldDelta);
+    worldDelta.regrow(dayCycle.worldSeconds(), regrown_);
+    for (const save::FloraRegrowth& r : regrown_)
+        world->restoreFlora(r.wx, r.y, r.wz, (world::FloraKind)r.kind, r.variant);
+    // Погода — вокруг хозяина мира.
+    if (!who.empty() && who[0].body)
+        weather.update(world->generator(), who[0].body->controller.state().position,
+                       dayCycle.worldSeconds(), dayCycle.sunElevation(), dt);
+
+    // Ассортимент торговцев сам собой больше не пополняется: прилавок —
+    // вид на склад поселения, а склад пополняют работа жителей и
+    // торговля (trade.h, settlement::advance).
+    out.dayChanged = dayCycle.dayJustChanged();
+    if (out.dayChanged) LOGI("Новый игровой день: %u", dayCycle.day());
+
+    // Spatial hash стареет по тактам (лениво).
+    spatialHash.tick();
+    lap(dbg::SimWorldMs);
+
+    // ---- Участники (DECISIONS Р3) ----
+    //
+    // Тело каждого живёт каждый такт — с командой или с пустой
+    // (ARCH-001): открытый экран — не остановка физики и смерти.
+    for (usize i = 0; i < who.size(); ++i)
+        if (who[i].body) stepBody(*who[i].body, who[i].command, dt, out.participants[i]);
+
+    // Действия из экранов — тем же тактом, в том числе пока экран
+    // открыт: он для того и открыт.
+    for (usize i = 0; i < who.size(); ++i) {
+        if (!who[i].body) continue;
+        for (const player::ScreenAction& a : who[i].actions)
+            out.participants[i].outcomes.push_back(
+                player::perform({ registry, *world }, *who[i].body, a));
+        who[i].actions.clear();
+    }
+    lap(dbg::SimPlayerMs);
+
+    tickAround(dt, who, out);
+}
+
+void WorldSession::stepBody(player::Player& p, const player::PlayerCommand& c, f32 dt,
+                            ParticipantReport& rep) {
+    spatialHash.ensureFresh(registry);
+
+    // Пока чанк под участником не сгенерирован, мир о нём ничего не
+    // знает: всё вокруг считается камнем, и столкновения вытолкнут его
+    // вверх. Ждём — это доли секунды на старте.
+    const glm::vec3 prePos = p.controller.state().position;
+    const bool groundKnown = world->isReadyAt((i32)std::floor(prePos.x),
+                                              (i32)std::floor(prePos.z));
+    if (!groundKnown) {
+        if (!p.waitingForGround) {
+            p.waitingForGround = true;
+            LOGI("Жду генерацию чанка под игроком (%.1f %.1f)",
+                 (double)prePos.x, (double)prePos.z);
+        }
+    } else {
+        if (p.waitingForGround) {
+            p.waitingForGround = false;
+            LOGI("Чанк под игроком готов, физика включена");
+        }
+
+        p.updateWithHash(*world, &spatialHash, player::toInput(c), dt, c.yaw, c.pitch);
+        rep.bodyUpdated = true;
+
+        // Спасение из-под мира. Провалиться теперь неоткуда — ниже
+        // нулевой отметки мир отвечает камнем, — но сохранения, сделанные
+        // до этой починки, хранят игрока далеко внизу, да и любая будущая
+        // щель в столкновениях не должна означать падение без возврата.
+        glm::vec3 pos = p.controller.state().position;
+        // NaN проходил мимо обеих проверок высоты (сравнения с NaN ложны),
+        // а (i32)floor(NaN) — неопределённое поведение: игрок навсегда
+        // «исчезал», и то же NaN уходило в сохранение.
+        const bool finite = std::isfinite(pos.x) && std::isfinite(pos.y) &&
+                            std::isfinite(pos.z);
+        if (!finite) {
+            pos = p.haveFinitePos ? p.lastFinitePos : glm::vec3(0.f, -1.f, 0.f);
+            pos.y = -1.f;                // пусть спасёт ветка ниже
+        }
+        if (!finite || pos.y < 0.f || pos.y > (f32)world::CHUNK_SIZE_Y + 16.f) {
+            const i32 surf = world->generator().surfaceHeight(
+                (i32)std::floor(pos.x), (i32)std::floor(pos.z));
+            const glm::vec3 rescued{ pos.x, (f32)surf + 1.5f, pos.z };
+            LOGW("Игрок вне мира (y=%.1f) — возвращён на поверхность y=%.1f",
+                 (double)pos.y, (double)rescued.y);
+            p.controller.setPosition(rescued);
+        } else {
+            p.lastFinitePos = pos;
+            p.haveFinitePos = true;
+        }
+    }
+
+    if (c.presses(player::PRESS_USE_ITEM)) {
+        if (auto* inv = p.inventory()) {
+            const u32 slot = items::INV_HOTBAR_OFFSET + inv->activeHotbar;
+            p.useItem(*world, slot);
+        }
+    }
+
+    if (c.presses(player::PRESS_PLACE)) {
+        const u16 blockId = p.selectedBlock();
+        if (blockId != 0 && p.tryPlaceBlock(*world, blockId)) {
+            const glm::vec3 d = p.aimDir();
+            const glm::vec3 target = p.controller.state().position +
+                                     glm::vec3(0.f, 1.3f, 0.f) + d * 2.f;
+            audio::events().blockPlace(blockId, target);
+        }
+    }
+
+    // ---- Добыча ----
+    //
+    // Кнопку держат, а не жмут: блок бьют, пока она зажата, и сколько
+    // бить — решают блок и инструмент (Player::mine). Нажатие этого
+    // такта тоже в счёт: касание и первый опрос удержания приходятся на
+    // разные такты.
+    const bool pressed = c.presses(player::PRESS_BREAK);
+    const bool held = c.holds(player::HOLD_BREAK) || pressed;
+    rep.mine = p.mine(*world, pressed, held, dt);
+    const player::MineEvents& me = rep.mine;
+    const glm::vec3 at = glm::vec3(me.block) + glm::vec3(0.5f);
+    if (me.broke) {
+        audio::events().blockBreak(me.blockType, at);
+        // Щепки цвета самого блока.
+        world::blockBreakBurst(me.block, me.blockType);
+    } else if (me.hit) {
+        audio::events().hitBlock(me.blockType, at);
+        world::blockChipBurst(me.block, me.blockType, me.face);
+    } else if (me.refused) {
+        // Удар пришёлся, но взять нечем: стук, а слово — у интерфейса.
+        audio::events().hitBlock(me.blockType, at);
+    }
+    // Сорвано рукой (Player::tryInteract): шорох листвы с надломом
+    // стебля (ROADMAP 3.3.8) и горсть листочков там, где росло (3.4.14).
+    if (const player::Player::Gathered g = p.takeGathered(); g.any) {
+        audio::events().gather(g.at);
+        world::blockBreakBurst(glm::ivec3(glm::floor(g.at)), world::LEAVES);
+    }
+}
+
+void WorldSession::tickAround(f32 dt, std::vector<TickParticipant>& who, TickReport& out) {
+    dbg::Collector& dm = dbg::metrics();
+    auto lap = [&, t0 = dbg::now()](u32 id) mutable {
+        const f64 t = dbg::now();
+        dm.addAt(id, (f32)((t - t0) * 1000.0), t);
+        t0 = t;
+    };
+    auto reportOf = [&](ecs::Entity e) -> ParticipantReport* {
+        for (ParticipantReport& r : out.participants)
+            if (r.who == e) return &r;
+        return nullptr;
+    };
+
+    // ---- Мир вокруг участников (DECISIONS Р3) ----
+    //
+    // Системы мира не знают, кто из участников сидит за этим
+    // устройством: твари, жители, ловушки, станки и алтари живут вокруг
+    // каждого из списка, подбирает ближайший.
+    refreshParticipants(who);
+
+    // «Шире живой мир» (тяжёлая нагрузка) — настройка этого устройства:
+    // до кооператива хост и игрок — одно.
+    const bool wide = config::settingsConst().wideWorld();
+    if (spawner) {
+        spawner->setWide(wide);
+        spawner->update(*world, registry, participants_, dayCycle, worldSeed, dt);
+        mobs::updateMobs(*world, registry, participants_, dt);
+        // Хозяин подземелья пал (ROADMAP 3.2.10, след в мире): весть — в
+        // деревни ячейки зала и восьми соседних; жители о ней помнят и
+        // говорят.
+        for (const mobs::SlainBoss& sb : spawner->takeSlainHalls()) {
+            if (!npcSpawner) continue;
+            const i32 sx = (i32)std::floor((f32)sb.hall.x / (f32)world::SUPER_CHUNK_BLOCKS);
+            const i32 sz = (i32)std::floor((f32)sb.hall.y / (f32)world::SUPER_CHUNK_BLOCKS);
+            for (i32 dz = -1; dz <= 1; ++dz)
+                for (i32 dx = -1; dx <= 1; ++dx)
+                    npcSpawner->settlements().bossSlain(settlement::settlementId(sx + dx, sz + dz),
+                                                        sb.by, sb.siteKey);
+        }
+    }
+    lap(dbg::SimMobsMs);
+    if (npcSpawner) {
+        // Поселения рядом с участниками живут по часам мира: за прошедшие
+        // сутки едят, работают и голодают (settlement::advance).
+        npcSpawner->settlements().setTime(dayCycle.worldSeconds());
+        npcSpawner->setWide(wide);
+        npcSpawner->update(*world, registry, participants_, worldSeed, dt);
+        npc::updateNpcs(*world, registry, participants_, dayCycle, dt);
+    }
+    lap(dbg::SimNpcsMs);
+    // Ловушки: сперва заводим и перезаряжаем, потом смотрим, не наступил
+    // ли кто. В обратном порядке только что заведённая ловушка
+    // срабатывала бы в тот же кадр, ещё до того, как игрок её увидит.
+    if (trapSpawner) {
+        trapSpawner->update(*world, registry, participants_, worldSeed, dt);
+        for (const sim::ParticipantView& p : participants_) {
+            const f32 hurt = hazards::tickTraps(registry, p.entity, p.position, dt);
+            if (hurt > 0.f)
+                if (ParticipantReport* r = reportOf(p.entity)) r->trapHurt += hurt;
+        }
+
+        // Тайник: докопавшемуся высыпается всё разом. Весть — тому, кто
+        // дошёл.
+        treasureFinds_.clear();
+        if (treasures.update(*world, registry, participants_, worldSeed, &treasureFinds_) > 0)
+            for (const hazards::TreasureFind& f : treasureFinds_)
+                if (ParticipantReport* r = reportOf(f.by)) r->treasure = true;
+    }
+    lap(dbg::SimHazardsMs);
+
+    // Лежащее падает, истлевает и подбирается и тогда, когда у участника
+    // открыт экран: мир не стоит ради одного участника. Подобранное —
+    // тому, кто подобрал.
+    pickedUp_.clear();
+    items::updatePickups(*world, registry, participants_, dt, &pickedUp_);
+    for (const items::PickedUp& pk : pickedUp_)
+        if (ParticipantReport* r = reportOf(pk.by)) r->pickups.push_back(pk);
+    items::updateGustSeals(registry, dt);
+    lap(dbg::SimItemsMs);
+
+    combat::updateProjectiles(*world, registry, dt);
+    combat::updateHitFx(registry, dt);
+    combat::tickStatuses(registry, dt);
+    // Лава жжёт тех, кто в ней, — до огня: обожжённый в этот такт уже
+    // горит, и пламя на нём видно сразу.
+    hazards::burnInLava(*world, registry, dt);
+    // Паутина — сторожевая нить: задевший её участник рвёт её, а
+    // сорванная рукой — тот же шум; твари рядом идут на звук.
+    webTears_.clear();
+    hazards::tearWebs(*world, participants_, webTears_);
+    for (const hazards::WebTear& t : webTears_) {
+        audio::events().blockBreak(world::PROP_COBWEB, t.at);
+        world::blockBreakBurst(glm::ivec3(glm::floor(t.at)), world::PROP_COBWEB);
+    }
+    for (TickParticipant& t : who)
+        if (t.body && t.body->webTorn) {
+            webTears_.push_back({ t.body->webTornAt, t.body->entity() });
+            t.body->webTorn = false;
+        }
+    for (const hazards::WebTear& t : webTears_)
+        mobs::raiseAlarm(registry, t.by, t.at, hazards::webRules().alarm);
+    // Огонь — после статусов: погасший в этот кадр не должен пылать ещё
+    // кадр. Дождь гасит открытое пламя, снег — нет.
+    world::fires().update(*world, registry, weather.precip() * (1.f - weather.snowMix()), dt);
+    lap(dbg::SimCombatMs);
+    progression::tickProgression(registry, dt);
+
+    // Своё у каждого участника: отметки «откуда ударили» и цели «принеси
+    // N таких-то». Срока у заданий нет (решение автора 18 октября 2026).
+    for (const sim::ParticipantView& p : participants_) {
+        // Отметки гаснут сами: у них своё время жизни, не привязанное ни
+        // к бою, ни к здоровью.
+        if (auto* hm = registry.get<combat::HurtMarks>(p.entity))
+            combat::tickHurtMarks(*hm, dt);
+        // Цели «принеси N таких-то» считаются по сумке, а не по событиям
+        // подбора: потратил принесённое — цель снова не выполнена.
+        quests::syncCarriedProgress(registry, (u32)p.entity);
+        // Дела к жителям: получатель жив, стая «защити» и её время.
+        quests::tickErrands(registry, *world, p, participants_, dt);
+    }
+
+    locCheckTimer_ += dt;
+    if (locCheckTimer_ >= 0.5f) {
+        locCheckTimer_ = 0.f;
+        for (const sim::ParticipantView& p : participants_) {
+            const glm::ivec3 ip{ (i32)p.position.x, (i32)p.position.y, (i32)p.position.z };
+            quests::notifyLocationReached(registry, (u32)p.entity, ip);
+            // Карта участника: земля вокруг, места рядом и места заданий
+            // (ROADMAP 3.3.9) — на той же доле такта.
+            map::explore(registry, p.entity, *world, p.position);
+        }
+
+        // Первая цель. Выдаётся здесь, а не при рождении: цель ищется В
+        // МИРЕ, а мир вокруг хозяина к первому кадру ещё не готов.
+        // Проверяется на той же полусекундной доле, что и «дошёл ли» —
+        // чаще незачем, а сама выдача случается ровно однажды: журнал
+        // перестаёт быть пустым.
+        if (!firstStepsDone_ && !who.empty() && who[0].body) {
+            const glm::vec3 p = who[0].body->controller.state().position;
+            const glm::ivec3 ip{ (i32)p.x, (i32)p.y, (i32)p.z };
+            firstStepsDone_ =
+                quests::offerFirstSteps(registry, *world, who[0].body->entity(), ip).valid();
+        }
+    }
+
+    lap(dbg::SimProgressMs);
+}
+
+} // namespace game

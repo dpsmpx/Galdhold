@@ -329,7 +329,7 @@ void testFirstStepsGiveAGoal() {
     // — не выдача, его пропускаем; любое другое присваивание обязано
     // брать итог выдачи.
     {
-        const std::string src = readSource("app/src/main/cpp/src/main.cpp");
+        const std::string src = readSource("app/src/main/cpp/src/game/world_session.cpp");
         if (!src.empty()) {
             usize sets = 0, byOffer = 0, byValid = 0;
             for (usize at = src.find("firstStepsDone_ ="); at != std::string::npos;

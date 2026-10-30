@@ -360,6 +360,7 @@ void testQuestRewardsReachThePlayer();
 void testInventoryInvariants();
 void testTrade();
 void testBooks();
+void testWorldSessionTick();
 void testBookScreens();
 void testGuideBook();
 void testBoundItemsHaveNoDrop();
@@ -820,6 +821,7 @@ int main(int argc, char** argv) {
     RUN(testQuestRewardsReachThePlayer);
     RUN(testInventoryInvariants);
     RUN(testTrade);
+    RUN(testWorldSessionTick);
     RUN(testBooks);
     RUN(testBookScreens);
     RUN(testGuideBook);
