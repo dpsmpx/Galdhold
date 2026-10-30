@@ -251,6 +251,7 @@ bool ItemRegistry::load(const platform::Assets& assets, data::Errors& err) {
         r.defs_[i] = ItemDef{};
         r.names_[i].clear();
         r.stories_[i].clear();
+        r.abouts_[i].clear();
     }
     for (u16& b : r.blockToItem_) b = ITEM_NONE;
 
@@ -278,6 +279,10 @@ bool ItemRegistry::load(const platform::Assets& assets, data::Errors& err) {
         // карточка предмета, и переводит словарь целиком.
         r.stories_[KEYS[at].id] = t.string("story", "", err);
         r.defs_[KEYS[at].id].description = r.stories_[KEYS[at].id].c_str();
+        // Что это за вещь — одной фразой: у каждого предмета (ROADMAP
+        // 3.3.2, решение автора 28 октября 2026).
+        r.abouts_[KEYS[at].id] = t.string("about", err);
+        r.defs_[KEYS[at].id].about = r.abouts_[KEYS[at].id].c_str();
         // В рецептах — наравне с другим предметом (ROADMAP 3.5.9).
         if (t.has("craft_as")) {
             const std::string as = t.string("craft_as", err);

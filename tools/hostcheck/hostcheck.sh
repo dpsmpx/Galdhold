@@ -42,6 +42,20 @@
 #                                             неизвестное и случаи из
 #                                             «Когда проверки» —
 #                                             полный прогон этого скрипта
+#   tools/hostcheck/hostcheck.sh --part N   — часть N из 5 полного прогона
+#                                             (или HOSTCHECK_PART=N — так
+#                                             её передаёт run.sh --ci --part N
+#                                             через DP Verify): 1 — сборка,
+#                                             статика, движок и полигон,
+#                                             тесты; 2–4 — тесты под ASan
+#                                             и UBSan долями 1/3, 2/3, 3/3;
+#                                             5 — всё после них: soak,
+#                                             реки, один мир, пороги,
+#                                             Java, кадры Vulkan. Пять
+#                                             частей на одном коммите —
+#                                             то же, что прогон целиком
+#                                             (docs/PROCESS.md, «Полный
+#                                             прогон по частям»)
 #
 # Движок и игра проверяются раздельно (решение Р1): изменение игры —
 # --game, изменение движка — ещё и --engine (check_engine_boundary.py
@@ -78,7 +92,15 @@ TSAN_ONLY=0
 COVERAGE_ONLY=0
 TIDY_ONLY=0
 MODE=all
+# Часть полного прогона: 0 — весь прогон (поручение автора 28 октября
+# 2026: команда сессии идёт не дольше 2 ч, а тесты под ASan одни идут
+# дольше — полный прогон делится на части, docs/PROCESS.md).
+PART="${HOSTCHECK_PART:-0}"
+PARTS=5
+SAN_SHARDS=3
+NEXT_IS_PART=0
 for arg in "$@"; do
+    if [ "$NEXT_IS_PART" -eq 1 ]; then PART="$arg"; NEXT_IS_PART=0; continue; fi
     case "$arg" in
         --syntax) SYNTAX_ONLY=1 ;;
         --engine) MODE=engine ;;
@@ -87,9 +109,25 @@ for arg in "$@"; do
         --tsan)   TSAN_ONLY=1 ;;
         --coverage) COVERAGE_ONLY=1 ;;
         --tidy)   TIDY_ONLY=1 ;;
-        *) echo "hostcheck: неизвестный ключ $arg (есть --engine, --game, --syntax, --deps, --tsan, --coverage, --tidy, --affected)"; exit 2 ;;
+        --part)   NEXT_IS_PART=1 ;;
+        *) echo "hostcheck: неизвестный ключ $arg (есть --engine, --game, --syntax, --deps, --tsan, --coverage, --tidy, --affected, --part N)"; exit 2 ;;
     esac
 done
+case "$PART" in
+    [0-$PARTS]) ;;
+    *) echo "hostcheck: часть «$PART» — нужно число от 1 до $PARTS"; exit 2 ;;
+esac
+if [ "$PART" -ne 0 ] && { [ "$MODE" != all ] || [ $((SYNTAX_ONLY + DEPS_ONLY + TSAN_ONLY + COVERAGE_ONLY + TIDY_ONLY)) -gt 0 ]; }; then
+    echo "hostcheck: --part — часть полного прогона, без других ключей"; exit 2
+fi
+# inPart N… — шаг идёт в прогоне целиком и в названных частях.
+inPart() {
+    [ "$PART" -eq 0 ] && return 0
+    local p
+    for p in "$@"; do [ "$PART" -eq "$p" ] && return 0; done
+    return 1
+}
+[ "$PART" -ne 0 ] && echo "==> Часть $PART из $PARTS полного прогона"
 
 CXX="${CXX:-clang++}"
 CC="${CC:-clang}"
@@ -318,6 +356,28 @@ sanitizerFail() {
     exit 1
 }
 
+# ---- части 2–4: тесты игры под ASan и UBSan, долями ----
+# Те же проверки, что шаг «Тесты под ASan и UBSan» прогона целиком, —
+# каждая n-я группа (tests_main.cpp, HOSTCHECK_SHARD): доли вместе —
+# ровно все группы. Сборка — своя, quick.sh --sanitize; остальное
+# прогона этим частям не нужно.
+if [ "$PART" -ge 2 ] && [ "$PART" -le $((SAN_SHARDS + 1)) ]; then
+    SHARD=$((PART - 1))
+    echo "==> Тесты под ASan и UBSan, доля $SHARD из $SAN_SHARDS..."
+    sanitizerReady || exit 1
+    HOSTCHECK_SHARD="$SHARD/$SAN_SHARDS" "$PROJ/tools/hostcheck/quick.sh" --sanitize \
+        > "$OUT/san-game-$SHARD.log" 2>&1 ||
+        { echo "✗ Тесты под санитайзерами, доля $SHARD:"; sanitizerFail "$OUT/san-game-$SHARD.log"; }
+    grep -q "доля $SHARD из $SAN_SHARDS" "$OUT/san-game-$SHARD.log" ||
+        { echo "✗ Тесты не назвали свою долю — шли целиком или не шли"; exit 1; }
+    # «0 из 0» — тоже зелёный итог: доля, в которую не попала ни одна
+    # группа, молча ничего бы не проверила.
+    grep -qE 'итог: [1-9][0-9]* из' "$OUT/san-game-$SHARD.log" ||
+        { echo "✗ В долю $SHARD не попало ни одной проверки"; exit 1; }
+    echo "✓ Под ASan и UBSan, доля $SHARD из $SAN_SHARDS: $(grep -E 'итог:' "$OUT/san-game-$SHARD.log" | tail -1 | sed 's/^ *итог: //')"
+    exit 0
+fi
+
 # Заглушки символов Vulkan и Android — и движку, и игре.
 if [ "$SYNTAX_ONLY" -eq 0 ]; then
     "$CC" -c -fPIC -O0 -o "$OUT/obj/_stubs.o" "$PROJ/tools/hostcheck/stubs.c" \
@@ -328,8 +388,10 @@ fi
 
 # ============================================================
 # Движок (решение Р1): собирается, линкуется и проверяется без игры.
+# В части 5 его проверки уже прошли (часть 1): движок там собирается
+# вместе с игрой, как у --game.
 # ============================================================
-if [ "$MODE" != game ]; then
+if [ "$MODE" != game ] && inPart 1; then
     compile_files "движок" "${ENGINE_LIST[@]}"
 
     # Платформа компьютера — тоже движок: без __ANDROID__, без
@@ -523,7 +585,7 @@ fi
 # ============================================================
 # Galdhold: игра поверх движка.
 # ============================================================
-if [ "$MODE" = game ]; then
+if [ "$MODE" = game ] || [ "$PART" -eq $PARTS ]; then
     compile_files "игра с движком" "${DISK[@]}"
 else
     compile_files "игра" "${GAME_LIST[@]}"
@@ -716,20 +778,34 @@ if [ -s "$TEST_OBJ/failed.txt" ] ||
     exit 1
 fi
 
-if ! "$OUT/tests"; then
+if inPart 1 && ! "$OUT/tests"; then
     echo "✗ Тесты не прошли"
     exit 1
+fi
+if [ "$PART" -eq 1 ]; then
+    echo "✓ Часть 1 из $PARTS: сборка, статика, движок, полигон и тесты"
+    exit 0
 fi
 
 # ---- те же проверки и короткий soak под ASan и UBSan ----
 # Ошибка памяти на хосте часто «работает», а падает на телефоне — в
 # единственном прогоне на устройствах перед выпуском (CLAUDE.md). Здесь
 # её ловит санитайзер в том коммите, который её внёс.
-echo "==> Тесты под ASan и UBSan..."
-sanitizerReady || exit 1
-"$PROJ/tools/hostcheck/quick.sh" --sanitize > "$OUT/san-game.log" 2>&1 ||
-    { echo "✗ Тесты под санитайзерами:"; sanitizerFail "$OUT/san-game.log"; }
-echo "✓ Под ASan и UBSan: $(grep -E 'итог:' "$OUT/san-game.log" | tail -1 | sed 's/^ *итог: //')"
+if [ "$PART" -eq 0 ]; then
+    echo "==> Тесты под ASan и UBSan..."
+    sanitizerReady || exit 1
+    "$PROJ/tools/hostcheck/quick.sh" --sanitize > "$OUT/san-game.log" 2>&1 ||
+        { echo "✗ Тесты под санитайзерами:"; sanitizerFail "$OUT/san-game.log"; }
+    echo "✓ Под ASan и UBSan: $(grep -E 'итог:' "$OUT/san-game.log" | tail -1 | sed 's/^ *итог: //')"
+else
+    # Часть 5: тесты под ASan прошли долями (части 2–4); soak ниже
+    # линкуется с их объектами — собрать их этим деревом.
+    echo "==> Объекты игры под ASan и UBSan для soak..."
+    sanitizerReady || exit 1
+    "$PROJ/tools/hostcheck/quick.sh" --sanitize --build > "$OUT/san-build.log" 2>&1 ||
+        { echo "✗ Объекты под санитайзерами не собрались:"; sanitizerFail "$OUT/san-build.log"; }
+    echo "✓ Собраны: build/quick-san"
+fi
 
 # Soak — минута настоящей сессии: потоковая подгрузка на планировщике
 # задач, правки блоков, выгрузка чанков, сохранение и загрузка. Тесты

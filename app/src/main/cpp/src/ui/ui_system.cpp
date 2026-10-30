@@ -456,7 +456,7 @@ void UiSystem::showOutcome(player::Player& actor, const player::ScreenOutcome& o
             selectedInvSlot = -1;
         } else if (r == items::UseResult::NoRoom) {
             audio::events().uiError();
-            notify(cfg::tr("Inventory full"), theme::NoticeKind::Danger);
+            notify(cfg::tr("Bag full"), theme::NoticeKind::Danger);
         } else if (r == items::UseResult::NoEffect) {
             notify(cfg::tr("No effect"));
         } else if (r == items::UseResult::Consumed) {
@@ -480,6 +480,17 @@ void UiSystem::showOutcome(player::Player& actor, const player::ScreenOutcome& o
     case K::EquipHotbar:
     case K::SortBag:
         audio::events().uiClick();
+        break;
+    case K::AddMarker:
+    case K::EditMarker:
+    case K::RemoveMarker:
+        // Своя метка на карте (3.3.11): меток уже предел — сказать.
+        if (o.result) {
+            audio::events().uiClick();
+        } else {
+            audio::events().uiError();
+            if (o.kind == K::AddMarker) notify(cfg::tr("Too many markers"), theme::NoticeKind::Danger);
+        }
         break;
     case K::MoveItem:
         if (o.result) audio::events().uiClick();
@@ -550,6 +561,11 @@ void UiSystem::buildFrame(player::Player& player,
     actor_ = &player;
     world_ = &world;
     scrollMarks_.clear();
+    // Взятое с геймпада живёт, пока открыт его экран: ушёл крестиком,
+    // вкладкой или паузой — несомое остаётся на месте, взятая кнопка
+    // раскладки отпущена, а не ждут следующего открытия.
+    if (screen != Screen::Inventory) padCarry_.on = false;
+    if (screen != Screen::ButtonLayout) layoutGrab_ = false;
     const bool hadScrim = scrimDrawn_;
     scrimDrawn_ = false;
     if (screen != motionScreen_) {
@@ -838,6 +854,17 @@ void UiSystem::drawItemIcon(items::ItemStack& stack, float x, float y,
 }
 
 void UiSystem::drawDragOverlay() {
+    // Несомое с геймпада — у угла ячейки под фокусом: куда ляжет.
+    if (padCarry_.on && screen == Screen::Inventory && actor_ && actor_->inventory() &&
+        ui_.hasFocus()) {
+        items::ItemStack st = actor_->inventory()->at(padCarry_.from);
+        st.count = std::min(st.count, padCarry_.count);
+        if (!st.empty()) {
+            const Rect f = ui_.focusRect();
+            const f32 s = std::min(f.w, f.h) * 0.6f;
+            drawItemIcon(st, f.x + f.w - s * 0.6f, f.y - s * 0.4f, s, true);
+        }
+    }
     if (!drag.active || drag.stack.empty()) return;
     drawItemIcon(drag.stack, drag.pos.x - 30.f, drag.pos.y - 30.f, 60.f, true);
 }
@@ -1247,6 +1274,11 @@ bool UiSystem::scrollUnderFocus(NavDir d) {
 
 bool UiSystem::navigate(NavDir d) {
     if (!menuNavActive()) return false;
+    // Взятый элемент раскладки идёт за стрелками, фокус стоит.
+    if (screen == Screen::ButtonLayout && layoutGrab_) {
+        layoutNudge(d);
+        return true;
+    }
     if (!ui_.focusVisible() || !ui_.hasFocus()) {
         ui_.setFocusVisible(true);
         if (!ui_.hasFocus()) pickDefaultFocus();

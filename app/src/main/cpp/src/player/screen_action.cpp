@@ -9,6 +9,7 @@
 #include "../ecs/components.h"
 #include "../items/inventory.h"
 #include "../items/item_def.h"
+#include "../map/known_map.h"
 #include "../npc/dialogue.h"
 #include "../npc/npc_def.h"
 #include "../progression/attributes.h"
@@ -261,6 +262,26 @@ ScreenOutcome perform(ActionScene s, Player& actor, const ScreenAction& a) {
         if (auto* tree = actor.skillTree())
             o.result = tree->unlock((progression::SkillNodeId)a.recipe);
         break;
+
+    // Свои метки — в карте того участника, чьё действие (Р3).
+    case ScreenActionKind::AddMarker:
+    case ScreenActionKind::EditMarker:
+    case ScreenActionKind::RemoveMarker: {
+        const ecs::Entity e = actor.entity();
+        if (!s.reg.alive(e)) break;
+        if (!s.reg.get<map::KnownMap>(e)) s.reg.add(e, map::KnownMap{});
+        map::KnownMap* km = s.reg.get<map::KnownMap>(e);
+        if (!km) break;
+        if (a.kind == ScreenActionKind::AddMarker) {
+            u32 number = 0;
+            if (km->addMarker(a.at, a.text, a.color, &number)) o.result = (i32)number + 1;
+        } else if (a.kind == ScreenActionKind::EditMarker) {
+            o.result = km->editMarker(a.marker, a.text, a.color);
+        } else {
+            o.result = km->removeMarker(a.marker);
+        }
+        break;
+    }
     }
     return o;
 }

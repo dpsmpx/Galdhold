@@ -1,0 +1,30 @@
+// Обновление gradle/verification-metadata.xml (аудит ИБ, Б3;
+// docs/PROCESS.md, «Сборки для скачивания»).
+//
+// Сборка записывает хэши только того, что разрешила сама; выпускная без
+// ключа не собирается, а её зависимости в файле нужны. Задача
+// resolveMainDeps разрешает все нетестовые конфигурации каждого проекта
+// — выпускные тоже — без сборки:
+//
+//   ./gradlew -I tools/security/gradle-verification.gradle \
+//       --write-verification-metadata sha256 \
+//       help resolveMainDeps :app:assembleDebug :polygon:assembleDebug
+//
+// Без --write-verification-metadata та же команда — проверка: каждая
+// конфигурация печатает ok, расхождение с файлом — FAIL и причину.
+// Тестовых конфигураций в файле нет: тестов на Gradle у проекта нет
+// (проверки — tools/hostcheck).
+allprojects {
+    tasks.register('resolveMainDeps') {
+        doLast {
+            project.configurations.findAll { it.canBeResolved && !(it.name =~ /(?i)test/) }.each { c ->
+                try {
+                    c.resolve()
+                    println "ok ${project.path}:${c.name}"
+                } catch (Exception e) {
+                    println "FAIL ${project.path}:${c.name}: ${e.message}"
+                }
+            }
+        }
+    }
+}

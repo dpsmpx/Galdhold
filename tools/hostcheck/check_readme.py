@@ -104,15 +104,22 @@ def green_full_run():
     HEAD — или на коммите, после которого менялись одни документы .md
     (сам README перед вливанием). Нужны итоги движка, игры и полигона
     на GPU; журнал без них пропускается. Из годных — последний.
+
+    Полный прогон по частям (`run.sh --ci --part 1…5`, поручение автора
+    28 октября 2026, docs/PROCESS.md) годится так же: пять зелёных
+    журналов «brief: ключи — --part N» одного коммита; итоги движка,
+    игры и полигона — в части 1.
     """
     head = git('rev-parse', 'HEAD')
     best = None
+    parts = {}   # коммит → {часть: (время, итоги части 1 или None)}
     for path in glob.glob(os.path.join(LOGS, 'hostcheck-*.log')):
         m = re.match(r'hostcheck-([0-9a-f]+)-(\d{8}-\d{6})\.log$', os.path.basename(path))
         if not m:
             continue   # -dirty и -last не годятся
         text = open(path, encoding='utf-8', errors='replace').read().rstrip('\n')
-        if not text.startswith('brief: ключи — нет\n') or not text.endswith('brief: код возврата 0'):
+        k = re.match(r'brief: ключи — (нет|--part ([1-5]))\n', text)
+        if not k or not text.endswith('brief: код возврата 0'):
             continue
         if 'brief: дерево менялось во время прогона' in text:
             continue
@@ -136,14 +143,30 @@ def green_full_run():
             p = re.match(r'✓ полигон: (\d+) из (\d+) проверок', line)
             if p and step.startswith('Полигон: кадры настоящим Vulkan'):
                 polygon = int(p.group(2))
-        if not (engine and game and polygon):
+        counts = (engine, game, polygon) if engine and game and polygon else None
+        if k.group(2):
+            part = int(k.group(2))
+            if part == 1 and counts is None:
+                continue
+            have = parts.setdefault(sha, {})
+            if part not in have or m.group(2) > have[part][0]:
+                have[part] = (m.group(2), counts)
+            continue
+        if counts is None:
             continue
         if best is None or m.group(2) > best[0]:
-            best = (m.group(2), sha[:7], engine, game, polygon)
+            best = (m.group(2), sha[:7], *counts)
+    for sha, have in parts.items():
+        if sorted(have) != [1, 2, 3, 4, 5]:
+            continue
+        stamp = max(t for t, _ in have.values())
+        if best is None or stamp > best[0]:
+            best = (stamp, sha[:7], *have[1][1])
     if best is None:
         sys.exit('check_readme: нет журнала зелёного полного hostcheck этого коммита (без '
-                 'ключей, без правок посреди прогона; build/logs/hostcheck-<коммит>-….log) — '
-                 'сначала ./tools/hostcheck/run.sh --ci, дерево во время прогона не трогать')
+                 'ключей или все пять частей --part, без правок посреди прогона; '
+                 'build/logs/hostcheck-<коммит>-….log) — сначала ./tools/hostcheck/run.sh --ci '
+                 '(или --ci --part 1…5), дерево во время прогона не трогать')
     return best[1:]
 
 

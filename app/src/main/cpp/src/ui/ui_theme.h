@@ -193,6 +193,19 @@ constexpr UiColor MapQuest      = rgba(0xF2, 0xB3, 0x3D, 255);   ///< цель �
 constexpr UiColor MapHostile    = rgba(0xF2, 0x6B, 0x5E, 255);
 constexpr UiColor MapFriendly   = rgba(0x7F, 0xD9, 0x74, 255);
 constexpr UiColor MapLandmark   = rgba(0xE8, 0xEC, 0xF2, 255);
+/// Свои метки игрока (ROADMAP 3.3.11): палитра из восьми, первый —
+/// белый, стандартный (ответ автора 25 октября 2026). Порядок — номер
+/// цвета в сохранении (map::Marker::color): новые — только в конец.
+constexpr UiColor MarkerPalette[8] = {
+    rgba(0xF2, 0xF4, 0xF7, 255),   // белый
+    rgba(0xE5, 0x53, 0x4B, 255),   // красный
+    rgba(0xF2, 0x9A, 0x38, 255),   // оранжевый
+    rgba(0xF2, 0xD2, 0x4B, 255),   // жёлтый
+    rgba(0x6C, 0xCB, 0x5F, 255),   // зелёный
+    rgba(0x4F, 0xC3, 0xD9, 255),   // бирюзовый
+    rgba(0x5A, 0x8D, 0xEE, 255),   // синий
+    rgba(0xB5, 0x7B, 0xE8, 255),   // фиолетовый
+};
 
 // -- журнал событий (3.3.5): вид события — тоном строки --
 // Красное — опасное и плохое, зелёное — хорошее, синее — рядовое

@@ -740,7 +740,7 @@ bool UiSystem::captureKey(platform::KeyCode k) {
 
 bool UiSystem::capturePad(platform::Key k) {
     if (!bindCaptureActive()) return false;
-    if (k == platform::Key::Back) { bindCapture_ = BindCapture{}; return true; }
+    if (k == platform::Key::Back || k == platform::Key::PadSelect) { bindCapture_ = BindCapture{}; return true; }
     if (bindCapture_.column != BindColumn::Pad) return true;   // ждут не её — мимо
     controls::Bindings b = controls::Bindings::from(cfg::settingsConst());
     if (!controls::padButton(k) || !b.bindPad(bindCapture_.action, k)) {

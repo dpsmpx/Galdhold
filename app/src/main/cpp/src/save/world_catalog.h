@@ -44,6 +44,17 @@ bool validPartName(const std::string& name);
 /// Имя файла манифеста в каталоге.
 constexpr const char* CATALOG_MANIFEST = "manifest.vxm";
 
+/// Предел суммы развёрнутых тел всех частей. Мир читается целиком
+/// (readCatalog), и предел одной части (SAVE_PART_MAX_BYTES) этого не
+/// ограничивает: частей до 65 536, и подобранный каталог из сжатых
+/// частей просил бы гигабайты. Чтение сверяет сумму из манифеста до
+/// первой части; запись сверх него — отказ, иначе записанный мир не
+/// открылся бы. 256 МиБ — как предел файла мира (EXPORT_MAX_BYTES):
+/// изменённый блок в записи — 4–5 байт до сжатия, то есть это больше
+/// 50 миллионов изменённых блоков; на телефоне с 2–3 ГБ больше —
+/// уже риск вылета.
+constexpr u64 CATALOG_MAX_BYTES = 256ull * 1024ull * 1024ull;
+
 /// Что сделала запись.
 struct CatalogWriteStats {
     u32   written = 0;    ///< частей записано заново
@@ -55,18 +66,24 @@ struct CatalogWriteStats {
 /// Записать каталог `dir` (создаётся). meta — то, что показывает
 /// список слотов, и версия формата тел (meta.version). `commit` —
 /// false только в проверках: части пишутся, манифест — нет, как при
-/// обрыве записи.
+/// обрыве записи. Сумма тел больше maxBytes — WriteError, на диске
+/// ничего не тронуто; maxBytes, отличный от CATALOG_MAX_BYTES, — тоже
+/// только в проверках.
 SaveStatus writeCatalog(const std::string& dir, const SlotMeta& meta,
                         const std::vector<CatalogPart>& parts,
-                        CatalogWriteStats* stats = nullptr, bool commit = true);
+                        CatalogWriteStats* stats = nullptr, bool commit = true,
+                        u64 maxBytes = CATALOG_MAX_BYTES);
 
 /// Прочитать только манифест — для списка слотов.
 bool readCatalogMeta(const std::string& dir, SlotMeta& out);
 
 /// Прочитать каталог: манифест и все части, каждая сверена с ним.
-/// Версия тел — ровно expectedVersion.
+/// Версия тел — ровно expectedVersion. Сумма тел по манифесту больше
+/// maxBytes — CorruptedData до чтения первой части: своя запись такого
+/// не оставит (writeCatalog).
 SaveStatus readCatalog(const std::string& dir, u32 expectedVersion,
-                       SlotMeta& meta, std::vector<CatalogPart>& parts);
+                       SlotMeta& meta, std::vector<CatalogPart>& parts,
+                       u64 maxBytes = CATALOG_MAX_BYTES);
 
 /// Мир в каталоге целиком: манифест читается и все его части на месте.
 bool catalogComplete(const std::string& dir);

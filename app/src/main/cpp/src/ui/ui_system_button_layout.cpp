@@ -44,6 +44,7 @@ void UiSystem::openButtonLayout() {
     layoutSelId = 0;
     layoutSelHud = -1;
     hudDrag_ = HudDrag{};
+    layoutGrab_ = false;
     ++layoutVersion;
     openScreen(Screen::ButtonLayout);
 }
@@ -112,6 +113,27 @@ void UiSystem::layoutDefaults() {
     layoutEdit.hudY.fill(0.f);
     layoutEdit.hudSize.fill(1.f);
     ++layoutVersion;
+}
+
+void UiSystem::layoutNudge(NavDir d) {
+    if (layoutSelHud < 0) { layoutGrab_ = false; return; }
+    const u32 k = (u32)layoutSelHud;
+    const f32 step = layout_.dp(LAYOUT_NUDGE_DP);
+    const Rect r = layout_.item(k);
+    const f32 dx = d == NavDir::Left ? -step : d == NavDir::Right ? step : 0.f;
+    const f32 dy = d == NavDir::Up ? -step : d == NavDir::Down ? step : 0.f;
+    const f32 sz = layoutEdit.hudSize[k];
+    // Тем же путём, что перетаскивание: место — у раскладки, в
+    // пределах безопасной области.
+    HudLayout::ItemPlace p = layout_.itemPlaceAt(k, sz, r.x + dx, r.y + dy);
+    layout_.setItemPlace(k, p);
+    const Rect moved = layout_.item(k);
+    p = layout_.itemPlaceAt(k, sz, moved.x, moved.y);
+    layoutEdit.hudX[k] = p.dx;
+    layoutEdit.hudY[k] = p.dy;
+    syncHudItems();
+    // Фокус — за элементом: следующее нажатие A — по нему же.
+    ui_.setFocus(layout_.item(k));
 }
 
 void UiSystem::layoutResize(i32 dir) {
@@ -392,7 +414,22 @@ void UiSystem::drawButtonLayoutEditor() {
             drawDebugLine(0, "FPS 60", theme::TEXT_BODY, COL_YELLOW);
             drawDebugLine(1, "XYZ 0.0 64.0 0.0", theme::TEXT_LABEL, COL_WHITE);
         }
-        const int idx = ui_.pushInteractiveRect(r, [this, k]() { layoutSelectHud(k); });
+        const int idx = ui_.pushInteractiveRect(r, [this, k]() {
+            // С клавиатуры и геймпада нажатие берёт элемент: стрелки и
+            // крестовина двигают его, второе нажатие кладёт (3.5.6 —
+            // пальцем и мышью его тащат).
+            if (pressSource_ == PressSource::Pad || pressSource_ == PressSource::Keys)
+                layoutGrab_ = layoutSelHud == (i32)k ? !layoutGrab_ : true;
+            layoutSelectHud(k);
+        });
+        if (layoutGrab_ && selHud) {
+            const f32 g = layout_.dp(4.f);
+            if (k == HudLayout::ITEM_MINIMAP)
+                ui_.ring(r.x + r.w * 0.5f, r.y + r.h * 0.5f, r.w * 0.5f + g, r.w * 0.5f + g * 2.f, theme::Accent, 40);
+            else
+                ui_.rectOutline(r.x - g, r.y - g, r.w + g * 2.f, r.h + g * 2.f, layout_.dp(theme::STROKE_SELECTED_DP),
+                                theme::Accent);
+        }
         if (!hudDrag_.active && ui_.isInteractivePressed(idx) && ui_.hasActivePointer()) {
             hudDrag_.active = true;
             hudDrag_.item = k;

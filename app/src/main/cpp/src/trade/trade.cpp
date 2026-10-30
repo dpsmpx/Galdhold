@@ -188,7 +188,7 @@ const char* statusString(TradeResult r) {
         case TradeResult::NotEnoughStock:  return config::tr("Out of stock");
         case TradeResult::NotEnoughGold:   return config::tr("Not enough gold");
         case TradeResult::NotEnoughItems:  return config::tr("Not enough items");
-        case TradeResult::InventoryFull:   return config::tr("Inventory full");
+        case TradeResult::InventoryFull:   return config::tr("Bag full");
         case TradeResult::NotAllowed:      return config::tr("Not taken here");
         case TradeResult::NoRoom:          return config::tr("Storehouse full");
         case TradeResult::AlreadyOwned:    return config::tr("You already have it");

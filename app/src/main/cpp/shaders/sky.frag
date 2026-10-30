@@ -1,4 +1,11 @@
 #version 450
+// Точность объявлена ЯВНО, как в mob.frag. По умолчанию здесь и так всё
+// highp, но молча: в блоке камеры есть поля с highp, и glslc из NDK
+// (shaderc) на такое предупреждает, а сборка APK
+// (gradle/compile-shaders.gradle) считает предупреждение ошибкой.
+// Объявление ничего не меняет — SPIR-V тот же — и снимает вопрос.
+precision highp float;
+precision highp int;
 
 layout(set = 0, binding = 0) uniform CameraUbo {
     mat4 viewProj;

@@ -628,6 +628,16 @@ public:
     /// Карточка выбранного предмета и его ячейка в последнем кадре
     /// сумки (на экране, с прокруткой). Нулевая ширина — карточки нет.
     Rect inventoryCardRect() const { return invCard_; }
+    /// Кнопки карточки предмета последнего кадра: подпись и где.
+    struct CardButton { std::string label; Rect r; };
+    const std::vector<CardButton>& inventoryCardButtons() const { return invCardButtons_; }
+    /// Перенос с клавиатуры и геймпада (3.5.6): несут ли, откуда, сколько.
+    bool padCarryOn() const { return padCarry_.on; }
+    u32  padCarryFrom() const { return padCarry_.from; }
+    u16  padCarryCount() const { return padCarry_.count; }
+    /// Фокус — на зону r этого кадра, видимым (проверки и снимки:
+    /// фокус там, куда его привели бы стрелки).
+    void focusAt(const Rect& r) { ui_.setFocus(r); ui_.setFocusVisible(true); }
     /// Навыки: выбранный узел (номер SkillNodeId, -1 — нет), его
     /// карточка и кнопка «Изучить» в последнем кадре; ячейка узла по
     /// ветви и месту в ней — с прокруткой.
@@ -1131,14 +1141,18 @@ public:
         settingsScroll.clampOffset();
     }
 
-    /// Поле, которое сейчас набирают.
+    /// Поле, которое сейчас набирают: название метки, пока открыт её
+    /// редактор, иначе — поле экрана нового мира.
     TextEntry& activeField() {
+        if (markerEdit_.on) return markerEdit_.name;
         return newWorldField == WorldField::Name ? newWorldName : newWorldSeed;
     }
 
     // ---- Клавиатура компьютера в полях ввода (К5, W3) ----
     /// Набирают ли сейчас текст: тогда буквы — в поле, а не в игру.
-    bool textEntryActive() const { return screen == Screen::NewWorld; }
+    bool textEntryActive() const {
+        return screen == Screen::NewWorld || (screen == Screen::Map && markerEdit_.on);
+    }
     /// Набранный текст (UTF-8) — в поле, которое набирают; то, что
     /// не рисуется или не влезает, поле само отбрасывает.
     void typeText(const char* utf8);
@@ -1517,6 +1531,13 @@ public:
     void layoutRevert();
     /// «По умолчанию»: все кнопки на штатных местах и штатного размера.
     void layoutDefaults();
+    /// Взят ли элемент HUD с клавиатуры или геймпада (3.5.6): тогда
+    /// стрелки и крестовина двигают его, а не фокус; A или «назад» —
+    /// положить.
+    bool layoutGrabbed() const { return layoutGrab_; }
+    /// Сдвинуть выбранный элемент HUD на шаг LAYOUT_NUDGE_DP.
+    void layoutNudge(NavDir d);
+    static constexpr f32 LAYOUT_NUDGE_DP = 8.f;
     /// Элемент HUD `item` (cfg::HudItemSlot) — выбранным: «−» и «+»
     /// меняют его размер.
     void layoutSelectHud(u32 item);
@@ -1545,6 +1566,35 @@ public:
     /// Колесо мыши над картой крупно: масштаб к точке под курсором.
     /// false — курсор не над ней.
     bool mapWheel(f32 dy);
+
+    // ---- Свои метки на карте (ROADMAP 3.3.11) — для проверок ----
+    /// Метка игрока, как её нарисовали в последнем кадре: номер, где на
+    /// экране; rim — на ободе миникарты (метка за её краем).
+    struct PlayerMarkView { u32 number = 0; f32 x = 0.f, y = 0.f; f32 r = 0.f; bool rim = false; };
+    std::vector<PlayerMarkView> playerMarks(bool big) const;
+    /// Режим меток на карте крупно: кнопка «Метки» выделяет их и
+    /// включает создание и правку касанием (ответ автора 27 октября).
+    bool mapMarkersMode() const { return mapMarkers_; }
+    Rect mapMarkersButton() const;
+    /// Подсказка «нажмите в любое место…» была на экране в последнем кадре.
+    bool mapMarkersHintShown() const { return mapMarkersHint_; }
+    /// Редактор метки: открыт ли, новая ли метка, чья (номер), где.
+    bool markerEditorOn() const { return markerEdit_.on; }
+    bool markerEditorCreates() const { return markerEdit_.create; }
+    u32  markerEditorNumber() const { return markerEdit_.number; }
+    glm::ivec2 markerEditorAt() const { return markerEdit_.at; }
+    u8   markerEditorColor() const { return markerEdit_.color; }
+    /// Поля и кнопки редактора — где они в последнем кадре.
+    struct MarkerEditLayout {
+        Rect panel, name, ok, remove, cancel, keyboard;
+        std::array<Rect, map::MARKER_COLORS> colors{};
+        bool keyboardShown = false;
+    };
+    MarkerEditLayout markerEditLayout() const;
+    /// Стандартное название метки: «М<номер>» (буква — из таблицы строк).
+    static std::string markerDefaultName(u32 number);
+    /// Название метки на экране: своё или стандартное.
+    static std::string markerTitle(const map::Marker& m);
     /// Стики на карте крупно (3.5.6): x, y — левый (вправо, вперёд) ведёт
     /// карту, zoom — правый по вертикали (вниз — дальше), к середине.
     void mapStick(f32 x, f32 y, f32 zoom, f32 dt);
@@ -1661,6 +1711,27 @@ public:
                 // Открытая клавиатура прячется первой — экран остаётся.
                 if (newWorldKeyboard) newWorldKeyboard = false;
                 else closeToPrevious();
+                break;
+            case Screen::ButtonLayout:
+                // Взятый с геймпада элемент кладётся первым.
+                if (layoutGrab_) layoutGrab_ = false;
+                else closeToPrevious();
+                break;
+            case Screen::Inventory:
+                // Несомое с геймпада кладётся обратно первым.
+                if (padCarry_.on) padCarry_.on = false;
+                else closeToPrevious();
+                break;
+            case Screen::Map:
+                // Редактор метки закрывается первым, а перед ним — его
+                // клавиатура; карта остаётся.
+                if (markerEdit_.on && markerEdit_.keyboard) markerEdit_.keyboard = false;
+                else if (markerEdit_.on) markerEditorClose();
+                else {
+                    mapMarkers_ = false;
+                    markerPick_ = -1;
+                    closeToPrevious();
+                }
                 break;
             case Screen::Dialogue:
                 // Диалог закрывается действием, чтобы житель вышел из
@@ -1967,6 +2038,8 @@ private:
         f32  grabX = 0.f, grabY = 0.f;
     };
     HudDrag hudDrag_{};
+    /// Элемент HUD взят с клавиатуры или геймпада (layoutGrabbed).
+    bool layoutGrab_ = false;
     /// Метка карты, как её нарисовали в этом кадре: для касаний и
     /// наведения (шаги 5–6 ROADMAP 3.3.9).
     struct MapMarkHit {
@@ -2037,6 +2110,45 @@ private:
     /// Куда игрок смотрел по горизонтали в последний раз: глядя прямо
     /// вниз или вверх, направления нет — миникарта держит прежнее.
     glm::vec2 mapHeading_{ 0.f, -1.f };
+
+    // ---- Свои метки (ROADMAP 3.3.11) ----
+    bool mapMarkers_ = false;
+    bool mapMarkersHint_ = false;
+    std::vector<PlayerMarkView> minimapPlayerMarks_, bigMapPlayerMarks_;
+    /// Метка, чью подпись показывают вне режима меток (касание или
+    /// наведение мыши); -1 — никакой.
+    i64 markerPick_ = -1;
+    /// Редактор: новая метка в `at` или правка метки `number`. Название
+    /// набирается полем ввода — экранной клавиатурой игры или клавишами
+    /// компьютера (textEntryActive), как имя мира.
+    struct MarkerEditor {
+        bool on = false;
+        bool create = true;
+        u32 number = 0;
+        glm::ivec2 at{ 0 };
+        u8 color = 0;
+        TextEntry name;
+        bool keyboard = false;
+    };
+    MarkerEditor markerEdit_{};
+    /// Метка игрока под (x, y) на карте крупно — в пределах пальца; -1 — нет.
+    i64 playerMarkAt(f32 x, f32 y) const;
+    /// Открыть редактор: новой метки в колонке at или правки метки number.
+    void openMarkerCreate(glm::ivec2 at);
+    void openMarkerEdit(const map::Marker& m);
+    /// «Создать» / «Сохранить»: действием участника (Р3).
+    void markerEditorConfirm();
+    void markerEditorRemove();
+    void markerEditorClose() { markerEdit_.on = false; markerEdit_.keyboard = false; }
+    /// Знак метки игрока: кружок её цвета в тёмной кайме.
+    void drawPlayerMarker(f32 x, f32 y, f32 r, UiColor c);
+    /// Метки игрока на карте крупно и на миникарте.
+    void drawBigMapPlayerMarks(const map::KnownMap* km, const MapView& v, const Rect& area);
+    /// edge — край земли миникарты от середины, rimR — где на ободе
+    /// стоит север, northR — его радиус (метка — чуть меньше).
+    void drawMinimapPlayerMarks(const map::KnownMap* km, const MapView& v, f32 cx, f32 cy,
+                                f32 edge, f32 rimR, f32 northR);
+    void drawMarkerEditor();
     /// Сказать игре, что настройки поменялись.
     ///
     /// Раньше это был лямбда-объект на стеке drawSettingsScreen, и
@@ -2127,6 +2239,14 @@ private:
     static constexpr f32 SORT_BUTTON_W_DP = 96.f;
     Rect invSortTarget_{};
     Rect invCard_{};
+    std::vector<CardButton> invCardButtons_;
+    /// Перенос с клавиатуры и геймпада (3.5.6; ответ автора 28 октября
+    /// 2026 — вся игра с геймпада): «Переложить» и «Разделить» в
+    /// карточке берут вещь целиком или половину; следующая ячейка,
+    /// нажатая фокусом, — куда положить (тем же DragItem, что палец);
+    /// «назад» — отмена. Из сумки вещь не вынута, как и у пальца.
+    struct PadCarry { bool on = false; u32 from = 0; u16 count = 0; };
+    PadCarry padCarry_{};
     Rect skillCard_{};
     Rect skillLearn_{};
     Rect invSelCell_{};

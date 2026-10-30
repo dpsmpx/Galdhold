@@ -20,6 +20,7 @@
 #include "../ecs/stable_id.h"
 #include <array>
 #include <glm/glm.hpp>
+#include <string>
 
 namespace world { class ChunkManager; }
 
@@ -44,6 +45,9 @@ enum class ScreenActionKind : u8 {
     CloseDialogue,
     SpendAttributes,  ///< attrs — сколько очков в каждую из четырёх
     UnlockSkill,      ///< recipe — узел древа
+    AddMarker,        ///< at, text, color — своя метка на карте (3.3.11)
+    EditMarker,       ///< marker, text, color
+    RemoveMarker,     ///< marker
 };
 
 struct ScreenAction {
@@ -55,11 +59,17 @@ struct ScreenAction {
     u16 count  = 0;
     u64 target = ecs::NO_STABLE_ID;
     std::array<i8, 4> attrs{};
+    /// Метки на карте (map::Marker): номер, колонка, название, цвет.
+    u32 marker = 0;
+    glm::ivec2 at{ 0 };
+    std::string text;
+    u8 color = 0;
 };
 
 /// Что вышло. result — код своего вида: items::UseResult,
 /// crafting::CraftStatus, trade::TradeResult, world::EnchantResult;
-/// для остального — 1, если получилось.
+/// для AddMarker — номер новой метки + 1 (0 — не вышло); для
+/// остального — 1, если получилось.
 struct ScreenOutcome {
     ScreenActionKind kind = ScreenActionKind::UseItem;
     i32  result = 0;

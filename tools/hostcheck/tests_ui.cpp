@@ -5661,6 +5661,86 @@ void testItemCardBesideItsCell() {
 }
 
 // ------------------------------------------------------------
+// Карточка предмета говорит, что это за вещь (ROADMAP 3.3.2, решение
+// автора 28 октября 2026).
+//
+// По одному имени новичок не знал, зачем ему «руда» или «посох»:
+// у каждого предмета — строка `about` в items.toml, по-русски — своя,
+// в карточке — словами в ширину карточки, и карточка с самым длинным
+// описанием на малом экране не вылезает из подложки.
+// ------------------------------------------------------------
+void testItemCardSaysWhatItIs() {
+    group("сумка: в карточке — что это за вещь");
+
+    const RussianForTest ru;
+    u32 seen = 0, bad = 0;
+    const char* firstBad = nullptr;
+    u16 longest = items::ITEM_NONE;
+    size_t longestLen = 0;
+    for (u16 id = 1; id < items::ITEM_MAX_DEFS; ++id) {
+        const items::ItemDef& d = items::items().get(id);
+        if (!d.name) continue;
+        ++seen;
+        const bool has = d.about && d.about[0];
+        const std::string own = has ? config::tr(d.about) : std::string();
+        // Карточка компактная: описание — пара строк, а не абзац.
+        const bool ok = has && own != d.about && own.size() <= 160;
+        if (!ok) { ++bad; if (!firstBad) firstBad = d.name; }
+        if (ok && own.size() > longestLen) { longestLen = own.size(); longest = id; }
+    }
+    char m[200];
+    std::snprintf(m, sizeof(m), "у всех %u предметов — описание и его русский перевод%s%s",
+                  seen, firstBad ? "; нет у " : "", firstBad ? firstBad : "");
+    check(seen > 0 && bad == 0, m);
+    if (longest == items::ITEM_NONE) return;
+
+    // Слова описания — в карточке, по строкам, и карточка — в подложке.
+    struct Sz { i32 w, h, dpi; };
+    for (const Sz& sz : { Sz{ 1280, 720, 320 }, Sz{ 2400, 1080, 420 }, Sz{ 640, 360, 160 } }) {
+        UiRig rig(sz.w, sz.h, sz.dpi);
+        auto* inv = rig.pl.inventory();
+        if (!inv) { check(false, "у игрока нет сумки"); return; }
+        const u32 slot = items::INV_MAIN_OFFSET + 4;
+        items::ItemStack st;
+        st.itemId = longest;
+        st.count = 1;
+        inv->at(slot) = st;
+        rig.sys.screen = ui::Screen::Inventory;
+        rig.sys.selectedInvSlot = (i32)slot;
+        rig.frame();
+        std::vector<std::string> drawn;
+        rig.sys.setTextSink(&drawn);
+        rig.frame();
+        rig.sys.setTextSink(nullptr);
+
+        const std::string about = config::tr(items::items().get(longest).about);
+        std::string joined;
+        for (const std::string& s : drawn)
+            if (!s.empty() && about.find(s) != std::string::npos) joined += s + " ";
+        // Все слова описания нарисованы, и не одной строкой.
+        u32 lines = 0, missing = 0;
+        for (const std::string& s : drawn)
+            if (!s.empty() && s.size() >= 4 && about.find(s) != std::string::npos) ++lines;
+        size_t at = 0;
+        while (at < about.size()) {
+            const size_t sp = about.find(' ', at);
+            const std::string word = about.substr(at, sp == std::string::npos ? std::string::npos : sp - at);
+            if (!word.empty() && joined.find(word) == std::string::npos) ++missing;
+            if (sp == std::string::npos) break;
+            at = sp + 1;
+        }
+        const ui::Rect c = rig.sys.inventoryCardRect();
+        const ui::Rect sh = rig.sys.menuSheetRect();
+        const bool inside = c.w > 0.f && c.x >= sh.x - 0.5f && c.y >= sh.y - 0.5f &&
+                            c.x + c.w <= sh.x + sh.w + 0.5f && c.y + c.h <= sh.y + sh.h + 0.5f;
+        std::snprintf(m, sizeof(m), "%dx%d @%d: описание «%s» — строк %u, пропущено слов %u, "
+                      "карточка %s", sz.w, sz.h, sz.dpi, items::items().get(longest).name,
+                      lines, missing, inside ? "в подложке" : "вне подложки");
+        check(missing == 0 && lines >= 2 && inside, m);
+    }
+}
+
+// ------------------------------------------------------------
 // Сумка — компактным окном (решение автора, 3 октября 2026).
 //
 // Число ячеек постоянное, а окно было во весь экран: на мониторе сумка
@@ -8408,7 +8488,10 @@ void testSortButtonOnEveryScreen() {
     group("инвентарь: «Сортировать» есть на любом экране");
     char m[160];
     struct Sz { i32 w, h, dpi; };
-    const Sz sizes[] = { { 640, 360, 160 }, { 640, 360, 240 }, { 640, 360, 320 },
+    // 640x360 при 360 dpi — тесный: заголовок окна стал короче
+    // («BAG» вместо «INVENTORY», глоссарий 28 октября 2026), и при 320
+    // dpi кнопка теперь встаёт в строку заголовка.
+    const Sz sizes[] = { { 640, 360, 160 }, { 640, 360, 240 }, { 640, 360, 320 }, { 640, 360, 360 },
                          { 1280, 720, 320 }, { 2400, 1080, 420 } };
     bool fallbackSeen = false;
     for (const Sz& sz : sizes) {
@@ -12665,6 +12748,341 @@ void testMinimapAndMap() {
             check(std::string(config::tr(en)) != en, "уклад деревни на карте — по-русски");
         }
         config::L().setLanguage(savedCfg.language);
+    }
+    config::settings() = savedCfg;
+}
+
+// ------------------------------------------------------------
+// Вся игра с геймпада (ROADMAP 3.5.6; ответ автора 28 октября 2026):
+// что делали только пальцем или мышью — переложить и разделить вещь,
+// сдвинуть элемент HUD, выбрать место на карте, вид и дальность камеры, —
+// делается и кнопками.
+// ------------------------------------------------------------
+void testGamepadReachesEverything() {
+    group("геймпад: переложить и разделить, раскладка, карта, камера — без пальца");
+    const config::Settings savedCfg = config::settingsConst();
+    config::settings() = config::Settings{};
+    using ND = ui::UiSystem::NavDir;
+
+    UiRig rig(1600, 900, 400);
+    auto& sys = rig.sys;
+    auto* inv = rig.pl.inventory();
+    check(inv != nullptr, "сумка есть");
+    if (!inv) { config::settings() = savedCfg; return; }
+    inv->at(0) = items::ItemStack{};
+    inv->at(0).itemId = items::ITEM_STONE;
+    inv->at(0).count = 7;
+    sys.enterGame();
+    sys.openScreen(ui::Screen::Inventory);
+    rig.frame();
+    const auto grid = sys.inventoryLayout().bag;
+    // Нажать зону r кнопкой геймпада: фокус туда, A.
+    auto press = [&](const ui::Rect& r) {
+        sys.noteNavSource(ui::UiSystem::NavSource::Pad);
+        sys.focusAt(r);
+        sys.activateFocus();
+        rig.frame();
+    };
+    auto button = [&](const char* label, ui::Rect& out) {
+        for (const auto& b : sys.inventoryCardButtons())
+            if (b.label == label) { out = b.r; return true; }
+        return false;
+    };
+
+    // ---- Сумка: переложить целиком ----
+    press(grid.at(0));
+    ui::Rect mv{}, sp{};
+    check(button("MOVE", mv) && button("SPLIT", sp),
+          "в карточке с геймпада — «Переложить» и «Разделить»");
+    press(mv);
+    check(sys.padCarryOn() && sys.padCarryFrom() == 0 && sys.padCarryCount() == 7 &&
+              sys.inventoryCardRect().w == 0.f,
+          "«Переложить» — вещь несут целиком, карточка убрана");
+    press(grid.at(3));
+    check(!sys.padCarryOn() && inv->at(0).empty() && inv->at(3).itemId == items::ITEM_STONE &&
+              inv->at(3).count == 7,
+          "ячейка под фокусом — куда: стопка легла целиком");
+
+    // ---- Разделить, отмена «назад», разделить и положить ----
+    press(grid.at(3));
+    check(button("SPLIT", sp), "у стопки — «Разделить»");
+    press(sp);
+    check(sys.padCarryOn() && sys.padCarryCount() == 3, "«Разделить» — несут половину (семь — три)");
+    sys.onBackPressed();
+    rig.frame();
+    check(!sys.padCarryOn() && sys.screen == ui::Screen::Inventory && inv->at(3).count == 7,
+          "«назад» — несомое на месте, сумка открыта");
+    press(grid.at(3));
+    button("SPLIT", sp);
+    press(sp);
+    press(grid.at(5));
+    check(inv->at(3).count == 4 && inv->at(5).itemId == items::ITEM_STONE && inv->at(5).count == 3,
+          "разделённое легло: четыре и три");
+
+    // Ушёл из сумки не «назад», а крестиком или в игру — несомое не
+    // ждёт следующего открытия: первое же нажатие там переложило бы из
+    // ячейки, где, может, лежит уже другая вещь (находка проверяющего).
+    press(grid.at(5));
+    button("MOVE", mv);
+    press(mv);
+    check(sys.padCarryOn(), "взяли перед уходом");
+    sys.resetTo(ui::Screen::Hud);
+    rig.frame();
+    sys.openInventory();
+    rig.frame();
+    check(!sys.padCarryOn() && inv->at(5).count == 3, "вне сумки несомое отпущено и лежит на месте");
+
+    // Пальцем — перенос, кнопок нет. Касание игра отмечает так же
+    // (main.cpp, pointerInput) — до самого касания.
+    sys.pointerInput();
+    rig.tap([&] { return grid.at(3); });
+    ui::Rect none{};
+    check(sys.inventoryCardRect().w > 0.f && !button("MOVE", none),
+          "касанием «Переложить» в карточке нет — пальцем переносят");
+    sys.onBackPressed();
+    rig.frame();
+
+    // ---- Раскладка интерфейса: элемент HUD — кнопкой и крестовиной ----
+    sys.openButtonLayout();
+    rig.frame();
+    const ui::Rect mm0 = sys.layoutHudItem(ui::HudLayout::ITEM_MINIMAP);
+    press(mm0);
+    check(sys.layoutGrabbed(), "нажатие элемента HUD с геймпада берёт его");
+    sys.navigate(ND::Left);
+    sys.navigate(ND::Left);
+    rig.frame();
+    const ui::Rect mm1 = sys.layoutHudItem(ui::HudLayout::ITEM_MINIMAP);
+    check(mm1.x < mm0.x - 1.f && std::fabs(mm1.y - mm0.y) < 0.5f, "крестовина двигает взятое, а не фокус");
+    press(mm1);
+    check(!sys.layoutGrabbed(), "второе нажатие кладёт");
+    sys.navigate(ND::Left);
+    rig.frame();
+    check(std::fabs(sys.layoutHudItem(ui::HudLayout::ITEM_MINIMAP).x - mm1.x) < 0.5f,
+          "положенное стоит, крестовина снова ходит по фокусу");
+    press(sys.layoutHudItem(ui::HudLayout::ITEM_MINIMAP));
+    sys.onBackPressed();
+    check(!sys.layoutGrabbed() && sys.screen == ui::Screen::ButtonLayout, "«назад» кладёт взятое, экран остаётся");
+    press(sys.layoutHudItem(ui::HudLayout::ITEM_MINIMAP));
+    sys.resetTo(ui::Screen::Hud);
+    rig.frame();
+    sys.openButtonLayout();
+    rig.frame();
+    check(!sys.layoutGrabbed(), "вне раскладки взятое отпущено");
+    sys.onBackPressed();
+    rig.frame();
+
+    // ---- Карта: кнопка жмёт её середину ----
+    {
+        map::KnownMap km;
+        for (i32 cz = -40; cz <= 40; ++cz)
+            for (i32 cx = -40; cx <= 40; ++cx) km.setCell(cx, cz, map::mapColor(world::GRASS, 64));
+        rig.reg.add(rig.pl.entity(), std::move(km));
+    }
+    sys.resetTo(ui::Screen::Hud);
+    sys.openScreen(ui::Screen::Map);
+    rig.frame();
+    press(sys.mapMarkersButton());
+    check(sys.mapMarkersMode(), "кнопка «Метки» — с геймпада");
+    press(sys.mapScreenArea());
+    const glm::vec2 o = sys.mapOrigin();
+    check(sys.markerEditorOn() && sys.markerEditorCreates() &&
+              sys.markerEditorAt() == glm::ivec2((i32)std::floor(o.x), (i32)std::floor(o.y)),
+          "A на карте — метка в её середине, куда подвёл стик");
+    // Под редактором — крышка: крестовина ходит по его полям и кнопкам и
+    // не уводит фокус на карту, «Метки» и приближение под затемнением
+    // (находка проверяющего: там A открывал второй редактор поверх).
+    {
+        const ui::Rect under[] = { sys.mapScreenArea(), sys.mapMarkersButton(),
+                                   sys.mapZoomButton(true), sys.mapZoomButton(false) };
+        auto same = [](const ui::Rect& a, const ui::Rect& b) {
+            return std::fabs(a.x - b.x) < 0.5f && std::fabs(a.y - b.y) < 0.5f &&
+                   std::fabs(a.w - b.w) < 0.5f && std::fabs(a.h - b.h) < 0.5f;
+        };
+        int escaped = 0;
+        for (ND d : { ND::Down, ND::Down, ND::Right, ND::Right, ND::Down, ND::Down, ND::Left,
+                      ND::Left, ND::Up, ND::Up, ND::Up, ND::Up, ND::Right, ND::Down }) {
+            sys.navigate(d);
+            rig.frame();
+            for (const ui::Rect& u : under)
+                if (same(sys.focusRect(), u)) ++escaped;
+        }
+        check(escaped == 0 && sys.markerEditorOn(), "фокус не уходит под редактор метки");
+    }
+    sys.onBackPressed();
+    sys.onBackPressed();
+    rig.frame();
+
+    // ---- Камера и Select: проводка платформ и игры ----
+    const std::string ain = readSource("app/src/main/cpp/src/platform/android/android_input.cpp");
+    const std::string sdl = readSource("app/src/main/cpp/src/platform/sdl/sdl_platform.cpp");
+    check(ain.find("case AKEYCODE_BUTTON_SELECT: out = Key::PadSelect;") != std::string::npos &&
+              ain.find("case AKEYCODE_BACK:          out = Key::Back;") != std::string::npos &&
+              sdl.find("case SDL_GAMEPAD_BUTTON_BACK:           out = Key::PadSelect;") != std::string::npos,
+          "Select геймпада — своей клавишей: жест «Назад» на телефоне камеру не трогает");
+    const std::string game = readSource("app/src/main/cpp/src/main.cpp");
+    const usize sel = game.find("case Key::PadSelect:");
+    check(sel != std::string::npos &&
+              game.find("performAction(controls::Action::CameraView, true);", sel) != std::string::npos &&
+              game.find("player->zoomCamera(std::exp(padLook_.y * PAD_CAMERA_ZOOM_RATE * dt));") !=
+                  std::string::npos &&
+              game.find("case P::PadSelect:") != std::string::npos,
+          "в игре Select — вид камеры, с правым стиком — дальность; в меню — «назад»");
+    config::settings() = savedCfg;
+}
+
+// ------------------------------------------------------------
+// Свои метки игрока на карте (ROADMAP 3.3.11; поручение автора 25
+// октября 2026, ответ 27 октября): кнопка «Метки» выделяет их, меток
+// нет — подсказка, касание пустого места — новая метка, касание метки —
+// редактор; «Создать» без названия — «М<номер>» и белый; номера не
+// сдвигаются удалением; вне режима метки видны; на миникарте — на своём
+// месте или на ободе.
+// ------------------------------------------------------------
+void testPlayerMapMarkers() {
+    group("метки игрока на карте: кнопка, подсказка, создание, редактор, номера, миникарта");
+    const config::Settings savedCfg = config::settingsConst();
+    config::settings() = config::Settings{};
+
+    UiRig rig(2400, 1080, 420);
+    auto& sys = rig.sys;
+    const ecs::Entity pe = rig.pl.entity();
+    {
+        map::KnownMap km;
+        for (i32 cz = -40; cz <= 40; ++cz)
+            for (i32 cx = -40; cx <= 40; ++cx) km.setCell(cx, cz, map::mapColor(world::GRASS, 64));
+        rig.reg.add(pe, std::move(km));
+    }
+    // Другой участник со своей картой: чужие метки его не трогают (Р3).
+    const ecs::Entity other = rig.reg.create();
+    rig.reg.add(other, map::KnownMap{});
+    auto km = [&] { return rig.reg.get<map::KnownMap>(pe); };
+    sys.enterGame();
+    sys.openScreen(ui::Screen::Map);
+    rig.frame();
+
+    check(!sys.mapMarkersMode() && !sys.mapMarkersHintShown(), "карта открыта без режима меток и без подсказки");
+    rig.tap([&] { return sys.mapMarkersButton(); });
+    check(sys.mapMarkersMode() && sys.mapMarkersHintShown(),
+          "кнопка «Метки» — режим меток; меток нет — подсказка, как поставить");
+
+    // Касание пустого места — новая метка там, куда коснулись.
+    const ui::Rect a = sys.mapScreenArea();
+    const glm::vec2 tapAt{ a.x + a.w * 0.62f, a.y + a.h * 0.4f };
+    auto worldUnder = [&](glm::vec2 p) {
+        const glm::vec2 c{ a.x + a.w * 0.5f, a.y + a.h * 0.5f };
+        const f32 scale = a.h * 0.5f / sys.mapRange();
+        const glm::vec2 w = sys.mapOrigin() + (p - c) / scale;
+        return glm::ivec2((i32)std::floor(w.x), (i32)std::floor(w.y));
+    };
+    auto tapPoint = [&](glm::vec2 p) { rig.tap([p] { return ui::Rect{ p.x - 1.f, p.y - 1.f, 2.f, 2.f }; }); };
+    const glm::ivec2 expect = worldUnder(tapAt);
+    tapPoint(tapAt);
+    check(sys.markerEditorOn() && sys.markerEditorCreates() && sys.markerEditorNumber() == 0 &&
+              sys.markerEditorAt() == expect && sys.markerEditorColor() == 0,
+          "касание пустого места — редактор новой метки с номером 0, белой, там, куда коснулись");
+    check(sys.textEntryActive() && sys.markerEditLayout().keyboardShown,
+          "название набирают: касанием — клавиатура игры");
+    // «Назад» прячет клавиатуру, редактор остаётся.
+    sys.onBackPressed();
+    rig.frame();
+    check(sys.markerEditorOn() && !sys.markerEditLayout().keyboardShown, "«назад» сначала прячет клавиатуру");
+    rig.tap([&] { return sys.markerEditLayout().ok; });
+    check(!sys.markerEditorOn() && km()->markers.size() == 1 && km()->markers[0].number == 0 &&
+              km()->markers[0].name.empty() && km()->markers[0].color == 0 && km()->markers[0].at == expect,
+          "«Создать» без названия — метка 0, белая, со стандартным названием");
+    check(ui::UiSystem::markerTitle(km()->markers[0]) == ui::UiSystem::markerDefaultName(0) &&
+              ui::UiSystem::markerDefaultName(0) == "M0",
+          "стандартное название — «M0» (по-русски — «М0»)");
+    rig.frame();
+    check(!sys.mapMarkersHintShown() && sys.playerMarks(true).size() == 1, "метка на карте, подсказки больше нет");
+    check(rig.reg.get<map::KnownMap>(other)->markers.empty(), "у другого участника своих меток не прибавилось");
+
+    // Вторая — с названием и цветом.
+    const glm::vec2 tap2{ a.x + a.w * 0.35f, a.y + a.h * 0.65f };
+    tapPoint(tap2);
+    sys.onBackPressed();   // клавиатуру — прочь, печатают клавишами
+    sys.typeText("Шахта");
+    rig.tap([&] { return sys.markerEditLayout().colors[3]; });
+    check(sys.markerEditorColor() == 3, "кружок палитры — цвет метки");
+    rig.tap([&] { return sys.markerEditLayout().ok; });
+    check(km()->markers.size() == 2 && km()->markers[1].number == 1 && km()->markers[1].name == "Шахта" &&
+              km()->markers[1].color == 3,
+          "новая метка — номер 1, своё название и цвет");
+
+    // Касание метки — её редактор; «Удалить» — нет её.
+    auto markOnScreen = [&](u32 number, bool big, ui::UiSystem::PlayerMarkView& out) {
+        for (const auto& m : sys.playerMarks(big))
+            if (m.number == number) { out = m; return true; }
+        return false;
+    };
+    rig.frame();
+    ui::UiSystem::PlayerMarkView mv;
+    const bool shown0 = markOnScreen(0, true, mv);
+    tapPoint({ mv.x, mv.y });
+    check(shown0 && sys.markerEditorOn() && !sys.markerEditorCreates() && sys.markerEditorNumber() == 0,
+          "касание метки в режиме меток — её редактор");
+    rig.tap([&] { return sys.markerEditLayout().remove; });
+    check(!sys.markerEditorOn() && km()->markers.size() == 1 && !km()->marker(0), "«Удалить» убирает метку");
+
+    // Следующая — номер 2: удаление не сдвигает; стандартное — «M2».
+    tapPoint({ a.x + a.w * 0.5f + 40.f, a.y + a.h * 0.5f + 30.f });
+    rig.tap([&] { return sys.markerEditLayout().ok; });
+    check(km()->markers.size() == 2 && km()->markers.back().number == 2 &&
+              ui::UiSystem::markerTitle(km()->markers.back()) == "M2",
+          "после удаления новая метка — номер 2, «M2»");
+
+    // Правка: название и цвет.
+    rig.frame();
+    const bool shown1 = markOnScreen(1, true, mv);
+    tapPoint({ mv.x, mv.y });
+    // Клавиатура игры закрыта, поле берёт клавиши компьютера.
+    sys.typeKey(platform::KeyCode::Backspace);
+    sys.typeText("у");
+    rig.tap([&] { return sys.markerEditLayout().colors[5]; });
+    sys.typeKey(platform::KeyCode::Enter);
+    check(shown1 && !sys.markerEditorOn() && km()->marker(1) && km()->marker(1)->name == "Шахту" &&
+              km()->marker(1)->color == 5,
+          "правка метки: название и цвет; Enter — сохранить");
+
+    // Вне режима метки видны; касание — подпись, не редактор.
+    rig.tap([&] { return sys.mapMarkersButton(); });
+    check(!sys.mapMarkersMode() && sys.playerMarks(true).size() == 2, "вне режима меток метки на карте видны");
+    rig.frame();
+    markOnScreen(2, true, mv);
+    tapPoint({ mv.x, mv.y });
+    check(!sys.markerEditorOn(), "вне режима касание метки редактор не открывает");
+
+    // «Отмена» ничего не меняет.
+    rig.tap([&] { return sys.mapMarkersButton(); });
+    tapPoint({ a.x + a.w * 0.2f, a.y + a.h * 0.25f });
+    // Новая метка открывается с клавиатурой игры: при ней — только поле
+    // и «готово»; «Отмена» — когда клавиатура убрана.
+    sys.onBackPressed();
+    rig.frame();
+    rig.tap([&] { return sys.markerEditLayout().cancel; });
+    check(!sys.markerEditorOn() && km()->markers.size() == 2, "«Отмена» — метки как были");
+
+    // ---- Миникарта: близкая — на месте, далёкая — на ободе ----
+    {
+        player::ScreenAction add;
+        add.kind = player::ScreenActionKind::AddMarker;
+        add.at = { 4000, 0 };   // далеко на востоке
+        player::perform({ rig.reg, rig.wd }, rig.pl, add);
+        add.at = { 6, -6 };     // рядом
+        player::perform({ rig.reg, rig.wd }, rig.pl, add);
+        sys.onBackPressed();
+        rig.frame();
+        check(sys.screen == ui::Screen::Hud, "«назад» с карты — в игру");
+        const ui::Rect mm = sys.layout().minimap();
+        const glm::vec2 c{ mm.x + mm.w * 0.5f, mm.y + mm.h * 0.5f };
+        ui::UiSystem::PlayerMarkView nearM, farM;
+        const bool hasNear = markOnScreen(4, false, nearM), hasFar = markOnScreen(3, false, farM);
+        const f32 dFar = glm::length(glm::vec2(farM.x, farM.y) - c);
+        check(hasNear && !nearM.rim && glm::length(glm::vec2(nearM.x, nearM.y) - c) < mm.w * 0.3f,
+              "на миникарте близкая метка — на своём месте");
+        check(hasFar && farM.rim && dFar > mm.w * 0.5f * 0.7f && dFar < mm.w * 0.5f,
+              "далёкая — на ободе, как север");
+        check(farM.r > 0.f && farM.r < mm.w * 0.5f * 0.12f, "знак метки на миникарте — небольшой");
     }
     config::settings() = savedCfg;
 }

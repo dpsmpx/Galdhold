@@ -104,6 +104,9 @@ enum class BuffAttr : u8 {
 struct ItemDef {
     const char*  name;
     const char*  description;
+    /// Что это за вещь — одной фразой (поле about; английский текст —
+    /// ключ перевода). Есть у каждого предмета (ROADMAP 3.3.2).
+    const char*  about;
     ItemCategory category;
     ItemRarity   rarity;
 
@@ -418,6 +421,8 @@ private:
     std::string names_[ITEM_MAX_DEFS];
     /// История предмета (поле story): строки через перевод строки.
     std::string stories_[ITEM_MAX_DEFS];
+    /// Описание одной фразой (поле about).
+    std::string abouts_[ITEM_MAX_DEFS];
 
     /// Таблица block → item: свой блок предмета-блока и also_from.
     u16 blockToItem_[world::BLOCK_COUNT] = {};

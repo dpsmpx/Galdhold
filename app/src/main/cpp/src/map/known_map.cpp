@@ -13,7 +13,9 @@
 #include "../world/terrain.h"
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -388,6 +390,75 @@ bool nearestUntold(const KnownMap* km, u64 seed, const world::TerrainGenerator& 
 // запуску разный, а одинаковое знание должно писаться одинаково), каждая
 // — сериями одинаковых ячеек: неоткрытое и вода идут длинными кусками.
 
+std::string cleanMarkerName(const std::string& s) {
+    std::string out;
+    for (usize i = 0; i < s.size();) {
+        const u8 c = (u8)s[i];
+        // Длина символа по первому байту; битый — пропускается.
+        const usize len = c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : (c >> 3) == 30 ? 4 : 0;
+        if (len == 0 || i + len > s.size()) { ++i; continue; }
+        bool whole = true;
+        for (usize k = 1; k < len; ++k) whole = whole && ((u8)s[i + k] >> 6) == 2;
+        if (!whole) { ++i; continue; }
+        if (len == 1 && (c < 0x20 || c == 0x7F)) { ++i; continue; }
+        if (out.size() + len > MARKER_NAME_MAX) break;
+        out.append(s, i, len);
+        i += len;
+    }
+    const usize b = out.find_first_not_of(' ');
+    if (b == std::string::npos) return {};
+    return out.substr(b, out.find_last_not_of(' ') - b + 1);
+}
+
+namespace {
+// Колонка в пределах карты. Без std::abs: модуль INT32_MIN не
+// определён (на деле — отрицательный), и такая метка из подобранного
+// файла или чужой команды прошла бы проверку (находка проверяющего).
+bool markerCoordOk(glm::ivec2 at) {
+    return at.x >= -MARKER_COORD_MAX && at.x <= MARKER_COORD_MAX &&
+           at.y >= -MARKER_COORD_MAX && at.y <= MARKER_COORD_MAX;
+}
+} // namespace
+
+const Marker* KnownMap::marker(u32 number) const {
+    for (const Marker& m : markers)
+        if (m.number == number) return &m;
+    return nullptr;
+}
+
+bool KnownMap::addMarker(glm::ivec2 at, const std::string& name, u8 color, u32* number) {
+    if (markers.size() >= MARKERS_MAX || color >= MARKER_COLORS || nextMarker == UINT32_MAX) return false;
+    if (!markerCoordOk(at)) return false;
+    Marker m;
+    m.number = nextMarker++;
+    m.name = cleanMarkerName(name);
+    m.color = color;
+    m.at = at;
+    markers.push_back(std::move(m));
+    if (number) *number = markers.back().number;
+    return true;
+}
+
+bool KnownMap::editMarker(u32 number, const std::string& name, u8 color) {
+    if (color >= MARKER_COLORS) return false;
+    for (Marker& m : markers)
+        if (m.number == number) {
+            m.name = cleanMarkerName(name);
+            m.color = color;
+            return true;
+        }
+    return false;
+}
+
+bool KnownMap::removeMarker(u32 number) {
+    for (usize i = 0; i < markers.size(); ++i)
+        if (markers[i].number == number) {
+            markers.erase(markers.begin() + (std::ptrdiff_t)i);
+            return true;
+        }
+    return false;
+}
+
 void write(save::ByteWriter& w, const KnownMap& m) {
     w.varU32((u32)m.places.size());
     for (const KnownPlace& k : m.places) {
@@ -416,6 +487,16 @@ void write(save::ByteWriter& w, const KnownMap& m) {
             w.writeU16(t[i]);
             i = j;
         }
+    }
+    // Свои метки (3.3.11).
+    w.varU32(m.nextMarker);
+    w.varU32((u32)m.markers.size());
+    for (const Marker& mk : m.markers) {
+        w.varU32(mk.number);
+        w.str(mk.name);
+        w.writeU8(mk.color);
+        w.writeI32(mk.at.x);
+        w.writeI32(mk.at.y);
     }
 }
 
@@ -465,6 +546,23 @@ bool read(save::ByteReader& r, KnownMap& m) {
             m.bounds.cz1 = std::max(m.bounds.cz1, cz);
         }
         if (!m.tiles.emplace(KnownMap::tileKey(tx, tz), std::move(t)).second) return false;
+    }
+    // Свои метки: номера по возрастанию и меньше следующего, название и
+    // цвет — в пределах, что ставит addMarker.
+    u32 markers = 0;
+    if (!r.varU32v(m.nextMarker) || !r.varU32v(markers) || markers > MARKERS_MAX) return false;
+    m.markers.reserve(markers);
+    for (u32 i = 0; i < markers; ++i) {
+        Marker mk;
+        if (!r.varU32v(mk.number) || !r.strv(mk.name) || !r.u8v(mk.color) || !r.i32v(mk.at.x) ||
+            !r.i32v(mk.at.y))
+            return false;
+        if (mk.number >= m.nextMarker || (!m.markers.empty() && mk.number <= m.markers.back().number))
+            return false;
+        if (mk.color >= MARKER_COLORS || mk.name.size() > MARKER_NAME_MAX || cleanMarkerName(mk.name) != mk.name)
+            return false;
+        if (!markerCoordOk(mk.at)) return false;
+        m.markers.push_back(std::move(mk));
     }
     return r.ok();
 }
