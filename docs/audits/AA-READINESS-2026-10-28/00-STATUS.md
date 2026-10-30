@@ -199,8 +199,8 @@
 | 4 | GAP-UI | экраны главного меню, миров и сохранений, карта, HUD, пауза, разговор и торговля (UIC §2); понятность сумки, ремесла, книги, навыков, журнала заданий (UXF) | Opus high | завершено |
 | 5 | GAP-COMBAT | `boss_profile.cpp`, `weapon.cpp`, `updateGarrison`, логова и засады, «деревня в беде» (COMBAT §2) | Opus xhigh | завершено |
 | 6 | GAP-WORLD | обстановка интерьеров, раскладка подземелья, дороги и мосты, станки (WSTR §2); `gen_layers`, `flora_kinds`, `earthworks`, трассировка рек (WGEN §2) | Opus xhigh | завершено |
-| 7 | GAP-ANDROID | `android_window`, `android_services`, `android_clipboard`, `android_file_picker`, `android_input`, `system_info` (PLAT §2) | Opus high | идёт |
-| 8 | VAL2 | запросы на запуск из разделов 7 отчётов после VAL (WSTR … DOC-*) и невыполненные из `agents/VAL.md` §7 — сначала к S1/S2 | Opus high | ждёт |
+| 7 | GAP-ANDROID | `android_window`, `android_services`, `android_clipboard`, `android_file_picker`, `android_input`, `system_info` (PLAT §2) | Opus high | завершено |
+| 8 | VAL2 | запросы на запуск из разделов 7 отчётов после VAL (WSTR … DOC-*) и невыполненные из `agents/VAL.md` §7 — сначала к S1/S2 | Opus high | идёт |
 | 9 | VIS | осмотр снимков VAL и VAL2 | Opus high | ждёт |
 
 ### Инструменты аудита подняты в этой сессии (30 октября)
