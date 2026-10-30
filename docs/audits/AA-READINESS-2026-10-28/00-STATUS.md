@@ -194,8 +194,8 @@
 | № | ID | что | модель | состояние |
 |---|---|---|---|---|
 | 1 | VER-S1 | S1: SAVE-003, SAVE-014, INTEG-004; связанные подозрения платформы PLAT-001, PLAT-003 | Opus xhigh | завершено |
-| 2 | VER-WORLD | S2 мира и состояния без проверки запуском: ARCH-001, ARCH-004, WRT-001, WRT-004, COMBAT-007, SAVE-004, SIM-001 | Opus xhigh | идёт |
-| 3 | VER-PLAY | S2 игровых систем без проверки запуском: INTEG-001, NPC-001, NPC-008, SETL-001, SETL-004, COMBAT-001, COMBAT-005, COMBAT-013, QUEST-001, LOOP-001 | Opus xhigh | ждёт |
+| 2 | VER-WORLD | S2 мира и состояния без проверки запуском: ARCH-001, ARCH-004, WRT-001, WRT-004, COMBAT-007, SAVE-004, SIM-001 | Opus xhigh | завершено |
+| 3 | VER-PLAY | S2 игровых систем без проверки запуском: INTEG-001, NPC-001, NPC-008, SETL-001, SETL-004, COMBAT-001, COMBAT-005, COMBAT-013, QUEST-001, LOOP-001 | Opus xhigh | идёт |
 | 4 | GAP-UI | экраны главного меню, миров и сохранений, карта, HUD, пауза, разговор и торговля (UIC §2); понятность сумки, ремесла, книги, навыков, журнала заданий (UXF) | Opus high | ждёт |
 | 5 | GAP-COMBAT | `boss_profile.cpp`, `weapon.cpp`, `updateGarrison`, логова и засады, «деревня в беде» (COMBAT §2) | Opus xhigh | ждёт |
 | 6 | GAP-WORLD | обстановка интерьеров, раскладка подземелья, дороги и мосты, станки (WSTR §2); `gen_layers`, `flora_kinds`, `earthworks`, трассировка рек (WGEN §2) | Opus xhigh | ждёт |
