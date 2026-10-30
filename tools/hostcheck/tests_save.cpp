@@ -1437,6 +1437,15 @@ void testWorldsMenuCreateAndTransfer() {
               "файл загружен обратно");
         check(to.exists() && save::catalogFiles(to.path()) == save::catalogFiles(from.path()),
               "и в слоте — тот же каталог: манифест и все части");
+        // В занятый слот — нет: загрузка стёрла бы мир без вопроса
+        // (аудит AA-готовности, SAVE-014: ответ выбора файла приходил в
+        // чужой запуск и ложился в П1С1).
+        {
+            const auto beforeFiles = save::catalogFiles(to.path());
+            check(save::importSlot(outPath, to) == save::TransferStatus::TargetBusy &&
+                      save::catalogFiles(to.path()) == beforeFiles,
+                  "в занятый слот файл не ложится, мир в нём не тронут");
+        }
 
         save::SlotMeta back;
         check(mgr.peekMeta(to, back) == save::SaveStatus::Ok, "метаданные читаются");
@@ -2086,6 +2095,20 @@ void testContinueLastWorldAndFilePicker() {
         check(cpp.find(want) != std::string::npos &&
               cpp.find("sys::onFilePicked(") != std::string::npos,
               "нативная функция названа ровно так, как ждёт Java, и отдаёт путь движку");
+        // Ответ без запроса этого запуска не берётся (SAVE-014): ни
+        // платформой, ни игрой.
+        {
+            const std::string picker =
+                readSource("app/src/main/cpp/src/platform/android/android_file_picker.cpp");
+            const std::string mainSrc = readSource("app/src/main/cpp/src/main.cpp");
+            const usize on = picker.find("void onFilePicked(const char* path) {");
+            check(on != std::string::npos &&
+                      picker.find("if (!gPending) {", on) < picker.find("gPickedPath = path;", on),
+                  "ответ выбора файла без запроса этого процесса отбрасывается");
+            check(mainSrc.find("if (!importInto.requested) {") != std::string::npos &&
+                      mainSrc.find("importInto = { p, s, true };") != std::string::npos,
+                  "игра кладёт выбранный файл, только если сама его просила");
+        }
 
         // И манифест обязан объявлять ЭТОТ класс, иначе система
         // запустит голую NativeActivity, в которой метода нет.

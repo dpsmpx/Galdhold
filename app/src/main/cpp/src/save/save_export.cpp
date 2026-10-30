@@ -97,6 +97,7 @@ const char* transferStatusString(TransferStatus s) {
         case TransferStatus::WriteError: return "файл не записан";
         case TransferStatus::BadFile:    return "это не мир";
         case TransferStatus::TooLarge:   return "мир больше предела";
+        case TransferStatus::TargetBusy: return "слот занят";
         default:                         return "?";
     }
 }
@@ -180,6 +181,10 @@ TransferStatus exportSlot(const SaveSlot& slot, const std::string& dir,
 }
 
 TransferStatus importSlot(const std::string& file, const SaveSlot& slot) {
+    // Только в пустой слот: в занятый загрузка стёрла бы мир без
+    // вопроса (SAVE-014) — выбор слота мог устареть, пока шёл выбор
+    // файла, а ответ системного диалога — прийти в другой запуск.
+    if (slot.occupied()) return TransferStatus::TargetBusy;
     std::vector<u8> raw;
     bool tooBig = false;
     if (!readWhole(file, raw, EXPORT_MAX_BYTES, &tooBig))

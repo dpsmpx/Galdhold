@@ -19,6 +19,10 @@ enum class TransferStatus : u8 {
     WriteError,
     BadFile,      ///< это не сейв: не тот магический номер или версия
     TooLarge,     ///< больше EXPORT_MAX_BYTES: такой не выгружают и не загружают
+    /// В слоте уже лежит мир — загрузка в него стёрла бы его без
+    /// вопроса (аудит AA-готовности, SAVE-014). Загружают только в
+    /// пустой слот.
+    TargetBusy,
 };
 
 const char* transferStatusString(TransferStatus s);

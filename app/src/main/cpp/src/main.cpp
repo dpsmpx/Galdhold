@@ -441,8 +441,10 @@ struct Engine final : platform::App, game::WorldSession {
     /// Нужен только там, где системного диалога нет вовсе.
     u32 importPick = 0;
 
-    /// В какой слот ляжет мир, который сейчас выбирают.
-    struct ImportTarget { u32 profile = 0; u32 slot = 0; };
+    /// В какой слот ляжет мир, который сейчас выбирают. requested — этот
+    /// запуск сам открыл выбор: файл, пришедший без запроса, никуда не
+    /// ложится (SAVE-014).
+    struct ImportTarget { u32 profile = 0; u32 slot = 0; bool requested = false; };
     ImportTarget importInto{};
 
     /// Профиль слота, который продолжаем при запуске; -1 — начинаем
@@ -867,8 +869,9 @@ struct Engine final : platform::App, game::WorldSession {
             // было вовсе, — и файлы перебирались по кругу: игрок
             // клал мир в единственную известную игре папку и жал
             // кнопку, пока не попадётся нужный.
-            importInto = { p, s };
+            importInto = { p, s, true };
             if (services_.openFilePicker()) return;
+            importInto.requested = false;
 
             // Диалога нет (активность без выбора файла) —
             // берём первый файл из общего каталога. Не изящно, зато
@@ -1896,6 +1899,28 @@ struct Engine final : platform::App, game::WorldSession {
         ++importPick;
     }
 
+    /// Ответ системного диалога выбора файла — из потока Java, забирается
+    /// здесь. Отменил выбор — запроса больше нет, и опоздавший ответ уже
+    /// никуда не ляжет. «Ждёт ли» — до того, как забрать: ответ мог
+    /// прийти между двумя вопросами.
+    void pollPicked() {
+        const bool pending = services_.filePickerPending();
+        const std::string picked = services_.takePickedFile();
+        if (!picked.empty()) takePicked(picked);
+        else if (!pending) importInto.requested = false;
+    }
+
+    /// Файл из системного диалога: ложится туда, куда этот запуск его
+    /// просил, — и только раз (SAVE-014).
+    void takePicked(const std::string& file) {
+        if (!importInto.requested) {
+            LOGW("выбор файла: пришёл без запроса — не загружаем");
+            return;
+        }
+        importInto.requested = false;
+        applyImport(file, importInto.profile, importInto.slot);
+    }
+
     /// Положить выбранный файл в слот и сказать об этом игроку.
     void applyImport(const std::string& file, u32 p, u32 s) {
         const auto st = save::importSlot(file, saveMgr.slots().slot(p, s));
@@ -2574,9 +2599,7 @@ struct Engine final : platform::App, game::WorldSession {
         // Мир из системного диалога выбирают теперь именно отсюда —
         // из списка миров в главном меню.
         {
-            const std::string picked = services_.takePickedFile();
-            if (!picked.empty())
-                applyImport(picked, importInto.profile, importInto.slot);
+            pollPicked();
         }
 
         syncPadButtons(!ui->padButtonsWanted());
@@ -3037,9 +3060,7 @@ struct Engine final : platform::App, game::WorldSession {
         // и ждёт, пока его заберут. Забираем здесь: игровой цикл —
         // единственное место, где можно трогать сейвы.
         {
-            const std::string picked = services_.takePickedFile();
-            if (!picked.empty())
-                applyImport(picked, importInto.profile, importInto.slot);
+            pollPicked();
         }
 
         const auto& s = cfg::settingsConst();

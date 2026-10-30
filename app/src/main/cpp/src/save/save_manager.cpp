@@ -46,6 +46,7 @@ config::StrKey transferText(TransferStatus st) {
         case TransferStatus::ReadError:  return StrKey::Transfer_ReadError;
         case TransferStatus::WriteError: return StrKey::Transfer_WriteError;
         case TransferStatus::TooLarge:   return StrKey::Transfer_TooLarge;
+        case TransferStatus::TargetBusy: return StrKey::Transfer_TargetBusy;
         case TransferStatus::BadFile:
         case TransferStatus::Ok:         break;
     }
