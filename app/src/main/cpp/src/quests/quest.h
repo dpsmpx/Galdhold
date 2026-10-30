@@ -12,6 +12,12 @@ namespace items { struct Inventory; }
 
 namespace quests {
 
+/// Сколько заданий одновременно в журнале. Одно число на игру и на
+/// сохранение (аудит AA-готовности, SAVE-003): журнал больше не берёт,
+/// читатель сохранения больше не примет — и записанное всегда
+/// читается.
+constexpr u32 ACTIVE_QUESTS_MAX = 256;
+
 /// Журнал квестов. Один на игрока.
 struct QuestLog {
     /// Активные квесты (не завершённые). Завершённые удаляются.
@@ -30,8 +36,10 @@ struct QuestLog {
     /// шестьдесят четыре байта.
     std::vector<Quest> history;
 
-    /// API — вызывается из логики игрока и NPC.
-    void addActive(ecs::Entity quest);
+    /// API — вызывается из логики игрока и NPC. Полный журнал
+    /// (ACTIVE_QUESTS_MAX) не берёт — false; уже взятое — true.
+    bool addActive(ecs::Entity quest);
+    bool full() const { return activeQuests.size() >= ACTIVE_QUESTS_MAX; }
     void removeActive(ecs::Entity quest);
     void addHistory(const Quest& q);
     void clear();

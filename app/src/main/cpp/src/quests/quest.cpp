@@ -36,9 +36,11 @@ void ensureQuestIdAbove(u32 id) {
                                                    std::memory_order_relaxed)) {}
 }
 
-void QuestLog::addActive(ecs::Entity quest) {
-    for (auto e : activeQuests) if (e == quest) return;
+bool QuestLog::addActive(ecs::Entity quest) {
+    for (auto e : activeQuests) if (e == quest) return true;
+    if (full()) return false;
     activeQuests.push_back(quest);
+    return true;
 }
 
 void QuestLog::removeActive(ecs::Entity quest) {

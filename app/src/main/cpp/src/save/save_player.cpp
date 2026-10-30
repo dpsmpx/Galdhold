@@ -260,15 +260,20 @@ void serializePlayer(ByteWriter& w, ecs::Registry& reg, ecs::Entity player) {
         // записей, сколько обещано: не найдя их, он уходит в данные
         // истории, репутации и всего, что записано следом. Сейв
         // разъезжается целиком, и виновата одна пропущенная запись.
+        // Предел — тот же, что у чтения (quests::ACTIVE_QUESTS_MAX):
+        // журнал его и так не переходит, а записанное сверх него не
+        // прочиталось бы (SAVE-003).
         u32 activeCount = 0;
         for (auto qe : ql->activeQuests)
-            if (reg.get<quests::Quest>(qe)) ++activeCount;
+            if (reg.get<quests::Quest>(qe) && activeCount < quests::ACTIVE_QUESTS_MAX) ++activeCount;
 
         w.varU32(activeCount);
+        u32 written = 0;
         for (auto qe : ql->activeQuests) {
             auto* q = reg.get<quests::Quest>(qe);
-            if (!q) continue;
+            if (!q || written >= activeCount) continue;
             writeQuest(w, *q);
+            ++written;
         }
 
         // История пишется тем же кодом, что и активные задания: это
@@ -536,7 +541,7 @@ bool deserializePlayer(ByteReader& r, ecs::Registry& reg, ecs::Entity player) {
 
                 u32 activeCount = 0;
                 if (!r.varU32v(activeCount)) return false;
-                if (activeCount > 256) return false;
+                if (activeCount > quests::ACTIVE_QUESTS_MAX) return false;
 
                 for (u32 i = 0; i < activeCount; ++i) {
                     quests::Quest q{};

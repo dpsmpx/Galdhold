@@ -7,6 +7,7 @@
 #include "../combat/components.h"
 #include "../core/log.h"
 
+#include <algorithm>
 #include <vector>
 
 namespace save {
@@ -145,21 +146,42 @@ bool deserializeInventory(ByteReader& r, ecs::Registry& reg, ecs::Entity player)
 void serializePickups(ByteWriter& w, ecs::Registry& reg) {
     auto& pool = reg.pool<items::ItemPickup>();
 
-    // Сначала считаем, потом пишем: цикл ниже пропускает предметы без
-    // положения в мире, а число записей уже было бы объявлено. Читатель
-    // верит числу — и вычитывает за границу своих данных.
-    u32 count = 0;
+    // Что пишется — выбирается до записи: число объявляется первым, и
+    // читатель ему верит. Не больше PICKUPS_SAVE_MAX — того же предела,
+    // что у чтения (SAVE-003): сверх него не пишется то, что истлеет
+    // первым, а узелки смерти (`waits`, бессрочные) — первыми. Без
+    // положения в мире предмет не пишется вовсе.
+    struct Pick { ecs::Entity e; bool waits; f32 life; };
+    std::vector<Pick> picks;
+    picks.reserve(pool.size());
     for (usize i = 0; i < pool.size(); ++i) {
-        ecs::Entity e = pool.entityAt((u32)i);
-        if (pool.get(e) && reg.get<Transform>(e)) ++count;
+        const ecs::Entity e = pool.entityAt((u32)i);
+        const auto* p = pool.get(e);
+        if (p && reg.get<Transform>(e)) picks.push_back({ e, p->waits, p->lifeRemaining });
     }
-    w.varU32(count);
+    if (picks.size() > PICKUPS_SAVE_MAX) {
+        // Порядок внутри реестра не меняется: только кого оставить.
+        std::vector<Pick> order = picks;
+        std::stable_sort(order.begin(), order.end(), [](const Pick& a, const Pick& b) {
+            if (a.waits != b.waits) return a.waits;
+            return a.life > b.life;
+        });
+        order.resize(PICKUPS_SAVE_MAX);
+        std::vector<u32> keep;
+        keep.reserve(order.size());
+        for (const Pick& k : order) keep.push_back(k.e.id);
+        std::sort(keep.begin(), keep.end());
+        std::erase_if(picks, [&](const Pick& k) {
+            return !std::binary_search(keep.begin(), keep.end(), k.e.id);
+        });
+        LOGW("Сохранение: предметов на земле %u — записаны %u (узелки смерти и свежие)",
+             (unsigned)pool.size(), (unsigned)picks.size());
+    }
+    w.varU32((u32)picks.size());
 
-    for (usize i = 0; i < pool.size(); ++i) {
-        ecs::Entity e = pool.entityAt((u32)i);
-        auto* p  = pool.get(e);
-        auto* tf = reg.get<Transform>(e);
-        if (!p || !tf) continue;
+    for (const Pick& k : picks) {
+        auto* p  = pool.get(k.e);
+        auto* tf = reg.get<Transform>(k.e);
 
         w.writeF32(tf->position.x);
         w.writeF32(tf->position.y);
@@ -193,7 +215,7 @@ bool deserializePickups(ByteReader& r, ecs::Registry& reg) {
 
     u32 count = 0;
     if (!r.varU32v(count)) return false;
-    if (count > 2000) return false;
+    if (count > PICKUPS_SAVE_MAX) return false;
     std::vector<SavedPickup> saved;
     saved.reserve(count);
 

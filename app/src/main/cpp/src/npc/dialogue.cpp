@@ -691,6 +691,25 @@ bool applyChoice(ecs::Registry& reg,
         if (q->state != quests::QuestState::Available) {
             dlg.active = false; return false;
         }
+        // Журнал полон (quests::ACTIVE_QUESTS_MAX) — житель так и
+        // говорит, а задание остаётся предложенным: сдаст игрок что-то —
+        // возьмёт. Иначе журнал рос бы без предела, а сохранение с ним
+        // больше не читалось бы (аудит AA-готовности, SAVE-003).
+        if (const auto* full = reg.get<quests::QuestLog>(dlg.playerEntity); full && full->full()) {
+            DialogueNode reply{};
+            reply.id = STORY_REPLY_NODE;
+            reply.text = config::tr("You already carry plenty of work. Finish something first, "
+                                    "then come back.");
+            DialogueChoice bye{};
+            bye.text   = config::tr("Farewell.");
+            bye.action = DialogueAction::EndDialogue;
+            reply.choices.push_back(bye);
+            std::erase_if(dlg.nodes, [](const DialogueNode& n) { return n.id == STORY_REPLY_NODE; });
+            dlg.nodes.push_back(std::move(reply));
+            dlg.currentNodeId = STORY_REPLY_NODE;
+            dlg.highlightedChoice = -1;
+            return true;
+        }
 
         // «Доставь»: вещь — со склада деревни в сумку (решение автора
         // 22 октября 2026). Склад с тех пор, как задание предложили,

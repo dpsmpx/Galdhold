@@ -256,7 +256,7 @@ ecs::Entity offerFirstSteps(ecs::Registry& reg,
 
     const ecs::Entity qe = reg.create();
     reg.add(qe, q);
-    log->addActive(qe);
+    if (!log->addActive(qe)) { reg.destroy(qe); return {}; }
     LOGI("First steps: %s", questTitle(q).c_str());
     return qe;
 }
@@ -281,7 +281,8 @@ ecs::Entity offerResonanceTrial(ecs::Registry& reg, ecs::Entity player, u64 give
     q.tmpl.requiredCount = 1;
     const ecs::Entity qe = reg.create();
     reg.add(qe, q);
-    log->addActive(qe);
+    // Полный журнал — испытания нет, пока что-нибудь не сдано.
+    if (!log->addActive(qe)) { reg.destroy(qe); return {}; }
     LOGI("Resonance trial: %s", questTitle(q).c_str());
     return qe;
 }

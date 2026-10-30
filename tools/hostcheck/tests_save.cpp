@@ -6,6 +6,7 @@
 // ============================================================
 #include "tests_common.h"
 #include "config/settings_sweep.h"
+#include <algorithm>
 #include <fstream>
 #include <iterator>
 
@@ -441,6 +442,103 @@ void testVillageDeedSurvivesSave() {
 // напрямую, потому что прочитанный обратно предмет — единственное,
 // что игрок увидит, вернувшись в игру.
 // ------------------------------------------------------------
+// ------------------------------------------------------------
+// Записанное всегда читается (аудит AA-готовности, SAVE-003, S1).
+//
+// Предметы на земле и задания писались все, а читались не больше
+// 2000 и 256: мир, где их больше, сохранялся «успешно» и больше не
+// открывался — «мир повреждён», а прежнее поколение уже стёрто.
+// Теперь у предела одно имя на запись и чтение.
+// ------------------------------------------------------------
+void testSaveReadsWhatItWrites() {
+    group("сохранение: записанное всегда читается — предметы и задания сверх предела");
+    items::items();
+    char m[192];
+
+    // ---- Предметы на земле ----
+    {
+        ecs::Registry reg;
+        const u32 N = save::PICKUPS_SAVE_MAX + 500, WAITS = 120;
+        for (u32 i = 0; i < N; ++i) {
+            items::ItemStack st{};
+            st.itemId = i < WAITS ? items::ITEM_GOLD_COIN : items::ITEM_WOOD;
+            st.count  = 1;
+            const ecs::Entity e = items::spawnPickup(
+                reg, glm::vec3((f32)(i % 50), 64.f, (f32)(i / 50)), st);
+            if (auto* p = reg.get<items::ItemPickup>(e)) {
+                p->waits = i < WAITS;
+                p->lifeRemaining = 1.f + (f32)i;   // свежие — последние
+            }
+        }
+        save::ByteWriter w;
+        save::serializePickups(w, reg);
+        ecs::Registry reg2;
+        save::ByteReader r(w.data());
+        const bool ok = save::deserializePickups(r, reg2);
+        u32 total = 0, waits = 0;
+        f32 oldest = 1e9f;
+        auto& pool = reg2.pool<items::ItemPickup>();
+        for (usize i = 0; i < pool.size(); ++i)
+            if (const auto* p = pool.get(pool.entityAt((u32)i))) {
+                ++total;
+                if (p->waits) ++waits;
+                else oldest = std::min(oldest, p->lifeRemaining);
+            }
+        std::snprintf(m, sizeof(m), "%u предметов на земле: записано и прочитано %u, узелков %u из %u",
+                      N, total, waits, WAITS);
+        check(ok && total == save::PICKUPS_SAVE_MAX, m);
+        check(waits == WAITS, "узелки смерти записаны все — первыми");
+        check(oldest > (f32)(N - save::PICKUPS_SAVE_MAX + WAITS) - 0.5f,
+              "сверх предела не записано то, что истлеет первым");
+    }
+
+    // ---- Задания ----
+    {
+        ecs::Registry reg;
+        const ecs::Entity player = reg.create();
+        quests::QuestLog log;
+        reg.add(player, log);
+        auto* ql = reg.get<quests::QuestLog>(player);
+        u32 refused = 0;
+        for (u32 i = 0; i < quests::ACTIVE_QUESTS_MAX + 44; ++i) {
+            quests::Quest q{};
+            q.id = 9000 + i;
+            q.state = quests::QuestState::Active;
+            q.tmpl.type = quests::QuestType::Kill;
+            q.tmpl.targetMobId = mobs::MOB_GOBLIN;
+            q.tmpl.requiredCount = 3;
+            const ecs::Entity qe = reg.create();
+            reg.add(qe, q);
+            if (!ql->addActive(qe)) ++refused;
+        }
+        check(ql->activeQuests.size() == quests::ACTIVE_QUESTS_MAX && refused == 44 && ql->full(),
+              "полный журнал больше не берёт");
+        // Журнал, набитый мимо addActive, — запись всё равно не пишет
+        // сверх предела.
+        for (u32 i = 0; i < 20; ++i) {
+            quests::Quest q{};
+            q.id = 9900 + i;
+            q.state = quests::QuestState::Active;
+            q.tmpl.type = quests::QuestType::Kill;
+            q.tmpl.targetMobId = mobs::MOB_GOBLIN;
+            q.tmpl.requiredCount = 1;
+            const ecs::Entity qe = reg.create();
+            reg.add(qe, q);
+            ql->activeQuests.push_back(qe);
+        }
+        save::ByteWriter w;
+        save::serializePlayer(w, reg, player);
+        ecs::Registry reg2;
+        const ecs::Entity p2 = reg2.create();
+        save::ByteReader r(w.data());
+        const bool ok = save::deserializePlayer(r, reg2, p2);
+        const auto* l2 = reg2.get<quests::QuestLog>(p2);
+        std::snprintf(m, sizeof(m), "журнал из %u заданий: записан и прочитан, %u",
+                      (unsigned)ql->activeQuests.size(), l2 ? (unsigned)l2->activeQuests.size() : 0u);
+        check(ok && l2 && l2->activeQuests.size() == quests::ACTIVE_QUESTS_MAX, m);
+    }
+}
+
 void testLostGoldSurvivesSave() {
     group("сохранение: оставленное золото не истлевает и после загрузки");
 

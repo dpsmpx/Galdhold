@@ -104,6 +104,7 @@ void testTradeTellsTruePrice();
 void testTradeRefusalIsVisibleAndDead();
 void testWholeBagIsOffered();
 void testLostGoldSurvivesSave();
+void testSaveReadsWhatItWrites();
 void testLostGoldMarkOnScreen();
 void testVillageRemembers();
 void testTurnInLightsTheVillage();
@@ -566,6 +567,7 @@ int main(int argc, char** argv) {
     RUN(testTradeRefusalIsVisibleAndDead);
     RUN(testWholeBagIsOffered);
     RUN(testLostGoldSurvivesSave);
+    RUN(testSaveReadsWhatItWrites);
     RUN(testLostGoldMarkOnScreen);
     RUN(testVillageRemembers);
     RUN(testTurnInLightsTheVillage);
