@@ -11,6 +11,10 @@
 #include "../ecs/stable_id.h"
 #include "../content/stable_kinds.h"
 #include "../core/log.h"
+#include "../mobs/mob_def.h"
+#include "../mobs/spawner.h"
+#include "../settlement/settlement.h"
+#include "../world/features.h"
 #include <atomic>
 #include <cmath>
 #include <cstring>
@@ -125,6 +129,64 @@ bool turnsInWith(const Quest& q, u64 speaker, const items::Inventory* inv) {
         return item != items::ITEM_NONE && (i32)inv->countOf(item) >= q.tmpl.requiredCount;
     }
     return q.state == QuestState::Completed && (q.giverId == 0 || q.giverId == speaker);
+}
+
+namespace {
+
+/// Жив ли раздатчик по записи его поселения: −1 — не знаем (деревни нет
+/// в памяти, раздатчика нет в её списке), 0 — погиб, 1 — жив.
+int giverAlive(const settlement::Settlements& all, const Quest& q) {
+    if (q.giverId == 0 || q.villageId == settlement::NO_SETTLEMENT) return -1;
+    const settlement::Settlement* home = all.find(q.villageId);
+    if (!home) return -1;
+    for (const settlement::Resident& r : home->residents)
+        if (ecs::keyedStableId(content::STABLE_NPC, r.key) == q.giverId) return r.alive ? 1 : 0;
+    return -1;
+}
+
+} // namespace
+
+bool resolveGiverFate(ecs::Registry& reg, ecs::Entity player, std::vector<std::string>* lost) {
+    auto* log = reg.get<QuestLog>(player);
+    if (!log) return false;
+    const settlement::Settlements* all = reg.service<settlement::Settlements>();
+    const mobs::Spawner* spawner = reg.service<mobs::Spawner>();
+    bool changed = false;
+    for (usize i = 0; i < log->activeQuests.size();) {
+        const ecs::Entity qe = log->activeQuests[i];
+        Quest* q = reg.get<Quest>(qe);
+        if (!q) { ++i; continue; }
+        // Глава «подземелье» — по месту, а не по удару.
+        if (q->isStory() && q->state == QuestState::Active && spawner &&
+            q->tmpl.targetMobId != 0 && q->tmpl.requiredCount > 0 &&
+            mobs::mobRegistry().get(q->tmpl.targetMobId).isBoss) {
+            const i32 sx = (i32)std::floor((f32)q->tmpl.targetLocation.x / (f32)world::SUPER_CHUNK_BLOCKS);
+            const i32 sz = (i32)std::floor((f32)q->tmpl.targetLocation.z / (f32)world::SUPER_CHUNK_BLOCKS);
+            if (spawner->bossDefeated(mobs::Spawner::siteKey(sx, sz))) {
+                q->progress = q->tmpl.requiredCount;
+                checkCompletion(*q);
+                changed = true;
+                LOGI("Сюжет: хозяин зала пал — глава выполнена (%s)", questTitle(*q).c_str());
+            }
+        }
+        // Поручение погибшего раздатчика — проваленным в историю.
+        // «Доставь» и «защити» решают свои дела (tickErrands), испытание
+        // стали сдаётся любому кузнецу, глава — любому старейшине.
+        const bool ownGiver = !q->isStory() && q->tmpl.type != QuestType::Release &&
+                              q->tmpl.type != QuestType::Deliver && q->tmpl.type != QuestType::Defend;
+        if (ownGiver && all && !q->isDone() && giverAlive(*all, *q) == 0) {
+            q->state = QuestState::Failed;
+            if (lost) lost->push_back(questTitle(*q));
+            LOGI("Quest failed: %s — раздатчик погиб", questTitle(*q).c_str());
+            log->addHistory(*q);
+            log->activeQuests.erase(log->activeQuests.begin() + (std::ptrdiff_t)i);
+            reg.destroy(qe);
+            changed = true;
+            continue;
+        }
+        ++i;
+    }
+    return changed;
 }
 
 bool syncCarriedProgress(ecs::Registry& reg, u32 playerEntity) {

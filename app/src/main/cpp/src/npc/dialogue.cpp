@@ -332,6 +332,12 @@ bool turnsInHere(ecs::Registry& reg, const quests::Quest& q, u32 npcEntity, u64 
         return q.state == quests::QuestState::Completed && tag &&
                npcRegistry().get(tag->id).role == NpcRole::Blacksmith;
     }
+    // Главу сюжета — любому старейшине: раздатчик смертен, и с ним
+    // цепочка глав вставала навсегда (аудит AA-готовности, INTEG-001).
+    if (q.isStory() && q.state == quests::QuestState::Completed) {
+        const auto* tag = reg.get<NpcTag>(npcEntity);
+        if (tag && npcRegistry().get(tag->id).role == NpcRole::QuestGiver) return true;
+    }
     return quests::turnsInWith(q, speaker, inv);
 }
 
@@ -571,8 +577,13 @@ bool startDialogue(ecs::Registry& reg,
             }
             if (!qe.valid()) qe = quests::generateQuest(reg, world, opts);
             if (qe.valid()) {
-                if (auto* q = reg.get<quests::Quest>(qe))
+                if (auto* q = reg.get<quests::Quest>(qe)) {
                     q->giverId = opts.giverId;
+                    // Деревня раздатчика — у каждого задания: по ней
+                    // видно, жив ли он (quests::resolveGiverFate, INTEG-001).
+                    if (q->villageId == settlement::NO_SETTLEMENT)
+                        if (const auto* tag = reg.get<NpcTag>(npcEntity)) q->villageId = tag->home;
+                }
             }
             ai->offerTo(asker, (u32)qe);
         }

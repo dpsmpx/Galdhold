@@ -3502,6 +3502,9 @@ struct Engine final : platform::App, game::WorldSession {
         if (rep.treasure)
             ui->notify(cfg::T(cfg::StrKey::Notif_Treasure), ui::theme::NoticeKind::Good);
         for (const items::PickedUp& pk : rep.pickups) ui->notePickup(pk.itemId, pk.count);
+        for (const std::string& title : rep.questsLost)
+            ui->notify(cfg::trf("%s — the one who gave it is dead", title.c_str()),
+                       ui::theme::NoticeKind::Danger);
     }
 
     /// Представление игрового кадра: всё, что только показывает.

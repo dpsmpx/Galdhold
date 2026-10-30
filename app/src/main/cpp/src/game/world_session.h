@@ -35,6 +35,7 @@
 #include "../world/hazards.h"
 #include "../world/weather.h"
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace mobs { class Spawner; }
@@ -65,6 +66,8 @@ struct ParticipantReport {
     /// Докопался до тайника.
     bool                                treasure = false;
     std::vector<items::PickedUp>        pickups;
+    /// Поручения, ушедшие из журнала: раздатчик погиб (INTEG-001).
+    std::vector<std::string>            questsLost;
 };
 
 struct TickReport {

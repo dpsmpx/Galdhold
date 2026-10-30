@@ -338,6 +338,10 @@ void WorldSession::tickAround(f32 dt, std::vector<TickParticipant>& who, TickRep
         for (const sim::ParticipantView& p : participants_) {
             const glm::ivec3 ip{ (i32)p.position.x, (i32)p.position.y, (i32)p.position.z };
             quests::notifyLocationReached(registry, (u32)p.entity, ip);
+            // У задания есть исход: погиб раздатчик — поручение уходит,
+            // хозяин зала пал — глава засчитана (INTEG-001, QUEST-001).
+            ParticipantReport* r = reportOf(p.entity);
+            quests::resolveGiverFate(registry, p.entity, r ? &r->questsLost : nullptr);
             // Карта участника: земля вокруг, места рядом и места заданий
             // (ROADMAP 3.3.9) — на той же доле такта.
             map::explore(registry, p.entity, *world, p.position);

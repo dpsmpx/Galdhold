@@ -8,6 +8,7 @@
 #include "quest_def.h"
 
 namespace items { struct Inventory; }
+#include <string>
 #include <vector>
 
 namespace quests {
@@ -93,6 +94,17 @@ u16 carriedItemOf(const Quest& q);
 /// «доставь» — получателю, пока взято и вещь при себе: выполненным оно
 /// не становится, чтобы строка цели и карта вели к его дому.
 bool turnsInWith(const Quest& q, u64 speaker, const items::Inventory* inv);
+
+/// У задания есть исход (аудит AA-готовности, INTEG-001, QUEST-001):
+///   - раздатчик побочного поручения погиб (запись его поселения) —
+///     поручение уходит из журнала в историю проваленным, его название
+///     — в `lost`, чтобы игрок узнал; глава сюжета не проваливается: её
+///     сдают любому старейшине;
+///   - глава «подземелье» засчитывается по месту: хозяин зала пал — кто
+///     бы и чем бы его ни добил, лава или другой участник, и даже до
+///     того, как главу взяли.
+/// Зовёт такт мира у каждого участника; true — журнал изменился.
+bool resolveGiverFate(ecs::Registry& reg, ecs::Entity player, std::vector<std::string>* lost);
 
 bool notifyItemCollected(ecs::Registry& reg, u32 playerEntity,
                          u16 blockId, i32 amount = 1);
