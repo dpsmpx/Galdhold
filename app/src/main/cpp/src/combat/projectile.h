@@ -44,6 +44,10 @@ struct Projectile {
     /// Какой предмет летит (дротик): в полёте рисуется его модель.
     /// 0 — не предмет: стрела, болт или заклинание.
     u16             itemId = 0;
+    /// Номер залпа у владельца (ResonanceState::newVolley): снаряды
+    /// одного броска дают Резонансу одну прибавку (COMBAT-002); 0 —
+    /// снаряд сам по себе.
+    u32             volley = 0;
 };
 
 /// Короткоживущий визуальный эффект попадания.
@@ -76,6 +80,7 @@ struct ProjectileSpawnParams {
     bool            needle        = false;
     u32             shardColor    = 0;
     u16             itemId        = 0;
+    u32             volley        = 0;
 };
 
 ecs::Entity spawnProjectile(ecs::Registry& reg,

@@ -48,6 +48,7 @@ ecs::Entity spawnProjectile(ecs::Registry& reg,
     proj.needle            = p.needle;
     proj.shardColor        = p.shardColor;
     proj.itemId            = p.itemId;
+    proj.volley            = p.volley;
     reg.add(e, proj);
 
     reg.add(e, ecs::Kind{ ecs::EntityKind::Projectile });
@@ -244,9 +245,12 @@ void updateProjectiles(world::ChunkManager& world,
                 }
             }
 
-            if (auto* res = reg.get<ResonanceState>(proj->ownerEntity)) {
-                res->onHit(proj->damage.isCritical);
-            }
+            // Прибавка — когда удар что-то сделал, и одна на залп
+            // (COMBAT-002): игла, съеденная неуязвимостью, уворотом или
+            // защитой, и вторая игла того же залпа шкалу не растят.
+            if (auto* res = reg.get<ResonanceState>(proj->ownerEntity))
+                if (dmgMain > 0.f && res->creditVolley(proj->volley))
+                    res->onHit(proj->damage.isCritical);
 
             spawnHitFx(reg, tf->position, proj->colorRGBA,
                        0.25f, 1.10f, 0.22f);

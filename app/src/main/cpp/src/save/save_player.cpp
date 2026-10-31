@@ -522,6 +522,9 @@ bool deserializePlayer(ByteReader& r, ecs::Registry& reg, ecs::Entity player) {
             if (rs) {
                 r.f32v(rs->value);
                 r.i32v(rs->stack);
+                // Оружие загруженного героя ещё не видели: первая встреча
+                // фазы не стоит (COMBAT-002).
+                rs->weaponOf = combat::ResonanceState::WEAPON_UNSEEN;
             }
         }
     }

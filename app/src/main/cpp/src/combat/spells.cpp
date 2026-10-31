@@ -169,6 +169,9 @@ u32 castIceNeedles(ecs::Registry& reg, ecs::Entity caster, u16 weaponId,
     const f32 mid = 0.5f * (f32)(count - 1);
     const f32 rankMult = 1.f + 0.10f * (f32)(rank - 1);
     const u32 faction = Faction::of(reg, caster);
+    // Один залп — одна прибавка Резонанса (COMBAT-002): у игл общий номер.
+    auto* res = reg.get<ResonanceState>(caster);
+    const u32 volley = res ? res->newVolley() : 0u;
 
     u32 spawned = 0;
     for (u32 i = 0; i < count; ++i) {
@@ -184,6 +187,7 @@ u32 castIceNeedles(ecs::Registry& reg, ecs::Entity caster, u16 weaponId,
         p.direction    = dir;
         p.ownerEntity  = caster;
         p.ownerFaction = faction;
+        p.volley       = volley;
 
         p.damage.amount       = def.baseDamage * damageMult * rankMult;
         p.damage.type         = def.damageType;

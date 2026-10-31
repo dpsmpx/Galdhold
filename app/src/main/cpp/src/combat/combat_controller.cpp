@@ -186,6 +186,7 @@ void updateCombat(world::ChunkManager& world,
     if (res) {
         res->holdBonus = derived.resonanceHold;
         res->update(dt);
+        res->holdWeapon(weapon->weaponId);
     }
 
     DamageInstance base{};
@@ -298,12 +299,16 @@ void updateCombat(world::ChunkManager& world,
                               hits);
 
                 if (!hits.empty()) {
-                    applyHits(reg, entity, Faction::of(reg, entity),
-                              hits, def, enchResult,
-                              damageMult, knockbackMult,
-                              critChance, critMult, out);
+                    const f32 dealt = applyHits(reg, entity, Faction::of(reg, entity),
+                                                hits, def, enchResult,
+                                                damageMult, knockbackMult,
+                                                critChance, critMult, out);
                     out.didMeleeHit = true;
-                    if (res) res->onHit(false, derived.resonanceGainMult);
+                    // Прибавка — когда удар что-то сделал (COMBAT-002).
+                    if (res) {
+                        if (dealt > 0.f) res->onHit(false, derived.resonanceGainMult);
+                        else             res->onMiss();
+                    }
                 } else {
                     if (res) res->onMiss();
                 }
@@ -369,11 +374,14 @@ void updateCombat(world::ChunkManager& world,
                            entity,
                            hits);
                 if (!hits.empty()) {
-                    applyHits(reg, entity, Faction::of(reg, entity),
-                              hits, def, enchResult,
-                              damageMult, knockbackMult,
-                              critChance, critMult, out);
-                    if (res) res->onHit(false, derived.resonanceGainMult);
+                    const f32 dealt = applyHits(reg, entity, Faction::of(reg, entity),
+                                                hits, def, enchResult,
+                                                damageMult, knockbackMult,
+                                                critChance, critMult, out);
+                    if (res) {
+                        if (dealt > 0.f) res->onHit(false, derived.resonanceGainMult);
+                        else             res->onMiss();
+                    }
                 } else {
                     if (res) res->onMiss();
                 }

@@ -2041,6 +2041,119 @@ void testTreeSpells() {
 }
 
 // ------------------------------------------------------------
+// Одна прибавка Резонанса на залп; смена оружия стоит фазу (COMBAT-002).
+//
+// Каждая игла залпа давала свою прибавку — и та, чей урон съела
+// неуязвимость: шкала иглами росла втрое–впятеро быстрее меча, а смена
+// оружия шкалу не трогала — «залп игл → топор → финишер». Решения
+// автора 31 октября 2026: одна прибавка на залп и только при уроне,
+// смена оружия — минус фаза.
+// ------------------------------------------------------------
+void testResonanceOneGainPerVolley() {
+    group("бой: Резонанс — одна прибавка на залп и только при уроне, смена оружия стоит фазу (COMBAT-002)");
+
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+    combat::weapons();
+
+    jobs::gJobs.start(2);
+    world::ChunkManager world(0x5BE11, 2);
+    if (!spellWorldReady(world)) {
+        check(false, "мир построен");
+        jobs::gJobs.stop();
+        return;
+    }
+    const f32 air = (f32)world.generator().surfaceHeight(8, 8) + 20.f;
+
+    ecs::Registry reg;
+    player::Player pl;
+    pl.init(reg, glm::vec3(8.5f, air, 8.5f));
+    const ecs::Entity me = pl.entity();
+    auto* rs = reg.get<combat::ResonanceState>(me);
+    check(rs != nullptr, "у героя есть шкала");
+    if (!rs) { jobs::gJobs.stop(); return; }
+    const glm::vec3 origin = pl.controller.state().position + glm::vec3(0.f, 1.3f, 0.f);
+
+    // Два снаряда, каждый в свою цель: одного залпа — или сами по себе.
+    auto shoot = [&](u32 volley, bool invulnerable) {
+        rs->value = 0.f;
+        rs->stack = 0;
+        f32 dealt = 0.f;
+        std::vector<ecs::Entity> targets;
+        for (const f32 dx : { -2.f, 2.f }) {
+            const glm::vec3 at = origin + glm::vec3(dx, -0.9f, -8.f);
+            const ecs::Entity t = spellTarget(reg, at);
+            if (invulnerable) reg.get<ecs::Health>(t)->invulnTime = 100.f;
+            targets.push_back(t);
+            combat::ProjectileSpawnParams p{};
+            p.weaponId      = combat::WEAPON_ICE_NEEDLES;
+            p.origin        = origin;
+            p.direction     = glm::normalize(at + glm::vec3(0.f, 0.9f, 0.f) - origin);
+            p.ownerEntity   = (u32)me;
+            p.damage.amount = 10.f;
+            p.damage.type   = combat::DamageType::Frost;
+            p.damage.sourceEntity = (u32)me;
+            p.speed         = 30.f;
+            p.volley        = volley;
+            combat::spawnProjectile(reg, p);
+        }
+        for (int i = 0; i < 60; ++i) combat::updateProjectiles(world, reg, 1.f / 60.f);
+        for (const ecs::Entity t : targets) {
+            if (const auto* h = reg.get<ecs::Health>(t)) dealt += h->max - h->current;
+            reg.destroy(t);
+        }
+        return std::pair<f32, f32>{ dealt, rs->value };
+    };
+    char m[200];
+    {
+        const auto [dealt, gained] = shoot(rs->newVolley(), false);
+        std::snprintf(m, sizeof(m), "залп ранил две цели (%.0f урона) — прибавка %.0f, одна", (double)dealt,
+                      (double)gained);
+        check(dealt > 15.f && gained > 0.f && gained <= combat::RESONANCE_PER_CRIT + 0.01f, m);
+    }
+    {
+        const auto [dealt, gained] = shoot(0, false);
+        std::snprintf(m, sizeof(m), "два отдельных выстрела по двум целям — две прибавки (%.0f)", (double)gained);
+        check(dealt > 15.f && gained >= 2.f * combat::RESONANCE_PER_HIT - 0.01f, m);
+    }
+    {
+        const auto [dealt, gained] = shoot(rs->newVolley(), true);
+        check(dealt == 0.f && gained == 0.f, "удар, съеденный неуязвимостью, прибавки не даёт");
+    }
+
+    // ---- Смена оружия — минус фаза ----
+    {
+        auto* eq = reg.get<combat::EquippedWeapon>(me);
+        check(eq != nullptr, "у героя есть рука");
+        if (eq) {
+            const glm::vec3 north{ 0.f, 0.f, -1.f };
+            auto tick = [&] {
+                combat::CombatAction act;
+                combat::updateCombat(world, reg, nullptr, me, origin, north, combat::CombatInput{},
+                                     1.f / 60.f, act);
+            };
+            eq->weaponId = combat::WEAPON_IRON_SWORD;
+            tick();
+            for (int i = 0; i < 12 && !rs->finisherReady; ++i) rs->onHit(false);
+            const f32 full = rs->value;
+            const i32 stack = rs->stack;
+            tick();
+            check(rs->finisherReady && rs->value > full - 1.f, "то же оружие — шкала цела");
+            eq->weaponId = combat::WEAPON_NONE;
+            tick();
+            const f32 perStack = combat::RESONANCE_MAX / (f32)combat::RESONANCE_MAX_STACKS;
+            std::snprintf(m, sizeof(m), "сменил оружие: шкала %.0f → %.0f, фаза %d → %d", (double)full,
+                          (double)rs->value, stack, rs->stack);
+            check(rs->value < full - perStack + 1.f && rs->value > full - perStack - 1.f &&
+                      rs->stack == stack - 1 && !rs->finisherReady,
+                  m);
+        }
+    }
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
 // Лава жжёт (ROADMAP 3.2.10, слово автора 15 октября 2026: «сейчас она
 // вообще не наносит урон»). Прежде `inLava` контроллера читали только
 // «где лечь узелку» и «последняя опора»: в лаве можно было стоять
