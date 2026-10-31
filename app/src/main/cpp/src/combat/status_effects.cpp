@@ -143,7 +143,8 @@ static void killTarget(ecs::Registry& reg, ecs::Entity target,
     onTargetDeath(reg, target, killerEntity);
 }
 
-f32 applyDamage(ecs::Registry& reg, ecs::Entity target, const DamageInstance& dmg) {
+f32 applyDamage(ecs::Registry& reg, ecs::Entity target, const DamageInstance& dmg,
+                DamageOutcome* outcome) {
     auto* h = reg.get<ecs::Health>(target);
     if (!h) return 0.f;
     // По павшему не проходит ничего: тело лежит, но это уже не цель
@@ -170,12 +171,15 @@ f32 applyDamage(ecs::Registry& reg, ecs::Entity target, const DamageInstance& dm
     // проходят — укус, принятый на клинок, всё равно остаётся
     // укусом.
     DamageInstance incoming = dmg;
-    if (!incoming.followUp && resolveGuard(reg, target, incoming) == GuardResult::Parried)
+    const bool defended = incoming.followUp || incoming.defended;
+    if (!defended && resolveGuard(reg, target, incoming) == GuardResult::Parried) {
+        if (outcome) outcome->parried = true;
         return 0.f;
+    }
 
     // Уклонение
     bool dodged = false;
-    if (incoming.sourceEntity != 0 && !incoming.followUp) {
+    if (incoming.sourceEntity != 0 && !defended) {
         const auto& derived = progression::derivedOf(reg, target);
         // Ключ — цель, такт и кто бьёт: от двух ударов в один такт
         // уклоняются независимо.
@@ -187,6 +191,7 @@ f32 applyDamage(ecs::Registry& reg, ecs::Entity target, const DamageInstance& dm
     }
 
     if (dodged) {
+        if (outcome) outcome->dodged = true;
         if (auto* tf = reg.get<ecs::Transform>(target)) {
             glm::vec3 pos = tf->position + glm::vec3(0.f, 0.9f, 0.f);
             spawnHitFx(reg, pos, 0xA0A0A0FF, 0.10f, 0.40f, 0.12f);

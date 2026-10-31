@@ -952,7 +952,8 @@ void testSliceAroundStartVillage() {
             world::dungeonEntranceFits(gen, door.x, door.y))
             ++sites;
 
-        // Дорога между деревнями: камень по всей линии между ними.
+        // Дорога между деревнями: камень по всей линии между ними —
+        // у каждого целого среза (на островке её может не быть).
         if (v0.exists && v1.exists) {
             bool road = true;
             for (i32 i = 1; i < 8; ++i) {
@@ -960,7 +961,7 @@ void testSliceAroundStartVillage() {
                 const i32 z = v0.center.z + (v1.center.z - v0.center.z) * i / 8;
                 road &= world::buildingNear(x, z, seed, &gen);
             }
-            if (road) ++roads;
+            if (road && p.complete()) ++roads;
         }
 
         // Места не налезают друг на друга: логово не накрывает ни
@@ -1006,7 +1007,7 @@ void testSliceAroundStartVillage() {
                   sites, roads, apart, close, complete);
     // Дорога — у каждого целого среза: на островке её нет по
     // определению (их — не больше шестнадцатой доли, выше).
-    check(sites == complete && roads >= complete && apart >= complete && close == complete, m);
+    check(sites == complete && roads == complete && apart >= complete && close == complete, m);
     std::snprintf(m, sizeof(m), "не меньше трёх враждебных видов в срезе: %d из %d; родов логова %zu",
                   kinds3, complete, lairKinds.size());
     check(kinds3 == complete && lairKinds.size() >= 3, m);
@@ -2561,13 +2562,8 @@ void testSwampsAndWitches() {
         ecs::Registry reg;
         // Над непостроенным чанком тварь не шагает и не думает
         // (WRT-004, COMBAT-007): землю под ведьмой строим.
-        bool built = false;
-        for (int i = 0; i < 900 && !built; ++i) {
-            world.update({ 4.5f, 64.f, 4.5f });
-            built = world.isReadyAt(4, 4) && world.pendingJobs() == 0;
-            if (!built) std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
-        check(built, "земля под ведьмой построена");
+        check(loadUntilReady(world, { 4.5f, 64.f, 4.5f }, 4, 4),
+              "земля под ведьмой построена");
 
         const auto& def = mobs::mobRegistry().get(mobs::MOB_WITCH);
         const ecs::Entity w = reg.create();

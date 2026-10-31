@@ -1155,13 +1155,8 @@ void testReputationCanBeLost() {
         // Над непостроенным чанком житель ждёт (NPC-007): землю под
         // стражником строим.
         jobs::gJobs.start(2);
-        bool ready = false;
-        for (int i = 0; i < 900 && !ready; ++i) {
-            world.update(guardPos);
-            ready = world.isReadyAt(3, 0) && world.pendingJobs() == 0;
-            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
-        check(ready, "земля под стражником построена");
+        check(loadUntilReady(world, guardPos, 3, 0),
+              "земля под стражником построена");
         const ecs::Entity guard = makeNpc(npc::NPC_GUARD, guardPos);
         auto* gai = reg.get<npc::NpcAI>(guard);
         check(gai != nullptr, "стражник создан");

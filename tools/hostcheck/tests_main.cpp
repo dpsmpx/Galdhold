@@ -383,6 +383,7 @@ void testWeaponsSwingDifferently();
 void testHitsHaveWeight();
 void testGuardBlocksParriesAndBreaks();
 void testEnchantmentsActOnHit();
+void testFollowUpThroughMelee();
 void testFinisherFormsByWeapon();
 void testFinisherAndTalkSameTick();
 void testHitsLeaveAMark();
@@ -859,6 +860,7 @@ int main(int argc, char** argv) {
     RUN(testHitsHaveWeight);
     RUN(testGuardBlocksParriesAndBreaks);
     RUN(testEnchantmentsActOnHit);
+    RUN(testFollowUpThroughMelee);
     RUN(testFinisherFormsByWeapon);
     RUN(testFinisherAndTalkSameTick);
     RUN(testHitsLeaveAMark);

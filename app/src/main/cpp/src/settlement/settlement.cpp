@@ -845,7 +845,7 @@ void gatherDay(Settlement& s, u64 day, DayLog& log, GatherWorld* w) {
     w->settle(s, (f64)day * (f64)world::DayCycle::DAY_LENGTH_SEC);
 }
 
-/// Одни сутки поселения: груз домой, еда, работа, сбор, отрастание мест.
+/// Одни сутки поселения: груз домой, сбор, еда, работа, износ, отрастание мест.
 void liveDay(Settlement& s, u64 day, DayLog& log, std::vector<Event>& events, GatherWorld* gather) {
     // ---- Кто не донёс груз — донёс к полуночи ----
     //
@@ -858,6 +858,14 @@ void liveDay(Settlement& s, u64 day, DayLog& log, std::vector<Event>& events, Ga
         r.carrying.clear();
         log.skippedWork = true;   // не обычные сутки: в цикл их не взять
     }
+
+    // ---- Сбор в свободное время ----
+    //
+    // Утром, до еды и работы: сорванное у всех на глазах ложится на
+    // склад днём, до полуночи, — и у суток догона так же: полуночная еда
+    // и запасная работа по излишку сырья (SETL-003) видят один склад в
+    // обоих путях.
+    gatherDay(s, day, log, gather);
 
     // ---- Еда: штука в сутки на живого ----
     //
@@ -937,13 +945,6 @@ void liveDay(Settlement& s, u64 day, DayLog& log, std::vector<Event>& events, Ga
         record(s, EventType::HungerEnded, day, 0, 0, s.hunger, events);
         s.hunger = 0;
     }
-
-    // ---- Сбор в свободное время ----
-    //
-    // Утром, до работы: сорванное у всех на глазах ложится на склад днём,
-    // до полуночной работы, — и у суток догона так же: запасная работа
-    // по излишку сырья (SETL-003) видит один склад в обоих путях.
-    gatherDay(s, day, log, gather);
 
     // ---- Работа: по порядку жителей ----
     //

@@ -2295,6 +2295,32 @@ void testResonanceOneGainPerVolley() {
             check(rs->value < full - perStack + 1.f && rs->value > full - perStack - 1.f &&
                       rs->stack == stack - 1 && !rs->finisherReady,
                   m);
+
+            // Поломка оружия фазы не стоит (уточнение автора 31 октября
+            // 2026): рука с кулаком — не смена оружия игроком. Меч на
+            // последнем ударе ломается настоящим ударом героя по цели.
+            eq->weaponId = combat::WEAPON_IRON_SWORD;
+            eq->wear = (u16)(items::wieldedMaxDurability(*eq) - 1);
+            tick();
+            for (int i = 0; i < 12 && !rs->finisherReady; ++i) rs->onHit(false);
+            const f32 whole = rs->value;
+            const i32 phases = rs->stack;
+            pl.update(world, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+            const glm::vec3 feet = pl.controller.state().position;
+            const glm::vec3 look = pl.lookDir();
+            const ecs::Entity dummy =
+                spellTarget(reg, feet + glm::normalize(glm::vec3(look.x, 0.f, look.z)) * 1.3f);
+            for (int i = 0; i < 40 && eq->weaponId != combat::WEAPON_NONE; ++i) {
+                player::PlayerInput in;
+                in.attackPressed = i == 0;
+                pl.update(world, in, 1.f / 60.f, 0.f, 0.f);
+            }
+            tick();
+            const auto* dh = reg.get<ecs::Health>(dummy);
+            std::snprintf(m, sizeof(m), "меч сломался о цель (урон %.1f): в руке %u, шкала %.0f → %.0f, "
+                          "фаза %d → %d", dh ? (double)(dh->max - dh->current) : 0.0,
+                          (unsigned)eq->weaponId, (double)whole, (double)rs->value, phases, rs->stack);
+            check(eq->weaponId == combat::WEAPON_NONE && rs->value > whole - 1.f && rs->stack == phases, m);
         }
     }
     jobs::gJobs.stop();
@@ -4381,6 +4407,108 @@ void testEnchantmentsActOnHit() {
                       100.0 * stunnedTicks / std::max(1u, ticks));
         check(stunnedTicks > 0 && stunnedTicks * 2 < ticks, m);
     }
+}
+
+// ------------------------------------------------------------
+// Добавочный удар ближнего боя (проверяющий, 31 октября 2026): защиту и
+// уворот решает основной удар, один раз, — отбитый парированием удар
+// добавочного не несёт; а добив добавочным — убийство бьющего: опыт,
+// счёт задания и репутация.
+// ------------------------------------------------------------
+void testFollowUpThroughMelee() {
+    group("бой: добавочный удар — за основным: не отбивается второй раз, добив — бьющего");
+
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+    combat::weapons();
+    char m[200];
+
+    jobs::gJobs.start(2);
+    world::ChunkManager wd(0x51A87ULL, 2);
+    if (!spellWorldReady(wd)) {
+        check(false, "мир для удара построен");
+        jobs::gJobs.stop();
+        return;
+    }
+    const f32 air = (f32)wd.generator().surfaceHeight(8, 8) + 20.f;
+
+    struct Out { f32 dealt = 0.f; f32 parryGain = 0.f; bool slowed = false; bool slain = false; u64 xp = 0; };
+    // Один замах мечом по одной твари со свежим реестром: тот же ключ
+    // крита в каждом прогоне, разница — только в зачаровании и защите.
+    auto swing = [&](combat::Enchantment ench, bool guards, f32 hp) {
+        Out o;
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(8.5f, air, 8.5f));
+        const ecs::Entity me = pl.entity();
+        auto* eq = reg.get<combat::EquippedWeapon>(me);
+        if (!eq) return o;
+        eq->weaponId = combat::WEAPON_IRON_SWORD;
+        eq->enchant = ench;
+        const ecs::Entity t = reg.create();
+        ecs::Transform tf;
+        tf.position = glm::vec3(8.5f, air, 7.2f);
+        reg.add(t, tf);
+        reg.add(t, ecs::Health{ hp, hp, 0.f, 0.f });
+        reg.add(t, ecs::Collider{ glm::vec3(0.4f, 0.9f, 0.4f) });
+        reg.add(t, ecs::EnemyTag{});
+        reg.add(t, combat::Combatant{});
+        reg.add(t, combat::StatusEffects{});
+        reg.add(t, mobs::MobTag{ mobs::MOB_WOLF });
+        ecs::AIAgent ai;
+        ai.state = ecs::AIAgent::Chase;
+        reg.add(t, ai);
+        if (guards) {
+            // Защита поднята в последний миг, к бьющему: парирование.
+            combat::GuardState g;
+            g.up = true;
+            g.armed = true;
+            g.raisedFor = 0.f;
+            g.facing = glm::vec3(0.f, 0.f, 1.f);
+            reg.add(t, g);
+            reg.add(t, combat::ResonanceState{});
+        }
+        const u64 xp0 = reg.get<progression::Progression>(me) ? reg.get<progression::Progression>(me)->xp : 0;
+        const glm::vec3 origin = pl.controller.state().position + glm::vec3(0.f, 1.3f, 0.f);
+        const glm::vec3 aim = glm::normalize(glm::vec3(0.f, -0.35f, -1.f));
+        for (int i = 0; i < 40; ++i) {
+            combat::CombatInput in;
+            in.attackPressed = i == 0;
+            combat::CombatAction act;
+            combat::updateCombat(wd, nextTick(reg), nullptr, me, origin, aim, in, 1.f / 60.f, act);
+        }
+        if (const auto* h = reg.get<ecs::Health>(t)) o.dealt = h->max - h->current;
+        if (const auto* r = reg.get<combat::ResonanceState>(t)) o.parryGain = r->value;
+        if (const auto* se = reg.get<combat::StatusEffects>(t)) o.slowed = se->slowTime > 0.f;
+        o.slain = reg.has<combat::Slain>(t);
+        if (const auto* p = reg.get<progression::Progression>(me)) o.xp = p->xp - xp0;
+        return o;
+    };
+    const combat::Enchantment frost{ combat::EnchantmentId::Frost, 2 };
+    const combat::Enchantment bolt{ combat::EnchantmentId::Lightning, 2 };
+
+    // ---- 1. Парирование: один раз, и добавочного нет ----
+    {
+        const Out plain = swing(combat::Enchantment{}, true, 400.f);
+        const Out cold  = swing(frost, true, 400.f);
+        std::snprintf(m, sizeof(m), "парировал: Резонанс защитника за простой меч %.0f, за «Мороз II» %.0f; "
+                      "урон %.1f и %.1f", (double)plain.parryGain, (double)cold.parryGain,
+                      (double)plain.dealt, (double)cold.dealt);
+        check(plain.parryGain > 0.f && cold.parryGain == plain.parryGain && plain.dealt == 0.f &&
+                  cold.dealt == 0.f, m);
+        check(!cold.slowed, "отбитый удар «Мороза» не морозит: добавочного за ним нет");
+    }
+
+    // ---- 2. Добив добавочным — убийство бьющего ----
+    {
+        const Out probe = swing(combat::Enchantment{}, false, 400.f);
+        const Out kill  = swing(bolt, false, probe.dealt + 0.5f);
+        std::snprintf(m, sizeof(m), "основной снимает %.1f; у твари %.1f — добила «Молния», опыт +%llu",
+                      (double)probe.dealt, (double)(probe.dealt + 0.5f), (unsigned long long)kill.xp);
+        check(probe.dealt > 1.f && kill.slain && kill.xp > 0, m);
+    }
+    jobs::gJobs.stop();
 }
 
 // ------------------------------------------------------------

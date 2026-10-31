@@ -2839,10 +2839,33 @@ void testMigration() {
                             const bool hunger = it != byId.end() &&
                                                 it->second.type == settlement::EventType::HungerBegan &&
                                                 it->second.where == e.where;
-                            const bool heir = it != byId.end() &&
-                                              (it->second.type == settlement::EventType::Starved ||
-                                               it->second.type == settlement::EventType::ResidentKilled) &&
-                                              it->second.where != e.where;
+                            bool heir = it != byId.end() &&
+                                        (it->second.type == settlement::EventType::Starved ||
+                                         it->second.type == settlement::EventType::ResidentKilled) &&
+                                        it->second.where != e.where;
+                            // Погибший — носитель роли с наследником, и
+                            // ушедший идёт именно к нему: пришёл туда или
+                            // ещё в пути туда.
+                            if (heir) {
+                                const settlement::Settlement* there = nullptr;
+                                for (const auto& o : v) if (o.id == it->second.where) there = &o;
+                                const settlement::Resident* gone =
+                                    there ? there->resident(it->second.target) : nullptr;
+                                using P = settlement::Profession;
+                                heir = gone && !gone->alive &&
+                                       (gone->job == P::Elder || gone->job == P::Trader ||
+                                        gone->job == P::Smith || gone->job == P::Healer);
+                                bool goes = false;
+                                for (const auto& o : v) {
+                                    for (const auto& m2 : o.leaving)
+                                        goes = goes || (m2.who.key == e.target && m2.to == it->second.where);
+                                    if (o.id == it->second.where)
+                                        for (const auto& later : o.journal)
+                                            goes = goes || (later.type == settlement::EventType::Arrived &&
+                                                            later.target == e.target);
+                                }
+                                heir = heir && goes;
+                            }
                             causes = causes && (hunger || heir);
                         }
                         if (e.type == settlement::EventType::Arrived) {
@@ -4747,6 +4770,36 @@ void testVillagerRoutine() {
         if (const auto* v = reg.get<ecs::Velocity>(near.e))
             speed = glm::length(glm::vec2(v->linear.x, v->linear.z));
         check(speed < 0.5f, "и стои́т, а не мечется между домом и ним");
+
+        // Раздатчик заданий при «Враждебны» у своей фракции не
+        // отходит: он говорит ради искупления (SETL-001), и гнаться за
+        // ним незачем (проверяющий, 31 октября 2026).
+        const glm::vec3 deskAt = near.home + glm::vec3(0.f, 0.f, -3.f);
+        const ecs::Entity giver = npc::spawnNpc(world, reg, npc::NPC_TRADER, deskAt, 0x5E1F1ull);
+        if (auto* tag = reg.get<npc::NpcTag>(giver)) tag->home = s->id;
+        const factions::FactionId gf = npc::npcRegistry().get(npc::NPC_TRADER).faction;
+        auto* rrep = reg.get<factions::Reputation>(rogue);
+        rrep->values[(u8)gf] = -700;
+        check(npc::givesQuests(npc::NPC_TRADER) &&
+                  rrep->tier(gf) == factions::ReputationTier::Hostile,
+              "торговец даёт задания, и у его фракции игрок — «Враждебны»");
+        if (auto* ai = reg.get<npc::NpcAI>(giver)) {
+            ai->state = npc::NpcAI::Idle;
+            ai->stateTime = 0.f;
+            ai->settled = false;
+        }
+        if (auto* gtf = reg.get<ecs::Transform>(giver)) {
+            const glm::vec3 g0 = gtf->position;
+            const f32 gBefore = glm::length(glm::vec2(g0.x - rogueAt.x, g0.z - rogueAt.z));
+            pump(12.f, { rogue, rogueAt });
+            const glm::vec3 g1 = reg.get<ecs::Transform>(giver)->position;
+            const f32 gAfter = glm::length(glm::vec2(g1.x - rogueAt.x, g1.z - rogueAt.z));
+            std::snprintf(m, sizeof(m), "торговец: было %.1f м, стало %.1f м", (double)gBefore,
+                          (double)gAfter);
+            check(true, m);
+            check(gBefore < npc::SHUN_DISTANCE - 1.5f && gAfter < npc::SHUN_DISTANCE - 1.5f,
+                  "раздатчик при «Враждебны» не отходит — ждёт искупления");
+        }
     }
 
     jobs::gJobs.stop();

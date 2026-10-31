@@ -106,18 +106,24 @@ f32 applyHits(ecs::Registry& reg,
             out.didAmbush  = true;
         }
 
-        const f32 dmgMain = applyDamage(reg, h.entity, enchThis.primary);
+        DamageOutcome mainOutcome;
+        const f32 dmgMain = applyDamage(reg, h.entity, enchThis.primary, &mainOutcome);
         total += dmgMain;
 
-        if (enchThis.secondary.amount > 0.f ||
+        // Отбитый парированием или пролетевший мимо удар добавочного не
+        // несёт: защиту и уворот решает основной, один раз
+        // (проверяющий, 31 октября 2026).
+        if (!mainOutcome.parried && !mainOutcome.dodged &&
+            (enchThis.secondary.amount > 0.f ||
             enchThis.secondary.burnTime > 0.f ||
             enchThis.secondary.poisonTime > 0.f ||
             enchThis.secondary.slowDuration > 0.f ||
-            enchThis.secondary.stunDuration > 0.f)
+            enchThis.secondary.stunDuration > 0.f))
         {
             // Попал основной — добавочный идёт следом, мимо его
-            // неуязвимости (COMBAT-013); не попал — по общим правилам,
-            // как прежде (поджог и яд проходят и тогда).
+            // неуязвимости (COMBAT-013); не ранил (неуязвимость, блок в
+            // ноль) — по общим правилам неуязвимости (поджог и яд
+            // проходят), но без второй защиты и уворота.
             // Кто бьёт — и у добавочного: добив цель, он даёт опыт, счёт
             // задания и репутацию бьющему, как основной (проверяющий,
             // 31 октября 2026).
@@ -125,6 +131,7 @@ f32 applyHits(ecs::Registry& reg,
             sec.sourceEntity = (u32)attacker;
             sec.targetEntity = (u32)h.entity;
             sec.followUp = dmgMain > 0.f;
+            sec.defended = true;
             // В итог — только основной: прибавку Резонанса решает он, как
             // у снаряда (COMBAT-002), а добавочный, прошедший
             // неуязвимость поджогом, удара не делает.
