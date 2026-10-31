@@ -1609,15 +1609,23 @@ void testMobPlacesAreLiving() {
     world::ChunkManager world(SEED, 3);
     const auto& gen = world.generator();
 
-    // Место вне логова и Чёрного леса: там своя густота.
+    // Место, где и в кольце появления (три чанка) нет ни логова, ни
+    // Чёрного леса — там своя густота, — ни моря: ночью тварям нужна
+    // суша.
     glm::ivec2 at{ 8, 8 };
-    for (i32 k = 0; k < 64; ++k) {
-        const glm::ivec2 c{ 8 + (k % 8) * 96, 8 + (k / 8) * 96 };
-        if (!world::lairCovering(c.x, c.y, SEED, &gen).exists && gen.biomeAt(c.x, c.y) != world::Blight) {
-            at = c;
-            break;
-        }
+    bool clean = false;
+    for (i32 k = 0; k < 64 && !clean; ++k) {
+        const glm::ivec2 c{ 16 + (k % 8) * 256, 16 + (k / 8) * 256 };
+        clean = true;
+        for (i32 dz = -3; dz <= 3 && clean; ++dz)
+            for (i32 dx = -3; dx <= 3 && clean; ++dx) {
+                const i32 x = c.x + dx * world::CHUNK_SIZE, z = c.y + dz * world::CHUNK_SIZE;
+                clean = !world::lairCovering(x, z, SEED, &gen).exists && gen.biomeAt(x, z) != world::Blight &&
+                        gen.surfaceHeight(x, z) > world::TerrainGenerator::SEA_LEVEL + 2;
+            }
+        if (clean) at = c;
     }
+    check(clean, "место без логова, Чёрного леса и моря в кольце появления нашлось");
     const glm::vec3 P{ (f32)at.x + 0.5f, (f32)gen.surfaceHeight(at.x, at.y) + 1.f, (f32)at.y + 0.5f };
     auto build = [&](const glm::vec3& where) {
         bool ready = false;
@@ -1665,10 +1673,13 @@ void testMobPlacesAreLiving() {
           "мест одного рода в чанке — не больше предела поля");
 
     // ---- 2. Перебитое отдыхает до смены дня и ночи ----
+    // Полные чанки: в них свободного места не было, и всё, что встанет
+    // после боя, встало бы на место павших.
     std::vector<world::ChunkCoord> full;
     for (i32 dz = -3; dz <= 3; ++dz)
         for (i32 dx = -3; dx <= 3; ++dx)
-            if (sp.aliveInChunk({ pcx + dx, pcz + dz }, true) > 0) full.push_back({ pcx + dx, pcz + dz });
+            if (sp.aliveInChunk({ pcx + dx, pcz + dz }, true) == mobs::Spawner::perChunkCap(false))
+                full.push_back({ pcx + dx, pcz + dz });
     {
         auto& pool = reg.pool<mobs::MobTag>();
         std::vector<ecs::Entity> foes;
@@ -1677,6 +1688,10 @@ void testMobPlacesAreLiving() {
             if (const auto* t = reg.get<mobs::MobTag>(e); t && mobs::mobRegistry().get(t->id).hostile) foes.push_back(e);
         }
         for (const ecs::Entity e : foes) reg.add(e, combat::Slain{});
+        // Спавнер видит павших, потом тела уходят: в общий предел они
+        // не идут.
+        run(sp, reg, day, P, 0.6f);
+        for (const ecs::Entity e : foes) reg.destroy(e);
     }
     run(sp, reg, day, P, 60.f);
     u32 refilled = 0;
@@ -1705,8 +1720,10 @@ void testMobPlacesAreLiving() {
         const glm::vec3 away = P + glm::vec3(100.f, 0.f, 0.f);
         run(s, r, d, away, 12.f);
         run(s, r, d, P, 240.f);
-        for (i32 dz = -2; dz <= 2; ++dz)
-            for (i32 dx = -2; dx <= 2; ++dx) back[wide] += s.aliveInChunk({ pcx + dx, pcz + dz }, true);
+        // Чанки, которые достаёт и узкий круг появления (40 блоков):
+        // густота на чанк одна, а широкий круг населяет и дальние.
+        for (i32 dz = -1; dz <= 1; ++dz)
+            for (i32 dx = -1; dx <= 1; ++dx) back[wide] += s.aliveInChunk({ pcx + dx, pcz + dz }, true);
     }
     std::snprintf(m, sizeof(m), "ушёл на 100 блоков и вернулся: враждебных мест вокруг без тумблера %u, с ним %u",
                   back[0], back[1]);
@@ -2220,6 +2237,7 @@ void testResonanceOneGainPerVolley() {
             p.origin        = origin;
             p.direction     = glm::normalize(at + glm::vec3(0.f, 0.9f, 0.f) - origin);
             p.ownerEntity   = (u32)me;
+            p.ownerFaction  = combat::Faction::of(reg, me);
             p.damage.amount = 10.f;
             p.damage.type   = combat::DamageType::Frost;
             p.damage.sourceEntity = (u32)me;
@@ -4311,6 +4329,10 @@ void testEnchantmentsActOnHit() {
         check(cc.find("sec.followUp = dmgMain > 0.f;") != std::string::npos &&
                   pr.find("sec.followUp = dmgMain > 0.f;") != std::string::npos,
               "ближний удар и снаряд ведут добавочный удар следом за попавшим основным");
+        // Добив добавочным — убийство бьющего: опыт, счёт задания,
+        // репутация (у снаряда бьющий в добавочном и так есть).
+        check(cc.find("sec.sourceEntity = (u32)attacker;") != std::string::npos,
+              "добавочный удар ближнего боя несёт бьющего");
     }
 
     // ---- 2. Оглушение не продлевается и не идёт подряд ----

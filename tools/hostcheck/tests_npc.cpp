@@ -650,9 +650,13 @@ void testReputationHasAWayUp() {
     check(rq && rq->rewards.reputationFaction == traders &&
               rq->rewards.reputationDelta >= factions::REP_REDEMPTION,
           "и даёт задание-искупление — оно прощает одно убийство");
-    // «Ненависть» — фракция нападает: говорить не с кем.
-    rep->values[(u8)traders] = -1200;
-    check(!talk(trader), "при «Ненависти» торговец не говорит");
+    npc::endDialogue(reg, who);
+    // «Ненависти» у торговцев нет — пол «Враждебны» (решение автора
+    // 31 октября 2026): сколько ни убивай, торговец говорит ради
+    // искупления.
+    rep->add(traders, -10 * factions::REP_MURDER_PENALTY);
+    check(rep->tier(traders) == factions::ReputationTier::Hostile && talk(trader),
+          "после резни торговцы — на полу «Враждебны», и торговец всё ещё говорит");
     npc::endDialogue(reg, who);
 
     // Цена у прилавка — по фракции торгующего.

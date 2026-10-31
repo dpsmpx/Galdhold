@@ -118,10 +118,17 @@ f32 applyHits(ecs::Registry& reg,
             // Попал основной — добавочный идёт следом, мимо его
             // неуязвимости (COMBAT-013); не попал — по общим правилам,
             // как прежде (поджог и яд проходят и тогда).
+            // Кто бьёт — и у добавочного: добив цель, он даёт опыт, счёт
+            // задания и репутацию бьющему, как основной (проверяющий,
+            // 31 октября 2026).
             DamageInstance sec = enchThis.secondary;
+            sec.sourceEntity = (u32)attacker;
+            sec.targetEntity = (u32)h.entity;
             sec.followUp = dmgMain > 0.f;
-            const f32 dmgSec = applyDamage(reg, h.entity, sec);
-            total += dmgSec;
+            // В итог — только основной: прибавку Резонанса решает он, как
+            // у снаряда (COMBAT-002), а добавочный, прошедший
+            // неуязвимость поджогом, удара не делает.
+            applyDamage(reg, h.entity, sec);
         }
 
         if (enchResult.lifestealFraction > 0.f && dmgMain > 0.f) {

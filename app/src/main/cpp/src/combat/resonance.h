@@ -71,9 +71,11 @@ struct ResonanceState {
     /// Залпы (COMBAT-002; решение автора 31 октября 2026): снаряды
     /// одного броска несут общий номер (Projectile::volley), и
     /// прибавку даёт только первый, что ранил. volleys — счёт бросков
-    /// владельца, creditedVolley — последний засчитанный. Не хранятся.
-    u32  volleys            = 0;
-    u32  creditedVolley     = 0;
+    /// владельца, credited — последние засчитанные: залпы в полёте
+    /// бывают вперемешку. Не хранятся.
+    static constexpr u32 CREDITED_KEEP = 4;
+    u32  volleys                  = 0;
+    u32  credited[CREDITED_KEEP]  = {};
     /// Оружие в руке на прошлом такте боя: сменилось — минус фаза
     /// (решение автора 31 октября 2026). WEAPON_UNSEEN — ещё не видели
     /// (новый мир, загрузка): первая встреча фазы не стоит.
@@ -97,8 +99,9 @@ struct ResonanceState {
     /// Засчитать попадание снаряда залпа `volley`: снаряд сам по себе
     /// (0) — всегда, снаряд уже засчитанного залпа — нет.
     bool creditVolley(u32 volley) {
-        if (volley != 0 && volley == creditedVolley) return false;
-        creditedVolley = volley;
+        if (volley == 0) return true;
+        for (const u32 c : credited) if (c == volley) return false;
+        credited[volley % CREDITED_KEEP] = volley;
         return true;
     }
     /// В руке теперь `weaponId`: сменилось оружие — шкала падает на

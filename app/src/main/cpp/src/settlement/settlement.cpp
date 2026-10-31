@@ -1105,6 +1105,19 @@ glm::vec3 homeForNewcomer(const Settlement& t, u64 key) {
     return glm::vec3(t.site.center) + glm::vec3(0.5f + dmath::cos(ang) * r, 0.f, 0.5f + dmath::sin(ang) * r);
 }
 
+/// Прокормит ли поселение `t` ещё одного: не голодает само, и еды на
+/// складе хватит всем, кто там живёт и кто к нему идёт, и новому — на
+/// MIGRANT_FOOD_DAYS суток. Еды и ртов — для выбора, у кого её на
+/// душу больше. Одно правило для переселения и для пришлого наследника.
+bool feedsOneMore(const std::vector<Settlement*>& group, const Settlement& t, u64& food, u64& mouths) {
+    if (t.hungerDays > 0) return false;
+    mouths = (u64)t.alive() + 1;
+    for (const Settlement* g : group)
+        for (const Migrant& m : g->leaving) mouths += m.to == t.id ? 1u : 0u;
+    food = foodOf(t);
+    return food >= mouths * MIGRANT_FOOD_DAYS;
+}
+
 /// Переселение в полночь суток `day` (шаг 4.7), после обмена.
 ///
 /// Сперва приходят те, чей срок — эти сутки: встают в жители соседа
@@ -1126,19 +1139,6 @@ glm::vec3 homeForNewcomer(const Settlement& t, u64 key) {
 ///     голодал, возвращался — и так без конца (100000 суток проверки
 ///     переселения без цикла, 16 октября 2026); причина — опустевшее
 ///     место.
-/// Прокормит ли поселение `t` ещё одного: не голодает само, и еды на
-/// складе хватит всем, кто там живёт и кто к нему идёт, и новому — на
-/// MIGRANT_FOOD_DAYS суток. Еды и ртов — для выбора, у кого её на
-/// душу больше. Одно правило для переселения и для пришлого наследника.
-bool feedsOneMore(const std::vector<Settlement*>& group, const Settlement& t, u64& food, u64& mouths) {
-    if (t.hungerDays > 0) return false;
-    mouths = (u64)t.alive() + 1;
-    for (const Settlement* g : group)
-        for (const Migrant& m : g->leaving) mouths += m.to == t.id ? 1u : 0u;
-    food = foodOf(t);
-    return food >= mouths * MIGRANT_FOOD_DAYS;
-}
-
 /// @return было ли событие: такие сутки в повтор не берутся
 bool migrateDay(const std::vector<Settlement*>& group, u64 day, std::vector<DayLog>& logs,
                 std::vector<Report>& rep) {

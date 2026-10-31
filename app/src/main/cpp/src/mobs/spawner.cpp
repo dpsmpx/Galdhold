@@ -1118,8 +1118,12 @@ void Spawner::update(world::ChunkManager& world,
         recordFallen(reg);
 
         // Счёт по чанкам забывается там, где нет никого: дальше десяти
-        // чанков от всех участников.
+        // чанков от всех участников. Отдыхающие места — нет: перебитое
+        // ждёт смены дня и ночи, как бы далеко ни ушёл участник, а ту
+        // запись и так обнуляет каждая смена (проверяющий, 31 октября
+        // 2026).
         std::erase_if(places_, [&](auto& kv) {
+            if (kv.second.resting[0] > 0 || kv.second.resting[1] > 0) return false;
             const glm::vec3 c{ ((f32)kv.first.x + 0.5f) * (f32)world::CHUNK_SIZE, 0.f,
                                ((f32)kv.first.z + 0.5f) * (f32)world::CHUNK_SIZE };
             const f32 far = (f32)COUNT_FORGET_CHUNKS * (f32)world::CHUNK_SIZE;

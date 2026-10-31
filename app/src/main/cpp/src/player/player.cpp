@@ -1515,6 +1515,9 @@ void Player::wearWeapon(u16 amount) {
     back.wear    = eq->wear;
     *eq = combat::EquippedWeapon{};
     equipped = *eq;
+    // Поломка фазы Резонанса не стоит (уточнение автора 31 октября 2026,
+    // COMBAT-002): рука с кулаком — не смена оружия игроком.
+    if (auto* rs = reg_->get<combat::ResonanceState>(entity_)) rs->weaponOf = eq->weaponId;
     auto* inv = reg_->get<items::Inventory>(entity_);
     const items::AddResult r = inv ? inv->addStack(back) : items::AddResult{ 0, 1 };
     if (r.leftover > 0)
