@@ -36,9 +36,7 @@ void applyStatuses(StatusEffects& se, const DamageInstance& dmg) {
         se.slowAmount = std::max(se.slowAmount, dmg.slowAmount);
     }
 
-    if (dmg.stunDuration > 0.f) {
-        se.stunTime = std::max(se.stunTime, dmg.stunDuration);
-    }
+    se.stun(dmg.stunDuration);
 
     if (dmg.poisonTime > 0.f) {
         se.poisonTime = std::max(se.poisonTime, dmg.poisonTime);
@@ -152,7 +150,7 @@ f32 applyDamage(ecs::Registry& reg, ecs::Entity target, const DamageInstance& dm
     // (INTEG-004).
     if (reg.has<Slain>(target)) return 0.f;
 
-    if (h->invulnTime > 0.f) {
+    if (h->invulnTime > 0.f && !dmg.followUp) {
         if (dmg.burnTime <= 0.f && dmg.poisonTime <= 0.f) {
             return 0.f;
         }
@@ -172,12 +170,12 @@ f32 applyDamage(ecs::Registry& reg, ecs::Entity target, const DamageInstance& dm
     // проходят — укус, принятый на клинок, всё равно остаётся
     // укусом.
     DamageInstance incoming = dmg;
-    if (resolveGuard(reg, target, incoming) == GuardResult::Parried)
+    if (!incoming.followUp && resolveGuard(reg, target, incoming) == GuardResult::Parried)
         return 0.f;
 
     // Уклонение
     bool dodged = false;
-    if (incoming.sourceEntity != 0) {
+    if (incoming.sourceEntity != 0 && !incoming.followUp) {
         const auto& derived = progression::derivedOf(reg, target);
         // Ключ — цель, такт и кто бьёт: от двух ударов в один такт
         // уклоняются независимо.
@@ -227,7 +225,7 @@ f32 applyDamage(ecs::Registry& reg, ecs::Entity target, const DamageInstance& dm
         // тик яда или горения: иначе десять секунд отравы стоили бы
         // шлему больше, чем схватка. Сумка есть только у игрока; о
         // поломке ему скажет Player (watchArmor).
-        if (incoming.sourceEntity != 0)
+        if (incoming.sourceEntity != 0 && !incoming.followUp)
             if (auto* inv = reg.get<items::Inventory>(target)) inv->wearArmor();
     }
 
@@ -264,11 +262,11 @@ f32 applyDamage(ecs::Registry& reg, ecs::Entity target, const DamageInstance& dm
         const bool isPlayer = reg.has<ecs::PlayerTag>(target);
         if (isPlayer) {
             if (killed) audio::events().playerDeath();
-            else        audio::events().playerHurt();
+            else if (!incoming.followUp) audio::events().playerHurt();
         } else if (reg.has<mobs::MobTag>(target)) {
             if (auto* tf = reg.get<ecs::Transform>(target)) {
                 if (killed) audio::events().mobDeath(tf->position);
-                else        audio::events().mobHurt(tf->position);
+                else if (!incoming.followUp) audio::events().mobHurt(tf->position);
             }
         }
     }
@@ -364,9 +362,16 @@ void tickStatuses(ecs::Registry& reg, f32 dt) {
         }
 
         // --- Stun ---
+        //
+        // Кончилось оглушение — начинается отдых от него (COMBAT-013).
         if (se->stunTime > 0.f) {
             se->stunTime -= dt;
-            if (se->stunTime < 0.f) se->stunTime = 0.f;
+            if (se->stunTime <= 0.f) {
+                se->stunTime = 0.f;
+                se->stunRest = STUN_REST_S;
+            }
+        } else if (se->stunRest > 0.f) {
+            se->stunRest = std::max(0.f, se->stunRest - dt);
         }
 
         // --- Flash ---

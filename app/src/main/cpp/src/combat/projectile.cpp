@@ -226,7 +226,11 @@ void updateProjectiles(world::ChunkManager& world,
                 proj->secondary.slowDuration > 0.f ||
                 proj->secondary.stunDuration > 0.f)
             {
-                applyDamage(reg, target, proj->secondary);
+                // Как у ближнего удара (COMBAT-013): попала стрела —
+                // добавочный удар мимо её неуязвимости.
+                DamageInstance sec = proj->secondary;
+                sec.followUp = dmgMain > 0.f;
+                applyDamage(reg, target, sec);
             }
 
             // Павшего владельца стрела не лечит: долетевшая после его

@@ -1448,13 +1448,16 @@ void updateMobs(world::ChunkManager& world,
              vel->linear.x * vel->linear.x + vel->linear.z * vel->linear.z > def.chaseSpeed * def.chaseSpeed);
         if (rushing && ai->motion.hitWall && chargeBlocked(world, tf->position, ai->roleDir, def)) {
             ai->rolePhase = RolePhase::None;
-            if (se) se->stunTime = std::max(se->stunTime, style.chargeStun);
             vel->linear.x = vel->linear.z = 0.f;
             audio::events().hitBlock(world::STONE, tf->position);
             // Хозяин зала, врезавшийся в колонну, её рушит — и сам
-            // оглушён дольше: колонн всё меньше, бой меняется.
-            if (bf && breakPillar(world, *bf, tf->position + ai->roleDir * (def.bodyRadius + 0.7f)) && se)
-                se->stunTime += def.pillarStun;
+            // оглушён дольше: колонн всё меньше, бой меняется. Одно
+            // оглушение на удар о преграду — с отдыхом, как любое
+            // (COMBAT-013).
+            f32 stunFor = style.chargeStun;
+            if (bf && breakPillar(world, *bf, tf->position + ai->roleDir * (def.bodyRadius + 0.7f)))
+                stunFor += def.pillarStun;
+            if (se) se->stun(stunFor);
         }
 
         // Упёрлись и не идём — прыжок. Ступенью берётся один блок,

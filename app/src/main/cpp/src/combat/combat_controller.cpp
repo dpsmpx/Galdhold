@@ -115,7 +115,12 @@ f32 applyHits(ecs::Registry& reg,
             enchThis.secondary.slowDuration > 0.f ||
             enchThis.secondary.stunDuration > 0.f)
         {
-            const f32 dmgSec = applyDamage(reg, h.entity, enchThis.secondary);
+            // Попал основной — добавочный идёт следом, мимо его
+            // неуязвимости (COMBAT-013); не попал — по общим правилам,
+            // как прежде (поджог и яд проходят и тогда).
+            DamageInstance sec = enchThis.secondary;
+            sec.followUp = dmgMain > 0.f;
+            const f32 dmgSec = applyDamage(reg, h.entity, sec);
             total += dmgSec;
         }
 

@@ -4013,6 +4013,113 @@ void testGuardBlocksParriesAndBreaks() {
 }
 
 // ------------------------------------------------------------
+// «Мороз» и «Молния» действуют при попадании (COMBAT-013).
+//
+// Добавочный удар зачарования шёл вторым вызовом воронки в том же
+// такте и упирался в неуязвимость, которую только что поставил
+// основной: ни урона, ни замедления, ни оглушения. Теперь он — часть
+// того же удара (DamageInstance::followUp). Оглушение — с отдыхом
+// (решение автора 31 октября 2026): иначе «Молния III» держала бы
+// цель в оглушении без перерыва.
+// ------------------------------------------------------------
+void testEnchantmentsActOnHit() {
+    group("бой: «Мороз» и «Молния» действуют при попадании, оглушение — с отдыхом (COMBAT-013)");
+
+    combat::weapons();
+
+    auto target = [](ecs::Registry& reg) {
+        const ecs::Entity e = reg.create();
+        ecs::Transform tf; tf.position = { 0.f, 0.f, 0.f }; reg.add(e, tf);
+        ecs::Health h; h.max = 500.f; h.current = 500.f; reg.add(e, h);
+        reg.add(e, combat::StatusEffects{});
+        return e;
+    };
+    combat::DamageInstance base{};
+    base.amount = 10.f;
+
+    // ---- 1. Добавочный удар — следом за основным, мимо его неуязвимости ----
+    for (const combat::EnchantmentId id : { combat::EnchantmentId::Frost, combat::EnchantmentId::Lightning }) {
+        const combat::EnchantResult er = combat::applyEnchantment(base, combat::Enchantment{ id, 2 });
+        const bool frost = id == combat::EnchantmentId::Frost;
+        // Как было: второй вызов воронки в том же такте.
+        ecs::Registry old;
+        const ecs::Entity a = target(old);
+        combat::applyDamage(old, a, er.primary);
+        const f32 oldSec = combat::applyDamage(old, a, er.secondary);
+        const auto* sa = old.get<combat::StatusEffects>(a);
+        check(oldSec == 0.f && sa->slowTime == 0.f && !sa->stunned(),
+              frost ? "без пометки «Мороз» упирается в неуязвимость основного"
+                    : "без пометки «Молния» упирается в неуязвимость основного");
+        // Теперь: добавочный удар того же удара.
+        ecs::Registry reg;
+        const ecs::Entity t = target(reg);
+        const f32 main = combat::applyDamage(reg, t, er.primary);
+        combat::DamageInstance sec = er.secondary;
+        sec.followUp = main > 0.f;
+        const f32 extra = combat::applyDamage(reg, t, sec);
+        const auto* se = reg.get<combat::StatusEffects>(t);
+        check(main > 0.f && extra > 0.f && (frost ? se->slowTime > 0.f : se->stunned()),
+              frost ? "«Мороз II»: попадание — и урон холодом, и замедление"
+                    : "«Молния II»: попадание — и урон молнией, и оглушение");
+    }
+    // Проводка: ближний удар и снаряд ставят пометку только за попавшим.
+    {
+        const std::string cc = readSource("app/src/main/cpp/src/combat/combat_controller.cpp");
+        const std::string pr = readSource("app/src/main/cpp/src/combat/projectile.cpp");
+        check(cc.find("sec.followUp = dmgMain > 0.f;") != std::string::npos &&
+                  pr.find("sec.followUp = dmgMain > 0.f;") != std::string::npos,
+              "ближний удар и снаряд ведут добавочный удар следом за попавшим основным");
+    }
+
+    // ---- 2. Оглушение не продлевается и не идёт подряд ----
+    {
+        combat::StatusEffects se;
+        check(se.stun(0.6f) && se.stunned(), "первое оглушение ложится");
+        check(!se.stun(0.6f), "по оглушённому — не продлевается");
+        ecs::Registry reg;
+        const ecs::Entity t = target(reg);
+        *reg.get<combat::StatusEffects>(t) = se;
+        constexpr f32 DT = 1.f / 60.f;
+        for (int i = 0; i < 40; ++i) combat::tickStatuses(reg, DT);
+        auto* st = reg.get<combat::StatusEffects>(t);
+        check(!st->stunned() && st->stunRest > 0.f && !st->stun(0.6f),
+              "кончилось — отдых: снова не оглушается");
+        for (int i = 0; i < (int)(combat::STUN_REST_S / DT) + 2; ++i) combat::tickStatuses(reg, DT);
+        check(st->stun(0.6f), "после отдыха оглушение снова ложится");
+    }
+
+    // ---- 3. «Молния III» не держит цель в оглушении ----
+    //
+    // Удар раз в 0,45 с десять секунд: в оглушении — меньше половины
+    // времени, и каждое оглушение не длиннее одного удара «Молнии».
+    {
+        const combat::EnchantResult er = combat::applyEnchantment(
+            base, combat::Enchantment{ combat::EnchantmentId::Lightning, 3 });
+        ecs::Registry reg;
+        const ecs::Entity t = target(reg);
+        reg.get<ecs::Health>(t)->max = reg.get<ecs::Health>(t)->current = 1e6f;
+        constexpr f32 DT = 1.f / 60.f;
+        u32 stunnedTicks = 0, ticks = 0;
+        for (f32 time = 0.f, next = 0.f; time < 10.f; time += DT, ++ticks) {
+            if (time >= next) {
+                next += 0.45f;
+                const f32 main = combat::applyDamage(reg, t, er.primary);
+                combat::DamageInstance sec = er.secondary;
+                sec.followUp = main > 0.f;
+                combat::applyDamage(reg, t, sec);
+            }
+            if (reg.get<combat::StatusEffects>(t)->stunned()) ++stunnedTicks;
+            combat::tickStatuses(reg, DT);
+            reg.get<ecs::Health>(t)->invulnTime = std::max(0.f, reg.get<ecs::Health>(t)->invulnTime - DT);
+        }
+        char m[160];
+        std::snprintf(m, sizeof(m), "«Молния III» раз в 0,45 с: в оглушении %.0f%% времени",
+                      100.0 * stunnedTicks / std::max(1u, ticks));
+        check(stunnedTicks > 0 && stunnedTicks * 2 < ticks, m);
+    }
+}
+
+// ------------------------------------------------------------
 // Финишер — своя форма у семейства оружия (ROADMAP «Резонанс — главная
 // механика», раздел 9; версия 1 — не меньше трёх форм): меч режет
 // дугой, топор бьёт в точку перед собой, копьё — прямым выбросом,

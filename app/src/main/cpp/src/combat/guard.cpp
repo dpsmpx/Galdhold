@@ -56,9 +56,7 @@ namespace {
 /// Оглушить. Без StatusEffects оглушать нечего — и это не ошибка:
 /// не у всякой сущности он есть.
 void stun(ecs::Registry& reg, ecs::Entity e, f32 seconds) {
-    if (auto* se = reg.get<StatusEffects>(e)) {
-        se->stunTime = std::max(se->stunTime, seconds);
-    }
+    if (auto* se = reg.get<StatusEffects>(e)) se->stun(seconds);
 }
 
 } // namespace
