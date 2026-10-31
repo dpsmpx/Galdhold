@@ -128,6 +128,7 @@ bool ProfessionRegistry::load(const platform::Assets& assets, data::Errors& err)
             t.fail(err, "also", "запасные работы — у профессии с основной (outputs)");
         d.deals = itemList(t, "deals", err);
         d.buys  = itemList(t, "buys", err);
+        d.uses  = itemList(t, "uses", err);
         d.eveningShift = t.boolean("evening_shift", false, err);
         for (data::Table& e : t.tables("wares", err)) {
             ProfessionDef::Ware w;

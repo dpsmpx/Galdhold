@@ -928,6 +928,20 @@ void liveDay(Settlement& s, u64 day, DayLog& log, std::vector<Event>& events, Ga
         workOnce(s, r, day, log, events);
     }
 
+    // ---- Износ: готовое сверх нормы — в дело ----
+    //
+    // SETL-003: страж тратит меч, повязки и зелья, рудокоп — кирки и так
+    // далее (ProfessionDef::uses), по штуке в сутки, пока на складе
+    // больше нормы. Ниже нормы не тратят: что нужно, деревня держит.
+    for (const Resident& r : s.residents) {
+        if (!r.alive) continue;
+        for (const u16 id : professions().get(r.job).uses) {
+            if (s.stockOf(id) <= wantedOf(s, id)) continue;
+            takeStock(s.stock, id, 1);
+            addFlow(log.items, id, 0, 1);
+        }
+    }
+
     // ---- Сбор в свободное время ----
     gatherDay(s, day, log, gather);
 

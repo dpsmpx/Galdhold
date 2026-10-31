@@ -3242,10 +3242,12 @@ void testSettlementWork() {
 // зелье маны в деревне больше не появлялись. Теперь у профессий
 // запасные работы (ProfessionDef::also): каждый товар прилавка кто-то
 // делает или жители собирают, а готовое делается к нужде — до нормы,
-// не до ёмкости, и место под скупку у игрока остаётся.
+// не до ёмкости, и место под скупку у игрока остаётся. Готовое сверх
+// нормы жители тратят в деле (ProfessionDef::uses; уточнение автора
+// того же дня): проданное игроком сверх ёмкости скупку не закрывает.
 // ------------------------------------------------------------
 void testEveryWareHasAMaker() {
-    group("поселение: каждый товар прилавка кто-то делает (SETL-003)");
+    group("поселение: каждый товар прилавка кто-то делает, готовое сверх нормы тратят (SETL-003)");
 
     world::blocks();
     items::items();
@@ -3335,6 +3337,36 @@ void testEveryWareHasAMaker() {
                              return x.itemId == y.itemId && x.count == y.count;
                          }),
           "40 суток одним вызовом и по суткам — один склад");
+
+    // ---- 3. Готовое сверх нормы — в дело, до нормы ----
+    //
+    // Игрок продал деревне полный склад мечей: каждый страж тратит по
+    // мечу в сутки (uses), пока мечей больше нормы; дальше — не тратят,
+    // и место под скупку снова есть.
+    settlement::Settlement g;
+    bool guarded = false;
+    for (i32 sz = -10; sz <= 10 && !guarded; ++sz)
+        for (i32 sx = -10; sx <= 10 && !guarded; ++sx)
+            if (world::villageAt(sx, sz, SEED, &gen).exists) {
+                g = settlement::Settlement{};
+                settlement::baseline(gen, sx, sz, SEED, g);
+                guarded = g.count(Profession::Guard) > 0;
+            }
+    check(guarded, "нашлась деревня со стражей");
+    if (!guarded) return;
+    setStock(g, items::ITEM_BREAD, 5000);     // голод не убавит стражу
+    const u32 guards = g.count(Profession::Guard);
+    const u32 cap = g.capacityOf(SWORD), norm = settlement::wantedOf(g, SWORD);
+    setStock(g, SWORD, cap);
+    settlement::Report worn = settlement::advance(g, DAY + 1.0);
+    std::snprintf(m, sizeof(m), "мечей полный склад (%u), стражей %u: за сутки осталось %u",
+                  cap, guards, g.stockOf(SWORD));
+    check(g.stockOf(SWORD) == cap - std::min(guards, cap - norm) && worn.flow(SWORD) &&
+              worn.flow(SWORD)->consumed == std::min(guards, cap - norm),
+          m);
+    settlement::advance(g, 61.0 * DAY + 1.0);
+    check(g.stockOf(SWORD) == norm && norm < cap,
+          "через два месяца — ровно норма: ниже её не тратят, место под скупку есть");
 }
 
 // ------------------------------------------------------------

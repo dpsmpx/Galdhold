@@ -32,6 +32,10 @@
 #   deals      прилавок (trade::TradeInventory): ключи предметов, которые
 #              житель продаёт со склада деревни и скупает на него
 #   buys       что только скупает
+#   uses       что житель тратит в деле: ключи предметов; по штуке каждого
+#              в сутки со склада, пока там больше нормы, — готовое не
+#              копится до ёмкости, и скупка у игрока снова открыта
+#              (SETL-003, решение автора 31 октября 2026)
 #   wares      товар на складе в начале мира: у каждого жителя этой
 #              профессии один из списка по весу —
 #              { item = ключ, count = штук, weight = вес }
@@ -67,6 +71,8 @@ reserve = [
     { item = "gold_coin", count = 20 },
 ]
 personal = [ { item = "cloth", count = 1 } ]
+# Ткань — на одежду жителям: староста раздаёт её сверх нормы.
+uses     = [ "cloth" ]
 
 [trader]
 name    = "Trader"
@@ -80,6 +86,8 @@ deals = [ "bread", "apple", "meat_raw", "leather", "iron_ingot", "wood", "stone"
           "plank", "cloth", "potion_health_small", "potion_mana_small",
           "iron_sword", "hunting_bow", "stone_pickaxe", "iron_pickaxe", "gold_ingot" ]
 buys  = [ "iron_ore" ]
+# Золото уходит с торговцем в дальние края — слитки сверх нормы.
+uses  = [ "gold_ingot" ]
 # Инструмент — чаще оружия: деревне нужнее кирка, чем меч.
 wares = [
     { item = "iron_sword",          count = 1, weight = 18 },
@@ -127,6 +135,8 @@ outputs = [ { item = "potion_health_small", count = 1 } ]
 # его отваров, повязки — его работа.
 deals   = [ "potion_health_small", "bandage", "flower_red", "flower_yellow",
             "flower_white", "flower_violet" ]
+# Зелье маны — на свои отвары и лечение.
+uses    = [ "potion_mana_small" ]
 wares   = [
     { item = "bandage",       count = 3, weight = 40 },
     { item = "flower_red",    count = 3, weight = 20 },
@@ -154,6 +164,8 @@ reserve = [
     { item = "bread", count = 3 },
 ]
 personal = [ { item = "bandage", count = 1 } ]
+# Стража тратит оружие, повязки и зелья.
+uses    = [ "iron_sword", "bandage", "potion_health_small" ]
 
 [farmer]
 name    = "Farmer"
@@ -166,6 +178,7 @@ site    = "field"
 # Земледелец кормит восьмерых: хлебная деревня живёт хлебом, остальные
 # держат земледельцев столько, чтобы не голодать (settlement::baseline).
 outputs = [ { item = "bread", count = 6 }, { item = "apple", count = 2 } ]
+uses    = [ "stone_shovel", "wooden_shovel" ]
 
 [woodcutter]
 name    = "Woodcutter"
@@ -177,6 +190,7 @@ reserve = [
 personal = [ { item = "wood", count = 4 }, { item = "stick", count = 4 } ]
 site    = "forest"
 outputs = [ { item = "wood", count = 4 } ]
+uses    = [ "stone_axe" ]
 
 [miner]
 name    = "Miner"
@@ -190,6 +204,7 @@ site    = "mine"
 # Золото — в том же руднике, реже железа: кузнецу на слитки (SETL-003).
 outputs = [ { item = "stone", count = 4 }, { item = "iron_ore", count = 2 },
             { item = "gold_ore", count = 1 } ]
+uses    = [ "stone_pickaxe", "iron_pickaxe" ]
 
 [hunter]
 name    = "Hunter"
@@ -201,6 +216,7 @@ reserve = [
 personal = [ { item = "leather", count = 1 }, { item = "meat_raw", count = 2 } ]
 site    = "hunt"
 outputs = [ { item = "meat_raw", count = 3 }, { item = "leather", count = 1 } ]
+uses    = [ "hunting_bow" ]
 
 # Хозяева общих построек (3.2.6, решение автора 13 октября 2026):
 # работают у себя — в таверне и в мастерской, из склада.
