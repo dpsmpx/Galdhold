@@ -673,29 +673,49 @@ u32 needOf(const Settlement& s, const std::vector<Stock>& outputs) {
     return need;
 }
 
+/// Насколько складу нужно сбыть сырьё работы (решение автора 31 октября
+/// 2026, «излишек сырья — в дело»): 0, пока хоть одного её несъедобного
+/// входа не больше нормы, — иначе избыток дерева гнал бы кузнеца
+/// переводить слитки, которых ровно по норме; дальше — тем больше, чем
+/// больше излишек самого скудного из них (1000–1500, по needPermille).
+/// Еда в счёт не идёт: её едят, а не сбывают.
+u32 urgeOf(const Settlement& s, const std::vector<Stock>& inputs) {
+    u32 urge = 0;
+    bool any = false;
+    for (const Stock& in : inputs) {
+        if (items::items().isFood(in.itemId)) continue;
+        const u32 have = s.stockOf(in.itemId), wanted = wantedOf(s, in.itemId);
+        if (have <= wanted) return 0;
+        const u32 u = 2000 - needPermille(have, wanted);
+        urge = any ? std::min(urge, u) : u;
+        any = true;
+    }
+    return urge;
+}
+
 /// Рабочий день одного жителя: одна работа профессии (SETL-003) — та,
-/// чей выход складу нужнее; при равной нужде — раньше в описании,
-/// основная первой. Запасная (ProfessionDef::also) — только пока
-/// склад по её выходу ниже нормы: готовое делается к нужде, а не до
-/// ёмкости, и место под скупку у игрока остаётся. Выбор — по
-/// состоянию, не по номеру дня: равные состояния живут одинаково, на
-/// этом стоит догон суток (advance). Не вышла выбранная — следующая.
-/// Одна функция и для суток догона, и для жителя, отработавшего у
-/// всех на глазах.
+/// что складу нужнее: по нужде в её выходе или по излишку её сырья;
+/// при равной — раньше в описании, основная первой. Запасная
+/// (ProfessionDef::also) — пока склад по её выходу ниже нормы или её
+/// сырья больше нормы: готовое делается к нужде, сырьё не копится до
+/// ёмкости, и скупка у игрока открыта. Выбор — по состоянию, не по
+/// номеру дня: равные состояния живут одинаково, на этом стоит догон
+/// суток (advance). Не вышла выбранная — следующая. Одна функция и для
+/// суток догона, и для жителя, отработавшего у всех на глазах.
 /// @return сколько штук принесено
 u32 workOnce(Settlement& s, Resident& r, u64 day, DayLog& log, std::vector<Event>& events,
              std::vector<Stock>* into = nullptr) {
     const ProfessionDef& d = professions().get(r.job);
     if (d.outputs.empty()) return 0;
-    struct Pick { u32 need; usize i; };
+    struct Pick { u32 score; usize i; };
     std::vector<Pick> picks;
-    picks.push_back({ needOf(s, d.outputs), 0 });
+    picks.push_back({ std::max(needOf(s, d.outputs), urgeOf(s, d.inputs)), 0 });
     for (usize i = 0; i < d.also.size(); ++i) {
-        const u32 need = needOf(s, d.also[i].outputs);
-        if (need > NEED_AT_NORM) picks.push_back({ need, i + 1 });
+        const u32 score = std::max(needOf(s, d.also[i].outputs), urgeOf(s, d.also[i].inputs));
+        if (score > NEED_AT_NORM) picks.push_back({ score, i + 1 });
     }
     std::stable_sort(picks.begin(), picks.end(),
-                     [](const Pick& a, const Pick& b) { return a.need > b.need; });
+                     [](const Pick& a, const Pick& b) { return a.score > b.score; });
     for (const Pick& p : picks) {
         const std::vector<Stock>& in  = p.i == 0 ? d.inputs  : d.also[p.i - 1].inputs;
         const std::vector<Stock>& out = p.i == 0 ? d.outputs : d.also[p.i - 1].outputs;

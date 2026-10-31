@@ -3318,14 +3318,34 @@ void testEveryWareHasAMaker() {
     check(a.stockOf(SWORD) + a.stockOf(PICK) == 1 && a.stockOf(INGOT) == 3,
           "мечей и кирок нет, руды нет, слитки есть — кузнец выковал одно из слитков: три ушли");
 
-    // У нормы — не куёт: готовое делается к нужде, а не до ёмкости.
+    // У нормы и без излишка слитков — не куёт: готовое делается к нужде
+    // или из излишка сырья, а не до ёмкости.
     settlement::Settlement b = s;
     setStock(b, SWORD, settlement::wantedOf(b, SWORD));
     setStock(b, PICK, settlement::wantedOf(b, PICK));
+    const u32 ingotNorm = settlement::wantedOf(b, INGOT);
+    setStock(b, INGOT, ingotNorm);
     settlement::advance(b, DAY + 1.0);
-    check(b.stockOf(SWORD) == settlement::wantedOf(b, SWORD) && b.stockOf(INGOT) == 6,
-          "мечей и кирок по норме — слитки целы, место под скупку у игрока осталось");
+    check(b.stockOf(SWORD) == settlement::wantedOf(b, SWORD) && b.stockOf(INGOT) == ingotNorm,
+          "мечей и кирок по норме, слитков по норме — слитки целы, место под скупку у игрока осталось");
     check(settlement::wantedOf(b, SWORD) < b.capacityOf(SWORD), "норма мечей ниже ёмкости склада");
+    // Слитков вдвое больше нормы — излишек сырья в дело (решение автора
+    // 31 октября 2026): куёт и сверх нормы мечей.
+    // Излишек — по всему несъедобному сырью работы: и слиткам, и дереву.
+    // Выкованное сверх нормы стража и рудокопы тут же снашивают (uses),
+    // поэтому видно по слиткам: ушли три — на меч или кирку.
+    settlement::Settlement c = b;
+    setStock(c, INGOT, 2 * ingotNorm + 3);
+    setStock(c, WOOD, 2 * settlement::wantedOf(c, WOOD) + 10);
+    settlement::advance(c, 2.0 * DAY + 1.0);
+    check(c.stockOf(INGOT) == 2 * ingotNorm,
+          "слитков и дерева с излишком — кузнец пускает слитки в дело и сверх нормы готового");
+    settlement::Settlement e = b;
+    setStock(e, INGOT, 2 * ingotNorm + 3);
+    setStock(e, WOOD, settlement::wantedOf(e, WOOD));
+    settlement::advance(e, 2.0 * DAY + 1.0);
+    check(e.stockOf(INGOT) == 2 * ingotNorm + 3,
+          "излишек слитков, а дерева по норме — не куёт: дерево ему не лишнее");
 
     // Догон тот же: одним вызовом — как по суткам (выбор работы — по
     // состоянию, а не по номеру дня).
@@ -3356,6 +3376,7 @@ void testEveryWareHasAMaker() {
     check(guarded, "нашлась деревня со стражей");
     if (!guarded) return;
     setStock(g, items::ITEM_BREAD, 5000);     // голод не убавит стражу
+    killAll(g, Profession::Smith);            // мечи только тратят
     const u32 guards = g.count(Profession::Guard);
     const u32 cap = g.capacityOf(SWORD), norm = settlement::wantedOf(g, SWORD);
     setStock(g, SWORD, cap);
@@ -3368,6 +3389,38 @@ void testEveryWareHasAMaker() {
     settlement::advance(g, 61.0 * DAY + 1.0);
     check(g.stockOf(SWORD) == norm && norm < cap,
           "через два месяца — ровно норма: ниже её не тратят, место под скупку есть");
+
+    // ---- 4. Собранное — в дело: знахарь пускает излишек цветов ----
+    //
+    // Цветы рвут жители каждый день; без излишка в деле они стояли бы на
+    // ёмкости, и знахарь не скупал бы их у игрока (SETL-003, пункт (г)).
+    settlement::Settlement h;
+    bool healer = false;
+    for (i32 sz = -10; sz <= 10 && !healer; ++sz)
+        for (i32 sx = -10; sx <= 10 && !healer; ++sx)
+            if (world::villageAt(sx, sz, SEED, &gen).exists) {
+                h = settlement::Settlement{};
+                settlement::baseline(gen, sx, sz, SEED, h);
+                healer = h.count(Profession::Healer) > 0;
+            }
+    check(healer, "нашлась деревня со знахарем");
+    if (!healer) return;
+    for (auto& r : h.residents) r.own.clear();
+    setStock(h, items::ITEM_BREAD, 5000);
+    setStock(h, items::ITEM_APPLE, 0);        // настой из яблок не сварить
+    u32 flowers = 0;
+    for (const char* f : { "flower_red", "flower_yellow", "flower_white", "flower_violet" }) {
+        const u16 id = items::itemByKey(f);
+        setStock(h, id, h.capacityOf(id));
+        flowers += h.capacityOf(id);
+    }
+    settlement::advance(h, DAY + 1.0);
+    u32 left = 0;
+    for (const char* f : { "flower_red", "flower_yellow", "flower_white", "flower_violet" })
+        left += h.stockOf(items::itemByKey(f));
+    std::snprintf(m, sizeof(m), "цветов полный склад (%u): за сутки знахари пустили в дело %u",
+                  flowers, flowers - left);
+    check(left < flowers, m);
 }
 
 // ------------------------------------------------------------
