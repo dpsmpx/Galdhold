@@ -1409,13 +1409,10 @@ struct LiveWorld {
         world::blocks();
         if (!jobs::gJobs.running()) jobs::gJobs.start(2);
         mgr = std::make_unique<world::ChunkManager>(seed, 3);
-        for (int i = 0; i < 3000; ++i) {
-            mgr->update({ 0.f, 70.f, 0.f });
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            auto c = mgr->findChunk(0, 0);
-            if (c && c->generated.load(std::memory_order_acquire)) return true;
-        }
-        return false;
+        // Ждать, пока подгрузка идёт, а не окно по часам: окно 3000 × 1 мс
+        // кончалось под нагрузкой полного прогона раньше мира (31 октября
+        // 2026, как долг 7 октября — tests_common.h, loadUntilReady).
+        return loadUntilReady(*mgr, { 0.f, 70.f, 0.f }, 0, 0);
     }
 
     f32 surfaceY(f32 x, f32 z) {
