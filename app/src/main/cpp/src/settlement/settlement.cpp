@@ -1106,6 +1106,19 @@ glm::vec3 homeForNewcomer(const Settlement& t, u64 key) {
 ///     голодал, возвращался — и так без конца (100000 суток проверки
 ///     переселения без цикла, 16 октября 2026); причина — опустевшее
 ///     место.
+/// Прокормит ли поселение `t` ещё одного: не голодает само, и еды на
+/// складе хватит всем, кто там живёт и кто к нему идёт, и новому — на
+/// MIGRANT_FOOD_DAYS суток. Еды и ртов — для выбора, у кого её на
+/// душу больше. Одно правило для переселения и для пришлого наследника.
+bool feedsOneMore(const std::vector<Settlement*>& group, const Settlement& t, u64& food, u64& mouths) {
+    if (t.hungerDays > 0) return false;
+    mouths = (u64)t.alive() + 1;
+    for (const Settlement* g : group)
+        for (const Migrant& m : g->leaving) mouths += m.to == t.id ? 1u : 0u;
+    food = foodOf(t);
+    return food >= mouths * MIGRANT_FOOD_DAYS;
+}
+
 /// @return было ли событие: такие сутки в повтор не берутся
 bool migrateDay(const std::vector<Settlement*>& group, u64 day, std::vector<DayLog>& logs,
                 std::vector<Report>& rep) {
@@ -1115,17 +1128,8 @@ bool migrateDay(const std::vector<Settlement*>& group, u64 day, std::vector<DayL
     };
     bool any = false;
 
-    // Прокормит ли сосед ещё одного: не голодает сам, и еды на складе
-    // хватит всем, кто там живёт и кто к нему идёт, и новому — на
-    // MIGRANT_FOOD_DAYS суток. Еды и ртов — для выбора, у кого её на
-    // душу больше.
     auto feedsOneMore = [&](const Settlement& t, u64& food, u64& mouths) {
-        if (t.hungerDays > 0) return false;
-        mouths = (u64)t.alive() + 1;
-        for (const Settlement* g : group)
-            for (const Migrant& m : g->leaving) mouths += m.to == t.id ? 1u : 0u;
-        food = foodOf(t);
-        return food >= mouths * MIGRANT_FOOD_DAYS;
+        return settlement::feedsOneMore(group, t, food, mouths);
     };
 
     // ---- Приход ----
@@ -1312,13 +1316,19 @@ bool inheritDay(const std::vector<Settlement*>& group, u64 day, std::vector<DayL
             if (held || !dead) continue;
             const EventId why = deathOf(s, dead->key);
 
+            // Сперва — из тех, кто еды не добывает: деревня, где
+            // земледельцев ровно на прокорм, иначе начала бы голодать
+            // (проверяющий, 31 октября 2026).
+            bool spare = false;
+            for (const Resident& r : s.residents) spare = spare || (canInherit(r) && feeds(r.job) == 0);
+            auto eligible = [&](const Resident& r) { return canInherit(r) && (!spare || feeds(r.job) == 0); };
             u32 n = 0;
-            for (const Resident& r : s.residents) n += canInherit(r) ? 1u : 0u;
+            for (const Resident& r : s.residents) n += eligible(r) ? 1u : 0u;
             if (n > 0) {
                 u32 pick = sim::belowOf(
                     sim::randomKey(s.worldSeed, content::RAND_HEIR, s.id, day, (u64)role), n);
                 for (Resident& r : s.residents) {
-                    if (!canInherit(r) || pick-- != 0) continue;
+                    if (!eligible(r) || pick-- != 0) continue;
                     r.job     = role;
                     r.npcType = roleNpcType(role);
                     r.heir    = true;
@@ -1334,11 +1344,24 @@ bool inheritDay(const std::vector<Settlement*>& group, u64 day, std::vector<DayL
             for (const Settlement* g : group)
                 for (const Migrant& m : g->leaving) coming = coming || m.to == s.id;
             if (coming) continue;
+            // Пришлого шлют только туда, где есть живые и где его
+            // прокормят, — по правилу переселения (feedsOneMore). Иначе
+            // голодная или вырезанная деревня забирала бы работников
+            // региона без конца: пришлый от голода умирает и уходит
+            // первым, роль пустеет, шлют следующего (проверяющий,
+            // 31 октября 2026).
+            u64 food = 0, mouths = 1;
+            if (s.alive() == 0 || !feedsOneMore(group, s, food, mouths)) continue;
             for (const Link& l : s.links) {
                 const usize j = indexOf(l.to);
                 if (j == group.size()) continue;
                 Settlement& from = *group[j];
+                // Голодный сосед своих не отдаёт; из сытого идёт сперва
+                // тот, кто еды не добывает.
+                if (from.hungerDays > 0) continue;
                 usize who = from.residents.size();
+                for (usize k = 0; k < from.residents.size() && who == from.residents.size(); ++k)
+                    if (canInherit(from.residents[k]) && feeds(from.residents[k].job) == 0) who = k;
                 for (usize k = 0; k < from.residents.size() && who == from.residents.size(); ++k)
                     if (canInherit(from.residents[k])) who = k;
                 if (who == from.residents.size()) continue;

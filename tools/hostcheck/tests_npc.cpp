@@ -481,6 +481,28 @@ void testVillageAnswersAssault() {
     const char* elderRoot  = npc::npcRegistry().get(npc::NPC_QUEST_GIVER).dialogueRoot;
     check(!npc::startDialogue(reg, world, (u32)pl.entity(), (u32)trader, traderRoot),
           "с отметкой торговец разговаривать не станет");
+    // Пока стража в тревоге — не до слов (dialogue.cpp, guardsAfter):
+    // загладить вину предлагают после неё.
+    {
+        const bool early = npc::startDialogue(reg, world, (u32)pl.entity(), (u32)elder, elderRoot);
+        auto* d0 = reg.get<npc::ActiveDialogue>(pl.entity());
+        const npc::DialogueNode* r0 = early && d0 ? d0->findNode(d0->currentNodeId) : nullptr;
+        check(!(r0 && !r0->choices.empty() && r0->choices.front().action == npc::DialogueAction::Atone),
+              "пока стража гонится, загладить вину не предлагают");
+        if (early) npc::endDialogue(reg, (u32)pl.entity());
+    }
+    // Участник ушёл за околицу — тревога проходит, стража остывает; он
+    // возвращается к старосте.
+    if (auto* ptf = reg.get<ecs::Transform>(pl.entity())) {
+        const glm::vec3 here = ptf->position;
+        sim::ParticipantView away = pv;
+        away.position += glm::vec3(300.f, 0.f, 0.f);
+        ptf->position += glm::vec3(300.f, 0.f, 0.f);
+        for (f32 t = 0.f; t < npc::ASSAULT_ALERT_S + 1.f; t += 0.1f)
+            npc::updateNpcs(world, reg, sim::one(away), day, 0.1f);
+        ptf->position = here;
+    }
+    check(all.assaultedBy(v->id, who), "тревога прошла, а отметка «напал» — до конца суток");
     const bool talks = npc::startDialogue(reg, world, (u32)pl.entity(), (u32)elder, elderRoot);
     auto* dlg = reg.get<npc::ActiveDialogue>(pl.entity());
     const npc::DialogueNode* root = talks && dlg ? dlg->findNode(dlg->currentNodeId) : nullptr;
