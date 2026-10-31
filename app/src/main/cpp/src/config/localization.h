@@ -26,7 +26,7 @@ enum class StrKey : u16 {
 
     // --- Меню ---
     Menu_NewGame, Menu_Continue, Menu_Settings, Menu_Quit,
-    Menu_Pause, Menu_Resume, Menu_Inventory, Menu_Skills,
+    Menu_Pause, Menu_PauseWorldGoesOn, Menu_Resume, Menu_Inventory, Menu_Skills,
     Menu_Attributes, Menu_Quests, Menu_Reputation, Menu_SaveLoad,
     Menu_Crafting, Menu_Trade, Menu_Worlds,
     // Главное меню и выход в него; группы паузы.

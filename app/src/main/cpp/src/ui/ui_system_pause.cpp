@@ -118,10 +118,17 @@ PauseLayout UiSystem::pauseLayout() const {
     auto colX = [&](u32 k) { return x0 + (f32)k * (colW + colGap); };
     const f32 x1 = colX(cols - 1);   // статистика — в последнем столбце
 
+    // Первой строкой — что мир не стоит: под «Паузой» твари, яд и огонь
+    // бьют героя (решение автора «мир не стоит никогда», 30 октября
+    // 2026; строка — 31 октября).
+    const f32 warnH = ui_.textHeight(theme::TEXT_LABEL) + layout_.dp(theme::SPACE_M_DP);
+    L.warning = { x0, area.y, blockW, warnH };
+    const f32 top = area.y + warnH;
+
     const auto& items = menuEntries();
     L.entries.assign(items.size(), Rect{ 0.f, 0.f, 0.f, 0.f });
     // Столбец группы: в три столбца «персонаж» — первый, прочие — второй.
-    f32 colY[2] = { area.y, area.y };
+    f32 colY[2] = { top, top };
     for (u32 g = 0; g < MENU_GROUPS; ++g) {
         const u32 c = cols == 3 && g != (u32)MenuGroup::Character ? 1u : 0u;
         f32& y = colY[c];
@@ -137,7 +144,7 @@ PauseLayout UiSystem::pauseLayout() const {
     }
     const f32 sectionsBottom = std::max(colY[0], colY[1]) - gap * 1.5f;
 
-    f32 sy = L.columns ? area.y : sectionsBottom + gap * 2.f;
+    f32 sy = L.columns ? top : sectionsBottom + gap * 2.f;
     L.statsTitle = { x1, sy, colW, labelH };
     sy += labelH;
     const f32 pad   = layout_.dp(theme::SPACE_S_DP);
@@ -156,6 +163,7 @@ PauseLayout UiSystem::pauseLayout() const {
         const f32 dy = (area.h - L.contentH) * 0.5f;
         L.block = { x0, area.y + dy, blockW, L.contentH };
         auto down = [dy](Rect& r) { if (r.w > 0.f) r.y += dy; };
+        down(L.warning);
         for (Rect& r : L.groupTitle) down(r);
         for (Rect& r : L.entries)    down(r);
         down(L.statsTitle);
@@ -206,7 +214,8 @@ void UiSystem::drawMenuBackdrop(const char* title, const Rect* fit) {
 }
 
 void UiSystem::drawPauseMenu(player::Player& player) {
-    // Первое, что должен сообщать экран, — что игра остановлена.
+    // Первое, что должен сообщать экран, — что игрок в меню; и сразу
+    // под заголовком — что мир при этом не стоит.
     auto* reg = player.registryHandle();
     const PauseLayout L = pauseLayout();
     drawMenuBackdrop(T(StrKey::Menu_Pause), L.block.w > 0.f ? &L.block : nullptr);
@@ -256,6 +265,14 @@ void UiSystem::drawPauseMenu(player::Player& player) {
     auto label = [&](const Rect& r, const char* text) {
         ui_.text(text, r.x, r.y, theme::TEXT_LABEL, theme::TextSecondary);
     };
+
+    // ---- Мир не стоит ----
+    if (const Rect r = shift(L.warning); visible(r)) {
+        const std::string warn = fitText(T(StrKey::Menu_PauseWorldGoesOn), r.w, theme::TEXT_LABEL);
+        ui_.text(warn, r.x + (r.w - ui_.textWidth(warn, theme::TEXT_LABEL)) * 0.5f,
+                 r.y + (r.h - ui_.textHeight(theme::TEXT_LABEL)) * 0.5f,
+                 theme::TEXT_LABEL, theme::JournalDanger);
+    }
 
     // ---- Разделы ----
     for (u32 g = 0; g < MENU_GROUPS; ++g)
