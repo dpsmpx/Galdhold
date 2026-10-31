@@ -28,6 +28,7 @@
 #include "../player/player.h"
 #include "../player/player_command.h"
 #include "../player/screen_action.h"
+#include "../quests/quest.h"
 #include "../save/world_delta.h"
 #include "../sim/participants.h"
 #include "../world/chunk_manager.h"
@@ -66,8 +67,9 @@ struct ParticipantReport {
     /// Докопался до тайника.
     bool                                treasure = false;
     std::vector<items::PickedUp>        pickups;
-    /// Поручения, ушедшие из журнала: раздатчик погиб (INTEG-001).
-    std::vector<std::string>            questsLost;
+    /// Поручения, ушедшие из журнала проваленными: погиб раздатчик
+    /// (INTEG-001), получатель или работник.
+    std::vector<quests::LostQuest>      questsLost;
 };
 
 struct TickReport {

@@ -3,6 +3,7 @@
  * @brief Квесты: шаблоны, процедурная генерация, журнал заданий.
  */
 #include "quest.h"
+#include "errands.h"
 #include "../items/inventory.h"
 #include "../items/item_def.h"
 #include "../progression/progression.h"
@@ -146,7 +147,18 @@ int giverAlive(const settlement::Settlements& all, const Quest& q) {
 
 } // namespace
 
-bool resolveGiverFate(ecs::Registry& reg, ecs::Entity player, std::vector<std::string>* lost) {
+void failQuest(ecs::Registry& reg, QuestLog& log, ecs::Entity quest, LostWhy why,
+               std::vector<LostQuest>* lost) {
+    Quest* q = reg.get<Quest>(quest);
+    if (!q) return;
+    q->state = QuestState::Failed;
+    if (lost) lost->push_back({ questTitle(*q), why });
+    log.addHistory(*q);
+    log.removeActive(quest);
+    reg.destroy(quest);
+}
+
+bool resolveGiverFate(ecs::Registry& reg, ecs::Entity player, std::vector<LostQuest>* lost) {
     auto* log = reg.get<QuestLog>(player);
     if (!log) return false;
     const settlement::Settlements* all = reg.service<settlement::Settlements>();
@@ -170,17 +182,17 @@ bool resolveGiverFate(ecs::Registry& reg, ecs::Entity player, std::vector<std::s
             }
         }
         // Поручение погибшего раздатчика — проваленным в историю.
-        // «Доставь» и «защити» решают свои дела (tickErrands), испытание
-        // стали сдаётся любому кузнецу, глава — любому старейшине.
+        // «Доставь» сдают получателю, и его судьбу решает tickErrands;
+        // «защити» сдают раздатчику — оно здесь: tickErrands смотрит
+        // только работника, и отбитое без раздатчика висело бы вечно.
+        // Испытание стали сдаётся любому кузнецу, глава — любому
+        // старейшине.
         const bool ownGiver = !q->isStory() && q->tmpl.type != QuestType::Release &&
-                              q->tmpl.type != QuestType::Deliver && q->tmpl.type != QuestType::Defend;
+                              q->tmpl.type != QuestType::Deliver;
         if (ownGiver && all && !q->isDone() && giverAlive(*all, *q) == 0) {
-            q->state = QuestState::Failed;
-            if (lost) lost->push_back(questTitle(*q));
             LOGI("Quest failed: %s — раздатчик погиб", questTitle(*q).c_str());
-            log->addHistory(*q);
-            log->activeQuests.erase(log->activeQuests.begin() + (std::ptrdiff_t)i);
-            reg.destroy(qe);
+            releaseErrandWorker(reg, *q);
+            failQuest(reg, *log, qe, LostWhy::GiverDied, lost);
             changed = true;
             continue;
         }

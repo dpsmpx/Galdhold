@@ -74,6 +74,7 @@ void testOneLanguageEverywhere();
 void testSaveKeepsQuestsWithoutText();
 void testDeathCostsGold();
 void testDeathBurnsOnlyOwnBundle();
+void testSlainStaysDeadAndActsNot();
 void testDeathPenalty();
 void testDeadPlayerDropsTickFlags();
 void testFinisherWindupCancels();
@@ -540,6 +541,7 @@ int main(int argc, char** argv) {
     RUN(testSaveKeepsQuestsWithoutText);
     RUN(testDeathCostsGold);
     RUN(testDeathBurnsOnlyOwnBundle);
+    RUN(testSlainStaysDeadAndActsNot);
     RUN(testDeathPenalty);
     RUN(testDeadPlayerDropsTickFlags);
     RUN(testFinisherWindupCancels);

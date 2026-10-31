@@ -2214,15 +2214,24 @@ void testQuestHasAnOutcome() {
         reg.add(qe, q);
         auto* log = reg.get<quests::QuestLog>(pl.entity());
         check(log && log->addActive(qe), "поручение в журнале");
-        std::vector<std::string> lost;
+        std::vector<quests::LostQuest> lost;
         check(!quests::resolveGiverFate(reg, pl.entity(), &lost) && lost.empty(),
               "пока раздатчик жив — поручение на месте");
+        // «Защити» того же раздатчика: отбитое сдают ему, и без него
+        // оно висело бы вечно (проверяющий 31 октября 2026).
+        quests::Quest d = q;
+        d.id = 77003;
+        d.tmpl.type = quests::QuestType::Defend;
+        const ecs::Entity de = reg.create();
+        reg.add(de, d);
+        check(log->addActive(de), "и «защити» от него же");
         all.markDead(v->id, giverKey);
         const bool changed = quests::resolveGiverFate(reg, pl.entity(), &lost);
-        check(changed && lost.size() == 1 && log->activeQuests.empty() && !reg.alive(qe),
-              "раздатчик погиб — поручение ушло из журнала, игроку названо");
-        check(!log->history.empty() && log->history.back().state == quests::QuestState::Failed,
-              "и легло в историю проваленным");
+        check(changed && lost.size() == 2 && log->activeQuests.empty() && !reg.alive(qe) &&
+              !reg.alive(de) && lost[0].why == quests::LostWhy::GiverDied,
+              "раздатчик погиб — оба поручения ушли из журнала, игроку названо почему");
+        check(log->history.size() == 2 && log->history.back().state == quests::QuestState::Failed,
+              "и легли в историю проваленными");
         reg.setService<settlement::Settlements>(nullptr);
     }
 

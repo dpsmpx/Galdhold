@@ -192,6 +192,7 @@ const char* statusString(TradeResult r) {
         case TradeResult::NotAllowed:      return config::tr("Not taken here");
         case TradeResult::NoRoom:          return config::tr("Storehouse full");
         case TradeResult::AlreadyOwned:    return config::tr("You already have it");
+        case TradeResult::TooFar:          return config::tr("The trader is too far");
     }
     return "?";
 }

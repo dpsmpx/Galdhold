@@ -1720,7 +1720,12 @@ void Player::tickDeath(world::ChunkManager& world, f32 dt) {
     justDied = justRespawned = false;
 
     if (!dead) {
-        if (hp->current > 0.f) return;
+        // Павший (combat::Slain) мёртв, даже если в том же такте его
+        // подлечило: вампиризм стрелы, долетевшей после удара твари,
+        // не поднимает убитого. Иначе метка оставалась на живом, и
+        // applyDamage больше не ранил его ничем (INTEG-004).
+        if (hp->current > 0.f && !reg_->has<combat::Slain>(entity_)) return;
+        hp->current = std::min(hp->current, 0.f);
         dead       = true;
         deathTimer = DEATH_DELAY;
         justDied   = true;
@@ -1836,6 +1841,12 @@ DeathCost deathCostFor(u64 carriedGold, u64 xpIntoLevel) {
     // смертью не отнимается.
     c.xp   = xpIntoLevel / 5;
     return c;
+}
+
+void Player::clearDeathState() {
+    if (reg_) reg_->remove<combat::Slain>(entity_);
+    dead = justDied = justRespawned = false;
+    deathTimer = 0.f;
 }
 
 void Player::resyncImpactBaseline() {

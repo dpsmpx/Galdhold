@@ -6992,8 +6992,17 @@ void testErrandsToVillagers() {
         settlement::Resident* r = took ? live->resident(q->partnerKey) : nullptr;
         if (r) r->alive = false;
         const sim::ParticipantView me{ p, well, {} };
-        quests::tickErrands(reg, wd, me, sim::one(me), 0.1f);
-        check(r && q->state == quests::QuestState::Failed, "получатель умер — «доставь» провалено");
+        // Проваленное уходит из журнала в историю (quests::failQuest):
+        // сущность задания — прочь, поэтому номер — заранее.
+        const u32 qid = q ? q->id : 0;
+        std::vector<quests::LostQuest> lostNow;
+        quests::tickErrands(reg, wd, me, sim::one(me), 0.1f, &lostNow);
+        q = nullptr;
+        const bool failed = !reg.alive(dq) && !log->history.empty() &&
+                            log->history.back().id == qid &&
+                            log->history.back().state == quests::QuestState::Failed;
+        check(r && failed && lostNow.size() == 1 && lostNow[0].why == quests::LostWhy::PartnerDied,
+              "получатель умер — «доставь» провалено: в историю, из журнала, игроку названо");
         if (r) r->alive = true;
         log->clear();
     }
@@ -7158,15 +7167,19 @@ void testErrandsToVillagers() {
         quests::Quest* q2 = reg.get<quests::Quest>(fq);
         const bool took = q2 && q2->tmpl.type == quests::QuestType::Defend &&
                           choose(giver, npc::DialogueAction::AcceptQuest);
+        bool failed = false;
         if (took) {
             q2->defendStage = quests::DEFEND_UNDER_ATTACK;
             q2->defendTimer = 30.f;
             const ecs::Entity w2 = q2->partnerKey == q->partnerKey ? worker
                 : villager(live->resident(q2->partnerKey)->npcType, q2->partnerKey, siteAt);
             reg.get<ecs::Health>(w2)->current = 0.f;
+            const u32 qid = q2->id;
             quests::tickErrands(reg, wd, near, sim::one(near), 0.1f);
+            failed = !reg.alive(fq) && !log->history.empty() && log->history.back().id == qid &&
+                     log->history.back().state == quests::QuestState::Failed;
         }
-        check(took && q2->state == quests::QuestState::Failed, "работник погиб — «защити» провалено");
+        check(took && failed, "работник погиб — «защити» провалено и ушло в историю");
     }
     (void)rcv;
     jobs::gJobs.stop();

@@ -3403,7 +3403,7 @@ void testHitsLeaveAMark() {
               "woundBurst", "обычное попадание" },
             { "app/src/main/cpp/src/combat/status_effects.cpp",
               "deathBurst", "смерть существа" },
-            { "app/src/main/cpp/src/main.cpp",
+            { "app/src/main/cpp/src/game/world_session.cpp",
               "blockBreakBurst", "слом блока" },
             { "app/src/main/cpp/src/player/player.cpp",
               "landingBurst", "приземление" },

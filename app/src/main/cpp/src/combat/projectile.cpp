@@ -229,7 +229,10 @@ void updateProjectiles(world::ChunkManager& world,
                 applyDamage(reg, target, proj->secondary);
             }
 
-            if (proj->lifesteal > 0.f && dmgMain > 0.f) {
+            // Павшего владельца стрела не лечит: долетевшая после его
+            // смерти, она подняла бы убитого (INTEG-004).
+            if (proj->lifesteal > 0.f && dmgMain > 0.f &&
+                !reg.has<Slain>(proj->ownerEntity)) {
                 auto* ah = reg.get<ecs::Health>(proj->ownerEntity);
                 if (ah) {
                     ah->current = std::min(ah->max,

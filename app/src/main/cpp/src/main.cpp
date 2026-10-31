@@ -2040,6 +2040,9 @@ struct Engine final : platform::App, game::WorldSession {
             // Здоровье из сейва — тоже не событие: трясти камеру за
             // урон прошлой жизни незачем.
             player->resyncImpactBaseline();
+            // И смерть прошлой жизни не переживает загрузку: павший в
+            // последнем такте перед ней встаёт тем, что в сохранении.
+            player->clearDeathState();
             if (ui) {
                 char buf[96];
                 std::snprintf(buf, sizeof(buf), "%s: %s",
@@ -3234,13 +3237,15 @@ struct Engine final : platform::App, game::WorldSession {
         });
     }
 
-    /// Список участников — по их нынешним положениям.
-    void refreshParticipants() {
-        participants_.clear();
+    /// Где участники сейчас — для подгрузки мира. Список — тот же, что
+    /// у такта (tickWho_), и собирается тем же правилом сеанса
+    /// (WorldSession::refreshParticipants): второй участник войдёт в оба
+    /// сразу. До первого такта в нём — хозяин.
+    void refreshStreamCenters() {
+        if (tickWho_.empty()) tickWho_.resize(1);
+        tickWho_[0].body = player.get();
+        WorldSession::refreshParticipants(tickWho_);
         participantCenters_.clear();
-        if (!player) return;
-        participants_.push_back({ player->entity(), player->controller.state().position,
-                                  player->lookDir() });
         for (const sim::ParticipantView& p : participants_)
             participantCenters_.push_back(p.position);
     }
@@ -3502,8 +3507,11 @@ struct Engine final : platform::App, game::WorldSession {
         if (rep.treasure)
             ui->notify(cfg::T(cfg::StrKey::Notif_Treasure), ui::theme::NoticeKind::Good);
         for (const items::PickedUp& pk : rep.pickups) ui->notePickup(pk.itemId, pk.count);
-        for (const std::string& title : rep.questsLost)
-            ui->notify(cfg::trf("%s — the one who gave it is dead", title.c_str()),
+        for (const quests::LostQuest& lq : rep.questsLost)
+            ui->notify(cfg::trf(lq.why == quests::LostWhy::GiverDied
+                                    ? "%s — the one who gave it is dead"
+                                    : "%s — the one it was for is dead",
+                                lq.title.c_str()),
                        ui::theme::NoticeKind::Danger);
     }
 
@@ -3635,7 +3643,7 @@ struct Engine final : platform::App, game::WorldSession {
         // открытом экране тоже: мир не стоит ради одного участника.
         // Это не симуляция — подгрузка только заказывает чанки, и
         // чем чаще, тем раньше они придут.
-        refreshParticipants();
+        refreshStreamCenters();
         // Поток мира — заказ и выгрузка чанков — в окно отладки.
         const f64 streamT0 = dbg::now();
         world->update(participantCenters_);

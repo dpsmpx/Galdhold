@@ -329,7 +329,9 @@ void WorldSession::tickAround(f32 dt, std::vector<TickParticipant>& who, TickRep
         // подбора: потратил принесённое — цель снова не выполнена.
         quests::syncCarriedProgress(registry, (u32)p.entity);
         // Дела к жителям: получатель жив, стая «защити» и её время.
-        quests::tickErrands(registry, *world, p, participants_, dt);
+        ParticipantReport* rep = reportOf(p.entity);
+        quests::tickErrands(registry, *world, p, participants_, dt,
+                            rep ? &rep->questsLost : nullptr);
     }
 
     locCheckTimer_ += dt;

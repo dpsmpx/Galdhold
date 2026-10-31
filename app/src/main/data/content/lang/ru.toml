@@ -532,6 +532,7 @@
 "Not now." = "Не сейчас."
 "Farewell." = "Прощай."
 "%s — the one who gave it is dead" = "%s — тот, кто дал поручение, погиб"
+"%s — the one it was for is dead" = "%s — тот, ради кого оно, погиб"
 "You already carry plenty of work. Finish something first, then come back." = "У тебя и так дел полно. Сделай что-нибудь, тогда приходи."
 "I have completed my task." = "Поручение выполнено."
 
@@ -905,6 +906,7 @@
 "The book is now in the pause menu" = "Книга — на полке в паузе"
 "Unread" = "Не прочитана"
 "You already have it" = "Уже есть"
+"The trader is too far" = "Торговец далеко"
 "Nothing to make right now. The Book of Recipes tells what is made of what." = "Сейчас сделать нечего. Что из чего делают — в книге рецептов."
 "Nothing to make right now. The Book of Recipes tells what is made of what: any village elder sells it." = "Сейчас сделать нечего. Что из чего делают — в книге рецептов: её продаёт староста любой деревни."
 "BOOK OF RECIPES" = "КНИГА РЕЦЕПТОВ"

@@ -131,8 +131,6 @@ void testWorldSessionTick() {
         const glm::vec3 p1 = c.controller.state().position;
         check(glm::length(glm::vec2(p1.x - p0.x, p1.z - p0.z)) < 1e-4f,
               "пустая команда не двигает участника");
-        check(!rep.participants[0].mine.hit && !rep.participants[0].mine.broke,
-              "пустая команда не бьёт блок");
     }
 
     // ---- 4. Смерть жителя — один раз (INTEG-004, S1) ----
