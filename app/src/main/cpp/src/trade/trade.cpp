@@ -7,6 +7,7 @@
 #include "../books/book.h"
 #include "../config/localization.h"
 #include "../core/log.h"
+#include "../npc/npc_def.h"
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -202,14 +203,20 @@ const char* statusString(TradeResult r) {
 // ============================================================
 namespace {
 
-/// Ступень репутации игрока у деревенских.
-///
-/// Для простоты берём Villagers — реальная логика требует faction от
-/// NPC. Phase 13 уточнит. Раньше эти четыре строки стояли дважды, в
-/// покупке и в продаже, и разойтись могли молча.
-factions::ReputationTier tierOf(ecs::Registry& reg, ecs::Entity playerEntity) {
+/// Ступень репутации игрока у фракции того, кто торгует (SETL-001;
+/// решение автора 30 октября 2026): у торговца — «Торговцы», у лекаря —
+/// «Маги», у трактирщика — «Жители». Прежде цену везде считали по
+/// «Жителям», и ссора с гильдией прилавка не касалась. Одно место на
+/// покупку и продажу — иначе разойтись могли бы молча.
+factions::ReputationTier tierOf(ecs::Registry& reg, ecs::Entity playerEntity,
+                                ecs::Entity traderEntity) {
+    factions::FactionId f = factions::FactionId::Villagers;
+    if (const auto* tag = reg.get<npc::NpcTag>(traderEntity)) {
+        const factions::FactionId own = npc::npcRegistry().get(tag->id).faction;
+        if (own != factions::FactionId::None) f = own;
+    }
     if (auto* rep = reg.get<factions::Reputation>(playerEntity))
-        return rep->tier(factions::FactionId::Villagers);
+        return rep->tier(f);
     return factions::ReputationTier::Neutral;
 }
 
@@ -257,7 +264,7 @@ Quote quoteBuy(ecs::Registry& reg,
 
     // Цена считается ДО отказов: отказ надо показать с ценой, иначе
     // непонятно, чего именно не хватает.
-    const Quote price = dealPrice(market, *entry, tierOf(reg, playerEntity), true, count);
+    const Quote price = dealPrice(market, *entry, tierOf(reg, playerEntity, traderEntity), true, count);
     q.unitPrice = price.unitPrice;
     q.total     = price.total;
 
@@ -311,7 +318,7 @@ Quote quoteSell(ecs::Registry& reg,
         return q;
     }
 
-    const Quote price = dealPrice(market, *entry, tierOf(reg, playerEntity), false, count);
+    const Quote price = dealPrice(market, *entry, tierOf(reg, playerEntity, traderEntity), false, count);
     q.unitPrice = price.unitPrice;
     q.total     = price.total;
 
@@ -364,7 +371,7 @@ TradeResult buy(ecs::Registry& reg,
     const u64 totalCost = bought == count
         ? q.total
         : dealPrice(market, *reg.get<TradeInventory>(traderEntity)->find(itemId),
-                    tierOf(reg, playerEntity), true, bought).total;
+                    tierOf(reg, playerEntity, traderEntity), true, bought).total;
     wal->spend(totalCost);
     const TradeEntry& sold = *reg.get<TradeInventory>(traderEntity)->find(itemId);
     if (sold.fromOwn) {

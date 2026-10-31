@@ -508,6 +508,134 @@ void testVillageAnswersAssault() {
     jobs::gJobs.stop();
 }
 
+// ------------------------------------------------------------
+// Путь репутации вверх (аудит AA-готовности, SETL-001; решение автора
+// 30 октября 2026).
+//
+// Задания давал один староста, от «Жителей», и у «Торговцев» и
+// «Магов» репутация только падала: четыре каравана навсегда закрывали
+// торговца деревни. Теперь торговец и лекарь дают задания своей
+// фракции, при «Враждебны» раздатчик говорит ради искупления, а цена у
+// прилавка — по фракции того, кто торгует.
+// ------------------------------------------------------------
+void testReputationHasAWayUp() {
+    group("репутация: задания фракции раздатчика, искупление, цена по фракции");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+    jobs::gJobs.start(2);
+
+    constexpr u64 SEED = 0x5E7101u;
+    world::ChunkManager world(SEED, 2);
+    bool ready = false;
+    for (int i = 0; i < 900 && !ready; ++i) {
+        world.update({ 8.f, 70.f, 8.f });
+        ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
+        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    check(ready, "мир построен");
+    if (!ready) { jobs::gJobs.stop(); return; }
+    const i32 F = world.generator().surfaceHeight(8, 8) + 6;
+    for (i32 z = -20; z <= 20; ++z)
+        for (i32 x = -20; x <= 20; ++x) {
+            world.setVoxel(x, F - 1, z, world::STONE);
+            for (i32 y = F; y < F + 6; ++y) world.setVoxel(x, y, z, world::AIR);
+        }
+
+    ecs::Registry reg;
+    settlement::Settlements all;
+    reg.setService<settlement::Settlements>(&all);
+    settlement::Settlement* v = all.at(world.generator(), 0, 0, SEED);
+    check(v != nullptr && v->residents.size() >= 2, "стартовая деревня с жителями");
+    if (!v || v->residents.size() < 2) {
+        reg.setService<settlement::Settlements>(nullptr);
+        jobs::gJobs.stop();
+        return;
+    }
+    auto villager = [&](u16 id, glm::vec3 at, usize k) {
+        const ecs::Entity e = npc::spawnNpc(world, reg, id, at, v->residents[k].key);
+        if (auto* t = reg.get<npc::NpcTag>(e)) t->home = v->id;
+        return e;
+    };
+    const ecs::Entity trader = villager(npc::NPC_TRADER, { 8.5f, (f32)F, 8.5f }, 0);
+    const ecs::Entity healer = villager(npc::NPC_HEALER, { 8.5f, (f32)F, 12.5f }, 1);
+    check(trader.valid() && healer.valid(), "торговец и лекарь на месте");
+    player::Player pl;
+    pl.init(reg, glm::vec3(6.5f, (f32)F, 8.5f));
+    auto* rep = reg.get<factions::Reputation>(pl.entity());
+    check(rep != nullptr, "у героя есть репутация");
+    if (!trader.valid() || !healer.valid() || !rep) {
+        reg.setService<settlement::Settlements>(nullptr);
+        jobs::gJobs.stop();
+        return;
+    }
+    const u32 who = (u32)pl.entity();
+    const u64 asker = reg.stableId(pl.entity());
+    const factions::FactionId traders = npc::npcRegistry().get(npc::NPC_TRADER).faction;
+    const factions::FactionId mages   = npc::npcRegistry().get(npc::NPC_HEALER).faction;
+
+    // Предложенное задание — от фракции раздатчика.
+    auto offered = [&](ecs::Entity npc) -> const quests::Quest* {
+        const auto* ai = reg.get<npc::NpcAI>(npc);
+        return ai ? reg.get<quests::Quest>(ai->offeredTo(asker)) : nullptr;
+    };
+    auto talk = [&](ecs::Entity npc) {
+        npc::endDialogue(reg, who);
+        return npc::startDialogue(reg, world, who, (u32)npc,
+                                  npc::npcRegistry().get(reg.get<npc::NpcTag>(npc)->id).dialogueRoot);
+    };
+    check(talk(trader), "с торговцем говорят");
+    const quests::Quest* tq = offered(trader);
+    check(tq && tq->rewards.reputationFaction == traders && tq->rewards.reputationDelta > 0,
+          "торговец даёт задание — его выполнение поднимает «Торговцев»");
+    check(talk(healer), "с лекарем говорят");
+    const quests::Quest* hq = offered(healer);
+    check(hq && hq->rewards.reputationFaction == mages && hq->rewards.reputationDelta > 0,
+          "лекарь даёт задание — его выполнение поднимает «Магов»");
+
+    // «Враждебны» с «Торговцами»: торговец говорит — ради искупления.
+    rep->values[(u8)traders] = -600;
+    check(talk(trader), "при «Враждебны» торговец говорит");
+    auto* dlg = reg.get<npc::ActiveDialogue>(pl.entity());
+    const npc::DialogueNode* root = dlg ? dlg->findNode(dlg->currentNodeId) : nullptr;
+    bool trades = false;
+    if (root)
+        for (const npc::DialogueChoice& c : root->choices)
+            trades |= c.action == npc::DialogueAction::OpenTrade;
+    check(root && !trades, "но не торгует");
+    const quests::Quest* rq = offered(trader);
+    check(rq && rq->rewards.reputationFaction == traders &&
+              rq->rewards.reputationDelta >= factions::REP_REDEMPTION,
+          "и даёт задание-искупление — оно прощает одно убийство");
+    // «Ненависть» — фракция нападает: говорить не с кем.
+    rep->values[(u8)traders] = -1200;
+    check(!talk(trader), "при «Ненависти» торговец не говорит");
+    npc::endDialogue(reg, who);
+
+    // Цена у прилавка — по фракции торгующего.
+    trade::TradeInventory counter{};
+    counter.home = v->id;
+    trade::TradeEntry bread{};
+    bread.itemId = items::ITEM_BREAD;
+    bread.basePrice = 10;
+    counter.entries.push_back(bread);
+    reg.add(trader, counter);
+    rep->values[(u8)traders] = 0;
+    rep->values[(u8)factions::FactionId::Villagers] = -600;
+    const u32 neutral = trade::quoteBuy(reg, pl.entity(), trader, items::ITEM_BREAD, 1).unitPrice;
+    rep->values[(u8)factions::FactionId::Villagers] = 0;
+    rep->values[(u8)traders] = -600;
+    const u32 hostile = trade::quoteBuy(reg, pl.entity(), trader, items::ITEM_BREAD, 1).unitPrice;
+    char m[160];
+    std::snprintf(m, sizeof(m), "цена хлеба у торговца: «Жители» враждебны — %u, «Торговцы» — %u",
+                  neutral, hostile);
+    check(neutral > 0 && hostile > neutral, m);
+
+    reg.setService<settlement::Settlements>(nullptr);
+    jobs::gJobs.stop();
+}
+
 void testGuardsDefendTheVillage() {
     group("деревня: защитники сражаются");
 

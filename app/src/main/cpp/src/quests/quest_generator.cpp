@@ -453,7 +453,12 @@ void finalizeQuest(Quest& q,
 
     q.rewards.xp              = xp;
     q.rewards.gold            = gold;
-    q.rewards.reputationDelta = tmplDef.baseRep;
+    // Репутация — у фракции раздатчика (SETL-001): задания торговца
+    // поднимают «Торговцев», лекаря — «Магов». Искупление прощает одно
+    // убийство.
+    q.rewards.reputationDelta = options.redemption
+        ? std::max<i32>(tmplDef.baseRep, factions::REP_REDEMPTION)
+        : tmplDef.baseRep;
     q.rewards.reputationFaction = options.faction;
 
     // Предметы как награда — Phase 12 (инвентарь). Пока — блок.

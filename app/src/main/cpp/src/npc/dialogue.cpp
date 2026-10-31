@@ -277,6 +277,14 @@ settlement::Settlement* npcHome(ecs::Registry& reg, u32 npcEntity) {
     return tag && hasHome(*tag) && all ? all->find(tag->home) : nullptr;
 }
 
+} // namespace
+
+bool givesQuests(u16 npcTypeId) {
+    return npcTypeId == NPC_QUEST_GIVER || npcTypeId == NPC_TRADER || npcTypeId == NPC_HEALER;
+}
+
+namespace {
+
 /// Отметка «напал» у деревни жителя на участника (NPC-008).
 bool assaultMarked(ecs::Registry& reg, const NpcTag& tag, u32 playerEntity) {
     const auto* all = reg.service<settlement::Settlements>();
@@ -366,12 +374,19 @@ bool startDialogue(ecs::Registry& reg,
     // существовал с самого начала и не читался нигде: вырезав
     // полдеревни, игрок подходил к следующему жителю и спокойно брал
     // у него квест.
+    bool redemption = false;
     if (auto* tag = reg.get<NpcTag>(npcEntity)) {
         const NpcDef& ndef = npcRegistry().get(tag->id);
         if (ndef.faction != FactionId::None) {
             if (auto* rep = reg.get<Reputation>(playerEntity)) {
-                if (!factions::modifiersFor(rep->tier(ndef.faction)).talksToPlayer)
-                    return false;
+                const auto mods = factions::modifiersFor(rep->tier(ndef.faction));
+                // Раздатчик при «Враждебны» говорит — ради искупления
+                // (SETL-001): у репутации есть путь вверх. При «Ненависти»
+                // фракция нападает, и говорить не с кем.
+                if (!mods.talksToPlayer) {
+                    if (givesQuests(tag->id) && !mods.hostile) redemption = true;
+                    else return false;
+                }
             }
         }
         // Ударившего жителя деревня эти сутки не слушает — кроме
@@ -412,8 +427,12 @@ bool startDialogue(ecs::Registry& reg,
             dialogueRoot = BLACKSMITH_RESONANCE_DIALOGUE;
             active->resonanceOffered = true;
         }
+    if (redemption) dialogueRoot = REDEMPTION_DIALOGUE;
+    // Урок и искупление — не обычный разговор: ни приветствия по
+    // памяти, ни расспросов о месте.
     const bool teaching = std::strcmp(dialogueRoot, GUARD_GIFT_DIALOGUE) == 0 ||
-                          std::strcmp(dialogueRoot, BLACKSMITH_RESONANCE_DIALOGUE) == 0;
+                          std::strcmp(dialogueRoot, BLACKSMITH_RESONANCE_DIALOGUE) == 0 ||
+                          redemption;
 
     const auto& tmpl = dialogues().get(dialogueRoot);
     if (tmpl.nodes.empty()) return false;
@@ -534,10 +553,20 @@ bool startDialogue(ecs::Registry& reg,
     // Обработка элдера: динамически подставляем квесты
     auto* ai = reg.get<NpcAI>(npcEntity);
     auto* npcTag = reg.get<NpcTag>(npcEntity);
-    if (ai && npcTag && npcTag->id == NPC_QUEST_GIVER) {
+    if (ai && npcTag && givesQuests(npcTag->id)) {
         // Предложение — своё у каждого участника (Р3): есть — обновляем
         // опции, нет — генерируем по его знанию и его уровню.
         const u64 asker = reg.stableId(reg.fromId(playerEntity));
+        // Предложенное до ссоры — не искупление: уступает ему место.
+        if (redemption && ai->offeredTo(asker) != 0) {
+            const u32 had = ai->offeredTo(asker);
+            const auto* off = reg.get<quests::Quest>(had);
+            if (!off || (off->state == quests::QuestState::Available && !off->isStory() &&
+                         off->rewards.reputationDelta < factions::REP_REDEMPTION)) {
+                if (off) reg.destroy(reg.fromId(had));
+                ai->offerTo(asker, 0);
+            }
+        }
         if (ai->offeredTo(asker) == 0) {
             // Найдём позицию NPC
             glm::ivec3 npcPos{0};
@@ -553,7 +582,11 @@ bool startDialogue(ecs::Registry& reg,
             quests::QuestGenOptions opts{};
             opts.giverId      = reg.stableId(reg.fromId(npcEntity));
             opts.ownerId      = reg.stableId(reg.fromId(playerEntity));
-            opts.faction      = FactionId::Villagers;
+            // Фракция — раздатчика (SETL-001): задания торговца поднимают
+            // «Торговцев», лекаря — «Магов».
+            opts.faction      = npcRegistry().get(npcTag->id).faction != FactionId::None
+                                    ? npcRegistry().get(npcTag->id).faction : FactionId::Villagers;
+            opts.redemption   = redemption;
             opts.giverPos     = npcPos;
             opts.playerLevel  = playerLevel;
             opts.allowKill    = true;
@@ -584,9 +617,9 @@ bool startDialogue(ecs::Registry& reg,
                 opts.allowDeliver = canTakeDelivery(reg, playerEntity, *home);
             }
 
-            // Репутация
+            // Репутация — у той же фракции.
             if (auto* rep = reg.get<Reputation>(playerEntity)) {
-                opts.repTier = rep->tier(FactionId::Villagers);
+                opts.repTier = rep->tier(opts.faction);
             }
 
             // Сюжетная глава идёт ПЕРЕД побочным поручением: если
@@ -595,7 +628,7 @@ bool startDialogue(ecs::Registry& reg,
             // обычное поручение.
             ecs::Entity qe{};
             if (auto* tag = reg.get<NpcTag>(npcEntity)) {
-                if (npcRegistry().get(tag->id).role == NpcRole::QuestGiver)
+                if (npcRegistry().get(tag->id).role == NpcRole::QuestGiver && !redemption)
                     qe = offerNextChapter(reg, world, playerEntity, npcEntity, npcPos);
             }
             if (!qe.valid()) qe = quests::generateQuest(reg, world, opts);

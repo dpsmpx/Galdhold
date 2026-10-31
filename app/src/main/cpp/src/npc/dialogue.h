@@ -160,6 +160,16 @@ constexpr u32 GUARD_LESSON_NODE = 2;
 /// Кузнец объясняет Резонанс — после первого проявления, один раз
 /// (ROADMAP 3.4.1, раздел 5, фазы 2–4; решение автора 18 октября 2026).
 inline constexpr const char* BLACKSMITH_RESONANCE_DIALOGUE = "blacksmith_resonance";
+
+/// Разговор раздатчика при «Враждебны» (SETL-001; решение автора
+/// 30 октября 2026): не торгует и не лечит, но даёт задание-искупление
+/// — у репутации есть путь вверх. Узел 2 — предложение, как у старосты.
+inline constexpr const char* REDEMPTION_DIALOGUE = "redemption";
+
+/// Раздаёт ли житель задания: староста — от «Жителей», торговец — от
+/// «Торговцев», лекарь — от «Магов» (SETL-001): задания поднимают
+/// репутацию фракции раздатчика.
+bool givesQuests(u16 npcTypeId);
 /// Первое оружие от стража.
 constexpr u16 GUARD_GIFT_ITEM = items::ITEM_IRON_SWORD;
 
