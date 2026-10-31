@@ -419,6 +419,97 @@ void testMigrantWalksTheRoad() {
 }
 
 // ------------------------------------------------------------
+// ------------------------------------------------------------
+// Роль погибшего наследуют (аудит AA-готовности, SETL-004; решение
+// автора 31 октября 2026).
+//
+// Погибший староста, торговец, кузнец или лекарь не заменялся никогда:
+// деревня навсегда теряла задания, прилавок, починку или лечение.
+// Теперь в полночь его дело принимает работник деревни, а нет такого —
+// работник соседа приходит и принимает его по приходе.
+// ------------------------------------------------------------
+void testRoleIsInherited() {
+    group("поселение: роль погибшего — наследнику, иначе пришлому");
+    using settlement::Profession;
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    constexpr u64 SEED = 0x1E1Bu;
+    world::TerrainGenerator gen(SEED);
+    const f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    settlement::Settlements store;
+    store.setTime(2.0 * DAY + 3.0);
+    settlement::Settlement* s = store.at(gen, 0, 0, SEED);
+    check(s != nullptr, "стартовая деревня");
+    if (!s) return;
+    auto holder = [](const settlement::Settlement& v, Profession p) -> const settlement::Resident* {
+        for (const settlement::Resident& r : v.residents)
+            if (r.alive && r.job == p) return &r;
+        return nullptr;
+    };
+    const settlement::Resident* trader = holder(*s, Profession::Trader);
+    check(trader != nullptr, "в деревне есть торговец");
+    if (!trader) return;
+    const u64 dead = trader->key;
+    check(store.markDead(s->id, dead), "торговец погиб");
+    settlement::EventId death = 0;
+    for (const settlement::Event& e : s->journal)
+        if (e.type == settlement::EventType::ResidentKilled && e.target == dead) death = e.id;
+
+    // Полночь — дело принял работник.
+    store.setTime(3.0 * DAY + 3.0);
+    s = store.at(gen, 0, 0, SEED);
+    const settlement::Resident* heir = s ? holder(*s, Profession::Trader) : nullptr;
+    check(heir && heir->heir && heir->key != dead && heir->npcType == npc::NPC_TRADER,
+          "в полночь дело торговца принял работник деревни");
+    bool told = false;
+    if (s && heir)
+        for (const settlement::Event& e : s->journal)
+            told = told || (e.type == settlement::EventType::Inherited && e.target == heir->key &&
+                            e.cause == death);
+    check(told, "в журнале — «принял дело», и причина — гибель торговца");
+    if (!s || !heir) return;
+    const u64 heirKey = heir->key;
+
+    // Сохранение — наследник остаётся торговцем.
+    save::ByteWriter w;
+    store.write(w);
+    settlement::Settlements loaded;
+    save::ByteReader rd(w.data());
+    check(loaded.read(rd), "записано и прочитано");
+    loaded.setTime(3.0 * DAY + 3.0);
+    settlement::Settlement* s2 = loaded.at(gen, 0, 0, SEED);
+    const settlement::Resident* again = s2 ? s2->resident(heirKey) : nullptr;
+    check(again && again->alive && again->heir && again->job == Profession::Trader &&
+              again->npcType == npc::NPC_TRADER,
+          "после загрузки наследник — по-прежнему торговец");
+    if (!s2) return;
+
+    // Работников не осталось — дело приносит пришлый от соседа.
+    if (s2->links.empty()) {
+        check(true, "у деревни нет соседей по дороге — пришлого ждать неоткуда (пропуск)");
+        return;
+    }
+    std::vector<u64> doomed;
+    for (const settlement::Resident& r : s2->residents)
+        if (r.alive && (r.job == Profession::Trader || r.job == Profession::Farmer ||
+                        r.job == Profession::Woodcutter || r.job == Profession::Miner ||
+                        r.job == Profession::Hunter))
+            doomed.push_back(r.key);
+    for (u64 k : doomed) loaded.markDead(s2->id, k);
+    // Сосед в пути до шести суток; голод может убить ещё кого-то, но
+    // роль торговца ждёт пришлого.
+    bool filled = false;
+    for (int d = 4; d <= 12 && !filled; ++d) {
+        loaded.setTime((f64)d * DAY + 3.0);
+        s2 = loaded.at(gen, 0, 0, SEED);
+        const settlement::Resident* t = s2 ? holder(*s2, Profession::Trader) : nullptr;
+        filled = t && t->newcomer && t->heir;
+    }
+    check(filled, "работников нет — дело торговца принял пришлый от соседа");
+}
+
 void testDeadNpcStaysDead() {
     group("NPC: убитый не возвращается");
 

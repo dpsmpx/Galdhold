@@ -272,6 +272,7 @@ void testReputationCanBeLost();
 void testWisdomNodesActuallyWork();
 void testDesertGrowsCactus();
 void testDeadNpcStaysDead();
+void testRoleIsInherited();
 void testResidentKeyIsNeverZero();
 void testIdentityKeys();
 void testMobArchetypes();
@@ -765,6 +766,7 @@ int main(int argc, char** argv) {
     RUN(testWisdomNodesActuallyWork);
     RUN(testDesertGrowsCactus);
     RUN(testDeadNpcStaysDead);
+    RUN(testRoleIsInherited);
     RUN(testResidentKeyIsNeverZero);
     RUN(testBuildingPlan);
     RUN(testStructurePlans);
