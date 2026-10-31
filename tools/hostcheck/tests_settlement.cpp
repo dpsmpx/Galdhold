@@ -3236,6 +3236,108 @@ void testSettlementWork() {
 }
 
 // ------------------------------------------------------------
+// Товар с производителем (SETL-003; решение автора 31 октября 2026).
+//
+// 11 из 29 товаров прилавков не делал никто: купленный меч, лук,
+// зелье маны в деревне больше не появлялись. Теперь у профессий
+// запасные работы (ProfessionDef::also): каждый товар прилавка кто-то
+// делает или жители собирают, а готовое делается к нужде — до нормы,
+// не до ёмкости, и место под скупку у игрока остаётся.
+// ------------------------------------------------------------
+void testEveryWareHasAMaker() {
+    group("поселение: каждый товар прилавка кто-то делает (SETL-003)");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    using settlement::Profession;
+    constexpr u64 SEED = 0x71A6E;
+    constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    world::TerrainGenerator gen(SEED);
+
+    // ---- 1. Данные: у товара есть производитель ----
+    std::unordered_set<u16> made;
+    for (u32 p = 0; p < (u32)Profession::Count; ++p) {
+        const settlement::ProfessionDef& d = settlement::professions().get((Profession)p);
+        for (const settlement::Stock& o : d.outputs) made.insert(o.itemId);
+        for (const settlement::ProfessionDef::Work& w : d.also)
+            for (const settlement::Stock& o : w.outputs) made.insert(o.itemId);
+    }
+    for (u32 k = 0; k < (u32)world::FloraKind::Count; ++k)
+        for (u32 v = 0; v < 256; ++v) {
+            u16 item = items::ITEM_NONE;
+            u32 count = 0;
+            if (settlement::gatherYield((world::FloraKind)k, (u8)v, item, count)) made.insert(item);
+        }
+    std::string orphans;
+    u32 wares = 0;
+    for (u32 p = 0; p < (u32)Profession::Count; ++p) {
+        const settlement::ProfessionDef& d = settlement::professions().get((Profession)p);
+        std::vector<u16> sold = d.deals;
+        for (const settlement::ProfessionDef::Ware& w : d.wares) sold.push_back(w.itemId);
+        for (const u16 id : sold) {
+            ++wares;
+            if (made.count(id)) continue;
+            orphans += " ";
+            orphans += items::itemKey(id);
+        }
+    }
+    char m[256];
+    std::snprintf(m, sizeof(m), "у каждого товара прилавков (%u) есть производитель или сборщик —%s",
+                  wares, orphans.empty() ? " без исключений" : orphans.c_str());
+    check(wares > 20 && orphans.empty(), m);
+
+    // ---- 2. Кузнец куёт меч, пока мечей меньше нормы ----
+    settlement::Settlement s;
+    bool found = false;
+    for (i32 sz = -10; sz <= 10 && !found; ++sz)
+        for (i32 sx = -10; sx <= 10 && !found; ++sx)
+            if (world::villageAt(sx, sz, SEED, &gen).exists) {
+                s = settlement::Settlement{};
+                settlement::baseline(gen, sx, sz, SEED, s);
+                found = s.count(Profession::Smith) == 1;
+            }
+    check(found, "нашлась деревня с одним кузнецом");
+    if (!found) return;
+    const u16 ORE = items::itemByKey("iron_ore"), INGOT = items::itemByKey("iron_ingot");
+    const u16 SWORD = items::itemByKey("iron_sword"), PICK = items::itemByKey("iron_pickaxe");
+    const u16 WOOD = items::itemByKey("wood");
+    for (auto& r : s.residents) r.own.clear();
+    killAll(s, Profession::Miner);
+    setStock(s, ORE, 0);
+    setStock(s, WOOD, 20);
+    setStock(s, INGOT, 6);
+    setStock(s, SWORD, 0);
+    setStock(s, PICK, 0);
+    settlement::Settlement a = s;
+    settlement::advance(a, DAY + 1.0);
+    check(a.stockOf(SWORD) + a.stockOf(PICK) == 1 && a.stockOf(INGOT) == 3,
+          "мечей и кирок нет, руды нет, слитки есть — кузнец выковал одно из слитков: три ушли");
+
+    // У нормы — не куёт: готовое делается к нужде, а не до ёмкости.
+    settlement::Settlement b = s;
+    setStock(b, SWORD, settlement::wantedOf(b, SWORD));
+    setStock(b, PICK, settlement::wantedOf(b, PICK));
+    settlement::advance(b, DAY + 1.0);
+    check(b.stockOf(SWORD) == settlement::wantedOf(b, SWORD) && b.stockOf(INGOT) == 6,
+          "мечей и кирок по норме — слитки целы, место под скупку у игрока осталось");
+    check(settlement::wantedOf(b, SWORD) < b.capacityOf(SWORD), "норма мечей ниже ёмкости склада");
+
+    // Догон тот же: одним вызовом — как по суткам (выбор работы — по
+    // состоянию, а не по номеру дня).
+    settlement::Settlement one = s, days = s;
+    settlement::advance(one, 40.0 * DAY + 1.0);
+    for (i32 d = 1; d <= 40; ++d) settlement::advance(days, (f64)d * DAY + 1.0);
+    check(one.stock.size() == days.stock.size() &&
+              std::equal(one.stock.begin(), one.stock.end(), days.stock.begin(),
+                         [](const settlement::Stock& x, const settlement::Stock& y) {
+                             return x.itemId == y.itemId && x.count == y.count;
+                         }),
+          "40 суток одним вызовом и по суткам — один склад");
+}
+
+// ------------------------------------------------------------
 // Работник на площадке: задача → цель → путь → действие → возврат.
 // ------------------------------------------------------------
 void testNpcGoesToWork() {

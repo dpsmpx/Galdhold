@@ -607,17 +607,15 @@ EventId record(Settlement& s, EventType type, u64 day, u64 source, u64 target, E
     return e.id;
 }
 
-/// Рабочий день одного жителя: входы со склада, единицы из места,
-/// выходы на склад, пока по ним есть место. Одна функция и для суток
-/// догона, и для жителя, отработавшего у всех на глазах.
-/// @return сколько штук принесено
-u32 workOnce(Settlement& s, Resident& r, u64 day, DayLog& log, std::vector<Event>& events,
-             std::vector<Stock>* into = nullptr) {
-    const ProfessionDef& d = professions().get(r.job);
-    if (d.outputs.empty()) return 0;
+/// Одна работа: входы со склада, единицы из места, выходы на склад,
+/// пока по ним есть место. @return сколько штук принесено
+u32 workWith(Settlement& s, Resident& r, const std::vector<Stock>& inputs,
+             const std::vector<Stock>& outputs, SiteKind siteKind, u64 day, DayLog& log,
+             std::vector<Event>& events, std::vector<Stock>* into) {
+    if (outputs.empty()) return 0;
 
     bool room = false;
-    for (const Stock& o : d.outputs) room = room || s.stockOf(o.itemId) < s.capacityOf(o.itemId);
+    for (const Stock& o : outputs) room = room || s.stockOf(o.itemId) < s.capacityOf(o.itemId);
     if (!room) return 0;
     // Вход — сперва своё (3.2.8): принесённое мастеру по «доставь» идёт
     // в дело, а не лежит без толку; остальное — со склада.
@@ -627,15 +625,15 @@ u32 workOnce(Settlement& s, Resident& r, u64 day, DayLog& log, std::vector<Event
         return n;
     };
     bool supplied = true;
-    for (const Stock& in : d.inputs)
+    for (const Stock& in : inputs)
         supplied = supplied && s.stockOf(in.itemId) + ownOf(in.itemId) >= in.count;
     if (!supplied) return 0;
 
-    Site* site = s.siteOf(d.site);
-    if (d.site != SiteKind::None && !site) return 0;
+    Site* site = s.siteOf(siteKind);
+    if (siteKind != SiteKind::None && !site) return 0;
     u32 avail = site ? site->amount : ~0u;
     u32 used = 0;
-    for (const Stock& o : d.outputs) {
+    for (const Stock& o : outputs) {
         const u32 have = s.stockOf(o.itemId);
         const u32 cap  = s.capacityOf(o.itemId);
         const u32 n = std::min({ o.count, have < cap ? cap - have : 0u, avail - used });
@@ -645,7 +643,7 @@ u32 workOnce(Settlement& s, Resident& r, u64 day, DayLog& log, std::vector<Event
         used += n;
     }
     if (used == 0) return 0;
-    for (const Stock& in : d.inputs) {
+    for (const Stock& in : inputs) {
         // Итог суток — по складу: своё мастер берёт сам, склад этого не
         // видит (как еду, liveDay).
         const u32 mine = std::min(ownOf(in.itemId), in.count);
@@ -664,6 +662,46 @@ u32 workOnce(Settlement& s, Resident& r, u64 day, DayLog& log, std::vector<Event
             record(s, EventType::SiteExhausted, day, 0, (u64)site->kind, 0, events);
     }
     return used;
+}
+
+/// Насколько складу нужен выход работы: наибольшая нужда (needPermille)
+/// по её выходам.
+u32 needOf(const Settlement& s, const std::vector<Stock>& outputs) {
+    u32 need = 0;
+    for (const Stock& o : outputs)
+        need = std::max(need, needPermille(s.stockOf(o.itemId), wantedOf(s, o.itemId)));
+    return need;
+}
+
+/// Рабочий день одного жителя: одна работа профессии (SETL-003) — та,
+/// чей выход складу нужнее; при равной нужде — раньше в описании,
+/// основная первой. Запасная (ProfessionDef::also) — только пока
+/// склад по её выходу ниже нормы: готовое делается к нужде, а не до
+/// ёмкости, и место под скупку у игрока остаётся. Выбор — по
+/// состоянию, не по номеру дня: равные состояния живут одинаково, на
+/// этом стоит догон суток (advance). Не вышла выбранная — следующая.
+/// Одна функция и для суток догона, и для жителя, отработавшего у
+/// всех на глазах.
+/// @return сколько штук принесено
+u32 workOnce(Settlement& s, Resident& r, u64 day, DayLog& log, std::vector<Event>& events,
+             std::vector<Stock>* into = nullptr) {
+    const ProfessionDef& d = professions().get(r.job);
+    if (d.outputs.empty()) return 0;
+    struct Pick { u32 need; usize i; };
+    std::vector<Pick> picks;
+    picks.push_back({ needOf(s, d.outputs), 0 });
+    for (usize i = 0; i < d.also.size(); ++i) {
+        const u32 need = needOf(s, d.also[i].outputs);
+        if (need > NEED_AT_NORM) picks.push_back({ need, i + 1 });
+    }
+    std::stable_sort(picks.begin(), picks.end(),
+                     [](const Pick& a, const Pick& b) { return a.need > b.need; });
+    for (const Pick& p : picks) {
+        const std::vector<Stock>& in  = p.i == 0 ? d.inputs  : d.also[p.i - 1].inputs;
+        const std::vector<Stock>& out = p.i == 0 ? d.outputs : d.also[p.i - 1].outputs;
+        if (const u32 used = workWith(s, r, in, out, d.site, day, log, events, into)) return used;
+    }
+    return 0;
 }
 
 } // namespace

@@ -203,6 +203,7 @@ void testBossSlainNews();
 void testPricesFollowStock();
 void testMigration();
 void testSettlementWork();
+void testEveryWareHasAMaker();
 void testNpcGoesToWork();
 void testVillagersGather();
 void testGatherWorld();
@@ -697,6 +698,7 @@ int main(int argc, char** argv) {
     RUN(testPricesFollowStock);
     RUN(testMigration);
     RUN(testSettlementWork);
+    RUN(testEveryWareHasAMaker);
     RUN(testNpcGoesToWork);
     RUN(testVillagersGather);
     RUN(testGatherWorld);

@@ -19,6 +19,16 @@
 #              (или none) — в мастерской, из склада
 #   inputs     что берёт со склада за рабочий день, тем же списком
 #   outputs    что приносит на склад за рабочий день
+#   also       запасные работы — что ещё профессия делает на том же месте
+#              или из склада: [[<профессия>.also]] с inputs и outputs*,
+#              в конце раздела. За день — одна работа: та, чей выход
+#              складу нужнее (при равной — раньше записанная, основная
+#              первой); запасная — только пока склад по её выходу ниже
+#              нормы, и у игрока остаётся место под продажу. Не вышла —
+#              следующая (SETL-003, решение автора 31 октября 2026:
+#              каждый товар прилавка кто-то делает, а скупаемое кто-то
+#              тратит). Входы — как в рецептах игрока (recipes.toml),
+#              палки — деревом.
 #   deals      прилавок (trade::TradeInventory): ключи предметов, которые
 #              житель продаёт со склада деревни и скупает на него
 #   buys       что только скупает
@@ -92,6 +102,16 @@ personal = [ { item = "iron_ingot", count = 1 }, { item = "iron_ore", count = 2 
 inputs  = [ { item = "iron_ore", count = 2 } ]
 outputs = [ { item = "iron_ingot", count = 1 } ]
 deals   = [ "iron_ingot", "iron_ore", "stone", "wood" ]
+# Из слитков — оружие и кирки прилавка, золото — из руды рудокопа.
+[[smith.also]]
+inputs  = [ { item = "iron_ingot", count = 3 }, { item = "wood", count = 1 } ]
+outputs = [ { item = "iron_sword", count = 1 } ]
+[[smith.also]]
+inputs  = [ { item = "iron_ingot", count = 3 }, { item = "wood", count = 1 } ]
+outputs = [ { item = "iron_pickaxe", count = 1 } ]
+[[smith.also]]
+inputs  = [ { item = "gold_ore", count = 2 }, { item = "wood", count = 1 } ]
+outputs = [ { item = "gold_ingot", count = 1 } ]
 
 [healer]
 name    = "Healer"
@@ -113,6 +133,20 @@ wares   = [
     { item = "flower_white",  count = 3, weight = 20 },
     { item = "flower_violet", count = 2, weight = 20 },
 ]
+# Цветы, что рвут жители и приносит игрок, — в дело: зелье маны,
+# повязки на бечёвке мастера, настой здоровья.
+[[healer.also]]
+inputs  = [ { item = "flower_violet", count = 2 }, { item = "flower_white", count = 1 } ]
+outputs = [ { item = "potion_mana_small", count = 1 } ]
+[[healer.also]]
+inputs  = [ { item = "twine", count = 1 }, { item = "flower_white", count = 1 } ]
+outputs = [ { item = "bandage", count = 2 } ]
+[[healer.also]]
+inputs  = [ { item = "flower_red", count = 3 } ]
+outputs = [ { item = "potion_health_small", count = 1 } ]
+[[healer.also]]
+inputs  = [ { item = "flower_yellow", count = 3 } ]
+outputs = [ { item = "potion_health_small", count = 1 } ]
 
 [guard]
 name    = "Guard"
@@ -153,7 +187,9 @@ reserve = [
 ]
 personal = [ { item = "stone", count = 4 }, { item = "iron_ore", count = 1 } ]
 site    = "mine"
-outputs = [ { item = "stone", count = 4 }, { item = "iron_ore", count = 2 } ]
+# Золото — в том же руднике, реже железа: кузнецу на слитки (SETL-003).
+outputs = [ { item = "stone", count = 4 }, { item = "iron_ore", count = 2 },
+            { item = "gold_ore", count = 1 } ]
 
 [hunter]
 name    = "Hunter"
@@ -210,3 +246,27 @@ wares   = [
     { item = "wooden_shovel", count = 1, weight = 20 },
     { item = "stone_pickaxe", count = 1, weight = 20 },
 ]
+# Прочее, что мастерская продаёт, и то, что из её рук берут другие:
+# доски, орудия, лук, ткань из кожи охотника, бечёвка из волокна,
+# что жители собирают, — знахарю на повязки.
+[[master.also]]
+inputs  = [ { item = "wood", count = 1 } ]
+outputs = [ { item = "plank", count = 2 } ]
+[[master.also]]
+inputs  = [ { item = "wood", count = 1 }, { item = "stone", count = 3 } ]
+outputs = [ { item = "stone_axe", count = 1 } ]
+[[master.also]]
+inputs  = [ { item = "wood", count = 1 }, { item = "stone", count = 1 } ]
+outputs = [ { item = "stone_shovel", count = 1 } ]
+[[master.also]]
+inputs  = [ { item = "plank", count = 1 }, { item = "wood", count = 1 } ]
+outputs = [ { item = "wooden_shovel", count = 1 } ]
+[[master.also]]
+inputs  = [ { item = "wood", count = 2 }, { item = "leather", count = 2 } ]
+outputs = [ { item = "hunting_bow", count = 1 } ]
+[[master.also]]
+inputs  = [ { item = "leather", count = 1 } ]
+outputs = [ { item = "cloth", count = 2 } ]
+[[master.also]]
+inputs  = [ { item = "fiber", count = 3 } ]
+outputs = [ { item = "twine", count = 1 } ]

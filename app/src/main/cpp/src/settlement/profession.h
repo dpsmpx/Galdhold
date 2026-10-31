@@ -71,6 +71,16 @@ struct ProfessionDef {
     SiteKind           site = SiteKind::None;
     std::vector<Stock> inputs;
     std::vector<Stock> outputs;
+    /// Запасные работы (SETL-003; решение автора 31 октября 2026): что
+    /// ещё профессия делает, на том же месте или из склада, — так каждый
+    /// товар прилавка кто-то делает, а скупаемое кто-то тратит. День —
+    /// одна работа: чей выход складу нужнее, запасная — пока склад по
+    /// её выходу ниже нормы (settlement::workOnce).
+    struct Work {
+        std::vector<Stock> inputs;
+        std::vector<Stock> outputs;
+    };
+    std::vector<Work>  also;
     /// Прилавок (trade::TradeInventory): что продаёт со склада деревни
     /// и скупает на него; что только скупает.
     std::vector<u16>   deals;
