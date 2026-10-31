@@ -952,15 +952,23 @@ void testSliceAroundStartVillage() {
             world::dungeonEntranceFits(gen, door.x, door.y))
             ++sites;
 
-        // Дорога между деревнями: камень по всей линии между ними —
-        // у каждого целого среза (на островке её может не быть).
+        // Дорога между деревнями — у каждого целого среза (на островке
+        // её может не быть): камень по всему её пути. Путь — RoadLink::
+        // path, а не прямая между колодцами: реку шире моста дорога
+        // обходит, и где пройдёт река, решает гидрология всего региона.
         if (v0.exists && v1.exists) {
-            bool road = true;
-            for (i32 i = 1; i < 8; ++i) {
-                const i32 x = v0.center.x + (v1.center.x - v0.center.x) * i / 8;
-                const i32 z = v0.center.z + (v1.center.z - v0.center.z) * i / 8;
-                road &= world::buildingNear(x, z, seed, &gen);
-            }
+            std::vector<world::RoadLink> links;
+            world::roadsFrom(0, 0, seed, &gen, links);
+            std::vector<glm::ivec2> path;
+            for (const world::RoadLink& r : links)
+                if (r.a == nv.cell || r.b == nv.cell) path = r.path;
+            bool road = path.size() >= 2;
+            for (usize sg = 1; road && sg < path.size(); ++sg)
+                for (i32 i = 1; i < 8; ++i) {
+                    const i32 x = path[sg - 1].x + (path[sg].x - path[sg - 1].x) * i / 8;
+                    const i32 z = path[sg - 1].y + (path[sg].y - path[sg - 1].y) * i / 8;
+                    road &= world::buildingNear(x, z, seed, &gen);
+                }
             if (road && p.complete()) ++roads;
         }
 
