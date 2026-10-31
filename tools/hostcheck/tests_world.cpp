@@ -1004,7 +1004,9 @@ void testSliceAroundStartVillage() {
     std::snprintf(m, sizeof(m), "места стоят в мире: %d, дорога между деревнями: %d, "
                   "не налезают друг на друга: %d, в пределах 800 блоков: %d (из %d целых)",
                   sites, roads, apart, close, complete);
-    check(sites == complete && roads == WORLDS && apart >= complete && close == complete, m);
+    // Дорога — у каждого целого среза: на островке её нет по
+    // определению (их — не больше шестнадцатой доли, выше).
+    check(sites == complete && roads >= complete && apart >= complete && close == complete, m);
     std::snprintf(m, sizeof(m), "не меньше трёх враждебных видов в срезе: %d из %d; родов логова %zu",
                   kinds3, complete, lairKinds.size());
     check(kinds3 == complete && lairKinds.size() >= 3, m);
@@ -2557,6 +2559,15 @@ void testSwampsAndWitches() {
         jobs::gJobs.start(2);
         world::ChunkManager world(SEED, 1);
         ecs::Registry reg;
+        // Над непостроенным чанком тварь не шагает и не думает
+        // (WRT-004, COMBAT-007): землю под ведьмой строим.
+        bool built = false;
+        for (int i = 0; i < 900 && !built; ++i) {
+            world.update({ 4.5f, 64.f, 4.5f });
+            built = world.isReadyAt(4, 4) && world.pendingJobs() == 0;
+            if (!built) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        check(built, "земля под ведьмой построена");
 
         const auto& def = mobs::mobRegistry().get(mobs::MOB_WITCH);
         const ecs::Entity w = reg.create();

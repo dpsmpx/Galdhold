@@ -2824,17 +2824,26 @@ void testMigration() {
                 if (a > b) ++saved;
                 if (a < b) ++worse;
 
-                // Причины: уход — из-за голода этого же поселения, приход —
-                // из-за ухода того же жителя.
+                // Причины: уход — из-за голода этого же поселения или гибели
+                // носителя роли у соседа (SETL-004), приход — из-за ухода
+                // того же жителя.
                 std::map<settlement::EventId, settlement::Event> byId;
                 for (const auto& s : v) for (const auto& e : s.journal) byId[e.id] = e;
                 for (const auto& s : v)
                     for (const auto& e : s.journal) {
                         if (e.type == settlement::EventType::Left) {
+                            // Или голод своего поселения, или гибель носителя
+                            // роли у соседа: туда идут принять дело
+                            // (наследование, SETL-004).
                             const auto it = byId.find(e.cause);
-                            causes = causes && it != byId.end() &&
-                                     it->second.type == settlement::EventType::HungerBegan &&
-                                     it->second.where == e.where;
+                            const bool hunger = it != byId.end() &&
+                                                it->second.type == settlement::EventType::HungerBegan &&
+                                                it->second.where == e.where;
+                            const bool heir = it != byId.end() &&
+                                              (it->second.type == settlement::EventType::Starved ||
+                                               it->second.type == settlement::EventType::ResidentKilled) &&
+                                              it->second.where != e.where;
+                            causes = causes && (hunger || heir);
                         }
                         if (e.type == settlement::EventType::Arrived) {
                             const auto it = byId.find(e.cause);
@@ -2848,7 +2857,9 @@ void testMigration() {
                             for (const auto& later : s.journal)
                                 movedOn = movedOn || (later.type == settlement::EventType::Left &&
                                                       later.target == e.target && later.day >= e.day);
-                            arrivedAlive = arrivedAlive && (who ? who->newcomer : movedOn);
+                            // Свой, вернувшийся принять дело погибшего, —
+                            // не пришлый, а наследник (SETL-004).
+                            arrivedAlive = arrivedAlive && (who ? (who->newcomer || who->heir) : movedOn);
                         }
                     }
             }
@@ -2858,8 +2869,8 @@ void testMigration() {
         check(cases > 0 && moved > 0 && saved > 0 && worse == 0, m);
         check(once, "каждый житель — ровно в одном месте: дома, у соседа или в пути");
         check(flow, "ушло = пришло + в пути");
-        check(causes, "уход — из-за голода своего поселения, приход — из-за ухода того же жителя");
-        check(arrivedAlive, "пришедший — в жителях соседа, пришлым, или ушёл оттуда дальше своим уходом");
+        check(causes, "уход — из-за голода своего поселения или на смену погибшему у соседа, приход — из-за ухода того же жителя");
+        check(arrivedAlive, "пришедший — в жителях соседа, пришлым или наследником, или ушёл оттуда дальше своим уходом");
         std::snprintf(m, sizeof(m), "в голод ушло не добывающих еду %d, добытчиков %d; вне очереди "
                       "(пришлые, свои без добычи, добытчики) — %d", othersLeft, feedersLeft, feedersFirst);
         check(othersLeft > 0 && feedersFirst == 0, m);
@@ -3757,7 +3768,11 @@ void testVillagersGather() {
         bool flows = true;
         for (const auto& [item, cnt] : yieldOf(f.picked)) {
             const settlement::Flow* fl = r.flow(item);
-            flows = flows && fl && fl->produced == cnt && a.stockOf(item) == twin.stockOf(item) + cnt;
+            // Сбор — утром, до работы: сорванное может уйти в дело в те же
+            // сутки (излишек сырья, SETL-003) — на складе принесённое минус
+            // потраченное.
+            flows = flows && fl && fl->produced == cnt &&
+                    (i64)a.stockOf(item) == (i64)twin.stockOf(item) + (i64)cnt - (i64)fl->consumed;
         }
         check(flows, "кусты — ягодами, по ягод с куста; цветы — цветами; трава — волокном: на складе");
         check(a.touched, "мир правлен — поселение сохраняется целиком");
@@ -4678,7 +4693,24 @@ void testVillagerRoutine() {
     // ---- 5. Дурная слава: житель отступает ----
     {
         const ecs::Entity rogue = reg.create();
-        const Body& near = bodies.front();
+        // Не раздатчик заданий: тот при «Враждебны» говорит ради
+        // искупления и не отходит (SETL-001), — и не защитник. Среди
+        // заселённых такого может не быть (первыми идут роли): тогда
+        // селянин у дома первого.
+        const Body* pick = nullptr;
+        for (const Body& b : bodies)
+            if (const auto* t = reg.get<npc::NpcTag>(b.e); t && !npc::givesQuests(t->id) && !b.defender) {
+                pick = &b;
+                break;
+            }
+        Body plain{};
+        if (!pick) {
+            const glm::vec3 home = bodies.front().home + glm::vec3(0.f, 0.f, 3.f);
+            plain = { npc::spawnNpc(world, reg, npc::NPC_VILLAGER, home, 0x5E1F0ull), 0x5E1F0ull, false, home };
+            if (auto* tag = reg.get<npc::NpcTag>(plain.e)) tag->home = s->id;
+            pick = &plain;
+        }
+        const Body& near = *pick;
         ecs::Transform tf;
         tf.position = near.home + glm::vec3(1.5f, 0.f, 0.f);
         reg.add(rogue, tf);

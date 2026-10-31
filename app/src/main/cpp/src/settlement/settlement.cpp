@@ -938,6 +938,13 @@ void liveDay(Settlement& s, u64 day, DayLog& log, std::vector<Event>& events, Ga
         s.hunger = 0;
     }
 
+    // ---- Сбор в свободное время ----
+    //
+    // Утром, до работы: сорванное у всех на глазах ложится на склад днём,
+    // до полуночной работы, — и у суток догона так же: запасная работа
+    // по излишку сырья (SETL-003) видит один склад в обоих путях.
+    gatherDay(s, day, log, gather);
+
     // ---- Работа: по порядку жителей ----
     //
     // Кто уже отработал эти сутки у всех на глазах (Settlements::deliver),
@@ -961,9 +968,6 @@ void liveDay(Settlement& s, u64 day, DayLog& log, std::vector<Event>& events, Ga
             addFlow(log.items, id, 0, 1);
         }
     }
-
-    // ---- Сбор в свободное время ----
-    gatherDay(s, day, log, gather);
 
     // ---- Места отрастают ----
     for (Site& site : s.sites) {

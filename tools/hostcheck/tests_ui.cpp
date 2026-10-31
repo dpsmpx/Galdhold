@@ -4487,9 +4487,10 @@ void testGraphicsCostSquares() {
     rig.frame();
 
     // Цена — у всего, что меняет нагрузку; без неё — личное без цены и
-    // то, что само набор других.
+    // то, что само набор других. Предел кадров — личный потолок, как
+    // синхронизация (В10, Р15).
     using R = ui::GfxRow;
-    const R noCost[] = { R::Preset, R::AutoTune, R::Vsync, R::Brightness, R::DynamicRes,
+    const R noCost[] = { R::Preset, R::AutoTune, R::Vsync, R::FpsLimit, R::Brightness, R::DynamicRes,
                          R::HeavyLoad, R::HeavyVoice };
     bool costs = true;
     for (u32 r = 0; r < (u32)R::Count; ++r) {

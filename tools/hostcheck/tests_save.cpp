@@ -258,6 +258,7 @@ void testSettingsEveryKey() {
     g.heavyFullDetail = !f0.heavyFullDetail; g.heavyLiveWater = !f0.heavyLiveWater;
     g.tuneDepth = 4; g.fov = 90.f; g.renderScale = 75;
     g.viewDistance = f0.viewDistance + 2; g.vsync = !f0.vsync; g.brightness = 1.2f;
+    g.fpsLimit = f0.fpsLimit == 30u ? 60u : 30u;
     g.dynamicRes = f0.dynamicRes == config::DynamicResolution::Off ? config::DynamicResolution::Balanced
                                                                    : config::DynamicResolution::Off;
     g.vegetation = config::VegetationQuality::Low; g.vegetationAnim = false;
