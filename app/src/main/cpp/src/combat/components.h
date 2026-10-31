@@ -22,6 +22,15 @@ namespace combat {
 /// возрождение игрока; тело твари и жителя уходит с отметкой.
 struct Slain {};
 
+/// Кто последним ударил жителя и ответила ли на это деревня (аудит
+/// AA-готовности, NPC-008). Ставит applyDamage — только жителям
+/// (npc::NpcTag), читает и гасит ИИ жителя (npc::updateNpcs): бой ничего
+/// не знает о деревне, а деревня — о том, чем ударили.
+struct HitBy {
+    u32  source = 0;
+    bool fresh  = false;
+};
+
 /// Combatant — добавляется всем, кто может получать урон.
 struct Combatant {
     DamageResistance resistance{};

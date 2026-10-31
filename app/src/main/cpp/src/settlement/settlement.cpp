@@ -453,6 +453,8 @@ const char* eventName(EventType type) {
         case EventType::Arrived:        return "житель пришёл от соседей";
         case EventType::BossSlain:      return "хозяин подземелья пал";
         case EventType::Answered:       return "на беду ответили";
+        case EventType::Assaulted:      return "житель ранен";
+        case EventType::Atoned:         return "вину загладили";
         case EventType::Count:          break;
     }
     return "?";
@@ -1618,6 +1620,72 @@ bool Settlements::bossSlain(SettlementId where, u64 source, u64 siteKey) {
     record(s, EventType::BossSlain, dayOf(now_), source, siteKey, 0, events);
     s.touched = true;
     LOGI("Поселение (%d, %d): весть — хозяин подземелья пал", s.sx, s.sz);
+    return true;
+}
+
+bool Settlements::markAssault(SettlementId home, u64 residentKey, u64 source) {
+    auto it = built_.find(home);
+    if (it == built_.end() || source == 0) return false;
+    Settlement& s = it->second;
+    const u64 day = dayOf(now_);
+    // Номер — от жителя И участника: двое, ударившие одного жителя в
+    // один день, — две записи, у каждого своя отметка.
+    const EventId id = eventId(s.worldSeed, home, EventType::Assaulted, day,
+                               residentKey ^ (source * 0x9E3779B97F4A7C15ull));
+    for (const Event& seen : s.journal) if (seen.id == id) return false;
+    Event e;
+    e.id     = id;
+    e.type   = EventType::Assaulted;
+    e.day    = day;
+    e.where  = home;
+    e.source = source;
+    e.target = residentKey;
+    remember(s, e);
+    s.touched = true;
+    LOGI("Поселение (%d, %d), сутки %llu: %s", s.sx, s.sz, (unsigned long long)day,
+         eventName(e.type));
+    return true;
+}
+
+bool Settlements::assaultedBy(SettlementId home, u64 source) const {
+    const std::vector<Event>* journal = nullptr;
+    if (auto it = built_.find(home); it != built_.end()) journal = &it->second.journal;
+    else if (auto p = pending_.find(home); p != pending_.end()) journal = &p->second.journal;
+    if (!journal || source == 0) return false;
+    const u64 today = dayOf(now_);
+    // Журнал — по порядку времени: откуп снимает всё, что было до него.
+    bool marked = false;
+    for (const Event& e : *journal) {
+        if (e.source != source) continue;
+        if ((e.type == EventType::Assaulted || e.type == EventType::ResidentKilled) &&
+            e.day + ASSAULT_MARK_DAYS >= today)
+            marked = true;
+        else if (e.type == EventType::Atoned)
+            marked = false;
+    }
+    return marked;
+}
+
+bool Settlements::atone(SettlementId home, u64 source) {
+    auto it = built_.find(home);
+    if (it == built_.end() || !assaultedBy(home, source)) return false;
+    Settlement& s = it->second;
+    // Номер — от суток и участника; откуп второй раз за сутки — после
+    // нового удара: тогда и запись другая по порядку, но номер тот же,
+    // поэтому сутки и участник дополняются числом записей журнала.
+    const u64 day = dayOf(now_);
+    Event e;
+    e.id     = eventId(s.worldSeed, home, EventType::Atoned, day,
+                       source ^ ((u64)s.journal.size() * 0x9E3779B97F4A7C15ull));
+    e.type   = EventType::Atoned;
+    e.day    = day;
+    e.where  = home;
+    e.source = source;
+    e.target = source;
+    remember(s, e);
+    s.touched = true;
+    LOGI("Поселение (%d, %d), сутки %llu: %s", s.sx, s.sz, (unsigned long long)day,
+         eventName(e.type));
     return true;
 }
 

@@ -251,6 +251,9 @@ f32 applyDamage(ecs::Registry& reg, ecs::Entity target, const DamageInstance& dm
         // обзор узкий, и удар со спины иначе читается только по
         // убывающей полоске здоровья.
         noticeHurt(reg, target, incoming.sourceEntity, final);
+        // Жителю — кто ударил: ответ деревни решает её ИИ (NPC-008).
+        if (incoming.sourceEntity != 0 && reg.has<npc::NpcTag>(target))
+            reg.add(target, HitBy{ incoming.sourceEntity, true });
     }
 
     // Звук попадания и смерти. Эти события были написаны и

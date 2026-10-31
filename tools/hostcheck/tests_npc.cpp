@@ -386,6 +386,128 @@ void testRigHierarchyIsSound() {
     check(problems == 0, "оснастка всех видов состоятельна");
 }
 
+// ------------------------------------------------------------
+// Деревня отвечает на удар (аудит AA-готовности, NPC-008; решение
+// автора 31 октября 2026).
+//
+// Удар по жителю на глазах у стражи прежде оставался без ответа до
+// седьмого убийства: раненый стоял, стража ходила у постов. Теперь
+// раненый бежит от ударившего, стража, видевшая удар, вступается, у
+// поселения — отметка «напал» на сутки и малый штраф раз на жителя;
+// с отметкой жители не говорят, а у старосты вину заглаживают золотом.
+// ------------------------------------------------------------
+void testVillageAnswersAssault() {
+    group("деревня: ответ на удар — бегство, стража, отметка и откуп");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+    world::DayCycle day;
+    jobs::gJobs.start(2);
+
+    constexpr u64 SEED = 0xA55A17u;
+    world::ChunkManager world(SEED, 2);
+    bool ready = false;
+    for (int i = 0; i < 900 && !ready; ++i) {
+        world.update({ 8.f, 70.f, 8.f });
+        ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
+        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    check(ready, "мир построен");
+    if (!ready) { jobs::gJobs.stop(); return; }
+    const i32 F = world.generator().surfaceHeight(8, 8) + 6;
+    for (i32 z = -30; z <= 30; ++z)
+        for (i32 x = -30; x <= 30; ++x) {
+            world.setVoxel(x, F - 1, z, world::STONE);
+            for (i32 y = F; y < F + 6; ++y) world.setVoxel(x, y, z, world::AIR);
+        }
+
+    ecs::Registry reg;
+    settlement::Settlements all;
+    reg.setService<settlement::Settlements>(&all);
+    settlement::Settlement* v = all.at(world.generator(), 0, 0, SEED);
+    check(v != nullptr && v->residents.size() >= 3, "стартовая деревня с жителями");
+    if (!v || v->residents.size() < 3) {
+        reg.setService<settlement::Settlements>(nullptr);
+        jobs::gJobs.stop();
+        return;
+    }
+    auto villager = [&](u16 id, glm::vec3 at, usize k) {
+        const ecs::Entity e = npc::spawnNpc(world, reg, id, at, v->residents[k].key);
+        if (auto* t = reg.get<npc::NpcTag>(e)) t->home = v->id;
+        return e;
+    };
+    const ecs::Entity trader = villager(npc::NPC_TRADER, { 8.5f, (f32)F, 8.5f }, 0);
+    const ecs::Entity guard  = villager(npc::NPC_GUARD, { 14.5f, (f32)F, 8.5f }, 1);
+    const ecs::Entity elder  = villager(npc::NPC_QUEST_GIVER, { 8.5f, (f32)F, 14.5f }, 2);
+    check(trader.valid() && guard.valid() && elder.valid(), "торговец, стражник и староста на месте");
+
+    player::Player pl;
+    pl.init(reg, glm::vec3(6.5f, (f32)F, 8.5f));
+    const sim::ParticipantView pv{ pl.entity(), glm::vec3(6.5f, (f32)F, 8.5f) };
+    const factions::FactionId fac = npc::npcRegistry().get(npc::NPC_TRADER).faction;
+    auto* rep = reg.get<factions::Reputation>(pl.entity());
+    const i32 before = rep ? rep->get(fac) : 0;
+    const u64 who = reg.stableId(pl.entity());
+    const f32 dt = 1.f / 60.f;
+
+    // Удар по торговцу.
+    combat::DamageInstance hit{};
+    hit.amount = 4.f;
+    hit.sourceEntity = (u32)pl.entity();
+    combat::applyDamage(reg, trader, hit);
+    for (int i = 0; i < 5; ++i) npc::updateNpcs(world, reg, sim::one(pv), day, dt);
+
+    const auto* tai = reg.get<npc::NpcAI>(trader);
+    const auto* gai = reg.get<npc::NpcAI>(guard);
+    check(tai && tai->state == npc::NpcAI::Flee && tai->fleeFrom == (u32)pl.entity(),
+          "раненый торговец бежит от ударившего");
+    check(gai && gai->state == npc::NpcAI::Combat && gai->guardTarget == (u32)pl.entity(),
+          "стражник, видевший удар, вступается");
+    check(all.assaultedBy(v->id, who), "у деревни — отметка «напал»");
+    check(rep && rep->get(fac) == before - factions::REP_ASSAULT_PENALTY,
+          "малый штраф у фракции торговца");
+
+    // Второй удар по тому же жителю в те же сутки штрафа не множит.
+    if (auto* h = reg.get<ecs::Health>(trader)) h->invulnTime = 0.f;
+    combat::applyDamage(reg, trader, hit);
+    npc::updateNpcs(world, reg, sim::one(pv), day, dt);
+    check(rep && rep->get(fac) == before - factions::REP_ASSAULT_PENALTY,
+          "второй удар по нему же в те же сутки — без нового штрафа");
+
+    // С отметкой торговец не говорит, староста — говорит и предлагает
+    // загладить вину первым вариантом.
+    const char* traderRoot = npc::npcRegistry().get(npc::NPC_TRADER).dialogueRoot;
+    const char* elderRoot  = npc::npcRegistry().get(npc::NPC_QUEST_GIVER).dialogueRoot;
+    check(!npc::startDialogue(reg, world, (u32)pl.entity(), (u32)trader, traderRoot),
+          "с отметкой торговец разговаривать не станет");
+    const bool talks = npc::startDialogue(reg, world, (u32)pl.entity(), (u32)elder, elderRoot);
+    auto* dlg = reg.get<npc::ActiveDialogue>(pl.entity());
+    const npc::DialogueNode* root = talks && dlg ? dlg->findNode(dlg->currentNodeId) : nullptr;
+    const bool offered = root && !root->choices.empty() &&
+                         root->choices.front().action == npc::DialogueAction::Atone;
+    check(talks && offered, "староста говорит и первым предлагает загладить вину");
+
+    auto* wal = pl.wallet();
+    if (offered && wal) {
+        const u32 treasury = v->stockOf(items::ITEM_GOLD_COIN);
+        const u64 had = wal->gold;
+        wal->receive(npc::ATONE_COST + 10);
+        const npc::DialogueChoice amends = root->choices.front();
+        npc::applyChoice(reg, world, *dlg, amends);
+        check(!all.assaultedBy(v->id, who), "откуп снял отметку");
+        check(wal->gold == had + 10 && v->stockOf(items::ITEM_GOLD_COIN) == treasury + npc::ATONE_COST,
+              "плата — из кошелька в казну деревни");
+        npc::endDialogue(reg, (u32)pl.entity());
+        check(npc::startDialogue(reg, world, (u32)pl.entity(), (u32)trader, traderRoot),
+              "и торговец снова разговаривает");
+        npc::endDialogue(reg, (u32)pl.entity());
+    }
+
+    reg.setService<settlement::Settlements>(nullptr);
+    jobs::gJobs.stop();
+}
+
 void testGuardsDefendTheVillage() {
     group("деревня: защитники сражаются");
 

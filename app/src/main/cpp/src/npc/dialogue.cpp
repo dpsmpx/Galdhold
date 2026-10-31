@@ -57,7 +57,7 @@ DialogueNode readNode(data::Table& t, data::Errors& err) {
             "action",
             { "none", "accept_quest", "complete_quest", "open_trade", "open_craft",
               "heal", "end", "gift_weapon", "teach_parry",
-              "learn_resonance", "ask_around" },
+              "learn_resonance", "ask_around", "atone" },
             (u32)DialogueAction::None, err);
         ch.nextNodeId = (u32)c.integer("next", 0, err);
         c.finish(err);
@@ -277,6 +277,13 @@ settlement::Settlement* npcHome(ecs::Registry& reg, u32 npcEntity) {
     return tag && hasHome(*tag) && all ? all->find(tag->home) : nullptr;
 }
 
+/// Отметка «напал» у деревни жителя на участника (NPC-008).
+bool assaultMarked(ecs::Registry& reg, const NpcTag& tag, u32 playerEntity) {
+    const auto* all = reg.service<settlement::Settlements>();
+    return all && hasHome(tag) &&
+           all->assaultedBy(tag.home, reg.stableId(reg.fromId(playerEntity)));
+}
+
 /// Сутки поселений, которые закроет полночь (settlement::dayOf + 1).
 u64 settlementDay(ecs::Registry& reg) {
     const auto* all = reg.service<settlement::Settlements>();
@@ -367,6 +374,9 @@ bool startDialogue(ecs::Registry& reg,
                     return false;
             }
         }
+        // Ударившего жителя деревня эти сутки не слушает — кроме
+        // старосты: у него вину заглаживают (NPC-008).
+        if (tag->id != NPC_QUEST_GIVER && assaultMarked(reg, *tag, playerEntity)) return false;
     }
 
     // ---- Страж учит («Первые пять минут») ----
@@ -503,6 +513,19 @@ bool startDialogue(ecs::Registry& reg,
                                         });
                 root->choices.insert(end, ask);
             }
+
+    // ---- Загладить вину (NPC-008) ----
+    //
+    // Отметка «напал» — у старосты её снимают золотом; вариант —
+    // первым: ради него к старосте и пришли.
+    if (const auto* tag = reg.get<NpcTag>(npcEntity);
+        !teaching && tag && tag->id == NPC_QUEST_GIVER && assaultMarked(reg, *tag, playerEntity))
+        if (auto* root = active->findNode(tmpl.rootNodeId)) {
+            DialogueChoice amends{};
+            amends.text   = config::trf("Make amends (%u gold)", (unsigned)ATONE_COST);
+            amends.action = DialogueAction::Atone;
+            root->choices.insert(root->choices.begin(), amends);
+        }
 
     active->currentNodeId = startNode != 0 && active->findNode(startNode) ? startNode
                                                                           : tmpl.rootNodeId;
@@ -688,6 +711,38 @@ bool applyChoice(ecs::Registry& reg,
         std::erase_if(dlg.nodes, [](const DialogueNode& n) { return n.id == TALE_NODE; });
         dlg.nodes.push_back(std::move(tale));
         dlg.currentNodeId = TALE_NODE;
+        dlg.highlightedChoice = -1;
+        return true;
+    }
+
+    case DialogueAction::Atone: {
+        // Плата — в казну деревни, отметка «напал» снята (NPC-008;
+        // решение автора 31 октября 2026). Золота мало — староста так и
+        // говорит, отметка остаётся.
+        DialogueNode reply{};
+        reply.id = ATONE_NODE;
+        auto* wal = reg.get<items::Wallet>(dlg.playerEntity);
+        const auto* tag = reg.get<NpcTag>(dlg.npcEntity);
+        auto* all = reg.service<settlement::Settlements>();
+        const u64 who = reg.stableId(reg.fromId(dlg.playerEntity));
+        if (tag && all && hasHome(*tag) && all->assaultedBy(tag->home, who) &&
+            wal && wal->spend(ATONE_COST)) {
+            all->atone(tag->home, who);
+            if (settlement::Settlement* home = all->find(tag->home)) {
+                home->put(items::ITEM_GOLD_COIN, (u32)ATONE_COST);
+                home->touched = true;
+            }
+            reply.text = config::tr("So be it. The village will let it go — this time.");
+        } else {
+            reply.text = config::tr("Words cost nothing. Come back with the gold.");
+        }
+        DialogueChoice bye{};
+        bye.text   = config::tr("Farewell.");
+        bye.action = DialogueAction::EndDialogue;
+        reply.choices.push_back(bye);
+        std::erase_if(dlg.nodes, [](const DialogueNode& n) { return n.id == ATONE_NODE; });
+        dlg.nodes.push_back(std::move(reply));
+        dlg.currentNodeId = ATONE_NODE;
         dlg.highlightedChoice = -1;
         return true;
     }

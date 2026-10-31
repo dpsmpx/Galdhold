@@ -206,6 +206,12 @@ constexpr u32 CARAVAN_LOAD = 64;
 /// тревоге вечернего сбора у колодца нет и растения у колодца никто не рвёт.
 constexpr u64 ALARM_DAYS = 2;
 
+/// Сколько суток держится отметка «напал» — удар или убийство жителя
+/// участником (NPC-008; решение автора 31 октября 2026): в тот же день
+/// и на следующий. С отметкой жители деревни сторонятся участника и не
+/// говорят с ним — кроме старосты: у него вину заглаживают золотом.
+constexpr u64 ASSAULT_MARK_DAYS = 1;
+
 struct Settlement {
     SettlementId id = 0;
     i32 sx = 0, sz = 0;
@@ -630,6 +636,20 @@ public:
     /// ключ места). Жители о нём помнят и говорят (settlement/memory.h).
     /// false — поселение не построено: весть не дошла.
     bool bossSlain(SettlementId where, u64 source, u64 siteKey);
+
+    /// ---- Ответ деревни на удар (NPC-008) ----
+
+    /// Участник `source` ударил жителя `residentKey` поселения `home`:
+    /// событие Assaulted. true — запись новая (первый удар по этому
+    /// жителю за сутки): за неё и малый штраф репутации; false —
+    /// повтор того же дня или поселение не построено.
+    bool markAssault(SettlementId home, u64 residentKey, u64 source);
+    /// Есть ли у поселения отметка «напал» на участника: удар или
+    /// убийство жителя не старше ASSAULT_MARK_DAYS и без откупа после.
+    bool assaultedBy(SettlementId home, u64 source) const;
+    /// Участник загладил вину: событие Atoned, отметка снята. false —
+    /// отметки нет или поселение не построено.
+    bool atone(SettlementId home, u64 source);
 
     /// На беду деревни ответили (ROADMAP 3.2.1, шаг 9): сдано поручение
     /// с причиной `causeKey` (quests::Quest::causeKey) — событие Answered

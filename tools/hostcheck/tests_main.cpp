@@ -318,6 +318,7 @@ void testBlockOutline();
 void testTorchesLightTheDark();
 void testBakedLight();
 void testGuardsDefendTheVillage();
+void testVillageAnswersAssault();
 void testCreaturesWalkClimbAndDrop();
 void testBiomeAndVillageMusic();
 void testMixerResamples();
@@ -785,6 +786,7 @@ int main(int argc, char** argv) {
     RUN(testTorchesLightTheDark);
     RUN(testBakedLight);
     RUN(testGuardsDefendTheVillage);
+    RUN(testVillageAnswersAssault);
     RUN(testCreaturesWalkClimbAndDrop);
     RUN(testBiomeAndVillageMusic);
     RUN(testMixerResamples);
