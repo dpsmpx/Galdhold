@@ -188,6 +188,7 @@ u32 memoryNode(const settlement::Memory& m) {
         case MemoryKind::Hunger:      return 11u;
         case MemoryKind::SiteGone:    return m.bond == Bond::Self ? 12u : 13u;
         case MemoryKind::BossSlain:   return 14u;
+        case MemoryKind::TookOver:    return m.bond == Bond::Self ? 15u : 16u;
         default:                      return 0;
     }
 }

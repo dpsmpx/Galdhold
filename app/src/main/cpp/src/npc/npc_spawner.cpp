@@ -348,7 +348,17 @@ void NpcSpawner::update(world::ChunkManager& world,
                 continue;
             }
             if (settlements_.movedAway(tag->home, tag->persistKey) ||
-                settlements_.isDead(tag->home, tag->persistKey)) loadedDead.push_back(e);
+                settlements_.isDead(tag->home, tag->persistKey)) {
+                loadedDead.push_back(e);
+                continue;
+            }
+            // Принял дело погибшего (SETL-004): в мире он ещё прежним
+            // видом — уходит, и спавн тут же вселяет его новым (облик,
+            // разговор, прилавок).
+            if (const settlement::Settlement* s = settlements_.find(tag->home))
+                if (const settlement::Resident* r = s->resident(tag->persistKey);
+                    r && r->alive && r->npcType != tag->id)
+                    loadedDead.push_back(e);
         }
         for (auto e : loadedDead) {
             forgetOffers(reg, e);

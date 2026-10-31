@@ -455,6 +455,7 @@ const char* eventName(EventType type) {
         case EventType::Answered:       return "на беду ответили";
         case EventType::Assaulted:      return "житель ранен";
         case EventType::Atoned:         return "вину загладили";
+        case EventType::Inherited:      return "житель принял дело погибшего";
         case EventType::Count:          break;
     }
     return "?";
@@ -1198,6 +1199,121 @@ bool migrateDay(const std::vector<Settlement*>& group, u64 day, std::vector<DayL
     return any;
 }
 
+/// Роли, у которых есть наследник (SETL-004): без них деревня теряет
+/// задания, прилавок, починку и лечение навсегда.
+constexpr Profession INHERITED_ROLES[] = { Profession::Elder, Profession::Trader,
+                                           Profession::Smith, Profession::Healer };
+
+/// Вид жителя с этой ролью — тот же, что даёт база (npcTypeOf).
+u16 roleNpcType(Profession p) {
+    switch (p) {
+        case Profession::Elder:  return npcTypeOf(world::Household::Elder);
+        case Profession::Trader: return npcTypeOf(world::Household::Trader);
+        case Profession::Smith:  return npcTypeOf(world::Household::Smith);
+        case Profession::Healer: return npcTypeOf(world::Household::Healer);
+        default:                 return npc::NPC_VILLAGER;
+    }
+}
+
+/// Работник без роли: может принять дело погибшего. Стража, хозяева
+/// общих построек и носители ролей держат своё.
+bool canInherit(const Resident& r) {
+    return r.alive && (r.job == Profession::Farmer || r.job == Profession::Woodcutter ||
+                       r.job == Profession::Miner || r.job == Profession::Hunter);
+}
+
+/// Гибель жителя в журнале — причина того, что за ней последовало; 0 —
+/// записи уже нет (журнал короче жизни поселения).
+EventId deathOf(const Settlement& s, u64 key) {
+    for (auto it = s.journal.rbegin(); it != s.journal.rend(); ++it)
+        if ((it->type == EventType::ResidentKilled || it->type == EventType::Starved) &&
+            it->target == key)
+            return it->id;
+    return 0;
+}
+
+/// Наследование ролей за сутки (SETL-004; решение автора 31 октября
+/// 2026). Роль погибшего — старосты, торговца, кузнеца или лекаря — в
+/// полночь принимает работник деревни (по ключу суток): событие
+/// Inherited, о нём помнят. Работника нет — роль приносит переселенец:
+/// работник соседа по дороге идёт сюда и, придя, принимает дело в ту
+/// же полночь — приход раньше наследования (migrateDay). Пришлый в пути
+/// — второго не шлют.
+bool inheritDay(const std::vector<Settlement*>& group, u64 day, std::vector<DayLog>& logs,
+                std::vector<Report>& rep) {
+    auto indexOf = [&](SettlementId id) -> usize {
+        for (usize i = 0; i < group.size(); ++i) if (group[i]->id == id) return i;
+        return group.size();
+    };
+    bool any = false;
+    for (usize i = 0; i < group.size(); ++i) {
+        Settlement& s = *group[i];
+        for (const Profession role : INHERITED_ROLES) {
+            // Роль была и пустует: носитель погиб, живого нет.
+            const Resident* dead = nullptr;
+            bool held = false;
+            for (const Resident& r : s.residents) {
+                if (r.job != role) continue;
+                if (r.alive) { held = true; break; }
+                dead = &r;
+            }
+            if (held || !dead) continue;
+            const EventId why = deathOf(s, dead->key);
+
+            u32 n = 0;
+            for (const Resident& r : s.residents) n += canInherit(r) ? 1u : 0u;
+            if (n > 0) {
+                u32 pick = sim::belowOf(
+                    sim::randomKey(s.worldSeed, content::RAND_HEIR, s.id, day, (u64)role), n);
+                for (Resident& r : s.residents) {
+                    if (!canInherit(r) || pick-- != 0) continue;
+                    r.job     = role;
+                    r.npcType = roleNpcType(role);
+                    r.heir    = true;
+                    record(s, EventType::Inherited, day, 0, r.key, why, rep[i].events);
+                    s.touched = true;
+                    any = true;
+                    break;
+                }
+                continue;
+            }
+
+            bool coming = false;
+            for (const Settlement* g : group)
+                for (const Migrant& m : g->leaving) coming = coming || m.to == s.id;
+            if (coming) continue;
+            for (const Link& l : s.links) {
+                const usize j = indexOf(l.to);
+                if (j == group.size()) continue;
+                Settlement& from = *group[j];
+                usize who = from.residents.size();
+                for (usize k = 0; k < from.residents.size() && who == from.residents.size(); ++k)
+                    if (canInherit(from.residents[k])) who = k;
+                if (who == from.residents.size()) continue;
+                Resident r = std::move(from.residents[who]);
+                from.residents.erase(from.residents.begin() + (std::ptrdiff_t)who);
+                if (!r.newcomer) {
+                    auto at = std::lower_bound(from.departed.begin(), from.departed.end(), r.key);
+                    if (at == from.departed.end() || *at != r.key) from.departed.insert(at, r.key);
+                }
+                const EventId left = record(from, EventType::Left, day, 0, r.key, why, rep[j].events);
+                if (feeds(r.job) > 0) from.lastLoss = left;
+                Migrant m;
+                m.who = std::move(r);
+                m.to = s.id;
+                m.arrives = day + l.days;
+                m.why = left;
+                from.leaving.push_back(std::move(m));
+                from.touched = true;
+                ++logs[j].emigrated;
+                any = true;
+                break;
+            }
+        }
+    }
+    return any;
+}
+
 } // namespace
 
 Report advance(Settlement& s, f64 now, GatherWorld* gather) {
@@ -1262,6 +1378,9 @@ std::vector<Report> advance(const std::vector<Settlement*>& group, f64 now, Gath
         if (day > hi) {
             exchangeDay(group, day, today.logs);
             if (migrateDay(group, day, today.logs, rep)) today.quiet = false;
+            // Наследование — после прихода: пришлый принимает дело в ту
+            // же полночь (SETL-004).
+            if (inheritDay(group, day, today.logs, rep)) today.quiet = false;
         }
         for (usize i = 0; i < n; ++i) merge(rep[i], today.logs[i], 1);
         today.states = statesOf(day);
@@ -1353,6 +1472,13 @@ void restore(Settlement& s, const Deviation& d) {
         for (Resident& r : s.residents) if (r.key == key) r.carrying = goods;
     for (const auto& [key, goods] : d.owned)
         for (Resident& r : s.residents) if (r.key == key && !r.newcomer) r.own = goods;
+    for (const auto& [key, job] : d.heirs)
+        for (Resident& r : s.residents)
+            if (r.key == key && !r.newcomer) {
+                r.job     = job;
+                r.npcType = roleNpcType(job);
+                r.heir    = true;
+            }
     s.outgoing = d.outgoing;
     s.freed = d.freed;
     s.errandDay = d.errandDay;
@@ -1379,6 +1505,9 @@ Deviation deviationOf(const Settlement& s) {
         if (r.workedFor >= open) d.worked.push_back({ r.key, r.workedFor });
         if (!r.carrying.empty()) d.carried.push_back({ r.key, r.carrying });
         if (!r.newcomer) d.owned.push_back({ r.key, r.own });
+        // Принявший дело — ремесло не из базы (SETL-004); пришлый пишется
+        // целиком, с ремеслом.
+        if (!r.newcomer && r.heir) d.heirs.push_back({ r.key, r.job });
     }
     d.outgoing = s.outgoing;
     d.departed = s.departed;
@@ -2035,7 +2164,7 @@ void writeResident(save::ByteWriter& w, const Resident& r) {
     w.writeF32(r.home.x);
     w.writeF32(r.home.y);
     w.writeF32(r.home.z);
-    w.writeU8((u8)((r.alive ? 1u : 0u) | (r.newcomer ? 2u : 0u)));
+    w.writeU8((u8)((r.alive ? 1u : 0u) | (r.newcomer ? 2u : 0u) | (r.heir ? 4u : 0u)));
     // Дом — у переселенца в пути: вернётся — в прежний.
     w.writeU8(r.house);
     // Личный запас — с собой (3.2.9).
@@ -2052,6 +2181,7 @@ bool readResident(save::ByteReader& rd, Resident& r) {
     r.job = (Profession)job;
     r.alive = (flags & 1u) != 0;
     r.newcomer = (flags & 2u) != 0;
+    r.heir = (flags & 4u) != 0;
     return readStockList(rd, r.own);
 }
 
@@ -2133,6 +2263,9 @@ void Settlements::write(save::ByteWriter& w, const std::vector<SettlementId>& id
         w.varU64(d.errandDay);
         w.varU64(d.gatherDay);
         w.varU32(d.gathered);
+        // Принявшие дело погибшего (SETL-004).
+        w.varU32((u32)d.heirs.size());
+        for (const auto& [key, job] : d.heirs) { w.writeU64(key); w.writeU8((u8)job); }
     }
 }
 
@@ -2223,6 +2356,13 @@ bool Settlements::readMore(save::ByteReader& r) {
         if (!r.varU64v(d.freed) || !r.varU64v(d.errandDay) || !r.varU64v(d.gatherDay) ||
             !r.varU32v(d.gathered))
             return false;
+        if (!r.varU32v(m) || m > MAX_MIGRANTS) return false;
+        d.heirs.resize(m);
+        for (auto& [key, job] : d.heirs) {
+            u8 j = 0;
+            if (!r.u64v(key) || !r.u8v(j) || j >= (u8)Profession::Count) return false;
+            job = (Profession)j;
+        }
         pending_[id] = std::move(d);
     }
     return true;

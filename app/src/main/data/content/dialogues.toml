@@ -234,6 +234,15 @@ text = "The old diggings are empty now. Some of us have nothing to do."
 id = 14
 text = "They say someone went down to the old hall, and the thing at the bottom is gone. For the first time in years, the night was quiet."
 
+# Житель принял дело погибшего (SETL-004): сам — и о том, кто принял.
+[[memories.node]]
+id = 15
+text = "It fell to me now. I never asked for it, but someone has to keep the village going."
+
+[[memories.node]]
+id = 16
+text = "We lost a good one. Someone else has taken up the work — it is not the same, but we go on."
+
 # Что жителю видно в деревне сейчас (settlement::situationOf; ROADMAP,
 # «Уникальность мест и встреч», шаг 3): реплика заменяет приветствие,
 # если вспомнить о себе ему нечего (раздел memories). Номер узла —

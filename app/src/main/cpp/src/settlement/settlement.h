@@ -86,6 +86,9 @@ struct Resident {
     /// Пришёл от соседа (шаг 4.7): в базе этого поселения его нет, и
     /// в сохранении он пишется целиком.
     bool       newcomer = false;
+    /// Принял дело погибшего (SETL-004): ремесло и вид — не из базы,
+    /// и в сохранении пишутся (Deviation::heirs).
+    bool       heir = false;
     /// Сутки (номер, который закроет полночь — advance), за которые
     /// житель уже отработал у всех на глазах (Settlements::deliver):
     /// догон второй раз его не считает.
@@ -483,6 +486,8 @@ struct Deviation {
     std::vector<u64>      departed;
     std::vector<Resident> arrived;
     std::vector<Migrant>  leaving;
+    /// Жители базы, принявшие дело погибшего (SETL-004): ключ и роль.
+    std::vector<std::pair<u64, Profession>> heirs;
     /// Settlement::freed.
     u64                   freed = 0;
     /// Settlement::errandDay.
