@@ -546,6 +546,26 @@ void testReputationHasAWayUp() {
     world::blocks();
     items::items();
     npc::npcRegistry();
+
+    // Пол репутации (решение автора 31 октября 2026): «Торговцы» и
+    // «Маги» не опускаются ниже «Враждебны» — их раздатчик всегда может
+    // дать искупление; у «Жителей» пола нет.
+    {
+        factions::Reputation r;
+        r.add(factions::FactionId::Traders, -7 * factions::REP_MURDER_PENALTY);
+        r.add(factions::FactionId::Mages, -5000);
+        r.add(factions::FactionId::Villagers, -7 * factions::REP_MURDER_PENALTY);
+        check(r.tier(factions::FactionId::Traders) == factions::ReputationTier::Hostile &&
+                  r.tier(factions::FactionId::Mages) == factions::ReputationTier::Hostile,
+              "семь убитых караванщиков — «Торговцы» и «Маги» не ниже «Враждебны»");
+        check(r.tier(factions::FactionId::Villagers) == factions::ReputationTier::Hated,
+              "у «Жителей» пола нет — «Ненависть»");
+        const i32 floor = r.get(factions::FactionId::Traders);
+        r.add(factions::FactionId::Traders, factions::REP_REDEMPTION);
+        check(floor == factions::reputationFloor(factions::FactionId::Traders) &&
+                  r.get(factions::FactionId::Traders) == floor + factions::REP_REDEMPTION,
+              "с пола искупление поднимает сразу, без долга ниже него");
+    }
     jobs::gJobs.start(2);
 
     constexpr u64 SEED = 0x5E7101u;

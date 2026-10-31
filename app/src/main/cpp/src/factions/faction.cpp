@@ -4,6 +4,8 @@
  */
 #include "faction.h"
 #include "../config/localization.h"
+#include <algorithm>
+#include <limits>
 
 namespace factions {
 
@@ -40,13 +42,21 @@ ReputationTier Reputation::tierFromValue(i32 v) {
     return ReputationTier::Exalted;
 }
 
+i32 reputationFloor(FactionId id) {
+    switch (id) {
+        case FactionId::Traders:
+        case FactionId::Mages:  return REP_HATED_MAX + 1;
+        default:                return std::numeric_limits<i32>::min();
+    }
+}
+
 bool Reputation::add(FactionId id, i32 amount) {
     u8 i = (u8)id;
     if (i >= (u8)FactionId::Count) return false;
     if (amount == 0) return false;
 
     ReputationTier before = tierFromValue(values[i]);
-    values[i] += amount;
+    values[i] = std::max(values[i] + amount, reputationFloor(id));
     ReputationTier after = tierFromValue(values[i]);
     return before != after;
 }

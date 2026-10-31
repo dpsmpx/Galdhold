@@ -679,7 +679,12 @@ void updateNpcs(world::ChunkManager& world,
                 // И того, у кого отметка «напал» у этой деревни (NPC-008), —
                 // кроме старосты: у него вину заглаживают.
                 const bool marked = tag->id != NPC_QUEST_GIVER && assaultMark(*tag, p.entity);
-                if (!marked && (!rep || factions::modifiersFor(rep->tier(def.faction)).talksToPlayer))
+                // Раздатчик при «Враждебны» говорит ради искупления
+                // (SETL-001) — и не отходит: иначе за ним пришлось бы
+                // гнаться (проверяющий, 31 октября 2026).
+                const bool redeems = rep && givesQuests(tag->id) &&
+                                     rep->tier(def.faction) == factions::ReputationTier::Hostile;
+                if (!marked && (!rep || redeems || factions::modifiersFor(rep->tier(def.faction)).talksToPlayer))
                     continue;
                 auto* ptf = reg.get<Transform>(p.entity);
                 if (!ptf) continue;
