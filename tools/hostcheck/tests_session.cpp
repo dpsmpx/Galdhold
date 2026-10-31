@@ -9,6 +9,11 @@
  */
 #include "tests_common.h"
 #include "game/world_session.h"
+#include "world/day_cycle.h"
+#include "npc/npc_spawner.h"
+#include "npc/npc_ai.h"
+#include "mobs/spawner.h"
+#include "items/item_pickup.h"
 #include "combat/components.h"
 #include "combat/status_effects.h"
 #include "factions/faction.h"
@@ -172,5 +177,92 @@ void testWorldSessionTick() {
               "удар по телу павшего ничего не даёт и ничего не стоит");
     }
 
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+// Тело над непостроенным миром ждёт (аудит AA-готовности, RC-04:
+// WRT-004, COMBAT-007, NPC-007).
+//
+// Незагруженный чанк читается «камнем до потолка», и шаг по нему
+// выталкивал тело вверх: узелок павшего, клад и добыча босса после
+// перезапуска всплывали к потолку мира, хозяин зала — из подземелья на
+// поверхность, деревня — на крыши. Правило «не шагать, пока мир под
+// тобой не построен» было только у игрока.
+// ------------------------------------------------------------
+void testBodiesWaitForGround() {
+    group("тело над непостроенным миром: предмет, тварь и житель ждут");
+    if (!jobs::gJobs.running()) jobs::gJobs.start(2);
+    char m[192];
+    Arena arena;
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+    npc::npcRegistry();
+    check(arena.build(0, 0), "арена построена");
+    if (!arena.mgr) { jobs::gJobs.stop(); return; }
+    world::ChunkManager& wd = *arena.mgr;
+    const f32 floorY = (f32)Arena::FLOOR + 1.f;
+    const glm::vec3 far{ 5000.5f, 65.f, 5000.5f };   // чанка здесь нет
+    check(!wd.isReadyAt((i32)far.x, (i32)far.z), "вдали чанк не построен");
+    ecs::Registry reg;
+    const f32 dt = 1.f / 60.f;
+    const sim::ParticipantView nobody{ ecs::Entity{}, glm::vec3(0.f, floorY, 0.f) };
+
+    // ---- Предмет ----
+    items::ItemStack st{};
+    st.itemId = items::ITEM_GOLD_COIN;
+    st.count  = 5;
+    const ecs::Entity bag = items::spawnPickup(reg, far, st);
+    if (auto* pk = reg.get<items::ItemPickup>(bag)) { pk->waits = true; pk->currencyAmount = 5; }
+    for (int i = 0; i < 3000; ++i) {
+        reg.sim().tick = (u64)i;
+        items::updatePickups(wd, reg, sim::one(nobody), dt);
+    }
+    const auto* btf = reg.get<ecs::Transform>(bag);
+    std::snprintf(m, sizeof(m), "узелок над непостроенным чанком за 3000 тактов: y %.3f (был %.1f)",
+                  btf ? (double)btf->position.y : -1.0, (double)far.y);
+    check(btf && std::fabs(btf->position.y - far.y) < 0.02f, m);
+
+    // ---- Лежащий предмет падает, когда блок под ним выкопали ----
+    {
+        const ecs::Entity stick = items::spawnPickup(reg, glm::vec3(3.5f, floorY + 0.5f, 3.5f),
+                                                     items::ItemStack{ items::ITEM_STICK, 1 });
+        for (int i = 0; i < 120; ++i) {
+            reg.sim().tick = (u64)(4000 + i);
+            items::updatePickups(wd, reg, sim::one(nobody), dt);
+        }
+        const auto* tf = reg.get<ecs::Transform>(stick);
+        const f32 lay = tf ? tf->position.y : -1.f;
+        wd.setVoxel(3, Arena::FLOOR, 3, world::AIR);
+        for (int i = 0; i < 120; ++i) {
+            reg.sim().tick = (u64)(5000 + i);
+            items::updatePickups(wd, reg, sim::one(nobody), dt);
+        }
+        tf = reg.get<ecs::Transform>(stick);
+        std::snprintf(m, sizeof(m), "лежал на %.2f, блок под ним выкопан — теперь %.2f",
+                      (double)lay, tf ? (double)tf->position.y : -1.0);
+        check(tf && lay > (f32)Arena::FLOOR && tf->position.y < lay - 0.5f, m);
+    }
+
+    // ---- Тварь и житель ----
+    const ecs::Entity wolf = mobs::spawnMob(wd, reg, mobs::MOB_WOLF, glm::vec3(6.5f, floorY, 6.5f));
+    const ecs::Entity guard = npc::spawnNpc(wd, reg, npc::NPC_GUARD, glm::vec3(-6.5f, floorY, -6.5f), 77);
+    check(wolf.valid() && guard.valid(), "тварь и житель на арене");
+    if (wolf.valid() && guard.valid()) {
+        // Ушли за круг выгрузки: чанка под ними больше нет.
+        reg.get<ecs::Transform>(wolf)->position  = far + glm::vec3(4.f, 0.f, 0.f);
+        reg.get<ecs::Transform>(guard)->position = far + glm::vec3(-4.f, 0.f, 0.f);
+        world::DayCycle day;
+        for (int i = 0; i < 1200; ++i) {
+            mobs::updateMobs(wd, reg, sim::one(nobody), dt);
+            npc::updateNpcs(wd, reg, sim::one(nobody), day, dt);
+        }
+        const f32 yw = reg.get<ecs::Transform>(wolf)->position.y;
+        const f32 yg = reg.get<ecs::Transform>(guard)->position.y;
+        std::snprintf(m, sizeof(m), "20 с над непостроенным чанком: тварь y %.2f, житель y %.2f (были %.1f)",
+                      (double)yw, (double)yg, (double)far.y);
+        check(std::fabs(yw - far.y) < 0.05f && std::fabs(yg - far.y) < 0.05f, m);
+    }
     jobs::gJobs.stop();
 }
