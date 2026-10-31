@@ -213,6 +213,7 @@ void testStartingStocks();
 void testSettlementCargo();
 void testResidentsMaterializeOnce();
 void testBlightForestAndCastles();
+void testStoryTargetsInEveryWorld();
 void testSwampsAndWitches();
 void testSpawnSearchFindsGoodGround();
 void testNewWorldEveryLaunch();
@@ -704,6 +705,7 @@ int main(int argc, char** argv) {
     RUN(testSettlementCargo);
     RUN(testResidentsMaterializeOnce);
     RUN(testBlightForestAndCastles);
+    RUN(testStoryTargetsInEveryWorld);
     RUN(testSwampsAndWitches);
     RUN(testSpawnSearchFindsGoodGround);
     RUN(testNewWorldEveryLaunch);

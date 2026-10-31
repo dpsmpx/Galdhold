@@ -9,6 +9,7 @@
 #include "world/dungeon.h"
 #include "map/known_map.h"
 #include "map/place_words.h"
+#include "world/story_sites.h"
 #include <algorithm>
 #include <deque>
 #include <functional>
@@ -4345,6 +4346,46 @@ void testFloraOnTheGrid() {
                       render::FLORA_MAX_SCALE - 1.f) < 1e-6f;
         check(one, "вблизи экземпляр не растянут: размер ровно 1");
     }
+}
+
+// ------------------------------------------------------------
+// Цели сюжета — в каждом мире (аудит AA-готовности, LOOP-001;
+// решение автора 31 октября 2026).
+//
+// Главы «Чёрный лес» и «Замок» ищут цель в мире, и в трети миров её
+// не было: замер по ста зёрнам — без леса в 1400 блоках 11, без замка
+// в 3200 — 20. Глава не выдавалась, сюжет вставал молча. Теперь пятно
+// порчи и замок в нём ставит генератор, а мир, где цель всё же не
+// встала, получает следующее зерно (world::storySeed).
+// ------------------------------------------------------------
+void testStoryTargetsInEveryWorld() {
+    group("мир: башня, Чёрный лес и замок сюжета — в каждом мире");
+    world::blocks();
+    constexpr int N = 8;
+    int ready = 0, ring = 0, near = 0, pure = 0;
+    for (int i = 0; i < N; ++i) {
+        const u64 typed = 0x5EED0000ull + (u64)i * 7919ull;
+        const u64 seed = world::storySeed(typed);
+        pure += world::storySeed(typed) == seed;
+        const world::StoryBlight sb = world::storyBlight(seed);
+        ring += std::max(std::abs(sb.cell.x), std::abs(sb.cell.y)) == world::STORY_BLIGHT_RING &&
+                !world::inSliceArea(sb.cell.x, sb.cell.y);
+        world::TerrainGenerator gen(seed);
+        const world::CastleSite c = world::castleAt(sb.cell.x, sb.cell.y, seed, &gen);
+        const bool inBlight = c.exists && gen.biomeAt(c.center.x, c.center.z) == world::Blight;
+        ready += world::storyTargetsReady(seed) && inBlight;
+        // Глава «Чёрный лес» ищет порчу в 1400 блоках от старосты
+        // стартовой деревни, «Замок» — в 3200 (quests/story.cpp).
+        const world::SliceSite& home = world::slicePlan(seed).at(world::SliceRole::StartVillage);
+        const f32 dx = (f32)(c.center.x - home.center.x), dz = (f32)(c.center.z - home.center.z);
+        near += home.exists && c.exists && std::sqrt(dx * dx + dz * dz) < 1360.f;
+    }
+    char m[160];
+    std::snprintf(m, sizeof(m), "башня среза и замок в Чёрном лесу встали: %d из %d миров", ready, N);
+    check(ready == N, m);
+    check(ring == N, "ячейка Чёрного леса сюжета — на кольце за срезом");
+    check(near == N, "Чёрный лес сюжета — в досягаемости главы от стартовой деревни");
+    check(pure == N, "зерно мира с целями — чистая функция набранного зерна");
 }
 
 void testBlightForestAndCastles() {
