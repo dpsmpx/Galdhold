@@ -60,7 +60,7 @@ echo "==> Сборка..."
     "$SRC"/platform/dir_assets.cpp \
     "$SRC"/render/{mesh_builder,voxel_pipeline,iso_projection,iso_png,iso_snapshot,shadow_map}.cpp \
     "$SRC"/render/{voxel_model,mesh_table,flora_models,flora_batch,flora_catalog}.cpp \
-    "$SRC"/world/{chunk,block_light,voxel_layers,chunk_manager,voxel_world,block,block_types,flora_kinds,terrain,biome,noise,features,earthworks,building_plan,dungeon,interiors,slice,hydrology,landform,flora}.cpp \
+    "$SRC"/world/{chunk,block_light,voxel_layers,chunk_manager,voxel_world,block,block_types,flora_kinds,terrain,biome,noise,features,earthworks,building_plan,dungeon,interiors,slice,story_sites,hydrology,landform,flora}.cpp \
     "$SRC"/core/{crashlog,debug_metrics,det_math,log_ring,file_io,shared_dir,job_system}.cpp \
     "$SRC"/save/zlib_util.cpp \
     "$SRC"/physics/raycast.cpp \

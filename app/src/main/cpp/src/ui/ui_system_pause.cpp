@@ -5,6 +5,7 @@
 #include "ui_system_internal.h"
 #include <algorithm>
 #include <cstdio>
+#include <string>
 #include <vector>
 
 namespace ui {

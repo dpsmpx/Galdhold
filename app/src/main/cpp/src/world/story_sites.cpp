@@ -2,6 +2,10 @@
  * @file story_sites.cpp
  * @brief Мир: Чёрный лес и замок сюжета (story_sites.h).
  */
+// Генерация мира одинакова бит в бит на любой платформе (DECISIONS Р2):
+// строгая плавающая точка — до всех включений (core/det_math.h).
+#include "../core/det_math.h"
+STRICT_FP_BEGIN
 #include "story_sites.h"
 #include "features.h"
 #include "slice.h"

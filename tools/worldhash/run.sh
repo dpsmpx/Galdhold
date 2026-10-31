@@ -44,7 +44,7 @@ FLAGS=(-std=c++20 -O2 -ffast-math -fno-finite-math-only -ffp-contract=off -fno-e
        -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_ENABLE_EXPERIMENTAL
        -I"$SRC" -isystem "$TP/glm")
 SOURCES=("$PROJ/tools/worldhash/worldhash.cpp")
-for f in chunk block_light voxel_layers block block_types terrain biome noise features earthworks building_plan dungeon interiors slice hydrology landform \
+for f in chunk block_light voxel_layers block block_types terrain biome noise features earthworks building_plan dungeon interiors slice story_sites hydrology landform \
          flora flora_kinds gen_layers spawn start_marker; do SOURCES+=("$SRC/world/$f.cpp"); done
 for f in crashlog debug_metrics det_math log_ring file_io; do SOURCES+=("$SRC/core/$f.cpp"); done
 

@@ -30,6 +30,7 @@
 #include "../world/fire.h"
 #include "../world/particles.h"
 #include <cmath>
+#include <vector>
 
 namespace game {
 

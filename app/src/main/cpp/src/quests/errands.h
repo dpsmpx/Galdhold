@@ -23,6 +23,7 @@
 #include "../sim/participants.h"
 #include "quest.h"
 #include "quest_def.h"
+#include <vector>
 
 namespace world { class ChunkManager; }
 
