@@ -4773,7 +4773,10 @@ void testVillagerRoutine() {
 
         // Раздатчик заданий при «Враждебны» у своей фракции не
         // отходит: он говорит ради искупления (SETL-001), и гнаться за
-        // ним незачем (проверяющий, 31 октября 2026).
+        // ним незачем (проверяющий, 31 октября 2026). Покой ему держим
+        // каждый кадр: от покоя житель уходит прогуляться в случайную
+        // сторону, и шаг прогулки не спутать с отходом — сам отход идёт
+        // в покое и от его длины не зависит.
         const glm::vec3 deskAt = near.home + glm::vec3(0.f, 0.f, -3.f);
         const ecs::Entity giver = npc::spawnNpc(world, reg, npc::NPC_TRADER, deskAt, 0x5E1F1ull);
         if (auto* tag = reg.get<npc::NpcTag>(giver)) tag->home = s->id;
@@ -4783,22 +4786,38 @@ void testVillagerRoutine() {
         check(npc::givesQuests(npc::NPC_TRADER) &&
                   rrep->tier(gf) == factions::ReputationTier::Hostile,
               "торговец даёт задания, и у его фракции игрок — «Враждебны»");
-        if (auto* ai = reg.get<npc::NpcAI>(giver)) {
-            ai->state = npc::NpcAI::Idle;
-            ai->stateTime = 0.f;
-            ai->settled = false;
-        }
-        if (auto* gtf = reg.get<ecs::Transform>(giver)) {
+        auto* gai = reg.get<npc::NpcAI>(giver);
+        auto* gtf = reg.get<ecs::Transform>(giver);
+        check(gai && gtf, "торговец поставлен");
+        if (gai && gtf) {
+            gai->state = npc::NpcAI::Idle;
+            gai->settled = false;
+            gai->homePos = gtf->position;
+            auto stand = [&](f32 seconds) {
+                for (f32 t = 0.f; t < seconds; t += dt) {
+                    gai->stateTime = 0.f;
+                    pump(dt, { rogue, rogueAt });
+                }
+                const glm::vec3 g = reg.get<ecs::Transform>(giver)->position;
+                return glm::length(glm::vec2(g.x - rogueAt.x, g.z - rogueAt.z));
+            };
             const glm::vec3 g0 = gtf->position;
             const f32 gBefore = glm::length(glm::vec2(g0.x - rogueAt.x, g0.z - rogueAt.z));
-            pump(12.f, { rogue, rogueAt });
-            const glm::vec3 g1 = reg.get<ecs::Transform>(giver)->position;
-            const f32 gAfter = glm::length(glm::vec2(g1.x - rogueAt.x, g1.z - rogueAt.z));
-            std::snprintf(m, sizeof(m), "торговец: было %.1f м, стало %.1f м", (double)gBefore,
-                          (double)gAfter);
+            const f32 gAfter = stand(12.f);
+            // Тот же торговец, если б у фракции игрок был ниже
+            // «Враждебны» (значение прямо, мимо пола SETL-001), — отошёл
+            // бы: проверка видит отход.
+            rrep->values[(u8)gf] = -1000;
+            const bool hated = rrep->tier(gf) != factions::ReputationTier::Hostile &&
+                               !factions::modifiersFor(rrep->tier(gf)).talksToPlayer;
+            const f32 gHated = stand(12.f);
+            std::snprintf(m, sizeof(m), "торговец: было %.1f м, при «Враждебны» %.1f м, ниже — %.1f м",
+                          (double)gBefore, (double)gAfter, (double)gHated);
             check(true, m);
-            check(gBefore < npc::SHUN_DISTANCE - 1.5f && gAfter < npc::SHUN_DISTANCE - 1.5f,
+            check(gBefore < npc::SHUN_DISTANCE - 1.5f && gAfter < gBefore + 0.5f,
                   "раздатчик при «Враждебны» не отходит — ждёт искупления");
+            check(hated && gHated >= npc::SHUN_DISTANCE - 1.5f,
+                  "а ниже «Враждебны» отошёл бы: проверка видит отход");
         }
     }
 
