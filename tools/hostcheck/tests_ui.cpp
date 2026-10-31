@@ -8804,6 +8804,34 @@ void testRussianTextIsActuallyDrawn() {
         }
     check(dupes == 0, "разные буквы выглядят по-разному");
 
+    // Кратка Й стоит отдельно от тела: чертой во всю ширину она
+    // сливалась со столбами в дугу, и «ЗАДАНИЙ» читалось как «ЗАДАНИЯ»
+    // (VIS-001). Отдельно — ни точки тела под ней, ни наискось.
+    {
+        const int gi = ui::glyphIndex(0x419) - ui::FONT_COUNT;
+        const u8 mark = ui::FONT_CYR[gi][0];
+        const u8 near = (u8)((mark | (mark << 1) | (mark >> 1)) & 0x1F);
+        check(mark != 0 && (near & ui::FONT_CYR[gi][1]) == 0, "кратка Й отдельно от тела");
+    }
+
+    // Каждую букву алфавита можно набрать: без Ъ на клавиатуре не
+    // набрать «подъём» (VIS-002).
+    {
+        int missing = 0;
+        for (u32 cp = 0x410; cp <= 0x42F; ++cp) {
+            bool found = false;
+            for (u32 r = 0; r < ui::keyRowCount(ui::KeyPage::Cyrillic) && !found; ++r)
+                for (u32 c = 0; c < ui::keysInRow(ui::KeyPage::Cyrillic, r) && !found; ++c)
+                    found = ui::keyAt(ui::KeyPage::Cyrillic, r, c) == cp;
+            if (found) continue;
+            ++missing;
+            char msg[96];
+            std::snprintf(msg, sizeof(msg), "буквы U+%04X нет на клавиатуре", (unsigned)cp);
+            check(false, msg);
+        }
+        check(missing == 0, "на русской клавиатуре все 32 буквы А..Я");
+    }
+
     // ---- 5. Ширина считается в символах ----
     {
         ui::UiContext ctx;
