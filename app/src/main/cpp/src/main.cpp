@@ -3507,12 +3507,19 @@ struct Engine final : platform::App, game::WorldSession {
         if (rep.treasure)
             ui->notify(cfg::T(cfg::StrKey::Notif_Treasure), ui::theme::NoticeKind::Good);
         for (const items::PickedUp& pk : rep.pickups) ui->notePickup(pk.itemId, pk.count);
-        for (const quests::LostQuest& lq : rep.questsLost)
+        for (const quests::LostQuest& lq : rep.questsLost) {
+            if (lq.why == quests::LostWhy::DoneForTheDead) {
+                ui->notify(cfg::trf("%s — the one who gave it is dead, but the work is done: "
+                                    "the reward is yours", lq.title.c_str()),
+                           ui::theme::NoticeKind::Good);
+                continue;
+            }
             ui->notify(cfg::trf(lq.why == quests::LostWhy::GiverDied
                                     ? "%s — the one who gave it is dead"
                                     : "%s — the one it was for is dead",
                                 lq.title.c_str()),
                        ui::theme::NoticeKind::Danger);
+        }
     }
 
     /// Представление игрового кадра: всё, что только показывает.

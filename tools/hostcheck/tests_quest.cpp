@@ -2225,13 +2225,31 @@ void testQuestHasAnOutcome() {
         const ecs::Entity de = reg.create();
         reg.add(de, d);
         check(log->addActive(de), "и «защити» от него же");
+        // Выполненное, но не сданное — засчитывается само: награда
+        // приходит (решение автора 31 октября 2026).
+        quests::Quest done = q;
+        done.id = 77004;
+        done.state = quests::QuestState::Completed;
+        done.progress = done.tmpl.requiredCount;
+        done.rewards.gold = 40;
+        const ecs::Entity ce = reg.create();
+        reg.add(ce, done);
+        check(log->addActive(ce), "и выполненное от него же");
+        const u64 goldBefore = pl.wallet() ? pl.wallet()->gold : 0;
         all.markDead(v->id, giverKey);
         const bool changed = quests::resolveGiverFate(reg, pl.entity(), &lost);
-        check(changed && lost.size() == 2 && log->activeQuests.empty() && !reg.alive(qe) &&
-              !reg.alive(de) && lost[0].why == quests::LostWhy::GiverDied,
-              "раздатчик погиб — оба поручения ушли из журнала, игроку названо почему");
-        check(log->history.size() == 2 && log->history.back().state == quests::QuestState::Failed,
-              "и легли в историю проваленными");
+        check(changed && lost.size() == 3 && log->activeQuests.empty() && !reg.alive(qe) &&
+              !reg.alive(de) && !reg.alive(ce) && lost[0].why == quests::LostWhy::GiverDied,
+              "раздатчик погиб — поручения ушли из журнала, игроку названо почему");
+        u32 failed = 0, rewarded = 0;
+        for (const quests::Quest& h : log->history) {
+            failed   += h.state == quests::QuestState::Failed;
+            rewarded += h.state == quests::QuestState::TurnedIn && h.id == 77004;
+        }
+        check(failed == 2, "невыполненные легли в историю проваленными");
+        check(rewarded == 1 && lost[2].why == quests::LostWhy::DoneForTheDead &&
+              pl.wallet() && pl.wallet()->gold == goldBefore + 40,
+              "выполненное — засчитано: награда пришла, хоть сдать и некому");
         reg.setService<settlement::Settlements>(nullptr);
     }
 

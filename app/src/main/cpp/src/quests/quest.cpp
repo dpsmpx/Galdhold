@@ -4,6 +4,7 @@
  */
 #include "quest.h"
 #include "errands.h"
+#include "quest_generator.h"
 #include "../items/inventory.h"
 #include "../items/item_def.h"
 #include "../progression/progression.h"
@@ -145,6 +146,31 @@ int giverAlive(const settlement::Settlements& all, const Quest& q) {
     return -1;
 }
 
+/// Выполненное поручение погибшего раздатчика засчитывается само
+/// (решение автора 31 октября 2026): награда — как при сдаче, золото —
+/// из казны его деревни, сколько в ней есть; беда, о которой оно, — с
+/// ответом. Принесённое остаётся у игрока: отдать его некому.
+void rewardForTheDead(ecs::Registry& reg, settlement::Settlements& all, QuestLog& log,
+                      ecs::Entity player, ecs::Entity quest, std::vector<LostQuest>* lost) {
+    Quest* q = reg.get<Quest>(quest);
+    if (!q) return;
+    const GrantedRewards got = grantRewards(reg, (u32)player, *q);
+    if (settlement::Settlement* home = all.find(q->villageId)) {
+        if (got.gold > 0)
+            home->take(items::ITEM_GOLD_COIN, (u32)std::min<u64>(got.gold, 0xFFFFFFFFull));
+        home->touched = true;
+    }
+    if (q->cause == QuestCause::Beasts || q->cause == QuestCause::Violence ||
+        q->cause == QuestCause::Roads)
+        all.answer(q->villageId, q->ownerId, q->causeKey,
+                   q->cause == QuestCause::Beasts ? 0 : q->causeKey);
+    q->state = QuestState::TurnedIn;
+    if (lost) lost->push_back({ questTitle(*q), LostWhy::DoneForTheDead });
+    log.addHistory(*q);
+    log.removeActive(quest);
+    reg.destroy(quest);
+}
+
 } // namespace
 
 void failQuest(ecs::Registry& reg, QuestLog& log, ecs::Entity quest, LostWhy why,
@@ -161,7 +187,7 @@ void failQuest(ecs::Registry& reg, QuestLog& log, ecs::Entity quest, LostWhy why
 bool resolveGiverFate(ecs::Registry& reg, ecs::Entity player, std::vector<LostQuest>* lost) {
     auto* log = reg.get<QuestLog>(player);
     if (!log) return false;
-    const settlement::Settlements* all = reg.service<settlement::Settlements>();
+    settlement::Settlements* all = reg.service<settlement::Settlements>();
     const mobs::Spawner* spawner = reg.service<mobs::Spawner>();
     bool changed = false;
     for (usize i = 0; i < log->activeQuests.size();) {
@@ -190,9 +216,15 @@ bool resolveGiverFate(ecs::Registry& reg, ecs::Entity player, std::vector<LostQu
         const bool ownGiver = !q->isStory() && q->tmpl.type != QuestType::Release &&
                               q->tmpl.type != QuestType::Deliver;
         if (ownGiver && all && !q->isDone() && giverAlive(*all, *q) == 0) {
-            LOGI("Quest failed: %s — раздатчик погиб", questTitle(*q).c_str());
             releaseErrandWorker(reg, *q);
-            failQuest(reg, *log, qe, LostWhy::GiverDied, lost);
+            if (q->state == QuestState::Completed) {
+                LOGI("Quest done for the dead: %s — раздатчик погиб, награда пришла сама",
+                     questTitle(*q).c_str());
+                rewardForTheDead(reg, *all, *log, player, qe, lost);
+            } else {
+                LOGI("Quest failed: %s — раздатчик погиб", questTitle(*q).c_str());
+                failQuest(reg, *log, qe, LostWhy::GiverDied, lost);
+            }
             changed = true;
             continue;
         }
