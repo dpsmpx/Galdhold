@@ -187,6 +187,7 @@ void testRoadConnectsVillages();
 void testCourierWalksTheRoad();
 void testMigrantWalksTheRoad();
 void testLairHoldsOneBeast();
+void testMobPlacesAreLiving();
 void testSystemBarsHidden();
 void testSimulationRandomIsKeyed();
 void testSettlementState();
@@ -664,6 +665,7 @@ int main(int argc, char** argv) {
     RUN(testCourierWalksTheRoad);
     RUN(testMigrantWalksTheRoad);
     RUN(testLairHoldsOneBeast);
+    RUN(testMobPlacesAreLiving);
     RUN(testSystemBarsHidden);
     RUN(testSimulationRandomIsKeyed);
     RUN(testIdentityKeys);

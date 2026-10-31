@@ -873,6 +873,36 @@ void Spawner::raiseBossHelpers(world::ChunkManager& world, ecs::Registry& reg, u
     }
 }
 
+void Spawner::vacate(u64 key, bool rest) {
+    const auto it = homeOf_.find(key);
+    if (it == homeOf_.end()) return;
+    // Счёт чанка мог быть уже забыт (никого рядом): тогда и отдыхать
+    // нечему.
+    if (const auto pl = places_.find(it->second.chunk); pl != places_.end()) {
+        Places& p = pl->second;
+        const u8 k = it->second.kind;
+        if (p.alive[k] > 0) --p.alive[k];
+        if (rest && p.resting[k] < 255) ++p.resting[k];
+    }
+    homeOf_.erase(it);
+}
+
+void Spawner::watchPlaces(ecs::Registry& reg, const world::DayCycle& day) {
+    // Павшая тварь — место отдыхает: тело ещё лежит, но живых в чанке
+    // уже на одну меньше.
+    std::vector<u64> gone;
+    for (const auto& kv : homeOf_) {
+        const ecs::Entity e{ (u32)(kv.first & 0xFFFFFFFFu), (u32)(kv.first >> 32) };
+        if (!reg.alive(e) || reg.has<combat::Slain>(e)) gone.push_back(kv.first);
+    }
+    for (const u64 k : gone) vacate(k, true);
+    // Смена дня и ночи — отдохнувшие места свободны.
+    const i8 night = day.isNight() ? 1 : 0;
+    if (nightWas_ >= 0 && night != nightWas_)
+        for (auto& kv : places_) kv.second.resting[0] = kv.second.resting[1] = 0;
+    nightWas_ = night;
+}
+
 void Spawner::update(world::ChunkManager& world,
                      ecs::Registry& reg,
                      sim::Participants who,
@@ -880,6 +910,7 @@ void Spawner::update(world::ChunkManager& world,
                      u64 worldSeed,
                      f32 dt)
 {
+    watchPlaces(reg, day);
     watchBosses(world, reg);
     raiseBossHelpers(world, reg, worldSeed);
     watchRaid(reg);
@@ -914,8 +945,11 @@ void Spawner::update(world::ChunkManager& world,
 
             world::ChunkCoord ck{ cx, cz };
             // Предел на чанк здесь общий; логово поднимает его ниже,
-            // когда уже известно, что точка в него попала.
-            if (perChunk_[ck] >= perChunkCap(true)) continue;
+            // когда уже известно, что точка в него попала, а род места —
+            // когда известна тварь.
+            if (const auto pl = places_.find(ck); pl != places_.end() &&
+                pl->second.taken(0) >= perChunkCap(true) && pl->second.taken(1) >= perChunkCap(true))
+                continue;
 
             i32 sx = 0, sy = 0, sz = 0;
             if (!findSpawnSpot(world, cx, cz,
@@ -971,8 +1005,10 @@ void Spawner::update(world::ChunkManager& world,
             // Густота: в логове зверья больше, чем в чистом поле, —
             // иначе «область, где водится волк» ничем не отличается
             // от поля, по которому изредка пробегает волк.
+            // Мирные и враждебные — каждые в свои места (COMBAT-001).
+            const u8 kind = def.hostile ? 1 : 0;
             const u32 cap = perChunkCap(lair.exists || blight);
-            if (perChunk_[ck] >= cap) continue;
+            if (places_[ck].taken(kind) >= cap) continue;
 
             const glm::vec3 pos { (f32)sx + 0.5f, (f32)sy, (f32)sz + 0.5f };
             // Особь — по ключу решения о её появлении: тот же чанк, тот
@@ -984,7 +1020,7 @@ void Spawner::update(world::ChunkManager& world,
                 ? (u32)sim::betweenOf(content::aspectOf(groupId, content::RAND_ID_GROUP_SIZE),
                                       def.packMin, def.packMax)
                 : 1u;
-            const u32 room = std::min(cap - perChunk_[ck], maxMobsTotal() - mobCount_);
+            const u32 room = std::min(cap - places_[ck].taken(kind), maxMobsTotal() - mobCount_);
             std::vector<ecs::Entity> placed;
             // Член стаи у края встаёт в соседнем чанке — и в счёт его
             // предела: прежде место считалось только у чанка первой
@@ -994,19 +1030,23 @@ void Spawner::update(world::ChunkManager& world,
                 const world::ChunkCoord c{ (i32)std::floor(at.x / world::CHUNK_SIZE),
                                            (i32)std::floor(at.z / world::CHUNK_SIZE) };
                 u32& n = mine[c];
-                if (perChunk_[c] + n >= cap) return false;
+                if (places_[c].taken(kind) + n >= cap) return false;
                 ++n;
                 return true;
             };
             if (const u32 n = spawnGroup(world, reg, id, pos, groupId, size, room,
                                          who, SPAWN_RADIUS_MIN, &placed, admit); n > 0) {
                 // Каждый — в счёт своего чанка: член стаи у края стоит
-                // уже в соседнем.
+                // уже в соседнем. Чанк появления — дом твари: её место
+                // там, куда бы она ни ушла.
                 for (const ecs::Entity m : placed)
-                    if (const auto* mtf = reg.get<ecs::Transform>(m))
-                        perChunk_[world::ChunkCoord{
+                    if (const auto* mtf = reg.get<ecs::Transform>(m)) {
+                        const world::ChunkCoord c{
                             (i32)std::floor(mtf->position.x / world::CHUNK_SIZE),
-                            (i32)std::floor(mtf->position.z / world::CHUNK_SIZE) }]++;
+                            (i32)std::floor(mtf->position.z / world::CHUNK_SIZE) };
+                        ++places_[c].alive[kind];
+                        homeOf_[entityKey(m)] = Home{ c, kind };
+                    }
                 mobCount_ += n;
                 break;
             }
@@ -1065,6 +1105,12 @@ void Spawner::update(world::ChunkManager& world,
                 });
                 if (!others) garrisonPlaced_.erase(place);
             }
+            // Ушедшая тварь обычного появления освобождает место сразу
+            // (COMBAT-001, уточнение автора): с «Шире живой мир» она жила
+            // бы дальше, без него вернувшийся застал бы на её месте новую
+            // — число тварей вокруг от тумблера не зависит (Р23). За
+            // свежими после боя не вернуться: места павших отдыхают.
+            vacate(entityKey(e), false);
             reg.destroy(e);
         }
         // Павших из гарнизона — в память места: их комната помечена и
@@ -1073,7 +1119,7 @@ void Spawner::update(world::ChunkManager& world,
 
         // Счёт по чанкам забывается там, где нет никого: дальше десяти
         // чанков от всех участников.
-        std::erase_if(perChunk_, [&](auto& kv) {
+        std::erase_if(places_, [&](auto& kv) {
             const glm::vec3 c{ ((f32)kv.first.x + 0.5f) * (f32)world::CHUNK_SIZE, 0.f,
                                ((f32)kv.first.z + 0.5f) * (f32)world::CHUNK_SIZE };
             const f32 far = (f32)COUNT_FORGET_CHUNKS * (f32)world::CHUNK_SIZE;

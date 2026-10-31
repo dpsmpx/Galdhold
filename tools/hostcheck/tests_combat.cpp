@@ -1587,6 +1587,135 @@ void testLairHoldsOneBeast() {
 }
 
 // ------------------------------------------------------------
+// Твари на чанк — живые, место павшей отдыхает (COMBAT-001).
+//
+// Предел тварей на чанк считал появления, а не живых, и не убывал до
+// ухода за 320 блоков: днём места занимал скот — ночью у деревни, где
+// игрок провёл день, нечисть не появлялась; без «Шире живой мир»
+// ушедшие твари навсегда занимали места, и округа пустела, а с ним —
+// нет. Решения автора 31 октября 2026: предел по живым, мирные и
+// враждебные раздельно, место павшей отдыхает до смены дня и ночи,
+// место ушедшей свободно сразу.
+// ------------------------------------------------------------
+void testMobPlacesAreLiving() {
+    group("твари на чанк: живые, мирные и враждебные раздельно, перебитое отдыхает до смены дня и ночи (COMBAT-001)");
+
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+
+    constexpr u64 SEED = 0xC0B1;
+    jobs::gJobs.start(2);
+    world::ChunkManager world(SEED, 3);
+    const auto& gen = world.generator();
+
+    // Место вне логова и Чёрного леса: там своя густота.
+    glm::ivec2 at{ 8, 8 };
+    for (i32 k = 0; k < 64; ++k) {
+        const glm::ivec2 c{ 8 + (k % 8) * 96, 8 + (k / 8) * 96 };
+        if (!world::lairCovering(c.x, c.y, SEED, &gen).exists && gen.biomeAt(c.x, c.y) != world::Blight) {
+            at = c;
+            break;
+        }
+    }
+    const glm::vec3 P{ (f32)at.x + 0.5f, (f32)gen.surfaceHeight(at.x, at.y) + 1.f, (f32)at.y + 0.5f };
+    auto build = [&](const glm::vec3& where) {
+        bool ready = false;
+        for (int i = 0; i < 1500 && !ready; ++i) {
+            world.update(where);
+            ready = world.isReadyAt((i32)where.x, (i32)where.z) && world.pendingJobs() == 0;
+            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return ready;
+    };
+    check(build(P), "земля вокруг построена");
+
+    auto hostileNear = [](ecs::Registry& reg, const glm::vec3& c, f32 r) {
+        u32 n = 0;
+        auto& pool = reg.pool<mobs::MobTag>();
+        for (usize i = 0; i < pool.size(); ++i) {
+            const ecs::Entity e = pool.entityAt((u32)i);
+            const auto* t = reg.get<mobs::MobTag>(e);
+            const auto* tf = reg.get<ecs::Transform>(e);
+            if (!t || !tf || reg.has<combat::Slain>(e) || !mobs::mobRegistry().get(t->id).hostile) continue;
+            const glm::vec2 d{ tf->position.x - c.x, tf->position.z - c.z };
+            if (glm::dot(d, d) <= r * r) ++n;
+        }
+        return n;
+    };
+    auto run = [&](mobs::Spawner& sp, ecs::Registry& reg, world::DayCycle& day, const glm::vec3& who, f32 secs) {
+        for (f32 t = 0.f; t < secs; t += 0.6f)
+            sp.update(world, nextTick(reg), sim::one({ ecs::Entity{}, who }), day, SEED, 0.6f);
+    };
+    const i32 pcx = (i32)std::floor(P.x / world::CHUNK_SIZE), pcz = (i32)std::floor(P.z / world::CHUNK_SIZE);
+    char m[200];
+
+    // ---- 1. Ночь после дня у того же места ----
+    ecs::Registry reg;
+    mobs::Spawner sp;
+    world::DayCycle day;
+    day.reset(0.5f);
+    run(sp, reg, day, P, 300.f);
+    day.reset(0.9f);
+    run(sp, reg, day, P, 300.f);
+    const u32 night = hostileNear(reg, P, 64.f);
+    std::snprintf(m, sizeof(m), "полдень пять минут, потом ночь там же: враждебных в 64 блоках %u", night);
+    check(night > 0, m);
+    check(sp.maxSpawnedInChunk() <= mobs::Spawner::perChunkCap(false),
+          "мест одного рода в чанке — не больше предела поля");
+
+    // ---- 2. Перебитое отдыхает до смены дня и ночи ----
+    std::vector<world::ChunkCoord> full;
+    for (i32 dz = -3; dz <= 3; ++dz)
+        for (i32 dx = -3; dx <= 3; ++dx)
+            if (sp.aliveInChunk({ pcx + dx, pcz + dz }, true) > 0) full.push_back({ pcx + dx, pcz + dz });
+    {
+        auto& pool = reg.pool<mobs::MobTag>();
+        std::vector<ecs::Entity> foes;
+        for (usize i = 0; i < pool.size(); ++i) {
+            const ecs::Entity e = pool.entityAt((u32)i);
+            if (const auto* t = reg.get<mobs::MobTag>(e); t && mobs::mobRegistry().get(t->id).hostile) foes.push_back(e);
+        }
+        for (const ecs::Entity e : foes) reg.add(e, combat::Slain{});
+    }
+    run(sp, reg, day, P, 60.f);
+    u32 refilled = 0;
+    for (const world::ChunkCoord& c : full) refilled += sp.aliveInChunk(c, true);
+    std::snprintf(m, sizeof(m), "перебил ночных в %u чанках — через минуту той же ночи там живых %u",
+                  (u32)full.size(), refilled);
+    check(!full.empty() && refilled == 0, m);
+    day.reset(0.5f);
+    run(sp, reg, day, P, 6.f);
+    day.reset(0.9f);
+    run(sp, reg, day, P, 300.f);
+    refilled = 0;
+    for (const world::ChunkCoord& c : full) refilled += sp.aliveInChunk(c, true);
+    std::snprintf(m, sizeof(m), "после смены дня и ночи места свободны: в тех чанках враждебных %u", refilled);
+    check(refilled > 0, m);
+
+    // ---- 3. Ушёл и вернулся — с тумблером и без одинаково (Р23) ----
+    u32 back[2] = { 0, 0 };
+    for (int wide = 0; wide < 2; ++wide) {
+        ecs::Registry r;
+        mobs::Spawner s;
+        s.setWide(wide == 1);
+        world::DayCycle d;
+        d.reset(0.9f);
+        run(s, r, d, P, 240.f);
+        const glm::vec3 away = P + glm::vec3(100.f, 0.f, 0.f);
+        run(s, r, d, away, 12.f);
+        run(s, r, d, P, 240.f);
+        for (i32 dz = -2; dz <= 2; ++dz)
+            for (i32 dx = -2; dx <= 2; ++dx) back[wide] += s.aliveInChunk({ pcx + dx, pcz + dz }, true);
+    }
+    std::snprintf(m, sizeof(m), "ушёл на 100 блоков и вернулся: враждебных мест вокруг без тумблера %u, с ним %u",
+                  back[0], back[1]);
+    check(back[0] > 0 && back[1] > 0 && back[0] * 2 >= back[1] && back[1] * 2 >= back[0], m);
+
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
 void testDartFliesAndHits() {
     group("железный дротик: летит настильно и бьёт");
 
