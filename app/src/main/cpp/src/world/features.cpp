@@ -14,6 +14,7 @@ STRICT_FP_BEGIN
 #include "../debug/game_metrics.h"
 #include "flora.h"
 #include "slice.h"
+#include "story_sites.h"
 #include "../sim/keyed_random.h"
 #include <array>
 #include <memory>
@@ -511,6 +512,10 @@ Layout layoutFor(i32 sx, i32 sz, u64 worldSeed) {
     // и стоят они ровно там, где игрок делает первые шаги. Ближняя
     // ячейка (0, 0) — стартовая деревня, её ставит срез выше.
     if (isHomeCell(sx, sz)) return L;
+    // Ячейка Чёрного леса сюжета — замку: другой постройки в ней нет
+    // (story_sites.h).
+    if (const StoryBlight sb = storyBlight(worldSeed); sb.cell.x == sx && sb.cell.y == sz)
+        return L;
     // 20% деревня, 15% руины, 25% подземелье, 8% алтарь,
     // 9% дерево-подземелье, иначе пусто.
     if (sel < 51)       L.kind = Village;
@@ -3528,6 +3533,13 @@ void keepDoor(Chunk& c, i32 wx, i32 wz, i32 dx, i32 dz, i32 base) {
 static bool castleCandidate(i32 superX, i32 superZ, u64 worldSeed,
                             i32& outX, i32& outZ)
 {
+    // Замок сюжета — в каждом мире, в середине его Чёрного леса
+    // (story_sites.h, LOOP-001).
+    if (const StoryBlight sb = storyBlight(worldSeed); sb.cell.x == superX && sb.cell.y == superZ) {
+        outX = sb.center.x;
+        outZ = sb.center.y;
+        return true;
+    }
     // Только пустые ячейки: рядом с деревней замок читался бы как её
     // часть, а он ничей. И не в срезе: замок в логове среза спорил бы
     // с ним за одно место.

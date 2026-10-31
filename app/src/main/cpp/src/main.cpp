@@ -99,6 +99,7 @@
 #include "world/particles.h"
 #include "combat/focus.h"
 #include "combat/hurt_marks.h"
+#include "world/story_sites.h"
 #include "world/world_spec.h"
 #include "save/save_export.h"
 #include "mobs/mob_ai.h"
@@ -749,9 +750,11 @@ struct Engine final : platform::App, game::WorldSession {
             lookSession_ = st.graphicsLadderLook;
             const bool continuing = !lookSession_ && save::continueWorld(
                 saveMgr.slots(), st.lastProfile, st.lastSlot, seed);
+            // Новый мир — такой, где цели сюжета встали (LOOP-001,
+            // world::storySeed).
             bootSeed_ = continuing          ? seed
                       : st.graphicsLadderLook ? LADDER_LOOK_SEED
-                                              : world::randomWorldSeed();
+                                              : world::storySeed(world::randomWorldSeed());
             continueSlot = continuing ? (i32)st.lastProfile : -1;
             // Прошлый мир есть, но эта версия его не открывает (другая
             // версия формата или повреждён): новый мир — не молча
@@ -1821,8 +1824,10 @@ struct Engine final : platform::App, game::WorldSession {
                      u32 profile, u32 slot) {
         // Пустое поле зерна — не ошибка, а «мне всё равно»:
         // именно так мир и создают в первый раз.
-        const u64 seed = !seedText.empty() ? world::seedFromText(seedText.c_str())
-                                           : world::randomWorldSeed();
+        // Мир — такой, где цели сюжета встали: это зерно или следующее
+        // (LOOP-001, решение автора 31 октября 2026; world::storySeed).
+        const u64 seed = world::storySeed(!seedText.empty() ? world::seedFromText(seedText.c_str())
+                                                            : world::randomWorldSeed());
         makeWorld(seed);
 
         if (!name.empty())

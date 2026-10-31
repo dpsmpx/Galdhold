@@ -194,6 +194,7 @@ add_library(native-lib SHARED
     src/world/dungeon.cpp
     src/world/interiors.cpp
     src/world/slice.cpp
+    src/world/story_sites.cpp
     src/world/village_deeds.cpp
     src/world/hazards.cpp
     src/world/fire.cpp

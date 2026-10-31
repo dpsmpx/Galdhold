@@ -10,6 +10,7 @@ STRICT_FP_BEGIN
 #include "noise.h"
 #include "block_types.h"
 #include "landform.h"
+#include "story_sites.h"
 #include <cmath>
 #include <array>
 #include <algorithm>
@@ -97,6 +98,9 @@ struct BiomeField::Impl {
     HomeKind home = HomeKind::Plains;
     /// Зерно — ключ кэша узлов решётки: у одного зерна поля одни.
     u64 seed = 0;
+    /// Середина Чёрного леса сюжета (story_sites.h): вокруг неё поля
+    /// подтянуты к суше и порче.
+    glm::ivec2 blight{0};
 
     explicit Impl(u64 seed)
         : continent(seed ^ 0x1111),
@@ -122,6 +126,7 @@ struct BiomeField::Impl {
         h ^= h >> 32; h *= 0x94D049BB133111EBULL;
         h ^= h >> 31;
         home = (HomeKind)(h % (u64)HomeKind::Count);
+        blight = storyBlight(seed).center;
     }
 };
 
@@ -313,6 +318,31 @@ BiomeField::Sample BiomeField::fieldsExact(i32 x, i32 z) const {
             s.plateau    *= (1.f - w);
             s.basin      *= (1.f - w);
             s.hills      *= (1.f - 0.6f * w);
+        }
+    }
+
+    // ============================================================
+    // Чёрный лес сюжета (story_sites.h)
+    // ============================================================
+    //
+    // Главы «Чёрный лес» и «Замок» ищут цель в мире, и в каждом пятом
+    // мире её не было (LOOP-001). Пятно порчи стоит в каждом мире на
+    // кольце за срезом — тем же приёмом, что околица: подтяжкой полей до
+    // высоты, а не правкой готового рельефа. Суша, без хребта и плато,
+    // порча выше порога Чёрного леса (classify: 0.52).
+    {
+        const f32 dx = fx - (f32)impl_->blight.x, dz = fz - (f32)impl_->blight.y;
+        const f32 w = storyBlightWeight(std::sqrt(dx * dx + dz * dz));
+        if (w > 0.f) {
+            auto toward = [w](f32 value, f32 target) {
+                return value + (target - value) * w;
+            };
+            s.continent = toward(s.continent, 0.30f);
+            s.peaks     = toward(s.peaks, 0.f);
+            s.weird     = toward(s.weird, 0.85f);
+            s.uplift   *= (1.f - w);
+            s.plateau  *= (1.f - w);
+            s.basin    *= (1.f - w);
         }
     }
 
