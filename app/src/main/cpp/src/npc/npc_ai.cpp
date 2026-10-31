@@ -366,7 +366,7 @@ ecs::Entity threatNear(ecs::Registry& reg, const glm::vec3& pos, f32 radius) {
 /// решение автора 31 октября 2026).
 void answerAssault(world::ChunkManager& world, ecs::Registry& reg, ecs::Entity victim,
                    NpcAI& ai, const NpcDef& def, const NpcTag& tag, const glm::vec3& pos,
-                   ecs::Entity by, settlement::Settlements* settlements)
+                   ecs::Entity by, settlement::Settlements* settlements, bool victimAlive)
 {
     // Отметка «напал» у поселения и малый штраф у фракции — раз на
     // жителя за сутки: молотить одного жителя не дороже одного удара,
@@ -390,9 +390,10 @@ void answerAssault(world::ChunkManager& world, ecs::Registry& reg, ecs::Entity v
     };
     // Раненый: защитник отвечает сам, безоружный бежит от ударившего.
     // Кого прикрывают («защити»), не бежит: бегство увело бы стаю.
-    if (def.defender) {
+    // Убитому отвечать нечем — за него отвечает стража.
+    if (victimAlive && def.defender) {
         grudgeOn(ai);
-    } else if (!ai.holdAtWork && ai.state != NpcAI::Travel) {
+    } else if (victimAlive && !ai.holdAtWork && ai.state != NpcAI::Travel) {
         ai.state     = NpcAI::Flee;
         ai.fleeFrom  = (u32)by;
         ai.gathering = false;
@@ -430,7 +431,10 @@ bool inDialogue(ecs::Registry& reg, sim::Participants who, ecs::Entity npc) {
     for (const sim::ParticipantView& p : who) {
         if (!p.entity.valid()) continue;
         const ActiveDialogue* d = reg.get<ActiveDialogue>(p.entity);
-        if (d && d->active && d->npcEntity == (u32)npc) return true;
+        if (!d) continue;
+        if (d->active && d->npcEntity == (u32)npc) return true;
+        // Торговля из разговора ещё идёт — торговец у прилавка.
+        if (d->tradeHold > 0.f && d->tradeNpc == (u32)npc) return true;
     }
     return false;
 }
@@ -508,6 +512,18 @@ void updateNpcs(world::ChunkManager& world,
         return memo.level;
     };
 
+    // Торговля из разговора держит торговца, пока не выйдет срок или
+    // участник не отойдёт от прилавка (ActiveDialogue::tradeHold).
+    for (const sim::ParticipantView& p : who) {
+        ActiveDialogue* d = p.entity.valid() ? reg.get<ActiveDialogue>(p.entity) : nullptr;
+        if (!d || d->tradeHold <= 0.f) continue;
+        d->tradeHold -= dt;
+        const auto* ttf = reg.get<Transform>(reg.fromId(d->tradeNpc));
+        glm::vec3 gap = ttf ? ttf->position - p.position : glm::vec3(1e9f);
+        gap.y = 0.f;
+        if (!ttf || glm::dot(gap, gap) > TRADE_REACH * TRADE_REACH) d->tradeHold = 0.f;
+    }
+
     auto& pool = reg.pool<NpcAI>();
     const usize n = pool.size();
     std::vector<ecs::Entity> toRemove;
@@ -553,6 +569,23 @@ void updateNpcs(world::ChunkManager& world,
         // Опора считается в конце кадра тем же кодом, что у игрока.
         if (auto* lo = reg.get<ecs::Locomotion>(e)) lo->grounded = ai->motion.onGround;
 
+        // ---- Ответ на удар участника (NPC-008) ----
+        //
+        // Ударили жителя — и прежде деревня молчала до седьмого
+        // убийства: раненый стоял, стража ходила у постов. Теперь:
+        // раненый бежит от ударившего, защитник отвечает ему, стража,
+        // видевшая удар, вступается на время тревоги, у поселения —
+        // отметка «напал», у фракции — малый штраф раз за сутки
+        // (решение автора 31 октября 2026). Раньше смерти и разговора:
+        // убитый с одного удара и житель в разговоре с другим участником
+        // тоже зовут стражу (проверяющий 31 октября 2026).
+        if (auto* hb = reg.get<combat::HitBy>(e); hb && hb->fresh) {
+            hb->fresh = false;
+            if (const ecs::Entity by = liveParticipant(reg, who, hb->source); by.valid())
+                answerAssault(world, reg, e, *ai, def, *tag, pos, by, settlements,
+                              ai->state != NpcAI::Dead && hp->current > 0.f);
+        }
+
         // Смерть
         if (ai->state == NpcAI::Dead || hp->current <= 0.f) {
             ai->state = NpcAI::Dead;
@@ -585,20 +618,6 @@ void updateNpcs(world::ChunkManager& world,
         if (ai->state == NpcAI::Talk) {
             ai->state = NpcAI::Idle;
             ai->stateTime = 0.f;
-        }
-
-        // ---- Ответ на удар участника (NPC-008) ----
-        //
-        // Ударили жителя — и прежде деревня молчала до седьмого
-        // убийства: раненый стоял, стража ходила у постов. Теперь:
-        // раненый бежит от ударившего, защитник отвечает ему, стража,
-        // видевшая удар, вступается на время тревоги, у поселения —
-        // отметка «напал», у фракции — малый штраф раз за сутки
-        // (решение автора 31 октября 2026).
-        if (auto* hb = reg.get<combat::HitBy>(e); hb && hb->fresh) {
-            hb->fresh = false;
-            if (const ecs::Entity by = liveParticipant(reg, who, hb->source); by.valid())
-                answerAssault(world, reg, e, *ai, def, *tag, pos, by, settlements);
         }
 
         // ---- Угроза деревне ----
@@ -690,6 +709,7 @@ void updateNpcs(world::ChunkManager& world,
         {
             if (threatNear(reg, pos, 10.f).valid()) {
                 ai->state = NpcAI::Flee;
+                ai->fleeFrom = 0;   // от твари, а не от участника
                 ai->gathering = false;
                 ai->stateTime = 0.f;
             }

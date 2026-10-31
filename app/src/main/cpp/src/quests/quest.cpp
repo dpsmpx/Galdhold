@@ -155,16 +155,7 @@ void rewardForTheDead(ecs::Registry& reg, settlement::Settlements& all, QuestLog
                       ecs::Entity player, ecs::Entity quest, std::vector<LostQuest>* lost) {
     Quest* q = reg.get<Quest>(quest);
     if (!q) return;
-    const GrantedRewards got = grantRewards(reg, (u32)player, *q);
-    if (settlement::Settlement* home = all.find(q->villageId)) {
-        if (got.gold > 0)
-            home->take(items::ITEM_GOLD_COIN, (u32)std::min<u64>(got.gold, 0xFFFFFFFFull));
-        home->touched = true;
-    }
-    if (q->cause == QuestCause::Beasts || q->cause == QuestCause::Violence ||
-        q->cause == QuestCause::Roads)
-        all.answer(q->villageId, q->ownerId, q->causeKey,
-                   q->cause == QuestCause::Beasts ? 0 : q->causeKey);
+    payReward(reg, (u32)player, *q, all.find(q->villageId));
     q->state = QuestState::TurnedIn;
     if (lost) lost->push_back({ questTitle(*q), LostWhy::DoneForTheDead });
     log.addHistory(*q);
@@ -173,6 +164,26 @@ void rewardForTheDead(ecs::Registry& reg, settlement::Settlements& all, QuestLog
 }
 
 } // namespace
+
+GrantedRewards payReward(ecs::Registry& reg, u32 playerEntity, const Quest& q,
+                         settlement::Settlement* home) {
+    const GrantedRewards got = grantRewards(reg, playerEntity, q);
+    if (home) {
+        if (got.gold > 0)
+            home->take(items::ITEM_GOLD_COIN, (u32)std::min<u64>(got.gold, 0xFFFFFFFFull));
+        home->touched = true;
+    }
+    // Поручение о беде — ответ в журнал деревни (3.2.1, шаг 9): за
+    // убитого ответили, дорогу очистили, звери притихли — угрозой это
+    // больше не считается (settlement::situationOf), и стража уходит с
+    // околицы.
+    if (q.cause == QuestCause::Beasts || q.cause == QuestCause::Violence ||
+        q.cause == QuestCause::Roads)
+        if (auto* all = reg.service<settlement::Settlements>())
+            all->answer(q.villageId, q.ownerId, q.causeKey,
+                        q.cause == QuestCause::Beasts ? 0 : q.causeKey);
+    return got;
+}
 
 void failQuest(ecs::Registry& reg, QuestLog& log, ecs::Entity quest, LostWhy why,
                std::vector<LostQuest>* lost) {

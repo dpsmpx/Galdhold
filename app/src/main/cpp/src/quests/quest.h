@@ -8,6 +8,7 @@
 #include "quest_def.h"
 
 namespace items { struct Inventory; }
+namespace settlement { struct Settlement; }
 #include <string>
 #include <vector>
 
@@ -107,6 +108,16 @@ struct LostQuest {
     std::string title;
     LostWhy     why = LostWhy::GiverDied;
 };
+
+struct GrantedRewards;
+
+/// Расчёт за сделанное — одно правило на сдачу и на «дело погибшего»
+/// (rewardForTheDead): награда (grantRewards), золото — из казны
+/// деревни раздатчика `home`, сколько в ней есть (пустая казна обещанное
+/// не урезает), беда, о которой поручение, — с ответом (3.2.1, шаг 9).
+/// Принесённое и торжество в мире (факел деревни) — дело сдачи.
+GrantedRewards payReward(ecs::Registry& reg, u32 playerEntity, const Quest& q,
+                         settlement::Settlement* home);
 
 /// Провал поручения — одно правило на все пути: в историю
 /// проваленным, из журнала, сущность — прочь; название и причина — в

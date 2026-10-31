@@ -1799,13 +1799,16 @@ bool Settlements::atone(SettlementId home, u64 source) {
     auto it = built_.find(home);
     if (it == built_.end() || !assaultedBy(home, source)) return false;
     Settlement& s = it->second;
-    // Номер — от суток и участника; откуп второй раз за сутки — после
-    // нового удара: тогда и запись другая по порядку, но номер тот же,
-    // поэтому сутки и участник дополняются числом записей журнала.
+    // Номер — от суток, участника и того, который это его откуп в
+    // журнале: второй откуп за сутки (после нового удара) — другая
+    // запись. Длина журнала тут не годится: у полного журнала она одна.
     const u64 day = dayOf(now_);
+    u64 nth = 0;
+    for (const Event& seen : s.journal)
+        nth += seen.type == EventType::Atoned && seen.source == source ? 1u : 0u;
     Event e;
     e.id     = eventId(s.worldSeed, home, EventType::Atoned, day,
-                       source ^ ((u64)s.journal.size() * 0x9E3779B97F4A7C15ull));
+                       source ^ ((nth + 1) * 0x9E3779B97F4A7C15ull));
     e.type   = EventType::Atoned;
     e.day    = day;
     e.where  = home;

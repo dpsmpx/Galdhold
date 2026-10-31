@@ -67,8 +67,9 @@ struct ParticipantReport {
     /// Докопался до тайника.
     bool                                treasure = false;
     std::vector<items::PickedUp>        pickups;
-    /// Поручения, ушедшие из журнала проваленными: погиб раздатчик
-    /// (INTEG-001), получатель или работник.
+    /// Поручения, ушедшие из журнала без сдачи: проваленные — погиб
+    /// раздатчик (INTEG-001), получатель или работник; засчитанные сами
+    /// — раздатчик погиб, а дело сделано (LostWhy::DoneForTheDead).
     std::vector<quests::LostQuest>      questsLost;
 };
 

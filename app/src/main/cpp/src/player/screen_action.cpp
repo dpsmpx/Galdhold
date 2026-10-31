@@ -23,6 +23,9 @@
 
 namespace player {
 
+static_assert(npc::TRADE_REACH == Player::INTERACT_REACH * 2.f,
+              "досягаемость сделки — две досягаемости касания");
+
 namespace {
 
 /// Кузнец работает как переносная мастерская: у него открываются
@@ -238,13 +241,15 @@ ScreenOutcome perform(ActionScene s, Player& actor, const ScreenAction& a) {
         }
         o.at = ttf->position + glm::vec3(0.f, 1.f, 0.f);
         {
-            constexpr f32 TRADE_REACH = Player::INTERACT_REACH * 2.f;
             const glm::vec3 d = ttf->position - pos;
-            if (glm::dot(d, d) > TRADE_REACH * TRADE_REACH) {
+            if (glm::dot(d, d) > npc::TRADE_REACH * npc::TRADE_REACH) {
                 o.result = (i32)trade::TradeResult::TooFar;
                 break;
             }
         }
+        // Сделка продлевает торговлю: торговец ещё постоит у прилавка.
+        if (npc::ActiveDialogue* dlg = actor.activeDialogue(); dlg && dlg->tradeNpc == (u32)trader)
+            dlg->tradeHold = npc::TRADE_HOLD_S;
         o.result = (i32)(a.kind == ScreenActionKind::TradeBuy
             ? trade::buy(s.reg, actor.entity(), trader, a.item, a.count)
             : trade::sell(s.reg, actor.entity(), trader, a.item, a.count));

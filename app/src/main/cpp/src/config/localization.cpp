@@ -45,7 +45,7 @@ static const char* EN[STR_KEY_COUNT] = {
     /* Menu_Settings */     "Settings",
     /* Menu_Quit */         "Quit",
     /* Menu_Pause */        "PAUSED",
-    /* Menu_PauseWorldGoesOn */ "The world doesn't stop: dangerous in a fight",
+    /* Menu_PauseWorldGoesOn */ "Not paused: danger goes on",
     /* Menu_Resume */       "RESUME",
     /* Menu_Inventory */    "BAG",
     /* Menu_Skills */       "SKILLS",

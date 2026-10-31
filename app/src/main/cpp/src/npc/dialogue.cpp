@@ -293,6 +293,27 @@ bool assaultMarked(ecs::Registry& reg, const NpcTag& tag, u32 playerEntity) {
            all->assaultedBy(tag.home, reg.stableId(reg.fromId(playerEntity)));
 }
 
+/// Гонится ли за участником стража деревни `home` (NpcAI::grudge):
+/// тревога ещё идёт. Отгнать — `calm`.
+bool guardsAfter(ecs::Registry& reg, u64 home, u32 playerEntity, bool calm = false) {
+    bool after = false;
+    auto& pool = reg.pool<NpcAI>();
+    for (usize i = 0; i < pool.size(); ++i) {
+        const ecs::Entity g = pool.entityAt((u32)i);
+        NpcAI* ai = pool.get(g);
+        const NpcTag* t = reg.get<NpcTag>(g);
+        if (!ai || !t || t->home != home || ai->grudge != playerEntity || ai->grudgeTimer <= 0.f)
+            continue;
+        after = true;
+        if (calm) {
+            ai->grudge = 0;
+            ai->grudgeTimer = 0.f;
+            if (ai->guardTarget == playerEntity) ai->guardTarget = 0;
+        }
+    }
+    return after;
+}
+
 /// Сутки поселений, которые закроет полночь (settlement::dayOf + 1).
 u64 settlementDay(ecs::Registry& reg) {
     const auto* all = reg.service<settlement::Settlements>();
@@ -538,8 +559,10 @@ bool startDialogue(ecs::Registry& reg,
     //
     // Отметка «напал» — у старосты её снимают золотом; вариант —
     // первым: ради него к старосте и пришли.
+    // Заглаживают вину после тревоги: пока стража гонится — не до слов.
     if (const auto* tag = reg.get<NpcTag>(npcEntity);
-        !teaching && tag && tag->id == NPC_QUEST_GIVER && assaultMarked(reg, *tag, playerEntity))
+        !teaching && tag && tag->id == NPC_QUEST_GIVER && assaultMarked(reg, *tag, playerEntity) &&
+        !guardsAfter(reg, tag->home, playerEntity))
         if (auto* root = active->findNode(tmpl.rootNodeId)) {
             DialogueChoice amends{};
             amends.text   = config::trf("Make amends (%u gold)", (unsigned)ATONE_COST);
@@ -762,6 +785,8 @@ bool applyChoice(ecs::Registry& reg,
         if (tag && all && hasHome(*tag) && all->assaultedBy(tag->home, who) &&
             wal && wal->spend(ATONE_COST)) {
             all->atone(tag->home, who);
+            // Откуп принят — стража больше не гонится.
+            guardsAfter(reg, tag->home, dlg.playerEntity, true);
             if (settlement::Settlement* home = all->find(tag->home)) {
                 home->put(items::ITEM_GOLD_COIN, (u32)ATONE_COST);
                 home->touched = true;
@@ -892,17 +917,17 @@ bool applyChoice(ecs::Registry& reg,
             const u16 carried = quests::carriedItemOf(*q);
             if (!quests::consumeCarried(reg, dlg.playerEntity, *q)) continue;
 
-            // Награда
-            const quests::GrantedRewards got =
-                quests::grantRewards(reg, dlg.playerEntity, *q);
+            // Награда — золото из казны деревни раздатчика, сколько в ней
+            // есть, и ответ на беду, о которой поручение (quests::
+            // payReward — то же правило, что у «дела погибшего»).
+            settlement::Settlement* home = npcHome(reg, dlg.npcEntity);
+            const quests::GrantedRewards got = quests::payReward(reg, dlg.playerEntity, *q, home);
             dlg.lastRewards = got;
 
-            // Принесённое — на склад деревни раздатчика, награда золотом
-            // — из её казны, сколько в ней есть (решение автора
-            // 18 октября 2026; аудит связности: принесённое исчезало, а
-            // золото бралось из ниоткуда). Пустая казна — как прежде:
-            // обещанное игроку не урезается.
-            if (settlement::Settlement* home = npcHome(reg, dlg.npcEntity)) {
+            // Принесённое — на склад деревни раздатчика (решение автора
+            // 18 октября 2026; аудит связности: принесённое исчезало).
+            // Нужда уходит сама: принесённое — на складе.
+            if (home) {
                 // Доставленное — получателю в руки, в его личный запас:
                 // склад отдал его при взятии задания.
                 settlement::Resident* to = q->tmpl.type == quests::QuestType::Deliver
@@ -911,20 +936,7 @@ bool applyChoice(ecs::Registry& reg,
                     settlement::addStock(to->own, carried, (u32)q->tmpl.requiredCount);
                 else if (carried != items::ITEM_NONE && q->tmpl.requiredCount > 0)
                     home->put(carried, (u32)q->tmpl.requiredCount);
-                if (got.gold > 0)
-                    home->take(items::ITEM_GOLD_COIN, (u32)std::min<u64>(got.gold, 0xFFFFFFFFull));
-                home->touched = true;
             }
-
-            // Поручение о беде — ответ в журнал деревни (3.2.1, шаг 9):
-            // за убитого ответили, дорогу очистили, звери притихли — угрозой
-            // это больше не считается (settlement::situationOf), и стража
-            // уходит с околицы. Нужда уходит сама: принесённое — на складе.
-            if (q->cause == quests::QuestCause::Beasts || q->cause == quests::QuestCause::Violence ||
-                q->cause == quests::QuestCause::Roads)
-                if (auto* all = reg.service<settlement::Settlements>())
-                    all->answer(q->villageId, q->ownerId, q->causeKey,
-                                q->cause == quests::QuestCause::Beasts ? 0 : q->causeKey);
 
             // Сюжет двигается ТОЛЬКО сдачей: дойти до места мало,
             // надо вернуться и рассказать. Иначе следующая глава
@@ -938,10 +950,9 @@ bool applyChoice(ecs::Registry& reg,
                 // автора 18 октября 2026): угроза снята — стража уходит
                 // с околицы, у колодца горят все огни, жители говорят о
                 // победе.
-                if (ch.freesVillage)
-                    if (settlement::Settlement* home = npcHome(reg, dlg.npcEntity))
-                        if (auto* all = reg.service<settlement::Settlements>())
-                            freed = all->markFreed(home->id);
+                if (ch.freesVillage && home)
+                    if (auto* all = reg.service<settlement::Settlements>())
+                        freed = all->markFreed(home->id);
             }
 
             // ---- След в мире ----
@@ -1054,6 +1065,11 @@ bool applyChoice(ecs::Registry& reg,
         // Экран открывает главный цикл: диалог не знает об интерфейсе.
         dlg.pendingAction = choice.action;
         dlg.active = false;
+        // Торговец держится у прилавка, пока идёт сделка (tradeHold).
+        if (choice.action == DialogueAction::OpenTrade) {
+            dlg.tradeNpc  = dlg.npcEntity;
+            dlg.tradeHold = TRADE_HOLD_S;
+        }
         return false;
 
     case DialogueAction::Heal: {
