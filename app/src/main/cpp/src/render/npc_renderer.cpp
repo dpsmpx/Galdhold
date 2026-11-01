@@ -213,8 +213,10 @@ void NpcRenderer::rebuild(ecs::Registry& reg, f32 timeSec, bool showPlayer, f32 
         anim::poseFor(rig, pose, st);
 
         // Смерть: тело ещё и оседает — заваливание задаёт поза.
+        // Оседает, когда уже лёг (ART-003): прежде тонул с первого кадра,
+        // ещё стоя.
         const f32 deathSink = (ai->state == npc::NpcAI::Dead)
-                            ? std::min(0.8f, ai->deathTimer * 0.5f) : 0.f;
+                            ? std::min(0.8f, std::max(0.f, ai->deathTimer - anim::DEATH_FALL_S) * 0.5f) : 0.f;
         const glm::vec3 root = at - glm::vec3(0.f, deathSink, 0.f);
 
         const f32 flash = ai->damageFlash > 0.f ? ai->damageFlash / 0.15f : 0.f;
@@ -344,6 +346,16 @@ void NpcRenderer::appendPlayer(ecs::Registry& reg, f32 timeSec, f32 alpha) {
             st.holdAt = firstPersonReach(eyes_.pitch, st.attackShape, st.attack, st.guard, gather);
             st.attack = 0.f;
             st.guard  = 0.f;
+        }
+        // Павший участник лежит, как тварь и житель (ART-003): поза
+        // смерти по секундам с гибели. Прежде он 2,5 с паузы смерти
+        // стоял в позе покоя. От первого лица — нет: камера в голове, а
+        // заваленное набок тело лезло бы руками в кадр.
+        if (const auto* dc = reg.get<ecs::DeathCount>(e); dc && dc->fallen && !mine) {
+            st.death  = std::max(dc->fallenFor, 1e-3f);
+            st.attack = 0.f;
+            st.guard  = 0.f;
+            st.hold   = 0.f;
         }
 
         entity::Pose pose;

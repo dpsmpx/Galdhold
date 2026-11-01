@@ -1735,6 +1735,7 @@ void Player::tickDeath(world::ChunkManager& world, f32 dt) {
         if (auto* dc = reg_->get<ecs::DeathCount>(entity_)) {
             ++dc->value;
             dc->fallen = true;
+            dc->fallenFor = 0.f;
         }
 
         // ---- Цена поражения ----
@@ -1799,6 +1800,7 @@ void Player::tickDeath(world::ChunkManager& world, f32 dt) {
     }
 
     deathTimer -= dt;
+    if (auto* dc = reg_->get<ecs::DeathCount>(entity_)) dc->fallenFor = DEATH_DELAY - deathTimer;
     if (deathTimer > 0.f) return;
     respawn(world);
 }
@@ -1837,7 +1839,10 @@ void Player::respawn(world::ChunkManager& world) {
     if (auto* se = reg_->get<combat::StatusEffects>(entity_)) *se = {};
     // Вернувшийся — снова цель (combat::Slain, INTEG-004).
     reg_->remove<combat::Slain>(entity_);
-    if (auto* dc = reg_->get<ecs::DeathCount>(entity_)) dc->fallen = false;
+    if (auto* dc = reg_->get<ecs::DeathCount>(entity_)) {
+        dc->fallen = false;
+        dc->fallenFor = 0.f;
+    }
 
     dead          = false;
     deathTimer    = 0.f;

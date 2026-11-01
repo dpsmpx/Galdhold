@@ -385,6 +385,7 @@ void testBookContents();
 void testDialogueOpensScreens();
 void testAttacksAnnounceThemselves();
 void testWeaponsSwingDifferently();
+void testDeathPoseLiesDown();
 void testHitsHaveWeight();
 void testGuardBlocksParriesAndBreaks();
 void testEnchantmentsActOnHit();
@@ -867,6 +868,7 @@ int main(int argc, char** argv) {
 
     RUN(testAttacksAnnounceThemselves);
     RUN(testWeaponsSwingDifferently);
+    RUN(testDeathPoseLiesDown);
     RUN(testHitsHaveWeight);
     RUN(testGuardBlocksParriesAndBreaks);
     RUN(testEnchantmentsActOnHit);

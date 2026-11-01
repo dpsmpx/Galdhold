@@ -4860,3 +4860,55 @@ void testFinisherAndTalkSameTick() {
     }
     jobs::gJobs.stop();
 }
+
+// ------------------------------------------------------------
+// Смерть ложится, а не встаёт (аудит AA-готовности, ART-003).
+//
+// Крен смерти убывал от полного к нулю: тварь падала за один кадр и
+// 1,6 с вставала, житель ещё и тонул стоя, а павший участник 2,5 с
+// паузы смерти стоял в позе покоя. Теперь крен растёт от нуля, тело
+// ложится и лежит; участнику позу ставит его счёт смертей.
+// ------------------------------------------------------------
+void testDeathPoseLiesDown() {
+    group("анимация: смерть — тело ложится и лежит");
+    char m[200];
+
+    auto rootRoll = [](const entity::Rig& rig, f32 death) {
+        anim::AnimState st;
+        st.death = death;
+        entity::Pose pose;
+        anim::poseFor(rig, pose, st);
+        f32 roll = 0.f;
+        for (u8 i = 0; i < rig.count && i < entity::MAX_PARTS; ++i)
+            if (rig.parts[i].parent < 0) roll = std::fabs(pose.euler[i].z);
+        return roll;
+    };
+    struct Who { const char* name; const entity::Rig* rig; };
+    const Who who[] = { { "волк", &mobs::rigFor(mobs::MOB_WOLF) },
+                        { "разбойник", &mobs::rigFor(mobs::MOB_BANDIT) },
+                        { "участник", &player::rig() } };
+    for (const Who& w : who) {
+        const f32 early = rootRoll(*w.rig, 0.05f), late = rootRoll(*w.rig, 1.5f);
+        bool rising = true;
+        f32 prev = 0.f;
+        for (f32 t = 0.01f; t < 3.f; t += 0.05f) {
+            const f32 r = rootRoll(*w.rig, t);
+            rising = rising && r + 1e-5f >= prev;
+            prev = r;
+        }
+        std::snprintf(m, sizeof(m), "%s: крен через 0,05 с — %.2f рад (< 0,2), через 1,5 с — %.2f (> 1,2), "
+                      "и не убывает", w.name, (double)early, (double)late);
+        check(early < 0.2f && late > 1.2f && rising, m);
+    }
+
+    // Павший участник лежит в чужих глазах: поза — по его счёту смертей.
+    const std::string r = readSource("app/src/main/cpp/src/render/npc_renderer.cpp");
+    const usize at = r.find("void NpcRenderer::appendPlayer(");
+    const usize pose = r.find("anim::poseFor(rg, pose, st);", at);
+    const usize death = r.find("st.death  = std::max(dc->fallenFor, 1e-3f);", at);
+    check(at != std::string::npos && death != std::string::npos && death < pose,
+          "павший участник — в позе смерти по секундам с гибели (ecs::DeathCount)");
+    const std::string pc = readSource("app/src/main/cpp/src/player/player.cpp");
+    check(pc.find("dc->fallenFor = DEATH_DELAY - deathTimer;") != std::string::npos,
+          "секунды с гибели считает пауза смерти участника");
+}
