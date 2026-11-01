@@ -834,11 +834,20 @@ void UiSystem::drawResonanceBar(player::Player& player) {
     // полоску высотой в восемь точек она не помещается и лезет
     // наружу, а делений Резонанса и так достаточно, чтобы прочитать
     // его одним взглядом.
+    //
+    // Под подписью — полупрозрачная подложка (VIS-008): подпись шире
+    // первого деления, и чёрная черта второго шла прямо по буквам.
+    // Заполнение сквозь подложку видно, только темнее.
     if (!layout_.hudCompact()) {
-        const f32 rs = ui_.fitScale(T(StrKey::Hud_Resonance), bw, theme::TEXT_LABEL,
+        const char* lbl = T(StrKey::Hud_Resonance);
+        const f32 lx = bx + layout_.dp(theme::SPACE_XS_DP);
+        const f32 rs = ui_.fitScale(lbl, bw - (lx - bx) * 2.f, theme::TEXT_LABEL,
                                     bh - layout_.dp(2.f));
-        ui_.text(T(StrKey::Hud_Resonance), bx + layout_.dp(theme::SPACE_XS_DP),
-                 by + (bh - ui_.textHeight(rs)) * 0.5f, rs, hudTint(COL_WHITE));
+        const f32 lw = ui_.textWidth(lbl, rs);
+        const f32 lp = layout_.dp(2.f);
+        ui_.rect(lx - lp, by, std::min(lw + lp * 2.f, bx + bw - (lx - lp)), bh,
+                 hudTint(withAlpha(COL_BLACK, 150)));
+        ui_.text(lbl, lx, by + (bh - ui_.textHeight(rs)) * 0.5f, rs, hudTint(COL_WHITE));
     }
 
     // «Финишер готов» — тому, кто его получил: в первом бою шкала
