@@ -11,11 +11,15 @@
 // чанки, которые никто не выгрузил, задачи, которые никто не забрал.
 // Такое видно только если прогнать сессию целиком.
 //
-// Здесь крутится настоящий ChunkManager на настоящем планировщике,
-// с настоящей генерацией, мешированием, правками блоков, выгрузкой
-// чанков и сохранениями. Рендера нет — вместо него потребитель,
-// который забирает готовые меши и освобождает квады ровно так, как
-// это делает ChunkRenderer::uploadChunks.
+// Здесь крутится живой мир игры — сеанс game::WorldSession (аудит
+// AA-готовности, RC-01): настоящий ChunkManager на настоящем
+// планировщике, с генерацией, мешированием, правками блоков, выгрузкой
+// чанков и сохранениями, и такт мира каждый кадр — твари, жители, их
+// деревни, ловушки, предметы, бой, огонь, сутки, погода. Герой идёт по
+// профилю пути (его ставят в точку пути, ноги — на рельеф), и мир
+// живёт вокруг него. Рендера нет — вместо него потребитель, который
+// забирает готовые меши и освобождает квады ровно так, как это делает
+// ChunkRenderer::uploadChunks.
 //
 //   ./tools/soak/run.sh                 — 20 минут игрового времени
 //   ./tools/soak/run.sh --minutes 5     — короче
@@ -29,14 +33,13 @@
 #include "world/chunk_manager.h"
 #include "world/terrain.h"
 #include "save/save_manager.h"
-#include "save/world_delta.h"
 #include "ecs/registry.h"
 #include "ecs/components.h"
+#include "game/world_session.h"
 #include "items/item_def.h"
-#include "items/currency.h"
-#include "world/day_cycle.h"
-#include "world/hazards.h"
-#include "npc/npc_spawner.h"
+#include "mobs/mob_def.h"
+#include "npc/npc_def.h"
+#include "player/player.h"
 
 #include <algorithm>
 #include <chrono>
@@ -190,6 +193,8 @@ int main(int argc, char** argv) {
 
     world::blocks();
     items::items();
+    mobs::mobRegistry();
+    npc::npcRegistry();
 
     // Столько же воркеров, сколько движок просит на телефоне.
     if (workers > 0) jobs::gJobs.start(workers);
@@ -204,21 +209,23 @@ int main(int argc, char** argv) {
 
     int rc = 0;
     {
-        world::ChunkManager world(0x5EEDULL, 8);
+        constexpr u64 SEED = 0x5EEDULL;
+        // Мир — сеансом, той же дорогой, что у игры (WorldSession::build):
+        // чанки, правки, спавнеры, точка появления, погода.
+        game::WorldSession ws;
+        ws.build(SEED, 8);
+        world::ChunkManager& world = *ws.world;
 
         save::SaveManager saves;
-        // Сейв пишет и читает ещё жителей и открытые клады: без них
-        // save/load не собирались, и soak молча перестал строиться.
-        npc::NpcSpawner npcs;
-        hazards::TreasureKeeper treasures;
         saves.init("build/soak");
-        save::WorldDeltaStore deltas;
-        world::DayCycle day;
 
-        ecs::Registry reg;
-        const ecs::Entity player = reg.create();
-        reg.add(player, ecs::Transform{});
-        reg.add(player, items::Wallet{});
+        // Участник — настоящий игрок в реестре сеанса.
+        player::Player hero;
+        hero.init(ws.registry, positionAt(profile, 0.f));
+        std::vector<game::TickParticipant> who(1);
+        who[0].body = &hero;
+        game::TickReport report;
+        u64 deaths = 0, peakEntities = 0;
 
         Track rss, pending, loaded, readyBacklog;
         // Под AddressSanitizer RSS растёт от его карантина, а выделенное
@@ -233,7 +240,7 @@ int main(int argc, char** argv) {
         // Разбивка кадра по фазам: средний кадр мира — сотые доли
         // миллисекунды, а редкий — двадцать. Без разбивки непонятно,
         // какая из пяти операций это делает, а гадать тут нельзя.
-        Track phUpdate, phPoll, phUnload, phEdit, phSave;
+        Track phUpdate, phPoll, phUnload, phEdit, phSave, phTick;
         // Сколько кадров и когда именно провалились. Один пик на
         // старте и пик каждые двадцать секунд — разные болезни, а в
         // строчке «пик 21 мс» они выглядят одинаково.
@@ -254,7 +261,12 @@ int main(int argc, char** argv) {
 
         for (u64 f = 0; f < frames; ++f) {
             const f32 t = (f32)f * DT;
-            const glm::vec3 pos = positionAt(profile, t);
+            glm::vec3 pos = positionAt(profile, t);
+            // Ноги — на рельеф, где он уже построен: герой идёт по земле,
+            // а не висит над ней и не падает каждый кадр.
+            if (world.isReadyAt((i32)std::floor(pos.x), (i32)std::floor(pos.z)))
+                pos.y = (f32)world.generator().surfaceHeight((i32)std::floor(pos.x),
+                                                             (i32)std::floor(pos.z)) + 1.05f;
 
             const auto fr0 = Clock::now();
             auto phase = [](const Clock::time_point& a) {
@@ -289,6 +301,15 @@ int main(int argc, char** argv) {
             }
             phPoll.add(phase(p0));
 
+            // Такт мира — тот же, что у игры (WorldSession::tick): герой в
+            // точке пути, вокруг него живут твари, жители и всё прочее.
+            p0 = Clock::now();
+            hero.controller.setPosition(pos);
+            ws.tick(f + 1, DT, who, report);
+            if (!report.participants.empty() && hero.justDied) ++deaths;
+            peakEntities = std::max<u64>(peakEntities, ws.registry.pool<ecs::Transform>().size());
+            phTick.add(phase(p0));
+
             unloadTimer += DT;
             if (unloadTimer >= 2.f) {
                 unloadTimer = 0.f;
@@ -315,7 +336,11 @@ int main(int argc, char** argv) {
             if (f % 60 == 0 && world.isReadyAt((i32)pos.x, (i32)pos.z)) {
                 p0 = Clock::now();
                 const i32 y = world.generator().surfaceHeight((i32)pos.x, (i32)pos.z);
+                const u16 was = world.getVoxel((i32)pos.x, y, (i32)pos.z);
                 world.setVoxel((i32)pos.x, y, (i32)pos.z, world::AIR);
+                // Правка — в хранилище сеанса, как у добычи игрока: она
+                // едет в сохранении и ложится на чанк при постройке.
+                ws.worldDelta.recordBlock((i32)pos.x, y, (i32)pos.z, world::AIR, was);
                 phEdit.add(phase(p0));
                 ++blockEdits;
             }
@@ -325,10 +350,8 @@ int main(int argc, char** argv) {
             if (saveTimer >= 30.f) {
                 saveTimer = 0.f;
                 const save::SaveSlot slot = saves.slots().slot(0, 0);
-                if (auto* tf = reg.get<ecs::Transform>(player)) tf->position = pos;
                 p0 = Clock::now();
-                const auto st = saves.save(slot, world, reg, player, deltas,
-                                           0x5EEDULL, (u32)t, day, npcs, treasures);
+                const auto st = ws.saveTo(saves, slot, hero);
                 phSave.add(phase(p0));
                 (st == save::SaveStatus::Ok) ? ++saveOk : ++saveFail;
             }
@@ -375,22 +398,21 @@ int main(int argc, char** argv) {
         }
         const usize pendingAfterDrain = world.pendingJobs();
 
-        // Чтение сейва обратно — в свежий мир, как при входе в игру.
+        // Чтение сейва обратно — в новый сеанс, как загрузка в игре
+        // (Engine::doLoad: прочитать, построить мир с зерном сохранения,
+        // наложить).
         {
             const save::SaveSlot slot = saves.slots().slot(0, 0);
-            world::ChunkManager w2(0x5EEDULL, 8);
-            ecs::Registry r2;
-            const ecs::Entity p2 = r2.create();
-            r2.add(p2, ecs::Transform{});
-            r2.add(p2, items::Wallet{});
-            save::WorldDeltaStore d2;
-            u64 seed = 0; u32 play = 0;
-            world::DayCycle day2;
-            npc::NpcSpawner npcs2;
-            hazards::TreasureKeeper treasures2;
-            const auto st = saves.load(slot, w2, r2, p2, d2, &seed, &play, &day2,
-                                       npcs2, treasures2);
-            (st == save::SaveStatus::Ok) ? ++loadOk : ++loadFail;
+            save::LoadedSave loaded;
+            bool ok = saves.read(slot, loaded) == save::SaveStatus::Ok;
+            if (ok) {
+                game::WorldSession w2;
+                w2.build(loaded.meta.seed, 8);
+                player::Player p2;
+                p2.init(w2.registry, w2.playerSpawn);
+                ok = w2.applyLoaded(saves, loaded, p2) == save::SaveStatus::Ok;
+            }
+            ok ? ++loadOk : ++loadFail;
         }
 
         const double wallS =
@@ -440,6 +462,10 @@ int main(int argc, char** argv) {
                     phEdit.avg(), phEdit.peak);
         std::printf("  сохранение                 %.3f / %.2f\n",
                     phSave.avg(), phSave.peak);
+        std::printf("  такт мира (сеанс)          %.3f / %.2f\n",
+                    phTick.avg(), phTick.peak);
+        std::printf("  сущностей с телом, пик     %llu; гибелей героя %llu\n",
+                    (unsigned long long)peakEntities, (unsigned long long)deaths);
         std::printf("\n  ── провалы потоковой загрузки ──\n");
         std::printf("  кадров с update > 2 мс     %llu\n", (unsigned long long)slow2);
         std::printf("  кадров с update > 8 мс     %llu\n", (unsigned long long)slow8);
@@ -505,6 +531,7 @@ int main(int argc, char** argv) {
         }
         verdict(saveFail == 0 && loadFail == 0, "сейвы пишутся и читаются");
         verdict(meshesTaken > 0, "меши доезжают до потребителя");
+        verdict(phTick.n == frames, "мир живёт тактом сеанса каждый кадр");
     }
 
     if (workers > 0) jobs::gJobs.stop();
