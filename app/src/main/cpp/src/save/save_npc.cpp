@@ -86,7 +86,7 @@ void serializeGarrisons(ByteWriter& w, const mobs::Spawner* spawner, const ecs::
     }
 }
 
-bool deserializeGarrisons(ByteReader& r, mobs::Spawner* spawner, ecs::Registry& reg) {
+bool deserializeGarrisons(ByteReader& r, mobs::Spawner* spawner) {
     std::vector<u64> keys;
     if (!readKeys(r, keys)) return false;
     u32 count = 0;
@@ -98,7 +98,7 @@ bool deserializeGarrisons(ByteReader& r, mobs::Spawner* spawner, ecs::Registry& 
         if (!r.u64v(place) || !r.u64v(mask)) return false;
         slain.emplace_back(place, mask);
     }
-    if (spawner) spawner->setGarrisons(std::move(keys), std::move(slain), reg);
+    if (spawner) spawner->setGarrisons(std::move(keys), std::move(slain));
     return true;
 }
 

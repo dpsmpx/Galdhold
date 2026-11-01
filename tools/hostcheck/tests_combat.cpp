@@ -462,39 +462,22 @@ void testDungeonGarrison() {
                   early, placed, gone, again);
     check(early == 0 && placed > 0 && gone == 0 && again == placed, m);
 
-    // Загрузка того же мира, гарнизон жив: реестр не чистится, и второй
-    // гарнизон поверх живого не встаёт (проверка починок аудита связности).
+    // Загрузка — новый сеанс и того же зерна (SAVE-001, ARCH-004):
+    // гарнизон, живой в сохранении, встаёт в новом мире один раз, когда
+    // участник рядом, — не дважды и не никогда.
     {
         const u32 before = inRoom(reg);
         save::ByteWriter w0;
         save::serializeGarrisons(w0, &sp, reg);
+        ecs::Registry reg0;
+        mobs::Spawner sp0;
         save::ByteReader r0(w0.data());
-        const bool read0 = save::deserializeGarrisons(r0, &sp, reg);
-        run(mid, 3.f);
-        std::snprintf(m, sizeof(m), "загрузка того же мира: в комнате было %u, стало %u", before, inRoom(reg));
-        check(read0 && before > 0 && inRoom(reg) == before, m);
-    }
-
-    // В сохранении гарнизон жив, а к загрузке пал — тела ещё лежат. Павшие
-    // места не держат: после загрузки гарнизон встаёт снова, как был в
-    // сохранении (проверяющий, 18 октября 2026).
-    {
-        save::ByteWriter w1;
-        save::serializeGarrisons(w1, &sp, reg);
-        std::vector<ecs::Entity> fallen;
-        auto& pool = reg.pool<mobs::MobTag>();
-        for (usize i = 0; i < pool.size(); ++i) {
-            const ecs::Entity e = pool.entityAt((u32)i);
-            if (auto* a = reg.get<ecs::AIAgent>(e)) a->state = ecs::AIAgent::Dead;
-            if (auto* hp = reg.get<ecs::Health>(e)) hp->current = 0.f;
-            fallen.push_back(e);
-        }
-        save::ByteReader r1(w1.data());
-        const bool read1 = save::deserializeGarrisons(r1, &sp, reg);
-        for (const ecs::Entity e : fallen) reg.destroy(e);
-        run(mid, 3.f);
-        std::snprintf(m, sizeof(m), "в сохранении жив, к загрузке пал: в комнате %u, было %u", inRoom(reg), placed);
-        check(read1 && inRoom(reg) == placed, m);
+        const bool read0 = save::deserializeGarrisons(r0, &sp0);
+        for (f32 t = 0.f; t < 3.f; t += 0.5f)
+            sp0.update(mgr, nextTick(reg0), sim::one({ ecs::Entity{}, mid }), day, SEED, 0.5f);
+        std::snprintf(m, sizeof(m), "живой в сохранении гарнизон в новом сеансе: было %u, встало %u",
+                      before, inRoom(reg0));
+        check(read0 && before > 0 && inRoom(reg0) == before, m);
     }
 
     // Частичный бой: убил одного из двоих и ушёл — на возвращении встаёт
@@ -540,32 +523,12 @@ void testDungeonGarrison() {
         ecs::Registry rq;
         mobs::Spawner spq;
         save::ByteReader rdq(wp.data());
-        const bool readQ = save::deserializeGarrisons(rdq, &spq, rq);
+        const bool readQ = save::deserializeGarrisons(rdq, &spq);
         for (f32 t = 0.f; t < 3.f; t += 0.5f)
             spq.update(mgr, nextTick(rq), sim::one({ ecs::Entity{}, mid }), day, SEED, 0.5f);
         std::snprintf(m, sizeof(m), "частичный бой через сохранение: после загрузки в комнате %u из %u",
                       inRoom(rq), full);
         check(readQ && inRoom(rq) == full - 1, m);
-
-        // Сохранение знает комнату вычищенной, а в нынешнем реестре её
-        // гарнизон жив (загрузка того же мира реестр не чистит): живые
-        // уходят из мира, а не стоят никем не учтёнными до деспавна по
-        // тумблеру «Шире живой мир» (Р23; проверяющий PR #198).
-        ecs::Registry rc;
-        mobs::Spawner spc;
-        for (f32 t = 0.f; t < 3.f; t += 0.5f)
-            spc.update(mgr, nextTick(rc), sim::one({ ecs::Entity{}, mid }), day, SEED, 0.5f);
-        while (killOne(rc).valid()) {}
-        save::ByteWriter wc;
-        save::serializeGarrisons(wc, &spc, rc);
-        save::ByteReader rdc(wc.data());
-        const u32 livingBefore = inRoom(rp);
-        const bool readC = save::deserializeGarrisons(rdc, &spp, rp);
-        const u32 livingAfter = inRoom(rp);
-        runP(mid, 3.f);
-        std::snprintf(m, sizeof(m), "вычищено в сохранении, а в реестре живы: было %u, после загрузки %u, "
-                      "рядом через 3 с — %u", livingBefore, livingAfter, inRoom(rp));
-        check(readC && livingBefore > 0 && livingAfter == 0 && inRoom(rp) == 0, m);
     }
 
     // Вычистил комнату до последнего и сразу сохранился — тела ещё лежат,
@@ -584,7 +547,7 @@ void testDungeonGarrison() {
         ecs::Registry reg2;
         mobs::Spawner sp2;
         save::ByteReader rd(w.data());
-        const bool read = save::deserializeGarrisons(rd, &sp2, reg2);
+        const bool read = save::deserializeGarrisons(rd, &sp2);
         for (f32 t = 0.f; t < 3.f; t += 0.5f)
             sp2.update(mgr, nextTick(reg2), sim::one({ ecs::Entity{}, mid }), day, SEED, 0.5f);
         const u32 loaded = inRoom(reg2);
