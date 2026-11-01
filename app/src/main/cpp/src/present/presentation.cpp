@@ -73,7 +73,7 @@ Presentation::Presentation(i32 viewDistance) {
     world::particles().reset();
     now_ = sample(0.f);
     session_.dayCycle.reset(now_.timeOfDay);
-    session_.rainOverride = now_.rain;
+    session_.rainOverride = std::clamp(now_.rain, 0.f, 1.f);
 }
 
 Presentation::~Presentation() = default;

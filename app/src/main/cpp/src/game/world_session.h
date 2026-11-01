@@ -123,7 +123,8 @@ public:
     /// и Engine::makeWorld) и проверок: в точке появления (playerSpawn), с
     /// Записками путника в сумке (ROADMAP 3.3.5). Загрузка потом заменит
     /// сумку и полку целиком (applyLoaded).
-    void enter(player::Player& who);
+    /// `participant` — номер участника (sim::ParticipantId; 0 — хозяин).
+    void enter(player::Player& who, u32 participant = 0);
 
     /// Жизнь мира — общая часть build и мира ролика (present::Presentation):
     /// спавнеры тварей, ловушек и жителей, их службы в реестре и злость
@@ -173,8 +174,10 @@ public:
     /// Участники глазами систем мира: чья сущность и где.
     std::vector<sim::ParticipantView>      participants_;
     f32                                    locCheckTimer_ = 0.f;   ///< цели «дойти до места»
-    /// Первая цель уже выдана: выдаётся в мире, когда он вокруг хозяина
-    /// построен, и ровно однажды.
+    /// Первая цель уже выдана всем участникам с телом — память сеанса,
+    /// чтобы не спрашивать дальше. Сам признак «выдана» — у участника и
+    /// едет в сохранении (quests::StoryProgress::firstSteps, INTEG-008);
+    /// ролик ставит этот сразу: его герою цель ни к чему.
     bool                                   firstStepsDone_ = false;
     /// Где встаёт новый участник этого мира (world::startPointOf).
     glm::vec3                              playerSpawn{ 4.5f, 60.f, 4.5f };

@@ -87,8 +87,8 @@ u32 WorldSession::build(u64 seed, i32 viewDistance, usize memoryBudget) {
     return probe.chunksBuilt();
 }
 
-void WorldSession::enter(player::Player& who) {
-    who.init(registry, playerSpawn);
+void WorldSession::enter(player::Player& who, u32 participant) {
+    who.init(registry, playerSpawn, participant);
     // Записки путника — книга-гайд, она же справка (ROADMAP 3.3.5): в
     // сумке каждого нового участника.
     books::giveGuide(registry, who.entity());
@@ -511,19 +511,25 @@ void WorldSession::tickAround(f32 dt, std::vector<TickParticipant>& who, TickRep
             map::explore(registry, p.entity, *world, p.position);
         }
 
-        // Первая цель. Выдаётся здесь, а не при рождении: цель ищется В
-        // МИРЕ, а мир вокруг хозяина к первому кадру ещё не готов.
-        // Проверяется на той же полусекундной доле, что и «дошёл ли» —
-        // чаще незачем, а сама выдача случается ровно однажды: журнал
-        // перестаёт быть пустым.
-        if (!firstStepsDone_ && !who.empty() && who[0].body) {
-            const glm::vec3 p = who[0].body->controller.state().position;
-            const glm::ivec3 ip{ (i32)p.x, (i32)p.y, (i32)p.z };
-            // Выдана этому участнику раньше — в этом процессе или до
-            // перезапуска (признак в сохранении, INTEG-008) — второй раз
-            // не выдаётся.
-            firstStepsDone_ = quests::firstStepsGiven(registry, who[0].body->entity()) ||
-                              quests::offerFirstSteps(registry, *world, who[0].body->entity(), ip).valid();
+        // Первая цель — каждому участнику с телом (Р3). Выдаётся здесь, а
+        // не при рождении: цель ищется В МИРЕ, а мир вокруг участника к
+        // первому кадру ещё не готов. Проверяется на той же полусекундной
+        // доле, что и «дошёл ли» — чаще незачем. Выданная участнику раньше
+        // — в этом процессе или до перезапуска (признак в сохранении,
+        // INTEG-008) — второй раз не выдаётся; firstStepsDone_ — память
+        // сеанса «всем уже выдана».
+        if (!firstStepsDone_) {
+            bool allGiven = true, anyBody = false;
+            for (const TickParticipant& t : who) {
+                if (!t.body) continue;
+                anyBody = true;
+                if (quests::firstStepsGiven(registry, t.body->entity())) continue;
+                const glm::vec3 p = t.body->controller.state().position;
+                const glm::ivec3 ip{ (i32)p.x, (i32)p.y, (i32)p.z };
+                const bool given = quests::offerFirstSteps(registry, *world, t.body->entity(), ip).valid();
+                allGiven = allGiven && given;
+            }
+            firstStepsDone_ = allGiven && anyBody;
         }
     }
 

@@ -225,7 +225,7 @@ int main(int argc, char** argv) {
         std::vector<game::TickParticipant> who(1);
         who[0].body = &hero;
         game::TickReport report;
-        u64 deaths = 0, peakEntities = 0;
+        u64 deaths = 0, peakEntities = 0, bodyFrames = 0;
 
         Track rss, pending, loaded, readyBacklog;
         // Под AddressSanitizer RSS растёт от его карантина, а выделенное
@@ -307,6 +307,7 @@ int main(int argc, char** argv) {
             hero.controller.setPosition(pos);
             ws.tick(f + 1, DT, who, report);
             if (!report.participants.empty() && hero.justDied) ++deaths;
+            if (!report.participants.empty() && report.participants[0].bodyUpdated) ++bodyFrames;
             peakEntities = std::max<u64>(peakEntities, ws.registry.pool<ecs::Transform>().size());
             phTick.add(phase(p0));
 
@@ -464,8 +465,9 @@ int main(int argc, char** argv) {
                     phSave.avg(), phSave.peak);
         std::printf("  такт мира (сеанс)          %.3f / %.2f\n",
                     phTick.avg(), phTick.peak);
-        std::printf("  сущностей с телом, пик     %llu; гибелей героя %llu\n",
-                    (unsigned long long)peakEntities, (unsigned long long)deaths);
+        std::printf("  сущностей с телом, пик     %llu; гибелей героя %llu; кадров с телом %llu\n",
+                    (unsigned long long)peakEntities, (unsigned long long)deaths,
+                    (unsigned long long)bodyFrames);
         std::printf("\n  ── провалы потоковой загрузки ──\n");
         std::printf("  кадров с update > 2 мс     %llu\n", (unsigned long long)slow2);
         std::printf("  кадров с update > 8 мс     %llu\n", (unsigned long long)slow8);
@@ -531,7 +533,12 @@ int main(int argc, char** argv) {
         }
         verdict(saveFail == 0 && loadFail == 0, "сейвы пишутся и читаются");
         verdict(meshesTaken > 0, "меши доезжают до потребителя");
-        verdict(phTick.n == frames, "мир живёт тактом сеанса каждый кадр");
+        // Мир жил, а не только звался: время мира прошло всё, и тело героя
+        // жило на построенной земле (без воркеров земли нет — не судится).
+        verdict(std::fabs((double)ws.playtime.seconds() - (double)frames * DT) < 2.0,
+                "время мира прошло тактами сеанса всю сессию");
+        if (workers > 0)
+            verdict(bodyFrames > frames / 4, "тело героя живёт на построенной земле");
     }
 
     if (workers > 0) jobs::gJobs.stop();
