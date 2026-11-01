@@ -17,7 +17,10 @@ namespace save {
 enum class SlotState : u8 {
     Empty,          ///< в слоте ничего нет
     Ready,          ///< мир цел и читается этой версией игры
-    OtherVersion,   ///< мир цел, но записан другой версией формата
+    /// Мир записан другой версией формата. Другой формат тел — мир цел
+    /// (exists) и с метаданными; другой формат манифеста — метаданных не
+    /// разобрать, exists = false (SAVE-007).
+    OtherVersion,
     Damaged,        ///< в слоте что-то лежит, а мир не собрать
 };
 
@@ -43,8 +46,8 @@ struct SlotMeta {
     /// Мир открывается этой версией игры. state помечает беду (другая
     /// версия, повреждён); целый мир без пометки — открывается.
     bool openable() const { return exists && state != SlotState::OtherVersion; }
-    /// В слоте ничего нет: ни мира, ни его обломков.
-    bool empty() const { return !exists && state != SlotState::Damaged; }
+    /// В слоте ничего нет: ни мира, ни его обломков, ни мира другой версии.
+    bool empty() const { return !exists && state == SlotState::Empty; }
 };
 
 /// SaveSlot — каталог мира слота (DECISIONS Р10, world_catalog.h):

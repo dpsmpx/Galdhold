@@ -95,6 +95,12 @@ SaveStatus readCatalog(const std::string& dir, u32 expectedVersion,
                        SlotMeta& meta, std::vector<CatalogPart>& parts,
                        u64 maxBytes = CATALOG_MAX_BYTES, bool previous = false);
 
+/// Манифест — другого формата (свой номер раскладки у каждой версии
+/// игры, MANIFEST_FORMAT): мир другой версии, а не повреждённый
+/// (аудит AA-готовности, SAVE-007). readCatalog отвечает на такой
+/// `UnsupportedVersion`.
+bool catalogOtherFormat(const std::string& dir);
+
 /// Есть прошлое поколение: его манифест читается.
 bool catalogHasPrevious(const std::string& dir);
 

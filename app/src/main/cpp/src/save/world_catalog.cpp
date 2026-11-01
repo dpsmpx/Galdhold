@@ -109,15 +109,29 @@ std::vector<u8> encodeManifest(const Manifest& m) {
     return w.data();
 }
 
-/// false — манифеста нет (exists = false) или он битый. `file` —
-/// текущий манифест или прошлого поколения.
-bool readManifest(const std::string& dir, Manifest& m, bool* exists = nullptr,
+/// Чем кончилось чтение манифеста.
+enum class ManifestRead : u8 {
+    Ok,
+    Missing,       ///< файла нет
+    Damaged,       ///< файл есть, но это не манифест или он испорчен
+    /// Подпись своя, номер раскладки — чужой (MANIFEST_FORMAT): мир
+    /// другой версии игры, а не повреждённый (аудит AA-готовности,
+    /// SAVE-007). Раскладка чужая — ни метаданные, ни контрольную сумму
+    /// не разобрать, поэтому номер сверяется до них.
+    OtherFormat,
+};
+
+/// false — манифеста нет, он битый или другого формата; что именно —
+/// в `how`. `file` — текущий манифест или прошлого поколения.
+bool readManifest(const std::string& dir, Manifest& m, ManifestRead* how = nullptr,
                   const char* file = CATALOG_MANIFEST) {
-    if (exists) *exists = false;
+    ManifestRead dummy;
+    ManifestRead& out = how ? *how : dummy;
+    out = ManifestRead::Missing;
     const std::string path = dir + "/" + file;
     FILE* f = sys::openFile(path.c_str(), "rb");
     if (!f) return false;
-    if (exists) *exists = true;
+    out = ManifestRead::Damaged;
     std::fseek(f, 0, SEEK_END);
     const long sz = std::ftell(f);
     std::fseek(f, 0, SEEK_SET);
@@ -127,7 +141,18 @@ bool readManifest(const std::string& dir, Manifest& m, bool* exists = nullptr,
     std::fclose(f);
     if (got != buf.size()) return false;
 
-    const u8* tail = buf.data() + buf.size() - 4;   // LE, как пишет ByteWriter
+    const auto le32 = [&](usize at) {   // LE, как пишет ByteWriter
+        return (u32)buf[at] | ((u32)buf[at + 1] << 8) | ((u32)buf[at + 2] << 16) |
+               ((u32)buf[at + 3] << 24);
+    };
+    if (le32(0) != MANIFEST_MAGIC) return false;
+    if (le32(4) != MANIFEST_FORMAT) {
+        LOGW("Каталог %s: манифест формата %u, игра читает %u — мир другой версии игры",
+             dir.c_str(), le32(4), MANIFEST_FORMAT);
+        out = ManifestRead::OtherFormat;
+        return false;
+    }
+    const u8* tail = buf.data() + buf.size() - 4;
     const u32 crc = (u32)tail[0] | ((u32)tail[1] << 8) | ((u32)tail[2] << 16) |
                     ((u32)tail[3] << 24);
     if (crc32_compute(buf.data(), buf.size() - 4) != crc) {
@@ -150,6 +175,7 @@ bool readManifest(const std::string& dir, Manifest& m, bool* exists = nullptr,
     }
     m.meta.slotChecksum = crc;
     m.meta.exists = true;
+    out = ManifestRead::Ok;
     return true;
 }
 
@@ -320,9 +346,11 @@ SaveStatus readCatalog(const std::string& dir, u32 expectedVersion,
 {
     parts.clear();
     Manifest m;
-    bool exists = false;
-    if (!readManifest(dir, m, &exists, previous ? CATALOG_MANIFEST_PREV : CATALOG_MANIFEST))
-        return exists ? SaveStatus::CorruptedData : SaveStatus::FileNotFound;
+    ManifestRead how = ManifestRead::Missing;
+    if (!readManifest(dir, m, &how, previous ? CATALOG_MANIFEST_PREV : CATALOG_MANIFEST))
+        return how == ManifestRead::Missing     ? SaveStatus::FileNotFound
+             : how == ManifestRead::OtherFormat ? SaveStatus::UnsupportedVersion
+                                                : SaveStatus::CorruptedData;
     meta = m.meta;
     if (meta.version != expectedVersion) return SaveStatus::UnsupportedVersion;
 
@@ -355,6 +383,13 @@ SaveStatus readCatalog(const std::string& dir, u32 expectedVersion,
         parts.push_back(std::move(p));
     }
     return SaveStatus::Ok;
+}
+
+bool catalogOtherFormat(const std::string& dir) {
+    Manifest m;
+    ManifestRead how = ManifestRead::Missing;
+    readManifest(dir, m, &how);
+    return how == ManifestRead::OtherFormat;
 }
 
 bool catalogHasPrevious(const std::string& dir) {

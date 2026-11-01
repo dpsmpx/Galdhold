@@ -1620,6 +1620,29 @@ void testWorldsMenuCreateAndTransfer() {
               "слот по-прежнему пуст");
         std::remove(alien.c_str());
 
+        // Наш файл, но контейнер другой версии игры (SAVE-007): не «это
+        // не мир», а своя причина; слот пуст.
+        const std::string newer = dir + "/newer" + save::EXPORT_EXT;
+        {
+            std::FILE* nf = std::fopen(newer.c_str(), "wb");
+            check(nf != nullptr, "файл другой версии создан");
+            if (nf) {
+                const u8 head[12] = {
+                    'W','V','O','X',            // наша метка ("VWOX" младшим байтом вперёд)
+                    99, 0, 0, 0,                // версия контейнера — чужая
+                    1, 0, 0, 0,
+                };
+                std::fwrite(head, 1, sizeof(head), nf);
+                std::fclose(nf);
+            }
+        }
+        const save::TransferStatus nst = save::importSlot(newer, mgr.slots().slot(2, 1));
+        check(nst == save::TransferStatus::OtherVersion &&
+                  save::transferText(nst) == config::StrKey::Transfer_OtherVersion &&
+                  !mgr.slots().slot(2, 1).occupied(),
+              "контейнер другой версии — «мир из другой версии игры», слот пуст");
+        std::remove(newer.c_str());
+
         // Файл больше предела не читается в память целиком: чужой файл
         // в гигабайты на телефоне кончился бы вылетом (аудит ИБ, 3.7).
         // Разреженный: на Linux места на диске он почти не занимает.
@@ -1885,13 +1908,38 @@ void testFailedLoadKeepsOpenWorld() {
     check(mgr.slots().scan(1, 0).state == save::SlotState::Damaged,
           "мир с испорченным манифестом — тоже повреждённый");
 
+    // Манифест другого формата (аудит AA-готовности, SAVE-007): подпись
+    // своя, номер раскладки чужой — мир другой версии игры, а не
+    // повреждённый: «повреждён» подтолкнул бы удалить то, что другая
+    // сборка откроет.
+    {
+        check(saveTo(1, 2), "мир для манифеста другого формата сохранён");
+        const std::string path = mgr.slots().slot(1, 2).path() + "/" + save::CATALOG_MANIFEST;
+        std::fstream f(path, std::ios::in | std::ios::out | std::ios::binary);
+        char fmt = 0;
+        f.seekg(4);
+        f.get(fmt);
+        f.seekp(4);
+        f.put((char)(fmt + 1));
+    }
+    const save::SlotMeta otherFormat = mgr.slots().scan(1, 2);
+    save::LoadedSave otherLoad;
+    check(otherFormat.state == save::SlotState::OtherVersion && !otherFormat.exists &&
+              !otherFormat.empty() && !otherFormat.openable(),
+          "манифест другого формата — «другая версия игры», не пустой и не повреждённый");
+    check(mgr.read(mgr.slots().slot(1, 2), otherLoad) == save::SaveStatus::UnsupportedVersion &&
+              save::problemText(save::SaveStatus::UnsupportedVersion, false) ==
+                  config::StrKey::Save_LoadOtherVersion,
+          "и открытие говорит о версии, а не о повреждении");
+
     save::SlotMeta all[save::SaveSlotManager::NUM_PROFILES][save::SaveSlotManager::NUM_SLOTS];
     mgr.slots().scanAll(all);
     check(all[0][0].state == save::SlotState::Ready &&
               all[0][1].state == save::SlotState::OtherVersion &&
               all[0][2].state == save::SlotState::Damaged &&
               all[1][0].state == save::SlotState::Damaged &&
-              all[1][1].state == save::SlotState::Empty,
+              all[1][1].state == save::SlotState::Empty &&
+              all[1][2].state == save::SlotState::OtherVersion,
           "список слотов — те же состояния");
 
     // ---- 2. Такой мир не продолжают при запуске ----
@@ -1993,13 +2041,14 @@ void testFailedLoadKeepsOpenWorld() {
                                                save::TransferStatus::ReadError,
                                                save::TransferStatus::WriteError,
                                                save::TransferStatus::BadFile,
-                                               save::TransferStatus::TooLarge }) {
+                                               save::TransferStatus::TooLarge,
+                                               save::TransferStatus::OtherVersion }) {
             const char* text = config::T(save::transferText(st));
             if (text && *text && (lang != config::Language::English ||
                                   std::strcmp(text, save::transferStatusString(st)) != 0))
                 reasons.insert(text);
         }
-        check(reasons.size() == 6, lang == config::Language::Russian
+        check(reasons.size() == 7, lang == config::Language::Russian
                                        ? "отказ выгрузки и загрузки файлом — своей фразой (RU)"
                                        : "отказ выгрузки и загрузки файлом — своей фразой (EN)");
     }

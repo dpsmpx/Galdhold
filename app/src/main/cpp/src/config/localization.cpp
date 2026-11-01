@@ -405,9 +405,10 @@ static const char* EN[STR_KEY_COUNT] = {
     /* Transfer_NoTarget */   "the shared folder is not available",
     /* Transfer_ReadError */  "the file could not be read",
     /* Transfer_WriteError */ "the file could not be written; check free space",
-    /* Transfer_BadFile */    "this is not a Galdhold world file, or it is from another version",
+    /* Transfer_BadFile */    "this is not a Galdhold world file",
     /* Transfer_TooLarge */   "the world file is too large",
     /* Transfer_TargetBusy */ "the slot already holds a world",
+    /* Transfer_OtherVersion */ "the world is from another version of the game",
 
     /* Start_NoVulkan */    "The game needs a graphics card with Vulkan 1.1 support, "
                             "and none was found.\n\n"
@@ -836,9 +837,10 @@ static const char* RU[STR_KEY_COUNT] = {
     /* Transfer_NoTarget */   "общая папка недоступна",
     /* Transfer_ReadError */  "файл не прочитался",
     /* Transfer_WriteError */ "файл не записался — проверь свободное место",
-    /* Transfer_BadFile */    "это не файл мира Galdhold или он другой версии",
+    /* Transfer_BadFile */    "это не файл мира Galdhold",
     /* Transfer_TooLarge */   "файл мира слишком большой",
     /* Transfer_TargetBusy */ "в слоте уже есть мир",
+    /* Transfer_OtherVersion */ "мир из другой версии игры",
 
     /* Start_NoVulkan */    "Игре нужна видеокарта с поддержкой Vulkan 1.1, "
                             "а такой не нашлось.\n\n"

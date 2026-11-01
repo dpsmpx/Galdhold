@@ -98,6 +98,7 @@ const char* transferStatusString(TransferStatus s) {
         case TransferStatus::BadFile:    return "это не мир";
         case TransferStatus::TooLarge:   return "мир больше предела";
         case TransferStatus::TargetBusy: return "слот занят";
+        case TransferStatus::OtherVersion: return "мир другой версии игры";
         default:                         return "?";
     }
 }
@@ -191,7 +192,11 @@ TransferStatus importSlot(const std::string& file, const SaveSlot& slot) {
         return tooBig ? TransferStatus::TooLarge : TransferStatus::ReadError;
     if (raw.size() < 12) return TransferStatus::BadFile;
     if (getU32(&raw[0]) != EXPORT_MAGIC) return TransferStatus::BadFile;
-    if (getU32(&raw[4]) != EXPORT_VERSION) return TransferStatus::BadFile;
+    if (getU32(&raw[4]) != EXPORT_VERSION) {
+        LOGW("файл мира %s: контейнер версии %u, игра читает %u", file.c_str(), getU32(&raw[4]),
+             EXPORT_VERSION);
+        return TransferStatus::OtherVersion;
+    }
     const u32 count = getU32(&raw[8]);
     if (count == 0 || count > EXPORT_MAX_FILES) return TransferStatus::BadFile;
 
@@ -233,6 +238,12 @@ TransferStatus importSlot(const std::string& file, const SaveSlot& slot) {
                 return TransferStatus::WriteError;
             }
         }
+    // Манифест другой версии игры: мир не откроется — слот остаётся
+    // пустым, и игрок слышит причину (SAVE-007).
+    if (catalogOtherFormat(to)) {
+        slot.removeFiles();
+        return TransferStatus::OtherVersion;
+    }
     // Манифест ссылается ровно на то, что приехало.
     const std::vector<std::string> need = catalogFiles(to);
     bool complete = !need.empty();
