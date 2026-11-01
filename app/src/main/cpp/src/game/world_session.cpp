@@ -199,6 +199,14 @@ void WorldSession::stepBody(player::Player& p, const player::PlayerCommand& c, f
         audio::events().blockBreak(me.blockType, at);
         // Щепки цвета самого блока.
         world::blockBreakBurst(me.block, me.blockType);
+        // Разобрана постройка деревни на глазах у жителей — ответ, как
+        // на удар (NPC-008; решение автора 1 ноября 2026). Только блок,
+        // поставленный миром: после разбора правка в клетке осталась —
+        // значит, там стояло сгенерированное; свой поставленный блок
+        // возвращает клетку к генерации, и правки нет.
+        u16 now = 0;
+        if (!me.branch && !me.cut && worldDelta.blockModAt(me.block.x, me.block.y, me.block.z, now))
+            npc::answerVandalism(*world, registry, p.entity(), me.block);
     } else if (me.hit) {
         audio::events().hitBlock(me.blockType, at);
         world::blockChipBurst(me.block, me.blockType, me.face);

@@ -549,6 +549,114 @@ void testVillageAnswersAssault() {
 }
 
 // ------------------------------------------------------------
+// Разбор постройки деревни — как удар по жителю (NPC-008; решение автора
+// 1 ноября 2026).
+//
+// Дом знахаря можно было разобрать у него на глазах без последствий
+// вовсе. Теперь видевшие безоружные бегут, стража нападает, у деревни —
+// отметка «напал», штраф — раз на постройку, участника и сутки. Земля
+// улицы — не постройка; кого рядом нет, тот не видел.
+// ------------------------------------------------------------
+void testVillageAnswersVandalism() {
+    group("деревня: разбор постройки на глазах — ответ, как на удар");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    constexpr u64 SEED = 0xA55A17u;
+    world::ChunkManager world(SEED, 2);
+    ecs::Registry reg;
+    settlement::Settlements all;
+    reg.setService<settlement::Settlements>(&all);
+    settlement::Settlement* v = all.at(world.generator(), 0, 0, SEED);
+    world::VillagePlot plots[world::VILLAGE_PLOTS_MAX];
+    const u32 n = v ? world::villagePlots(v->site, world.generator(), SEED, plots) : 0;
+    const world::VillagePlot* house = nullptr;
+    for (u32 i = 0; i < n && !house; ++i)
+        if (plots[i].built) house = &plots[i];
+    check(v != nullptr && v->residents.size() >= 3 && house != nullptr,
+          "стартовая деревня с жителями и построенным домом");
+    if (!v || v->residents.size() < 3 || !house) {
+        reg.setService<settlement::Settlements>(nullptr);
+        return;
+    }
+
+    // Угол стены дома и улица напротив его двери.
+    const glm::ivec3 wall{ house->x, house->streetY + 1, house->z };
+    const glm::ivec3 street{ house->streetX, house->streetY, house->streetZ };
+    const glm::vec3 w = glm::vec3(wall) + glm::vec3(0.5f, 0.f, 0.5f);
+    auto villager = [&](u16 id, glm::vec3 at, usize k) {
+        const ecs::Entity e = npc::spawnNpc(world, reg, id, at, v->residents[k].key);
+        if (auto* t = reg.get<npc::NpcTag>(e)) t->home = v->id;
+        return e;
+    };
+    // Вплотную — видно и сквозь стену; третий — далеко, не видел.
+    const ecs::Entity guard = villager(npc::NPC_GUARD, w + glm::vec3(2.f, 0.f, 0.f), 0);
+    const ecs::Entity farmer = villager(npc::NPC_VILLAGER, w + glm::vec3(0.f, 0.f, 2.f), 1);
+    const ecs::Entity elder = villager(npc::NPC_QUEST_GIVER, w + glm::vec3(40.f, 0.f, 0.f), 2);
+    check(guard.valid() && farmer.valid() && elder.valid(), "стражник, селянин и староста на месте");
+
+    player::Player pl;
+    pl.init(reg, w + glm::vec3(1.f, 0.f, 1.f));
+    const u64 who = reg.stableId(pl.entity());
+    const factions::FactionId gfac = npc::npcRegistry().get(npc::NPC_GUARD).faction;
+    const factions::FactionId fac = gfac != factions::FactionId::None
+                                        ? gfac : npc::npcRegistry().get(npc::NPC_VILLAGER).faction;
+    auto* rep = reg.get<factions::Reputation>(pl.entity());
+    const i32 before = rep ? rep->get(fac) : 0;
+
+    check(!npc::answerVandalism(world, reg, pl.entity(), street) && !all.assaultedBy(v->id, who),
+          "улица — не постройка: ответа нет");
+
+    check(npc::answerVandalism(world, reg, pl.entity(), wall), "стена дома разобрана на глазах — ответ есть");
+    const auto* gai = reg.get<npc::NpcAI>(guard);
+    const auto* fai = reg.get<npc::NpcAI>(farmer);
+    const auto* eai = reg.get<npc::NpcAI>(elder);
+    check(gai && gai->state == npc::NpcAI::Combat && gai->guardTarget == (u32)pl.entity(),
+          "стражник, видевший разбор, вступается");
+    check(fai && fai->state == npc::NpcAI::Flee && fai->fleeFrom == (u32)pl.entity(),
+          "селянин бежит от разбиравшего");
+    check(eai && eai->state != npc::NpcAI::Flee && eai->state != npc::NpcAI::Combat,
+          "староста далеко — не видел");
+    check(all.assaultedBy(v->id, who), "у деревни — отметка «напал»");
+    check(fac == factions::FactionId::None ||
+              (rep && rep->get(fac) == before - factions::REP_ASSAULT_PENALTY),
+          "малый штраф у фракции видевших");
+
+    // Тот же дом в те же сутки — без нового штрафа; колодец — своя постройка.
+    const glm::ivec3 wallUp = wall + glm::ivec3(0, 1, 0);
+    check(npc::answerVandalism(world, reg, pl.entity(), wallUp) &&
+              (fac == factions::FactionId::None ||
+               (rep && rep->get(fac) == before - factions::REP_ASSAULT_PENALTY)),
+          "ещё блок того же дома в те же сутки — без нового штрафа");
+    const glm::ivec3 well = v->site.center + glm::ivec3(2, 1, 0);
+    if (auto* gtf = reg.get<ecs::Transform>(guard)) gtf->position = glm::vec3(well) + glm::vec3(0.5f, 0.f, 2.5f);
+    check(npc::answerVandalism(world, reg, pl.entity(), well) &&
+              (fac == factions::FactionId::None ||
+               (rep && rep->get(fac) == before - 2 * factions::REP_ASSAULT_PENALTY)),
+          "колодец — своя постройка: свой штраф");
+
+    // Никого рядом — никто не видел.
+    for (const ecs::Entity e : { guard, farmer, elder })
+        if (auto* tf = reg.get<ecs::Transform>(e)) tf->position += glm::vec3(200.f, 0.f, 0.f);
+    const glm::ivec3 wall2 = wall + glm::ivec3(0, 2, 0);
+    check(!npc::answerVandalism(world, reg, pl.entity(), wall2), "без видевших — ответа нет");
+
+    // Проводка: ответ — только на блок, поставленный миром (правка в
+    // клетке после разбора), и после самого разбора.
+    const std::string src = readSource("app/src/main/cpp/src/game/world_session.cpp");
+    const usize broke = src.find("if (me.broke) {");
+    const usize mod   = src.find("worldDelta.blockModAt(me.block.x, me.block.y, me.block.z", broke);
+    const usize call  = src.find("npc::answerVandalism(*world, registry, p.entity(), me.block)", broke);
+    check(broke != std::string::npos && mod != std::string::npos && call != std::string::npos &&
+              mod < call && src.find("} else if (me.hit) {", broke) > call,
+          "сеанс отвечает на разбор блока мира, а не своего поставленного");
+
+    reg.setService<settlement::Settlements>(nullptr);
+}
+
+// ------------------------------------------------------------
 // Путь репутации вверх (аудит AA-готовности, SETL-001; решение автора
 // 30 октября 2026).
 //
