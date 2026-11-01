@@ -1417,8 +1417,9 @@ void testMusicPlaceFromWorld() {
 //
 // Банк хранит четыре варианта шага встык, а движок играл буфер целиком:
 // на каждый шаг звучали четыре удара пятки, всегда с первого варианта.
-// Теперь голос играет одну часть звука (Sound::parts), и шаги идут по
-// очереди вариантов.
+// Теперь голос играет одну часть звука (Sound::parts), и вариант — по
+// номеру шага источника: общий счётчик давал шагам тарана между двумя
+// шагами игрока тот же вариант (проверяющий 1 ноября 2026).
 // ------------------------------------------------------------
 void testFootstepIsOneStep() {
     group("звук: шаг — один вариант, а не четыре подряд");
@@ -1446,30 +1447,41 @@ void testFootstepIsOneStep() {
         check(during == 1 && eng.activeVoiceCount() == 0, m);
     }
 
-    // Два шага подряд — разные варианты: событие шага берёт их по очереди.
+    // Вариант — по номеру шага источника (AUDIO-001): два шага одного
+    // источника подряд — разные, и чужой шаг между ними (таран рядом с
+    // игроком) этого не меняет; тот же номер — тот же вариант.
     {
-        audio::AudioEngine e1, e2;
-        for (audio::AudioEngine* e : { &e1, &e2 }) {
-            e->setMasterVolume(1.f);
-            e->setSfxVolume(1.f);
-        }
-        audio::AudioEvents ev;
-        ev.setEngine(&e1);
-        ev.footstep(world::STONE, glm::vec3(0.f));
-        ev.setEngine(&e2);
-        ev.footstep(world::STONE, glm::vec3(0.f));
-        std::vector<f32> a((usize)part * 2, 0.f), b((usize)part * 2, 0.f);
-        e1.update(0.01f, {});
-        e2.update(0.01f, {});
-        e1.mixInto(a.data(), part);
-        e2.mixInto(b.data(), part);
-        f64 diff = 0.0, energy = 0.0;
-        for (usize i = 0; i < a.size(); ++i) {
-            diff += std::fabs((f64)a[i] - (f64)b[i]);
-            energy += std::fabs((f64)a[i]);
-        }
-        std::snprintf(m, sizeof(m), "два шага подряд звучат по-разному: разница %.1f при громкости %.1f",
-                      diff, energy);
+        // Шаг с номером `step` — в свой движок, и что прозвучало за часть.
+        auto stepSound = [&](u32 step) {
+            audio::AudioEngine e;
+            e.setMasterVolume(1.f);
+            e.setSfxVolume(1.f);
+            audio::AudioEvents ev;
+            ev.setEngine(&e);
+            ev.footstep(world::STONE, glm::vec3(0.f), step);
+            std::vector<f32> out((usize)part * 2, 0.f);
+            e.update(0.01f, {});
+            e.mixInto(out.data(), part);
+            return out;
+        };
+        auto differ = [](const std::vector<f32>& a, const std::vector<f32>& b, f64& energy) {
+            f64 diff = 0.0;
+            energy = 0.0;
+            for (usize i = 0; i < a.size(); ++i) {
+                diff += std::fabs((f64)a[i] - (f64)b[i]);
+                energy += std::fabs((f64)a[i]);
+            }
+            return diff;
+        };
+        const std::vector<f32> first = stepSound(7);
+        (void)stepSound(3);                  // чужой шаг между
+        const std::vector<f32> second = stepSound(8);
+        f64 energy = 0.0;
+        const f64 diff = differ(first, second, energy);
+        std::snprintf(m, sizeof(m), "два шага одного источника подряд, чужой между ними, — по-разному: "
+                      "разница %.1f при громкости %.1f", diff, energy);
         check(energy > 0.0 && diff > energy * 0.1, m);
+        f64 e2 = 0.0;
+        check(differ(first, stepSound(7), e2) == 0.0 && e2 > 0.0, "тот же номер шага — тот же вариант");
     }
 }

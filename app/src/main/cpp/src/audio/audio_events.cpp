@@ -56,13 +56,14 @@ SoundId hitSoundForBlock(u16 id) {
 
 } // namespace
 
-void AudioEvents::footstep(u16 blockId, const glm::vec3& worldPos) {
+void AudioEvents::footstep(u16 blockId, const glm::vec3& worldPos, u32 step) {
     if (!engine_) return;
     SoundId id = footstepSoundForBlock(blockId);
-    // Один вариант шага, по очереди (AUDIO-001): подряд идущие шаги —
-    // разные, и общий генератор для этого не нужен.
+    // Один вариант шага — по номеру шага источника (AUDIO-001): подряд
+    // идущие шаги одного источника — разные. Общий счётчик на всех давал
+    // шагам тарана между двумя шагами игрока тот же вариант, что у игрока.
     last_ = id;
-    engine_->play3D(id, worldPos, 0.7f, false, stepPart_++);
+    engine_->play3D(id, worldPos, 0.7f, false, step);
 }
 
 void AudioEvents::jump(const glm::vec3& worldPos) {

@@ -322,6 +322,8 @@ struct Engine final : platform::App {
     /// Биом под игроком, обновляется вместе с остальной обстановкой.
     u32                                    cachedBiome_ = (u32)world::Plains;
     f32                                    footstepTimer = 0.f;
+    /// Шагов участника этого устройства — вариант звука шага (AUDIO-001).
+    u32                                    footstepCount_ = 0;
 
 
     // ---- Изометрический снимок мира ----
@@ -3523,7 +3525,7 @@ struct Engine final : platform::App {
                         i32 by = (i32)std::floor(p.y - 0.1f);
                         i32 bz = (i32)std::floor(p.z);
                         u16 block = session_->world->getVoxel(bx, by, bz);
-                        audio::events().footstep(block, p);
+                        audio::events().footstep(block, p, footstepCount_++);
                     }
                 } else {
                     footstepTimer = 0.f;
