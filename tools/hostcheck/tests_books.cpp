@@ -530,20 +530,25 @@ void testGuideBook() {
     // Выдаёт создание участника — и при первом запуске, и в новом мире
     // (makeWorld): в мире первого запуска книги иначе не было бы
     // (находка проверяющего PR #195). Загрузка заменяет сумку и полку
-    // целиком — у сохранённого мира они свои.
+    // целиком — у сохранённого мира они свои. Участника заводит сеанс
+    // (WorldSession::enter) — одной дорогой для игры и проверок.
     {
         const std::string src = readSource("app/src/main/cpp/src/main.cpp");
-        const std::string init = "player->init(session_->registry, session_->playerSpawn);";
-        u32 inits = 0, given = 0;
-        for (usize at = src.find(init); at != std::string::npos; at = src.find(init, at + 1)) {
-            ++inits;
-            const usize next = src.find(init, at + 1);
-            const usize g = src.find("books::giveGuide(session_->registry, player->entity());", at);
-            if (g != std::string::npos && (next == std::string::npos || g < next) && g - at < 600) ++given;
-        }
+        u32 enters = 0;
+        for (usize at = src.find("session_->enter(*player);"); at != std::string::npos;
+             at = src.find("session_->enter(*player);", at + 1))
+            ++enters;
+        const std::string ws = readSource("app/src/main/cpp/src/game/world_session.cpp");
+        const usize at = ws.find("void WorldSession::enter(player::Player& who) {");
+        const usize end = at == std::string::npos ? std::string::npos : ws.find("\n}\n", at);
+        const std::string body = at == std::string::npos || end == std::string::npos
+                                     ? std::string() : ws.substr(at, end - at);
+        const usize init = body.find("who.init(registry, playerSpawn);");
+        const usize give = body.find("books::giveGuide(registry, who.entity());");
         char m[160];
-        std::snprintf(m, sizeof(m), "Записки кладёт каждое создание участника (%u из %u)", given, inits);
-        check(inits >= 2 && given == inits, m);
+        std::snprintf(m, sizeof(m), "Записки кладёт каждое создание участника (созданий в игре — %u)", enters);
+        check(enters >= 2 && src.find("player->init(") == std::string::npos &&
+                  init != std::string::npos && give != std::string::npos && init < give, m);
     }
 
     // ---- 3. «Книги» в паузе: полка, и Записки из сумки — на неё ----

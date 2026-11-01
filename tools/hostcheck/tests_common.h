@@ -472,12 +472,18 @@ inline bool hasLatin(const char* s) {
 // выполнено ни одной задачи и не сменилось число задач в пути. И общий
 // потолок — 24 000 шагов (2 мин): мир, который крутит задачи и всё не
 // готов, — тоже провал с именем, а не тайм-аут всего прогона.
-inline bool loadUntilReady(world::ChunkManager& w, const glm::vec3& at, i32 x, i32 z) {
+//
+// `around` > 0 — готов не столбец (x, z), а весь квадрат со стороной
+// 2·around вокруг `at` (VoxelWorld::isReadyAround): так ждут мир, по
+// которому будут ходить тела.
+inline bool loadUntilReady(world::ChunkManager& w, const glm::vec3& at, i32 x, i32 z,
+                           f32 around = 0.f) {
     u64 done = jobs::gJobs.jobsDone();
     usize inFlight = w.pendingJobs();
     for (int still = 0, total = 0; still < 2000 && total < 24000; ++total) {
         w.update(at);
-        if (w.isReadyAt(x, z) && w.pendingJobs() == 0) return true;
+        const bool here = around > 0.f ? w.isReadyAround(at.x, at.z, around) : w.isReadyAt(x, z);
+        if (here && w.pendingJobs() == 0) return true;
         const u64 d = jobs::gJobs.jobsDone();
         const usize f = w.pendingJobs();
         if (d != done || f != inFlight) { done = d; inFlight = f; still = 0; }

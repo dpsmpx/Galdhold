@@ -383,25 +383,10 @@ std::string differ(const SavedWorld& a, const SavedWorld& b) {
 }
 
 /// Мир вокруг точки достроен: игра достраивает его кадр за кадром
-/// (ChunkManager::update), проверка — ждёт, пока круг дальности готов и
-/// задач больше нет.
+/// (ChunkManager::update), проверка — ждёт общим помощником подгрузки
+/// (loadUntilReady), пока квадрат вокруг готов и задач больше нет.
 bool settleAround(world::ChunkManager& w, const glm::vec3& at) {
-    u32 calm = 0;
-    for (int spin = 0; spin < 60000 && calm < 40; ++spin) {
-        w.update(at);
-        (void)w.pollMeshesReady();
-        const bool ready = w.isReadyAround(at.x, at.z, 24.f) && w.pendingJobs() == 0;
-        calm = ready ? calm + 1 : 0;
-        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-    return calm >= 40;
-}
-
-/// Участник мира — как заводит его игра (Engine::makeWorld): в точке
-/// появления сеанса, с Записками путника.
-void enter(game::WorldSession& ws, player::Player& who) {
-    who.init(ws.registry, ws.playerSpawn);
-    books::giveGuide(ws.registry, who.entity());
+    return loadUntilReady(w, at, (i32)std::floor(at.x), (i32)std::floor(at.z), 24.f);
 }
 
 /// Открыть сохранение слота в новом сеансе — как Engine::doLoad: прочитать,
@@ -411,16 +396,28 @@ bool openInto(const save::SaveManager& mgr, const save::SaveSlot& sl, game::Worl
     save::LoadedSave loaded;
     if (mgr.read(sl, loaded) != save::SaveStatus::Ok) return false;
     ws.build(loaded.meta.seed, 2);
-    enter(ws, who);
+    ws.enter(who);
     if (ws.applyLoaded(mgr, loaded, who) != save::SaveStatus::Ok) return false;
     return settleAround(*ws.world, who.controller.state().position);
 }
 
-void runTicks(game::WorldSession& ws, player::Player& who, u64& tick, u32 n) {
+void runTicks(game::WorldSession& ws, player::Player& who, u64& tick, u32 n,
+              const player::PlayerCommand& c = {}) {
     std::vector<game::TickParticipant> one(1);
     one[0].body = &who;
+    one[0].command = c;
     game::TickReport rep;
     for (u32 i = 0; i < n; ++i) ws.tick(tick++, TICK, one, rep);
+}
+
+/// Живое, что в сохранение не идёт, — огонь и тела по видам: утечка в
+/// несохраняемое (SAVE-001) развела бы и их.
+std::string liveCensus(game::WorldSession& ws) {
+    char m[160];
+    std::snprintf(m, sizeof(m), "огонь %u, тварей %zu, жителей %zu, предметов %zu",
+                  (unsigned)ws.fire.liveCount(), ws.registry.pool<mobs::MobTag>().size(),
+                  ws.registry.pool<npc::NpcAI>().size(), ws.registry.pool<items::ItemPickup>().size());
+    return m;
 }
 
 } // namespace
@@ -451,10 +448,12 @@ void testSameSlotReloadIsFresh() {
     constexpr u64 SEED = 0x5E55105EEDull;
 
     // ---- Мир A: живёт и сохраняется ----
+    // Участник держит реестр своего сеанса и уходит раньше него.
     auto a = std::make_unique<game::WorldSession>();
-    player::Player heroA;
+    auto heroAOwn = std::make_unique<player::Player>();
+    player::Player& heroA = *heroAOwn;
     a->build(SEED, 2);
-    enter(*a, heroA);
+    a->enter(heroA);
     check(settleAround(*a->world, a->playerSpawn), "мир A достроен вокруг точки появления");
     u64 tickA = 1;
     runTicks(*a, heroA, tickA, 240);
@@ -471,7 +470,8 @@ void testSameSlotReloadIsFresh() {
 
     // ---- Сеанс B: то же сохранение, пока A свеж в памяти ----
     auto b = std::make_unique<game::WorldSession>();
-    player::Player heroB;
+    auto heroBOwn = std::make_unique<player::Player>();
+    player::Player& heroB = *heroBOwn;
     check(openInto(mgr, slotA, *b, heroB), "сохранение A легло в новый сеанс B");
     check(!b->fresh, "наложенный сеанс — уже не свежий");
     check(b->saveTo(mgr, slotB, heroB) == save::SaveStatus::Ok, "B перезаписан");
@@ -493,7 +493,8 @@ void testSameSlotReloadIsFresh() {
 
     // ---- Сеанс C: то же сохранение после игры в A ----
     auto c = std::make_unique<game::WorldSession>();
-    player::Player heroC;
+    auto heroCOwn = std::make_unique<player::Player>();
+    player::Player& heroC = *heroCOwn;
     check(openInto(mgr, slotA, *c, heroC), "сохранение A легло в новый сеанс C");
     check(c->saveTo(mgr, slotC, heroC) == save::SaveStatus::Ok, "C перезаписан");
     const SavedWorld savedC = readBack(mgr, slotC);
@@ -502,13 +503,24 @@ void testSameSlotReloadIsFresh() {
                   d.c_str());
     check(d.empty(), m);
 
-    // Мир A уходит, как уходит прежний мир игры: новым сеансом.
+    // Мир A уходит, как уходит прежний мир игры: участник, затем сеанс.
+    heroAOwn.reset();
     a.reset();
 
     // ---- Одни и те же такты в B и C — один и тот же мир ----
+    // Герой идёт и бьёт: добыча, установка и задания тоже в счёт.
     u64 tickB = 1, tickC = 1;
-    runTicks(*b, heroB, tickB, 300);
-    runTicks(*c, heroC, tickC, 300);
+    player::PlayerCommand walk{};
+    walk.move = glm::vec2(0.f, 1.f);
+    walk.yaw = 0.7f;
+    walk.held = player::HOLD_BREAK;
+    runTicks(*b, heroB, tickB, 300, walk);
+    runTicks(*c, heroC, tickC, 300, walk);
+    {
+        const std::string lb = liveCensus(*b), lc = liveCensus(*c);
+        std::snprintf(m, sizeof(m), "несохраняемое в B и C — одно: %s | %s", lb.c_str(), lc.c_str());
+        check(lb == lc, m);
+    }
     check(b->saveTo(mgr, slotB2, heroB) == save::SaveStatus::Ok &&
               c->saveTo(mgr, slotC2, heroC) == save::SaveStatus::Ok,
           "B и C после тактов перезаписаны");
@@ -520,6 +532,12 @@ void testSameSlotReloadIsFresh() {
     for (u32 p = 0; p < save::SaveSlotManager::NUM_PROFILES; ++p)
         for (u32 q = 0; q < save::SaveSlotManager::NUM_SLOTS; ++q)
             mgr.slots().slot(p, q).removeFiles();
+    // Участники, затем сеансы — до остановки планировщика: мир уходит,
+    // пока задачи его чанков ещё есть кому доиграть.
+    heroCOwn.reset();
+    heroBOwn.reset();
+    c.reset();
+    b.reset();
     jobs::gJobs.stop();
 }
 
@@ -640,133 +658,140 @@ void testSeamsHoldInLiveWorld() {
     char m[256];
 
     constexpr u64 SEED = 0x5EA1115EEDull;
-    game::WorldSession ws;
-    ws.build(SEED, 3);
-    player::Player hero;
-
-    // Деревня ближе всего к точке появления: швы жителей видны в ней.
-    world::VillageSite site;
+    // Сеанс и участник — в своей области: уходят до остановки
+    // планировщика, участник — раньше сеанса.
     {
-        const i32 sx0 = (i32)std::floor(ws.playerSpawn.x / (f32)world::SUPER_CHUNK_BLOCKS);
-        const i32 sz0 = (i32)std::floor(ws.playerSpawn.z / (f32)world::SUPER_CHUNK_BLOCKS);
-        for (i32 r = 0; r < 10 && !site.exists; ++r)
-            for (i32 a = -r; a <= r && !site.exists; ++a)
-                for (i32 b = -r; b <= r && !site.exists; ++b)
-                    if (std::max(std::abs(a), std::abs(b)) == r)
-                        site = world::villageAt(sx0 + a, sz0 + b, SEED, &ws.world->generator());
-    }
-    check(site.exists, "деревня у начала пути нашлась");
-    if (!site.exists) { jobs::gJobs.stop(); return; }
-    const glm::vec3 well{ (f32)site.center.x + 2.5f,
-                          (f32)ws.world->generator().surfaceHeight(site.center.x + 2, site.center.z + 2) + 1.2f,
-                          (f32)site.center.z + 2.5f };
-    hero.init(ws.registry, well);
-    books::giveGuide(ws.registry, hero.entity());
-    if (auto* inv = ws.registry.get<items::Inventory>(hero.entity())) inv->addItem(items::ITEM_STICK, 5);
-    check(settleAround(*ws.world, well), "мир вокруг деревни достроен");
+        game::WorldSession ws;
+        ws.build(SEED, 3);
+        player::Player hero;
 
-    SeamWatch watch;
-    std::vector<game::TickParticipant> who(1);
-    who[0].body = &hero;
-    game::TickReport rep;
-    u64 tick = 1;
-    auto run = [&](u32 n, const player::PlayerCommand& c) {
-        for (u32 i = 0; i < n; ++i) {
-            who[0].command = c;
-            ws.tick(tick, TICK, who, rep);
-            watch.after(ws, tick);
-            ++tick;
-            // Мир достраивается вокруг героя, как кадром в игре.
-            if (tick % 6 == 0) {
-                ws.world->update(hero.controller.state().position);
-                (void)ws.world->pollMeshesReady();
+        // Деревня ближе всего к точке появления: швы жителей видны в ней.
+        world::VillageSite site;
+        {
+            const i32 sx0 = (i32)std::floor(ws.playerSpawn.x / (f32)world::SUPER_CHUNK_BLOCKS);
+            const i32 sz0 = (i32)std::floor(ws.playerSpawn.z / (f32)world::SUPER_CHUNK_BLOCKS);
+            for (i32 r = 0; r < 10 && !site.exists; ++r)
+                for (i32 a = -r; a <= r && !site.exists; ++a)
+                    for (i32 b = -r; b <= r && !site.exists; ++b)
+                        if (std::max(std::abs(a), std::abs(b)) == r)
+                            site = world::villageAt(sx0 + a, sz0 + b, SEED, &ws.world->generator());
+        }
+        check(site.exists, "деревня у начала пути нашлась");
+        if (!site.exists) {
+            jobs::gJobs.stop();
+            return;
+        }
+        const glm::vec3 well{ (f32)site.center.x + 2.5f,
+                              (f32)ws.world->generator().surfaceHeight(site.center.x + 2, site.center.z + 2) + 1.2f,
+                              (f32)site.center.z + 2.5f };
+        hero.init(ws.registry, well);
+        books::giveGuide(ws.registry, hero.entity());
+        if (auto* inv = ws.registry.get<items::Inventory>(hero.entity())) inv->addItem(items::ITEM_STICK, 5);
+        check(settleAround(*ws.world, well), "мир вокруг деревни достроен");
+
+        SeamWatch watch;
+        std::vector<game::TickParticipant> who(1);
+        who[0].body = &hero;
+        game::TickReport rep;
+        u64 tick = 1;
+        auto run = [&](u32 n, const player::PlayerCommand& c) {
+            for (u32 i = 0; i < n; ++i) {
+                who[0].command = c;
+                ws.tick(tick, TICK, who, rep);
+                watch.after(ws, tick);
+                ++tick;
+                // Мир достраивается вокруг героя, как кадром в игре.
+                if (tick % 6 == 0) {
+                    ws.world->update(hero.controller.state().position);
+                    (void)ws.world->pollMeshesReady();
+                }
             }
-        }
-    };
-    auto residentsHere = [&]() {
-        u32 n = 0;
-        auto& npcs = ws.registry.pool<npc::NpcTag>();
-        for (usize i = 0; i < npcs.size(); ++i) {
-            const npc::NpcTag* t = ws.registry.get<npc::NpcTag>(npcs.entityAt((u32)i));
-            n += t && npc::hasHome(*t) && t->persistKey ? 1u : 0u;
-        }
-        return n;
-    };
-
-    // ---- Деревня вселяется, герой стоит у колодца ----
-    run(600, player::PlayerCommand{});
-    const u32 settled = residentsHere();
-    std::snprintf(m, sizeof(m), "жители вселились: %u", settled);
-    check(settled > 0, m);
-
-    // ---- Герой бродит по деревне ----
-    for (u32 k = 0; k < 6; ++k) {
-        player::PlayerCommand walk{};
-        walk.move = glm::vec2(0.f, 1.f);
-        walk.yaw = (f32)k * 1.05f;
-        run(100, walk);
-    }
-
-    // ---- Герой убивает жителя ----
-    {
-        ecs::Entity victim{};
-        u64 victimKey = 0;
-        auto& npcs = ws.registry.pool<npc::NpcTag>();
-        for (usize i = 0; i < npcs.size() && !victim.valid(); ++i) {
-            const ecs::Entity e = npcs.entityAt((u32)i);
-            const npc::NpcTag* t = ws.registry.get<npc::NpcTag>(e);
-            if (t && npc::hasHome(*t) && t->persistKey && !ws.registry.has<combat::Slain>(e)) {
-                victim = e;
-                victimKey = t->persistKey;
+        };
+        auto residentsHere = [&]() {
+            u32 n = 0;
+            auto& npcs = ws.registry.pool<npc::NpcTag>();
+            for (usize i = 0; i < npcs.size(); ++i) {
+                const npc::NpcTag* t = ws.registry.get<npc::NpcTag>(npcs.entityAt((u32)i));
+                n += t && npc::hasHome(*t) && t->persistKey ? 1u : 0u;
             }
+            return n;
+        };
+
+        // ---- Деревня вселяется, герой стоит у колодца ----
+        run(600, player::PlayerCommand{});
+        const u32 settled = residentsHere();
+        std::snprintf(m, sizeof(m), "жители вселились: %u", settled);
+        check(settled > 0, m);
+
+        // ---- Герой бродит по деревне ----
+        for (u32 k = 0; k < 6; ++k) {
+            player::PlayerCommand walk{};
+            walk.move = glm::vec2(0.f, 1.f);
+            walk.yaw = (f32)k * 1.05f;
+            run(100, walk);
         }
-        check(victim.valid(), "есть кого убить");
-        if (victim.valid()) {
-            combat::DamageInstance hit{};
-            hit.amount = 1e4f;
-            hit.sourceEntity = (u32)hero.entity();
-            combat::applyDamage(ws.registry, victim, hit);
-            run(300, player::PlayerCommand{});
-            bool stands = false;
-            auto& pool = ws.registry.pool<npc::NpcTag>();
-            for (usize i = 0; i < pool.size(); ++i) {
-                const ecs::Entity e = pool.entityAt((u32)i);
+
+        // ---- Герой убивает жителя ----
+        {
+            ecs::Entity victim{};
+            u64 victimKey = 0;
+            auto& npcs = ws.registry.pool<npc::NpcTag>();
+            for (usize i = 0; i < npcs.size() && !victim.valid(); ++i) {
+                const ecs::Entity e = npcs.entityAt((u32)i);
                 const npc::NpcTag* t = ws.registry.get<npc::NpcTag>(e);
-                stands = stands || (t && t->persistKey == victimKey && !ws.registry.has<combat::Slain>(e));
+                if (t && npc::hasHome(*t) && t->persistKey && !ws.registry.has<combat::Slain>(e)) {
+                    victim = e;
+                    victimKey = t->persistKey;
+                }
             }
-            check(!stands, "убитый житель больше не стоит в мире");
+            check(victim.valid(), "есть кого убить");
+            if (victim.valid()) {
+                combat::DamageInstance hit{};
+                hit.amount = 1e4f;
+                hit.sourceEntity = (u32)hero.entity();
+                combat::applyDamage(ws.registry, victim, hit);
+                run(300, player::PlayerCommand{});
+                bool stands = false;
+                auto& pool = ws.registry.pool<npc::NpcTag>();
+                for (usize i = 0; i < pool.size(); ++i) {
+                    const ecs::Entity e = pool.entityAt((u32)i);
+                    const npc::NpcTag* t = ws.registry.get<npc::NpcTag>(e);
+                    stands = stands || (t && t->persistKey == victimKey && !ws.registry.has<combat::Slain>(e));
+                }
+                check(!stands, "убитый житель больше не стоит в мире");
+            }
         }
-    }
 
-    // ---- Герой гибнет дважды: узелок — только последний ----
-    for (u32 death = 0; death < 2; ++death) {
-        if (auto* hp = ws.registry.get<ecs::Health>(hero.entity())) hp->current = 0.f;
-        run(60 * 4, player::PlayerCommand{});   // пауза смерти — 2,5 с
-    }
-    {
-        u32 mine = 0;
-        const u64 me = ws.registry.stableId(hero.entity());
-        auto& pickups = ws.registry.pool<items::ItemPickup>();
-        for (usize i = 0; i < pickups.size(); ++i) {
-            const items::ItemPickup* pk = ws.registry.get<items::ItemPickup>(pickups.entityAt((u32)i));
-            mine += pk && pk->deathOf == me ? 1u : 0u;
+        // ---- Герой гибнет дважды: узелок — только последний ----
+        for (u32 death = 0; death < 2; ++death) {
+            if (auto* hp = ws.registry.get<ecs::Health>(hero.entity())) hp->current = 0.f;
+            run(60 * 4, player::PlayerCommand{});   // пауза смерти — 2,5 с
         }
-        const auto* dc = ws.registry.get<player::DeathCount>(hero.entity());
-        std::snprintf(m, sizeof(m), "после двух смертей — узелков героя %u, смертей %u", mine,
-                      dc ? dc->value : 0u);
-        // Стража после убийства жителя бьёт героя (NPC-008): он мог пасть
-        // и в третий раз — узелок всё равно один, последний.
-        check(mine <= 1 && dc && dc->value >= 2, m);
-    }
+        {
+            u32 mine = 0;
+            const u64 me = ws.registry.stableId(hero.entity());
+            auto& pickups = ws.registry.pool<items::ItemPickup>();
+            for (usize i = 0; i < pickups.size(); ++i) {
+                const items::ItemPickup* pk = ws.registry.get<items::ItemPickup>(pickups.entityAt((u32)i));
+                mine += pk && pk->deathOf == me ? 1u : 0u;
+            }
+            const auto* dc = ws.registry.get<player::DeathCount>(hero.entity());
+            std::snprintf(m, sizeof(m), "после двух смертей — узелков героя %u, смертей %u", mine,
+                          dc ? dc->value : 0u);
+            // Стража после убийства жителя бьёт героя (NPC-008): он мог пасть
+            // и в третий раз — узелок всё равно один, последний.
+            check(mine <= 1 && dc && dc->value >= 2, m);
+        }
 
-    std::snprintf(m, sizeof(m), "швы за %u тактов: %s%s", watch.ticks,
-                  watch.broken.empty() ? "держатся" : watch.broken.c_str(),
-                  watch.broken.empty() ? "" : " (такт ");
-    if (!watch.broken.empty()) {
-        const usize n = std::strlen(m);
-        std::snprintf(m + n, sizeof(m) - n, "%llu)", (unsigned long long)watch.brokenAt);
+        std::snprintf(m, sizeof(m), "швы за %u тактов: %s%s", watch.ticks,
+                      watch.broken.empty() ? "держатся" : watch.broken.c_str(),
+                      watch.broken.empty() ? "" : " (такт ");
+        if (!watch.broken.empty()) {
+            const usize n = std::strlen(m);
+            std::snprintf(m + n, sizeof(m) - n, "%llu)", (unsigned long long)watch.brokenAt);
+        }
+        check(watch.broken.empty() && watch.ticks == (u32)(tick - 1), m);
     }
-    check(watch.broken.empty() && watch.ticks == (u32)(tick - 1), m);
     jobs::gJobs.stop();
 }
 
@@ -815,7 +840,7 @@ void testDeathPauseReloadOnSession() {
         game::WorldSession a;
         player::Player hero;
         a.build(SEED, 2);
-        enter(a, hero);
+        a.enter(hero);
         if (auto* w = hero.wallet()) w->receive(200);
         check(settleAround(*a.world, a.playerSpawn), "мир A достроен");
         // Точка возвращения — в стороне от места гибели: иначе
@@ -843,31 +868,33 @@ void testDeathPauseReloadOnSession() {
         check(a.saveTo(mgr, slot, hero) == save::SaveStatus::Ok, "запись в паузе смерти");
     }
 
-    game::WorldSession b;
-    player::Player back;
-    check(openInto(mgr, slot, b, back), "запись из паузы смерти легла в новый сеанс");
-    const auto* dc = b.registry.get<player::DeathCount>(back.entity());
-    check(dc && !dc->fallen && !back.dead, "загруженный — вернувшийся: метка «пал» снята");
-    bool diedAgain = false;
     {
-        std::vector<game::TickParticipant> one(1);
-        one[0].body = &back;
-        game::TickReport rep;
-        for (u64 t = 1; t <= 60 * 4; ++t) {
-            b.tick(t, TICK, one, rep);
-            diedAgain = diedAgain || back.justDied;
+        game::WorldSession b;
+        player::Player back;
+        check(openInto(mgr, slot, b, back), "запись из паузы смерти легла в новый сеанс");
+        const auto* dc = b.registry.get<player::DeathCount>(back.entity());
+        check(dc && !dc->fallen && !back.dead, "загруженный — вернувшийся: метка «пал» снята");
+        bool diedAgain = false;
+        {
+            std::vector<game::TickParticipant> one(1);
+            one[0].body = &back;
+            game::TickReport rep;
+            for (u64 t = 1; t <= 60 * 4; ++t) {
+                b.tick(t, TICK, one, rep);
+                diedAgain = diedAgain || back.justDied;
+            }
         }
+        const auto* hp = b.registry.get<ecs::Health>(back.entity());
+        const auto bundle1 = bundles(b.registry);
+        std::snprintf(m, sizeof(m), "после загрузки: золото %llu → %llu, смертей %u → %u, узелков %u → %u "
+                      "(в них %llu → %llu)",
+                      (unsigned long long)gold0, (unsigned long long)(back.wallet() ? back.wallet()->gold : 0),
+                      deaths0, dc ? dc->value : 0u, bundle0.first, bundle1.first,
+                      (unsigned long long)bundle0.second, (unsigned long long)bundle1.second);
+        check(!diedAgain && back.wallet() && back.wallet()->gold == gold0 && dc && dc->value == deaths0 &&
+                  bundle1 == bundle0, m);
+        check(hp && hp->current > 0.f && !back.dead, "вернувшийся жив и не гибнет второй раз");
     }
-    const auto* hp = b.registry.get<ecs::Health>(back.entity());
-    const auto bundle1 = bundles(b.registry);
-    std::snprintf(m, sizeof(m), "после загрузки: золото %llu → %llu, смертей %u → %u, узелков %u → %u "
-                  "(в них %llu → %llu)",
-                  (unsigned long long)gold0, (unsigned long long)(back.wallet() ? back.wallet()->gold : 0),
-                  deaths0, dc ? dc->value : 0u, bundle0.first, bundle1.first,
-                  (unsigned long long)bundle0.second, (unsigned long long)bundle1.second);
-    check(!diedAgain && back.wallet() && back.wallet()->gold == gold0 && dc && dc->value == deaths0 &&
-              bundle1 == bundle0, m);
-    check(hp && hp->current > 0.f && !back.dead, "вернувшийся жив и не гибнет второй раз");
     slot.removeFiles();
     jobs::gJobs.stop();
 }

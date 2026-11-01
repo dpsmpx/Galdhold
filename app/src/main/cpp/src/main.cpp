@@ -1143,12 +1143,11 @@ struct Engine final : platform::App {
                 return ui->lastDrawCalls();
             });
 
-            player = std::make_unique<player::Player>();
-            player->init(session_->registry, session_->playerSpawn);
-            // Записки путника — книга-гайд, она же справка (ROADMAP 3.3.5):
-            // в сумке каждого нового участника. Загруженное сохранение
+            // Участник — дорогой сеанса (WorldSession::enter): в точке
+            // появления, с Записками путника. Загруженное сохранение
             // заменит сумку и полку целиком (save_inventory, save_player).
-            books::giveGuide(session_->registry, player->entity());
+            player = std::make_unique<player::Player>();
+            session_->enter(*player);
             // Дальность камеры — та, до которой игрок довёл щипком в
             // прошлый раз: это привычка руки, а не состояние мира.
             player->thirdPersonDistance =
@@ -1740,10 +1739,10 @@ struct Engine final : platform::App {
         // Новый участник — тем же путём, что при первом запуске: точка
         // возвращения, счёт смертей, сумка и всё остальное — с нуля.
         if (hadPlayer) {
+            // Дорогой сеанса (WorldSession::enter): в точке появления, с
+            // Записками путника — как при первом запуске (ROADMAP 3.3.5).
             player = std::make_unique<player::Player>();
-            player->init(session_->registry, session_->playerSpawn);
-            // С Записками путника, как при первом запуске (ROADMAP 3.3.5).
-            books::giveGuide(session_->registry, player->entity());
+            session_->enter(*player);
             player->thirdPersonDistance = camDist;
             player->cameraMode = camMode;
         }

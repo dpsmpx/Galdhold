@@ -43,6 +43,12 @@ Presentation::Presentation(i32 viewDistance) {
     });
     session_.populate();
     world::ChunkManager& wd = *session_.world;
+    // Небо и дождь ролика — из сценария (Sample::rain): погода сеанса не
+    // считается, огонь гаснет от дождя кадра (WorldSession::rainOverride).
+    session_.weather.init(SCENE_SEED);
+    // Первая цель — дело участника игры, не героя ролика: задание ролику
+    // ни к чему, а номер задания общий на процесс (quests::nextQuestId).
+    session_.firstStepsDone_ = true;
 
     // Колодец деревни ролика — по генератору, как его видит спавнер
     // жителей: ночью герой ставит факелы у него.
@@ -67,6 +73,7 @@ Presentation::Presentation(i32 viewDistance) {
     world::particles().reset();
     now_ = sample(0.f);
     session_.dayCycle.reset(now_.timeOfDay);
+    session_.rainOverride = now_.rain;
 }
 
 Presentation::~Presentation() = default;
@@ -100,6 +107,7 @@ void Presentation::update(f32 dt) {
     // жители и твари живут по ним, как в игре — ночью спят, в темноте
     // выходят враждебные.
     session_.dayCycle.reset(now_.timeOfDay, session_.dayCycle.day());
+    session_.rainOverride = std::clamp(now_.rain, 0.f, 1.f);
 
     // Живой мир — тактом, как в игре (правило «симуляция —
     // фиксированным тактом», Р22 «тем же тактом»): прежде ИИ, физика,

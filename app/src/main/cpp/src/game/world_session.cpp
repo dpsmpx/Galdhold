@@ -4,6 +4,7 @@
  */
 #include "world_session.h"
 #include "../audio/audio_events.h"
+#include "../books/book.h"
 #include "../combat/hurt_marks.h"
 #include "../combat/projectile.h"
 #include "../combat/status_effects.h"
@@ -81,6 +82,13 @@ u32 WorldSession::build(u64 seed, i32 viewDistance, usize memoryBudget) {
     // Имя по умолчанию — чтобы мир было чем назвать в списке.
     world::defaultWorldName(worldName, sizeof(worldName), seed);
     return probe.chunksBuilt();
+}
+
+void WorldSession::enter(player::Player& who) {
+    who.init(registry, playerSpawn);
+    // Записки путника — книга-гайд, она же справка (ROADMAP 3.3.5): в
+    // сумке каждого нового участника.
+    books::giveGuide(registry, who.entity());
 }
 
 void WorldSession::populate() {
@@ -207,7 +215,7 @@ void WorldSession::tick(u64 tick, f32 dt, std::vector<TickParticipant>& who, Tic
     for (const save::FloraRegrowth& r : regrown_)
         world->restoreFlora(r.wx, r.y, r.wz, (world::FloraKind)r.kind, r.variant);
     // Погода — вокруг хозяина мира.
-    if (!who.empty() && who[0].body)
+    if (rainOverride < 0.f && !who.empty() && who[0].body)
         weather.update(world->generator(), who[0].body->controller.state().position,
                        dayCycle.worldSeconds(), dayCycle.sunElevation(), dt);
 
@@ -455,7 +463,8 @@ void WorldSession::tickAround(f32 dt, std::vector<TickParticipant>& who, TickRep
         mobs::raiseAlarm(registry, t.by, t.at, hazards::webRules().alarm);
     // Огонь — после статусов: погасший в этот кадр не должен пылать ещё
     // кадр. Дождь гасит открытое пламя, снег — нет.
-    fire.update(*world, registry, weather.precip() * (1.f - weather.snowMix()), dt);
+    fire.update(*world, registry,
+                rainOverride >= 0.f ? rainOverride : weather.precip() * (1.f - weather.snowMix()), dt);
     lap(dbg::SimCombatMs);
     progression::tickProgression(registry, dt);
 

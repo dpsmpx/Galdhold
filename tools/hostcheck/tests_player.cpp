@@ -1593,7 +1593,7 @@ void testNewWorldNewParticipant() {
           body.find("destroyAllExcept") == std::string::npos,
           "makeWorld уносит прошлый мир целиком — новым сеансом, героя тоже");
     const size_t made = body.find("player = std::make_unique<player::Player>()");
-    const size_t init = body.find("player->init(session_->registry, session_->playerSpawn)");
+    const size_t init = body.find("session_->enter(*player);");
     check(made != std::string::npos && init != std::string::npos && session < made && made < init,
           "и заводит нового участника в точке появления нового сеанса");
     const std::string wsh = readSource("app/src/main/cpp/src/game/world_session.h");
