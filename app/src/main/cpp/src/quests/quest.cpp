@@ -3,6 +3,8 @@
  * @brief Квесты: шаблоны, процедурная генерация, журнал заданий.
  */
 #include "quest.h"
+#include "errands.h"
+#include "quest_generator.h"
 #include "../items/inventory.h"
 #include "../items/item_def.h"
 #include "../progression/progression.h"
@@ -11,9 +13,14 @@
 #include "../ecs/stable_id.h"
 #include "../content/stable_kinds.h"
 #include "../core/log.h"
+#include "../mobs/mob_def.h"
+#include "../mobs/spawner.h"
+#include "../settlement/settlement.h"
+#include "../world/features.h"
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <vector>
 
 #include <algorithm>
 
@@ -36,9 +43,11 @@ void ensureQuestIdAbove(u32 id) {
                                                    std::memory_order_relaxed)) {}
 }
 
-void QuestLog::addActive(ecs::Entity quest) {
-    for (auto e : activeQuests) if (e == quest) return;
+bool QuestLog::addActive(ecs::Entity quest) {
+    for (auto e : activeQuests) if (e == quest) return true;
+    if (full()) return false;
     activeQuests.push_back(quest);
+    return true;
 }
 
 void QuestLog::removeActive(ecs::Entity quest) {
@@ -123,6 +132,117 @@ bool turnsInWith(const Quest& q, u64 speaker, const items::Inventory* inv) {
         return item != items::ITEM_NONE && (i32)inv->countOf(item) >= q.tmpl.requiredCount;
     }
     return q.state == QuestState::Completed && (q.giverId == 0 || q.giverId == speaker);
+}
+
+namespace {
+
+/// Жив ли раздатчик по записи его поселения: −1 — не знаем (деревни нет
+/// в памяти, раздатчика нет в её списке), 0 — погиб, 1 — жив.
+int giverAlive(const settlement::Settlements& all, const Quest& q) {
+    if (q.giverId == 0 || q.villageId == settlement::NO_SETTLEMENT) return -1;
+    const settlement::Settlement* home = all.find(q.villageId);
+    if (!home) return -1;
+    for (const settlement::Resident& r : home->residents)
+        if (ecs::keyedStableId(content::STABLE_NPC, r.key) == q.giverId) return r.alive ? 1 : 0;
+    return -1;
+}
+
+/// Выполненное поручение погибшего раздатчика засчитывается само
+/// (решение автора 31 октября 2026): награда — как при сдаче, золото —
+/// из казны его деревни, сколько в ней есть; беда, о которой оно, — с
+/// ответом. Принесённое остаётся у игрока: отдать его некому.
+void rewardForTheDead(ecs::Registry& reg, settlement::Settlements& all, QuestLog& log,
+                      ecs::Entity player, ecs::Entity quest, std::vector<LostQuest>* lost) {
+    Quest* q = reg.get<Quest>(quest);
+    if (!q) return;
+    payReward(reg, (u32)player, *q, all.find(q->villageId));
+    q->state = QuestState::TurnedIn;
+    if (lost) lost->push_back({ questTitle(*q), LostWhy::DoneForTheDead });
+    log.addHistory(*q);
+    log.removeActive(quest);
+    reg.destroy(quest);
+}
+
+} // namespace
+
+GrantedRewards payReward(ecs::Registry& reg, u32 playerEntity, const Quest& q,
+                         settlement::Settlement* home) {
+    const GrantedRewards got = grantRewards(reg, playerEntity, q);
+    if (home) {
+        if (got.gold > 0)
+            home->take(items::ITEM_GOLD_COIN, (u32)std::min<u64>(got.gold, 0xFFFFFFFFull));
+        home->touched = true;
+    }
+    // Поручение о беде — ответ в журнал деревни (3.2.1, шаг 9): за
+    // убитого ответили, дорогу очистили, звери притихли — угрозой это
+    // больше не считается (settlement::situationOf), и стража уходит с
+    // околицы.
+    if (q.cause == QuestCause::Beasts || q.cause == QuestCause::Violence ||
+        q.cause == QuestCause::Roads)
+        if (auto* all = reg.service<settlement::Settlements>())
+            all->answer(q.villageId, q.ownerId, q.causeKey,
+                        q.cause == QuestCause::Beasts ? 0 : q.causeKey);
+    return got;
+}
+
+void failQuest(ecs::Registry& reg, QuestLog& log, ecs::Entity quest, LostWhy why,
+               std::vector<LostQuest>* lost) {
+    Quest* q = reg.get<Quest>(quest);
+    if (!q) return;
+    q->state = QuestState::Failed;
+    if (lost) lost->push_back({ questTitle(*q), why });
+    log.addHistory(*q);
+    log.removeActive(quest);
+    reg.destroy(quest);
+}
+
+bool resolveGiverFate(ecs::Registry& reg, ecs::Entity player, std::vector<LostQuest>* lost) {
+    auto* log = reg.get<QuestLog>(player);
+    if (!log) return false;
+    settlement::Settlements* all = reg.service<settlement::Settlements>();
+    const mobs::Spawner* spawner = reg.service<mobs::Spawner>();
+    bool changed = false;
+    for (usize i = 0; i < log->activeQuests.size();) {
+        const ecs::Entity qe = log->activeQuests[i];
+        Quest* q = reg.get<Quest>(qe);
+        if (!q) { ++i; continue; }
+        // Глава «подземелье» — по месту, а не по удару.
+        if (q->isStory() && q->state == QuestState::Active && spawner &&
+            q->tmpl.targetMobId != 0 && q->tmpl.requiredCount > 0 &&
+            mobs::mobRegistry().get(q->tmpl.targetMobId).isBoss) {
+            const i32 sx = (i32)std::floor((f32)q->tmpl.targetLocation.x / (f32)world::SUPER_CHUNK_BLOCKS);
+            const i32 sz = (i32)std::floor((f32)q->tmpl.targetLocation.z / (f32)world::SUPER_CHUNK_BLOCKS);
+            if (spawner->bossDefeated(mobs::Spawner::siteKey(sx, sz))) {
+                q->progress = q->tmpl.requiredCount;
+                checkCompletion(*q);
+                changed = true;
+                LOGI("Сюжет: хозяин зала пал — глава выполнена (%s)", questTitle(*q).c_str());
+            }
+        }
+        // Поручение погибшего раздатчика — проваленным в историю.
+        // «Доставь» сдают получателю, и его судьбу решает tickErrands;
+        // «защити» сдают раздатчику — оно здесь: tickErrands смотрит
+        // только работника, и отбитое без раздатчика висело бы вечно.
+        // Испытание стали сдаётся любому кузнецу, глава — любому
+        // старейшине.
+        const bool ownGiver = !q->isStory() && q->tmpl.type != QuestType::Release &&
+                              q->tmpl.type != QuestType::Deliver;
+        if (ownGiver && all && !q->isDone() && giverAlive(*all, *q) == 0) {
+            releaseErrandWorker(reg, *q);
+            if (q->state == QuestState::Completed) {
+                LOGI("Quest done for the dead: %s — раздатчик погиб, награда пришла сама",
+                     questTitle(*q).c_str());
+                rewardForTheDead(reg, *all, *log, player, qe, lost);
+            } else {
+                LOGI("Quest failed: %s — раздатчик погиб", questTitle(*q).c_str());
+                failQuest(reg, *log, qe, LostWhy::GiverDied, lost);
+            }
+            changed = true;
+            continue;
+        }
+        ++i;
+    }
+    return changed;
 }
 
 bool syncCarriedProgress(ecs::Registry& reg, u32 playerEntity) {

@@ -361,7 +361,6 @@ void Player::tryInteract(ecs::Registry& reg, world::ChunkManager& world) {
 
     if (npc::startDialogue(reg, world, (u32)entity_, (u32)npcE, def.dialogueRoot)) {
         if (auto* ai = reg.get<npc::NpcAI>(npcE)) {
-            ai->inDialogue = true;
             ai->state = npc::NpcAI::Talk;
             ai->stateTime = 0.f;
         }
@@ -1516,6 +1515,9 @@ void Player::wearWeapon(u16 amount) {
     back.wear    = eq->wear;
     *eq = combat::EquippedWeapon{};
     equipped = *eq;
+    // Поломка фазы Резонанса не стоит (уточнение автора 31 октября 2026,
+    // COMBAT-002): рука с кулаком — не смена оружия игроком.
+    if (auto* rs = reg_->get<combat::ResonanceState>(entity_)) rs->weaponOf = eq->weaponId;
     auto* inv = reg_->get<items::Inventory>(entity_);
     const items::AddResult r = inv ? inv->addStack(back) : items::AddResult{ 0, 1 };
     if (r.leftover > 0)
@@ -1721,7 +1723,12 @@ void Player::tickDeath(world::ChunkManager& world, f32 dt) {
     justDied = justRespawned = false;
 
     if (!dead) {
-        if (hp->current > 0.f) return;
+        // Павший (combat::Slain) мёртв, даже если в том же такте его
+        // подлечило: вампиризм стрелы, долетевшей после удара твари,
+        // не поднимает убитого. Иначе метка оставалась на живом, и
+        // applyDamage больше не ранил его ничем (INTEG-004).
+        if (hp->current > 0.f && !reg_->has<combat::Slain>(entity_)) return;
+        hp->current = std::min(hp->current, 0.f);
         dead       = true;
         deathTimer = DEATH_DELAY;
         justDied   = true;
@@ -1744,13 +1751,16 @@ void Player::tickDeath(world::ChunkManager& world, f32 dt) {
         // стоила бы ничего сверх новой половины, а узелки копились бы
         // по миру, и вернуть их можно было бы когда-нибудь потом.
         lostGold = lostXp = burnedGold = 0;
+        // Сгорает только СВОЙ прежний узелок: добыча босса, клад, нож
+        // охотника и узелок другого участника ждут дальше (INTEG-005).
+        const u64 self = reg_->stableId(entity_);
         {
             auto& pool = reg_->pool<items::ItemPickup>();
             std::vector<ecs::Entity> old;
             for (usize i = 0; i < pool.size(); ++i) {
                 const ecs::Entity e = pool.entityAt((u32)i);
                 const auto* pk = pool.get(e);
-                if (!pk || !pk->waits) continue;
+                if (!pk || pk->deathOf == 0 || pk->deathOf != self) continue;
                 burnedGold += pk->currencyAmount;
                 old.push_back(e);
             }
@@ -1772,6 +1782,7 @@ void Player::tickDeath(world::ChunkManager& world, f32 dt) {
                 drop, glm::vec3(0.f, 2.f, 0.f));
             if (auto* pk = reg_->get<items::ItemPickup>(e)) {
                 pk->waits = true;
+                pk->deathOf = self;
                 pk->currencyAmount = cost.gold;
             }
             lostGold = cost.gold;
@@ -1816,6 +1827,8 @@ void Player::tickDeath(world::ChunkManager& world, f32 dt) {
     }
     winded_ = false;
     if (auto* se = reg_->get<combat::StatusEffects>(entity_)) *se = {};
+    // Вернувшийся — снова цель (combat::Slain, INTEG-004).
+    reg_->remove<combat::Slain>(entity_);
 
     dead          = false;
     deathTimer    = 0.f;
@@ -1831,6 +1844,12 @@ DeathCost deathCostFor(u64 carriedGold, u64 xpIntoLevel) {
     // смертью не отнимается.
     c.xp   = xpIntoLevel / 5;
     return c;
+}
+
+void Player::clearDeathState() {
+    if (reg_) reg_->remove<combat::Slain>(entity_);
+    dead = justDied = justRespawned = false;
+    deathTimer = 0.f;
 }
 
 void Player::resyncImpactBaseline() {

@@ -3,6 +3,7 @@
  * @brief NPC: роли, диалоги с ветвлением, поведение жителей.
  */
 #include "npc_ai.h"
+#include "dialogue.h"
 #include "../settlement/memory.h"
 #include "../settlement/situation.h"
 #include "routine.h"
@@ -211,13 +212,38 @@ ecs::Entity findNearestEnemy(ecs::Registry& reg,
 /// гарнизон в лес, и следующая заходит в пустую деревню.
 constexpr f32 DEFEND_RADIUS = 34.f;
 
+/// Раненый житель бежит от ударившего, пока тот ближе этого.
+constexpr f32 FLEE_KEEP = 10.f;
+
+/// Живой участник по номеру сущности; пусто — не участник или пал.
+ecs::Entity liveParticipant(ecs::Registry& reg, sim::Participants who, u32 id) {
+    if (id == 0) return {};
+    for (const sim::ParticipantView& p : who) {
+        if ((u32)p.entity != id) continue;
+        const auto* hp = reg.get<ecs::Health>(p.entity);
+        return hp && hp->current > 0.f && !reg.has<combat::Slain>(p.entity) ? p.entity
+                                                                             : ecs::Entity{};
+    }
+    return {};
+}
+
 ecs::Entity findGuardTarget(ecs::Registry& reg,
                             sim::Participants who,
                             const NpcDef& def,
+                            const NpcAI& ai,
                             const glm::vec3& pos,
                             const glm::vec3& home,
                             f32 maxDist)
 {
+    // Ударивший жителя на глазах у защитника — враг на время тревоги,
+    // какой бы ни была его слава у фракции (NPC-008).
+    if (ai.grudgeTimer > 0.f)
+        if (const ecs::Entity g = liveParticipant(reg, who, ai.grudge); g.valid())
+            if (const auto* tf = reg.get<Transform>(g)) {
+                glm::vec3 d = tf->position - pos;
+                d.y = 0.f;
+                if (glm::dot(d, d) < maxDist * maxDist) return g;
+            }
     // Участник, поссорившийся с фракцией стражи, — враг. Любой из
     // них, а не только тот, кто сидит за этим устройством.
     if (def.faction != factions::FactionId::None) {
@@ -332,7 +358,82 @@ ecs::Entity threatNear(ecs::Registry& reg, const glm::vec3& pos, f32 radius) {
     return {};
 }
 
+/// Ответ деревни на удар участника `by` по жителю `victim` (NPC-008;
+/// решение автора 31 октября 2026).
+void answerAssault(world::ChunkManager& world, ecs::Registry& reg, ecs::Entity victim,
+                   NpcAI& ai, const NpcDef& def, const NpcTag& tag, const glm::vec3& pos,
+                   ecs::Entity by, settlement::Settlements* settlements, bool victimAlive)
+{
+    // Отметка «напал» у поселения и малый штраф у фракции — раз на
+    // жителя за сутки: молотить одного жителя не дороже одного удара,
+    // а обходить деревню с мечом — дорого.
+    if (settlements && hasHome(tag) && tag.persistKey &&
+        settlements->markAssault(tag.home, tag.persistKey, reg.stableId(by)) &&
+        def.faction != factions::FactionId::None)
+        if (auto* rep = reg.get<factions::Reputation>(by))
+            rep->add(def.faction, -factions::REP_ASSAULT_PENALTY);
+
+    auto grudgeOn = [&](NpcAI& g) {
+        g.grudge      = (u32)by;
+        g.grudgeTimer = ASSAULT_ALERT_S;
+        g.guardTarget = (u32)by;
+        g.alertTimer  = std::max(g.alertTimer, 6.f);
+        if (g.state != NpcAI::Combat) {
+            g.state = NpcAI::Combat;
+            g.stateTime = 0.f;
+        }
+        g.repathCooldown = 0.f;
+    };
+    // Раненый: защитник отвечает сам, безоружный бежит от ударившего.
+    // Кого прикрывают («защити»), не бежит: бегство увело бы стаю.
+    // Убитому отвечать нечем — за него отвечает стража.
+    if (victimAlive && def.defender) {
+        grudgeOn(ai);
+    } else if (victimAlive && !ai.holdAtWork && ai.state != NpcAI::Travel) {
+        ai.state     = NpcAI::Flee;
+        ai.fleeFrom  = (u32)by;
+        ai.gathering = false;
+        ai.stateTime = 0.f;
+    }
+
+    // Стража, видевшая удар: защитники той же деревни на расстоянии
+    // взгляда и с видом на раненого. Сквозь стену дома удара не видно;
+    // вплотную — слышно.
+    if (!hasHome(tag)) return;
+    auto& pool = reg.pool<NpcAI>();
+    for (usize i = 0; i < pool.size(); ++i) {
+        const ecs::Entity g = pool.entityAt((u32)i);
+        if (g == victim) continue;
+        const auto* gt  = reg.get<NpcTag>(g);
+        const auto* gtf = reg.get<Transform>(g);
+        const auto* ghp = reg.get<ecs::Health>(g);
+        if (!gt || !gtf || !ghp || ghp->current <= 0.f || gt->home != tag.home) continue;
+        const NpcDef& gd = npcRegistry().get(gt->id);
+        if (!gd.defender || gd.aggroRange <= 0.f) continue;
+        glm::vec3 d = pos - gtf->position;
+        d.y = 0.f;
+        if (glm::dot(d, d) > gd.aggroRange * gd.aggroRange) continue;
+        if (glm::length(d) >= 4.f &&
+            !hasLOS(world, gtf->position + glm::vec3(0.f, 1.5f, 0.f),
+                    pos + glm::vec3(0.f, 0.9f, 0.f)))
+            continue;
+        grudgeOn(*pool.get(g));
+    }
+}
+
 } // namespace
+
+bool inDialogue(ecs::Registry& reg, sim::Participants who, ecs::Entity npc) {
+    for (const sim::ParticipantView& p : who) {
+        if (!p.entity.valid()) continue;
+        const ActiveDialogue* d = reg.get<ActiveDialogue>(p.entity);
+        if (!d) continue;
+        if (d->active && d->npcEntity == (u32)npc) return true;
+        // Торговля из разговора ещё идёт — торговец у прилавка.
+        if (d->tradeHold > 0.f && d->tradeNpc == (u32)npc) return true;
+    }
+    return false;
+}
 
 void updateNpcs(world::ChunkManager& world,
                 ecs::Registry& reg,
@@ -367,6 +468,19 @@ void updateNpcs(world::ChunkManager& world,
         return alarmAnswer;
     };
 
+    // Отметка «напал» (NPC-008) — у поселения, по журналу: спрашиваем
+    // раз на деревню и участника за вызов.
+    struct MarkMemo { settlement::SettlementId home; ecs::Entity who; bool marked; };
+    std::vector<MarkMemo> markMemo;
+    auto assaultMark = [&](const NpcTag& t, ecs::Entity who) {
+        if (!settlements || !hasHome(t)) return false;
+        for (const MarkMemo& m : markMemo)
+            if (m.home == t.home && m.who == who) return m.marked;
+        const bool marked = settlements->assaultedBy(t.home, reg.stableId(who));
+        markMemo.push_back({ t.home, who, marked });
+        return marked;
+    };
+
     // Горе — свойство жителя: друга или соседа убили, он умер от
     // голода (settlement/memory.h) — и житель дольше деревни сидит
     // вечером дома. Проход по журналу — только тем, кто решает, где
@@ -393,6 +507,18 @@ void updateNpcs(world::ChunkManager& world,
             memo = { today, last, settlement::situationOf(*s, &world.generator()).threatLevel };
         return memo.level;
     };
+
+    // Торговля из разговора держит торговца, пока не выйдет срок или
+    // участник не отойдёт от прилавка (ActiveDialogue::tradeHold).
+    for (const sim::ParticipantView& p : who) {
+        ActiveDialogue* d = p.entity.valid() ? reg.get<ActiveDialogue>(p.entity) : nullptr;
+        if (!d || d->tradeHold <= 0.f) continue;
+        d->tradeHold -= dt;
+        const auto* ttf = reg.get<Transform>(reg.fromId(d->tradeNpc));
+        glm::vec3 gap = ttf ? ttf->position - p.position : glm::vec3(1e9f);
+        gap.y = 0.f;
+        if (!ttf || glm::dot(gap, gap) > TRADE_REACH * TRADE_REACH) d->tradeHold = 0.f;
+    }
 
     auto& pool = reg.pool<NpcAI>();
     const usize n = pool.size();
@@ -422,6 +548,7 @@ void updateNpcs(world::ChunkManager& world,
 
         if (ai->jumpCooldown > 0.f)   ai->jumpCooldown -= dt;
         if (ai->alertTimer > 0.f)     ai->alertTimer -= dt;
+        if (ai->grudgeTimer > 0.f)    ai->grudgeTimer -= dt;
         if (ai->workCheck > 0.f)      ai->workCheck -= dt;
 
         // ---- Замах: ровно один тик за кадр ----
@@ -438,6 +565,23 @@ void updateNpcs(world::ChunkManager& world,
         // Опора считается в конце кадра тем же кодом, что у игрока.
         if (auto* lo = reg.get<ecs::Locomotion>(e)) lo->grounded = ai->motion.onGround;
 
+        // ---- Ответ на удар участника (NPC-008) ----
+        //
+        // Ударили жителя — и прежде деревня молчала до седьмого
+        // убийства: раненый стоял, стража ходила у постов. Теперь:
+        // раненый бежит от ударившего, защитник отвечает ему, стража,
+        // видевшая удар, вступается на время тревоги, у поселения —
+        // отметка «напал», у фракции — малый штраф раз за сутки
+        // (решение автора 31 октября 2026). Раньше смерти и разговора:
+        // убитый с одного удара и житель в разговоре с другим участником
+        // тоже зовут стражу (проверяющий 31 октября 2026).
+        if (auto* hb = reg.get<combat::HitBy>(e); hb && hb->fresh) {
+            hb->fresh = false;
+            if (const ecs::Entity by = liveParticipant(reg, who, hb->source); by.valid())
+                answerAssault(world, reg, e, *ai, def, *tag, pos, by, settlements,
+                              ai->state != NpcAI::Dead && hp->current > 0.f);
+        }
+
         // Смерть
         if (ai->state == NpcAI::Dead || hp->current <= 0.f) {
             ai->state = NpcAI::Dead;
@@ -448,14 +592,28 @@ void updateNpcs(world::ChunkManager& world,
             continue;
         }
 
+        // Чанк под жителем не построен — мир о нём знает «камень до
+        // потолка», и шаг по нему поднимал тело над крышами (NPC-007).
+        // Житель ждёт, как тело игрока.
+        if (!world.isReadyAt((i32)std::floor(tf->position.x), (i32)std::floor(tf->position.z))) {
+            vel->linear = glm::vec3(0.f);
+            continue;
+        }
+
         // Диалог — NPC стоит, но всё равно падает, если под ним
         // разобрали пол: гравитацию ведёт общий шаг в конце кадра.
-        if (ai->inDialogue) {
+        // «В разговоре» — пока хоть один участник с ним говорит
+        // (NPC-001): закрыли разговор все — житель живёт дальше.
+        if (inDialogue(reg, who, e)) {
             vel->linear.x *= std::exp(-8.f * dt);
             vel->linear.z *= std::exp(-8.f * dt);
             physics::stepCreature(world, ai->motion, tf->position, vel->linear,
                                   body, dt, false);
             continue;
+        }
+        if (ai->state == NpcAI::Talk) {
+            ai->state = NpcAI::Idle;
+            ai->stateTime = 0.f;
         }
 
         // ---- Угроза деревне ----
@@ -466,7 +624,7 @@ void updateNpcs(world::ChunkManager& world,
         // Теперь осмотр идёт ВСЕГДА, два раза в секунду.
         if (def.defender && def.aggroRange > 0.f && ai->scanCooldown <= 0.f) {
             ai->scanCooldown = 0.5f;
-            const ecs::Entity enemy = findGuardTarget(reg, who, def,
+            const ecs::Entity enemy = findGuardTarget(reg, who, def, *ai,
                                                       pos, ai->homePos,
                                                       def.aggroRange);
             // Увидеть врага надо ГЛАЗАМИ: сквозь стену дома тварь
@@ -518,7 +676,15 @@ void updateNpcs(world::ChunkManager& world,
             for (const sim::ParticipantView& p : who) {
                 if (!p.entity.valid()) continue;
                 auto* rep = reg.get<factions::Reputation>(p.entity);
-                if (!rep || factions::modifiersFor(rep->tier(def.faction)).talksToPlayer)
+                // И того, у кого отметка «напал» у этой деревни (NPC-008), —
+                // кроме старосты: у него вину заглаживают.
+                const bool marked = tag->id != NPC_QUEST_GIVER && assaultMark(*tag, p.entity);
+                // Раздатчик при «Враждебны» говорит ради искупления
+                // (SETL-001) — и не отходит: иначе за ним пришлось бы
+                // гнаться (проверяющий, 31 октября 2026).
+                const bool redeems = rep && givesQuests(tag->id) &&
+                                     rep->tier(def.faction) == factions::ReputationTier::Hostile;
+                if (!marked && (!rep || redeems || factions::modifiersFor(rep->tier(def.faction)).talksToPlayer))
                     continue;
                 auto* ptf = reg.get<Transform>(p.entity);
                 if (!ptf) continue;
@@ -544,6 +710,7 @@ void updateNpcs(world::ChunkManager& world,
         {
             if (threatNear(reg, pos, 10.f).valid()) {
                 ai->state = NpcAI::Flee;
+                ai->fleeFrom = 0;   // от твари, а не от участника
                 ai->gathering = false;
                 ai->stateTime = 0.f;
             }
@@ -802,6 +969,17 @@ void updateNpcs(world::ChunkManager& world,
             glm::vec3 from = nearest ? nearest->position : pos;
             if (const ecs::Entity th = threatNear(reg, pos, 14.f); th.valid())
                 if (auto* ttf = reg.get<Transform>(th)) from = ttf->position;
+            // Раненый — от ударившего, пока тот рядом (NPC-008).
+            bool attackerNear = false;
+            if (const ecs::Entity by = liveParticipant(reg, who, ai->fleeFrom); by.valid())
+                if (const auto* btf = reg.get<Transform>(by)) {
+                    glm::vec3 d = btf->position - pos;
+                    d.y = 0.f;
+                    if (glm::dot(d, d) < FLEE_KEEP * FLEE_KEEP) {
+                        from = btf->position;
+                        attackerNear = true;
+                    }
+                }
 
             glm::vec3 away = pos - from;
             away.y = 0.f;
@@ -810,9 +988,10 @@ void updateNpcs(world::ChunkManager& world,
             vel->linear.x = away.x * def.moveSpeed * 1.5f;
             vel->linear.z = away.z * def.moveSpeed * 1.5f;
 
-            if (ai->stateTime > 6.f && !threatNear(reg, pos, 12.f).valid()) {
+            if (ai->stateTime > 6.f && !attackerNear && !threatNear(reg, pos, 12.f).valid()) {
                 ai->state = NpcAI::Idle;
                 ai->stateTime = 0.f;
+                ai->fleeFrom = 0;
             }
             break;
         }

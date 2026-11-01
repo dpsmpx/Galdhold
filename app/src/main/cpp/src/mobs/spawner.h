@@ -119,17 +119,26 @@ public:
     f32 spawnRadius() const   { return SPAWN_RADIUS * (wide_ ? (f32)WIDE_SCALE : 1.f); }
     f32 despawnRadius() const { return DESPAWN_RADIUS * (wide_ ? (f32)WIDE_SCALE : 1.f); }
     u32 maxMobsTotal() const  { return MAX_MOBS_TOTAL * (wide_ ? WIDE_SCALE * WIDE_SCALE : 1u); }
-    /// Предел тварей на чанк (в логове и Чёрном лесу — свой): от
-    /// настроек не зависит (DECISIONS.md, Р23).
+    /// Предел тварей на чанк (в логове и Чёрном лесу — свой), у мирных
+    /// и враждебных — у каждых свой такой: от настроек не зависит
+    /// (DECISIONS.md, Р23).
     static constexpr u32 perChunkCap(bool lair) {
         return lair ? MAX_MOBS_PER_LAIR_CHUNK : MAX_MOBS_PER_CHUNK;
     }
-    /// Больше всего тварей, поставленных в одном чанке вокруг участников
-    /// (счёт спавна, а не кто где сейчас): густоту проверяют им.
+    /// Больше всего мест одного рода (мирные или враждебные), занятых в
+    /// одном чанке вокруг участников: живые и отдыхающие. Густоту
+    /// проверяют им.
     u32 maxSpawnedInChunk() const {
         u32 m = 0;
-        for (const auto& kv : perChunk_) m = std::max<u32>(m, kv.second);
+        for (const auto& kv : places_)
+            for (u32 c = 0; c < PLACE_KINDS; ++c) m = std::max<u32>(m, kv.second.taken(c));
         return m;
+    }
+    /// Живых тварей обычного появления, у которых дом — чанк `c`, рода
+    /// `hostile` (для проверок).
+    u32 aliveInChunk(world::ChunkCoord c, bool hostile) const {
+        const auto it = places_.find(c);
+        return it == places_.end() ? 0u : it->second.alive[hostile ? 1 : 0];
     }
 
     /// ---- Боссы ----
@@ -327,8 +336,33 @@ private:
     void raiseBossHelpers(world::ChunkManager& world, ecs::Registry& reg, u64 worldSeed);
     f32 garrisonTimer_ = 0.f;
 
-    /// Track per-chunk mob count (координаты чанка → счётчик)
-    std::unordered_map<world::ChunkCoord, u8, world::ChunkCoordHash> perChunk_;
+    /// Места тварей обычного появления по чанкам (COMBAT-001; решение
+    /// автора 31 октября 2026): предел — по живым, у мирных [0] и
+    /// враждебных [1] раздельно, чтобы дневной скот не занимал ночных
+    /// мест. Место павшей твари отдыхает (resting) до ближайшей смены
+    /// дня и ночи: перебитое стоит пустым, но не навсегда, и фермы
+    /// опыта нет. Место ушедшей (деспавн) свободно сразу — уточнение
+    /// автора того же дня: иначе без «Шире живой мир» ушедший и
+    /// вернувшийся находил бы пустоту, а с ним — тех же тварей (Р23).
+    /// В сохранение не идёт: новый мир и загрузка — новый спавнер.
+    static constexpr u32 PLACE_KINDS = 2;
+    struct Places {
+        u8 alive[PLACE_KINDS]   = { 0, 0 };
+        u8 resting[PLACE_KINDS] = { 0, 0 };
+        u32 taken(u32 c) const { return (u32)alive[c] + resting[c]; }
+    };
+    std::unordered_map<world::ChunkCoord, Places, world::ChunkCoordHash> places_;
+    /// Дом каждой твари обычного появления: чанк и род места.
+    struct Home { world::ChunkCoord chunk; u8 kind; };
+    std::unordered_map<u64, Home> homeOf_;
+    /// Ночь ли была на прошлом вопросе: −1 — ещё не спрашивали.
+    i8 nightWas_ = -1;
+    /// Тварь больше не в мире: пала (`rest` — место отдыхает) или ушла
+    /// деспавном (место свободно сразу).
+    void vacate(u64 key, bool rest);
+    /// Павших и пропавших из реестра — в отдых; смена дня и ночи —
+    /// все отдыхающие места свободны.
+    void watchPlaces(ecs::Registry& reg, const world::DayCycle& day);
 
 
     /// Ставит боссов в подземельях рядом с игроком. Босс появляется

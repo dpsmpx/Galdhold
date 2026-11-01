@@ -107,11 +107,14 @@ u32 defendPackSize() {
 }
 
 bool tickErrands(ecs::Registry& reg, world::ChunkManager& world,
-                 const sim::ParticipantView& who, sim::Participants all, f32 dt) {
+                 const sim::ParticipantView& who, sim::Participants all, f32 dt,
+                 std::vector<LostQuest>* lost) {
     auto* log = reg.get<QuestLog>(who.entity);
     if (!log) return false;
     auto* settlements = reg.service<settlement::Settlements>();
     bool changed = false;
+    // Проваленные уходят из журнала после обхода: обход идёт по нему.
+    std::vector<ecs::Entity> failed;
 
     for (ecs::Entity qe : log->activeQuests) {
         Quest* q = reg.get<Quest>(qe);
@@ -126,10 +129,10 @@ bool tickErrands(ecs::Registry& reg, world::ChunkManager& world,
         const ecs::Entity worker = deliver ? ecs::Entity{} : residentEntity(reg, q->partnerKey);
         const ecs::Health* hp = worker.valid() ? reg.get<ecs::Health>(worker) : nullptr;
         if ((home && (!r || !r->alive)) || (hp && hp->current <= 0.f)) {
-            q->state = QuestState::Failed;
             releaseWorker(reg, worker);
             changed = true;
             LOGI("Quest failed: %s — житель погиб", questTitle(*q).c_str());
+            failed.push_back(qe);
             continue;
         }
         if (deliver) continue;
@@ -199,7 +202,13 @@ bool tickErrands(ecs::Registry& reg, world::ChunkManager& world,
             changed = true;
         }
     }
+    for (const ecs::Entity qe : failed) failQuest(reg, *log, qe, LostWhy::PartnerDied, lost);
     return changed;
+}
+
+void releaseErrandWorker(ecs::Registry& reg, const Quest& q) {
+    if (q.tmpl.type != QuestType::Defend || q.partnerKey == 0) return;
+    releaseWorker(reg, residentEntity(reg, q.partnerKey));
 }
 
 } // namespace quests

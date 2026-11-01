@@ -2575,16 +2575,21 @@ void testLostGoldMarkOnScreen() {
         reg, glm::vec3(0.f, 64.f, -20.f), coins);
 
     const u32 decaying = ringVerts();
+    // Ждущее, но не узелок (добыча босса, клад) — указателя нет: он
+    // ведёт к своему узелку смерти (INTEG-005).
     if (auto* p = reg.get<items::ItemPickup>(e)) p->waits = true;
+    const u32 waitingLoot = ringVerts();
+    if (auto* p = reg.get<items::ItemPickup>(e)) p->deathOf = reg.stableId(pl.entity());
     const u32 waitingFar = ringVerts();
 
     char m[160];
     std::snprintf(m, sizeof(m),
-                  "вершин в кольце: пусто %u, истлевающее %u, ждущее %u",
-                  quiet, decaying, waitingFar);
+                  "вершин в кольце: пусто %u, истлевающее %u, ждущая добыча %u, узелок %u",
+                  quiet, decaying, waitingLoot, waitingFar);
     check(true, m);
     check(decaying == quiet, "истлевающий предмет указателя не даёт");
-    check(waitingFar > quiet, "а оставленное на месте гибели — даёт");
+    check(waitingLoot == quiet, "ждущая добыча — тоже: указатель — к узелку");
+    check(waitingFar > quiet, "а свой узелок на месте гибели — даёт");
 
     // Пришёл — указатель гаснет: узелок виден глазами.
     if (auto* tf = reg.get<ecs::Transform>(e))
@@ -4482,9 +4487,10 @@ void testGraphicsCostSquares() {
     rig.frame();
 
     // Цена — у всего, что меняет нагрузку; без неё — личное без цены и
-    // то, что само набор других.
+    // то, что само набор других. Предел кадров — личный потолок, как
+    // синхронизация (В10, Р15).
     using R = ui::GfxRow;
-    const R noCost[] = { R::Preset, R::AutoTune, R::Vsync, R::Brightness, R::DynamicRes,
+    const R noCost[] = { R::Preset, R::AutoTune, R::Vsync, R::FpsLimit, R::Brightness, R::DynamicRes,
                          R::HeavyLoad, R::HeavyVoice };
     bool costs = true;
     for (u32 r = 0; r < (u32)R::Count; ++r) {
@@ -8798,6 +8804,34 @@ void testRussianTextIsActuallyDrawn() {
             check(false, msg);
         }
     check(dupes == 0, "разные буквы выглядят по-разному");
+
+    // Кратка Й стоит отдельно от тела: чертой во всю ширину она
+    // сливалась со столбами в дугу, и «ЗАДАНИЙ» читалось как «ЗАДАНИЯ»
+    // (VIS-001). Отдельно — ни точки тела под ней, ни наискось.
+    {
+        const int gi = ui::glyphIndex(0x419) - ui::FONT_COUNT;
+        const u8 mark = ui::FONT_CYR[gi][0];
+        const u8 near = (u8)((mark | (mark << 1) | (mark >> 1)) & 0x1F);
+        check(mark != 0 && (near & ui::FONT_CYR[gi][1]) == 0, "кратка Й отдельно от тела");
+    }
+
+    // Каждую букву алфавита можно набрать: без Ъ на клавиатуре не
+    // набрать «подъём» (VIS-002).
+    {
+        int missing = 0;
+        for (u32 cp = 0x410; cp <= 0x42F; ++cp) {
+            bool found = false;
+            for (u32 r = 0; r < ui::keyRowCount(ui::KeyPage::Cyrillic) && !found; ++r)
+                for (u32 c = 0; c < ui::keysInRow(ui::KeyPage::Cyrillic, r) && !found; ++c)
+                    found = ui::keyAt(ui::KeyPage::Cyrillic, r, c) == cp;
+            if (found) continue;
+            ++missing;
+            char msg[96];
+            std::snprintf(msg, sizeof(msg), "буквы U+%04X нет на клавиатуре", (unsigned)cp);
+            check(false, msg);
+        }
+        check(missing == 0, "на русской клавиатуре все 32 буквы А..Я");
+    }
 
     // ---- 5. Ширина считается в символах ----
     {

@@ -34,6 +34,9 @@ constexpr Weight WEIGHTS[(u32)MemoryKind::Count] = {
     // Добрая весть помнится не дольше беды: месяц говорят, потом
     // забывают. Слабее убийства своего, сильнее пропавшего каравана.
     { 50,  30 },   // BossSlain
+    // Новый староста или торговец — заметная весть, но слабее гибели,
+    // из-за которой он им стал: та помнится сама.
+    { 45,  20 },   // TookOver
 };
 
 /// Во сколько раз связь усиливает событие.
@@ -139,6 +142,9 @@ Memory recall(const Settlement& s, u64 key, u64 today) {
                 break;
             case EventType::BossSlain:
                 consider(MemoryKind::BossSlain, Bond::None, e.day, 0, e.id);
+                break;
+            case EventType::Inherited:
+                consider(MemoryKind::TookOver, bondOf(s, key, e.target), e.day, e.target, e.id);
                 break;
             case EventType::SiteExhausted: {
                 // Опустело место его работы — это о нём самом.

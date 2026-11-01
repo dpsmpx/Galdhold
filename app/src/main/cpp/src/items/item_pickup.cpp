@@ -3,6 +3,7 @@
  * @brief Предметы: определения, инвентарь, лут, подбор, использование.
  */
 #include "item_pickup.h"
+#include "../world/voxel_world.h"
 #include "currency.h"
 #include "../quests/quest.h"
 #include "../audio/audio_events.h"
@@ -155,10 +156,29 @@ void updatePickups(world::ChunkManager& world,
             }
         }
 
+        // Чанк под предметом не построен — мир о нём знает одно «камень
+        // до потолка», и падение шло бы против него вверх: узелок, клад и
+        // добыча босса, восстановленные вдали от игрока, всплывали к
+        // потолку мира (аудит AA-готовности, WRT-004). Ждёт, как ждёт
+        // тело игрока.
+        const bool groundReady = world.isReadyAt((i32)std::floor(tf->position.x),
+                                                 (i32)std::floor(tf->position.z));
+        if (!pulled && !groundReady) v->linear = glm::vec3(0.f);
+
+        // Лежащий пересматривает опору — по очереди, не каждый такт: блок
+        // под ним выкопали — падает, а не висит в воздухе (WRT-004).
+        if (!pulled && groundReady && p->onGround && ((reg.sim().tick + e.id) % 15u) == 0u) {
+            world::VoxelReader rd(world);
+            const u16 below = rd.at((i32)std::floor(tf->position.x),
+                                    (i32)std::floor(tf->position.y - 0.05f),
+                                    (i32)std::floor(tf->position.z));
+            if (!world::blocks().isSolid(below)) p->onGround = false;
+        }
+
         // ============================================================
         // Phase 15: физика с raycast-коллизией против вокселей
         // ============================================================
-        if (!pulled && !p->onGround) {
+        if (!pulled && groundReady && !p->onGround) {
             // Гравитация
             p->velocity.y -= 20.f * dt;
 
@@ -169,6 +189,15 @@ void updatePickups(world::ChunkManager& world,
             if (stepLen > 1e-5f) {
                 glm::vec3 dir = step / stepLen;
                 auto vhit = physics::raycastVoxels(world, tf->position, dir, stepLen);
+                // Луч начат внутри твёрдого (на предмет поставили блок) —
+                // стоит, а не ползёт на сотую блока против движения каждый
+                // такт (WRT-004).
+                if (vhit.hit && vhit.distance <= 0.f && vhit.normal == glm::ivec3(0)) {
+                    p->velocity = glm::vec3(0.f);
+                    p->onGround = true;
+                    v->linear = p->velocity;
+                    continue;
+                }
                 if (vhit.hit) {
                     // Подошли к блоку. Определяем, это пол или стена.
                     // Верхняя грань, на которую предмет опускается, — пол,

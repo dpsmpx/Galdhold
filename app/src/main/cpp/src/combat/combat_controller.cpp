@@ -106,17 +106,36 @@ f32 applyHits(ecs::Registry& reg,
             out.didAmbush  = true;
         }
 
-        const f32 dmgMain = applyDamage(reg, h.entity, enchThis.primary);
+        DamageOutcome mainOutcome;
+        const f32 dmgMain = applyDamage(reg, h.entity, enchThis.primary, &mainOutcome);
         total += dmgMain;
 
-        if (enchThis.secondary.amount > 0.f ||
+        // Отбитый парированием или пролетевший мимо удар добавочного не
+        // несёт: защиту и уворот решает основной, один раз
+        // (проверяющий, 31 октября 2026).
+        if (!mainOutcome.parried && !mainOutcome.dodged &&
+            (enchThis.secondary.amount > 0.f ||
             enchThis.secondary.burnTime > 0.f ||
             enchThis.secondary.poisonTime > 0.f ||
             enchThis.secondary.slowDuration > 0.f ||
-            enchThis.secondary.stunDuration > 0.f)
+            enchThis.secondary.stunDuration > 0.f))
         {
-            const f32 dmgSec = applyDamage(reg, h.entity, enchThis.secondary);
-            total += dmgSec;
+            // Попал основной — добавочный идёт следом, мимо его
+            // неуязвимости (COMBAT-013); не ранил (неуязвимость, блок в
+            // ноль) — по общим правилам неуязвимости (поджог и яд
+            // проходят), но без второй защиты и уворота.
+            // Кто бьёт — и у добавочного: добив цель, он даёт опыт, счёт
+            // задания и репутацию бьющему, как основной (проверяющий,
+            // 31 октября 2026).
+            DamageInstance sec = enchThis.secondary;
+            sec.sourceEntity = (u32)attacker;
+            sec.targetEntity = (u32)h.entity;
+            sec.followUp = dmgMain > 0.f;
+            sec.defended = true;
+            // В итог — только основной: прибавку Резонанса решает он, как
+            // у снаряда (COMBAT-002), а добавочный, прошедший
+            // неуязвимость поджогом, удара не делает.
+            applyDamage(reg, h.entity, sec);
         }
 
         if (enchResult.lifestealFraction > 0.f && dmgMain > 0.f) {
@@ -181,6 +200,7 @@ void updateCombat(world::ChunkManager& world,
     if (res) {
         res->holdBonus = derived.resonanceHold;
         res->update(dt);
+        res->holdWeapon(weapon->weaponId);
     }
 
     DamageInstance base{};
@@ -293,12 +313,16 @@ void updateCombat(world::ChunkManager& world,
                               hits);
 
                 if (!hits.empty()) {
-                    applyHits(reg, entity, Faction::of(reg, entity),
-                              hits, def, enchResult,
-                              damageMult, knockbackMult,
-                              critChance, critMult, out);
+                    const f32 dealt = applyHits(reg, entity, Faction::of(reg, entity),
+                                                hits, def, enchResult,
+                                                damageMult, knockbackMult,
+                                                critChance, critMult, out);
                     out.didMeleeHit = true;
-                    if (res) res->onHit(false, derived.resonanceGainMult);
+                    // Прибавка — когда удар что-то сделал (COMBAT-002).
+                    if (res) {
+                        if (dealt > 0.f) res->onHit(false, derived.resonanceGainMult);
+                        else             res->onMiss();
+                    }
                 } else {
                     if (res) res->onMiss();
                 }
@@ -364,11 +388,14 @@ void updateCombat(world::ChunkManager& world,
                            entity,
                            hits);
                 if (!hits.empty()) {
-                    applyHits(reg, entity, Faction::of(reg, entity),
-                              hits, def, enchResult,
-                              damageMult, knockbackMult,
-                              critChance, critMult, out);
-                    if (res) res->onHit(false, derived.resonanceGainMult);
+                    const f32 dealt = applyHits(reg, entity, Faction::of(reg, entity),
+                                                hits, def, enchResult,
+                                                damageMult, knockbackMult,
+                                                critChance, critMult, out);
+                    if (res) {
+                        if (dealt > 0.f) res->onHit(false, derived.resonanceGainMult);
+                        else             res->onMiss();
+                    }
                 } else {
                     if (res) res->onMiss();
                 }

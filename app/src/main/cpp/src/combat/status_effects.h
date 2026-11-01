@@ -22,9 +22,17 @@ void applyStatuses(StatusEffects& se, const DamageInstance& dmg);
 /// Функция НЕ модифицирует Velocity/AIAgent — она только
 /// уменьшает Health и наполняет StatusEffects. Движение
 /// учитывает статусы в собственных апдейтах (Phase 15).
+/// Как прошёл удар — бьющему, у которого за основным идёт добавочный:
+/// отбитый парированием или увернувшийся удар добавочного не несёт.
+struct DamageOutcome {
+    bool parried = false;
+    bool dodged  = false;
+};
+
 f32 applyDamage(ecs::Registry& reg,
                 ecs::Entity target,
-                const DamageInstance& dmg);
+                const DamageInstance& dmg,
+                DamageOutcome* outcome = nullptr);
 
 /// Покадровое обновление статусов: DoT (burn, poison),
 /// уменьшение таймеров, визуальная вспышка.

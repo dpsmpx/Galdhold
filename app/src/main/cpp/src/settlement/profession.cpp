@@ -116,8 +116,19 @@ bool ProfessionRegistry::load(const platform::Assets& assets, data::Errors& err)
         d.outputs = stockList(t, "outputs", err);
         if (d.outputs.empty() && (d.site != SiteKind::None || !d.inputs.empty()))
             t.fail(err, "outputs", "есть место или входы — должно быть и что приносит");
+        for (data::Table& e : t.tables("also", err)) {
+            ProfessionDef::Work w;
+            w.inputs  = stockList(e, "inputs", err);
+            w.outputs = stockList(e, "outputs", err);
+            if (w.outputs.empty()) e.fail(err, "outputs", "запасная работа — что приносит");
+            e.finish(err);
+            if (!w.outputs.empty()) d.also.push_back(std::move(w));
+        }
+        if (!d.also.empty() && d.outputs.empty())
+            t.fail(err, "also", "запасные работы — у профессии с основной (outputs)");
         d.deals = itemList(t, "deals", err);
         d.buys  = itemList(t, "buys", err);
+        d.uses  = itemList(t, "uses", err);
         d.eveningShift = t.boolean("evening_shift", false, err);
         for (data::Table& e : t.tables("wares", err)) {
             ProfessionDef::Ware w;

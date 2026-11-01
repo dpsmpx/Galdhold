@@ -36,9 +36,7 @@ void applyStatuses(StatusEffects& se, const DamageInstance& dmg) {
         se.slowAmount = std::max(se.slowAmount, dmg.slowAmount);
     }
 
-    if (dmg.stunDuration > 0.f) {
-        se.stunTime = std::max(se.stunTime, dmg.stunDuration);
-    }
+    se.stun(dmg.stunDuration);
 
     if (dmg.poisonTime > 0.f) {
         se.poisonTime = std::max(se.poisonTime, dmg.poisonTime);
@@ -106,8 +104,12 @@ static void killTarget(ecs::Registry& reg, ecs::Entity target,
                        u32 killerEntity)
 {
     auto* agent = reg.get<ecs::AIAgent>(target);
-    const bool alreadyDead = agent && agent->state == ecs::AIAgent::Dead;
+    // Павший — по общей отметке (Slain), а не по состоянию ИИ: оно есть
+    // только у тварей, и житель без него «умирал» каждый такт горения.
+    const bool alreadyDead = reg.has<Slain>(target) ||
+                             (agent && agent->state == ecs::AIAgent::Dead);
     if (agent) agent->state = ecs::AIAgent::Dead;
+    reg.add(target, Slain{});
 
     // Умереть можно ОДИН раз, и всё, что ниже, полагается один раз.
     //
@@ -141,11 +143,15 @@ static void killTarget(ecs::Registry& reg, ecs::Entity target,
     onTargetDeath(reg, target, killerEntity);
 }
 
-f32 applyDamage(ecs::Registry& reg, ecs::Entity target, const DamageInstance& dmg) {
+f32 applyDamage(ecs::Registry& reg, ecs::Entity target, const DamageInstance& dmg,
+                DamageOutcome* outcome) {
     auto* h = reg.get<ecs::Health>(target);
     if (!h) return 0.f;
+    // По павшему не проходит ничего: тело лежит, но это уже не цель
+    // (INTEG-004).
+    if (reg.has<Slain>(target)) return 0.f;
 
-    if (h->invulnTime > 0.f) {
+    if (h->invulnTime > 0.f && !dmg.followUp) {
         if (dmg.burnTime <= 0.f && dmg.poisonTime <= 0.f) {
             return 0.f;
         }
@@ -165,12 +171,15 @@ f32 applyDamage(ecs::Registry& reg, ecs::Entity target, const DamageInstance& dm
     // проходят — укус, принятый на клинок, всё равно остаётся
     // укусом.
     DamageInstance incoming = dmg;
-    if (resolveGuard(reg, target, incoming) == GuardResult::Parried)
+    const bool defended = incoming.followUp || incoming.defended;
+    if (!defended && resolveGuard(reg, target, incoming) == GuardResult::Parried) {
+        if (outcome) outcome->parried = true;
         return 0.f;
+    }
 
     // Уклонение
     bool dodged = false;
-    if (incoming.sourceEntity != 0) {
+    if (incoming.sourceEntity != 0 && !defended) {
         const auto& derived = progression::derivedOf(reg, target);
         // Ключ — цель, такт и кто бьёт: от двух ударов в один такт
         // уклоняются независимо.
@@ -182,6 +191,7 @@ f32 applyDamage(ecs::Registry& reg, ecs::Entity target, const DamageInstance& dm
     }
 
     if (dodged) {
+        if (outcome) outcome->dodged = true;
         if (auto* tf = reg.get<ecs::Transform>(target)) {
             glm::vec3 pos = tf->position + glm::vec3(0.f, 0.9f, 0.f);
             spawnHitFx(reg, pos, 0xA0A0A0FF, 0.10f, 0.40f, 0.12f);
@@ -220,7 +230,7 @@ f32 applyDamage(ecs::Registry& reg, ecs::Entity target, const DamageInstance& dm
         // тик яда или горения: иначе десять секунд отравы стоили бы
         // шлему больше, чем схватка. Сумка есть только у игрока; о
         // поломке ему скажет Player (watchArmor).
-        if (incoming.sourceEntity != 0)
+        if (incoming.sourceEntity != 0 && !incoming.followUp)
             if (auto* inv = reg.get<items::Inventory>(target)) inv->wearArmor();
     }
 
@@ -244,6 +254,9 @@ f32 applyDamage(ecs::Registry& reg, ecs::Entity target, const DamageInstance& dm
         // обзор узкий, и удар со спины иначе читается только по
         // убывающей полоске здоровья.
         noticeHurt(reg, target, incoming.sourceEntity, final);
+        // Жителю — кто ударил: ответ деревни решает её ИИ (NPC-008).
+        if (incoming.sourceEntity != 0 && reg.has<npc::NpcTag>(target))
+            reg.add(target, HitBy{ incoming.sourceEntity, true });
     }
 
     // Звук попадания и смерти. Эти события были написаны и
@@ -254,11 +267,11 @@ f32 applyDamage(ecs::Registry& reg, ecs::Entity target, const DamageInstance& dm
         const bool isPlayer = reg.has<ecs::PlayerTag>(target);
         if (isPlayer) {
             if (killed) audio::events().playerDeath();
-            else        audio::events().playerHurt();
+            else if (!incoming.followUp) audio::events().playerHurt();
         } else if (reg.has<mobs::MobTag>(target)) {
             if (auto* tf = reg.get<ecs::Transform>(target)) {
                 if (killed) audio::events().mobDeath(tf->position);
-                else        audio::events().mobHurt(tf->position);
+                else if (!incoming.followUp) audio::events().mobHurt(tf->position);
             }
         }
     }
@@ -354,9 +367,16 @@ void tickStatuses(ecs::Registry& reg, f32 dt) {
         }
 
         // --- Stun ---
+        //
+        // Кончилось оглушение — начинается отдых от него (COMBAT-013).
         if (se->stunTime > 0.f) {
             se->stunTime -= dt;
-            if (se->stunTime < 0.f) se->stunTime = 0.f;
+            if (se->stunTime <= 0.f) {
+                se->stunTime = 0.f;
+                se->stunRest = STUN_REST_S;
+            }
+        } else if (se->stunRest > 0.f) {
+            se->stunRest = std::max(0.f, se->stunRest - dt);
         }
 
         // --- Flash ---

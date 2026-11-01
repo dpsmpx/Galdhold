@@ -200,7 +200,7 @@ physics::RayHit Presentation::target() const {
 void Presentation::tick(f32 dt) {
     steerHero(dt);
 
-    // ---- Мир вокруг участников — порядком игры (main.cpp) ----
+    // ---- Мир вокруг участников — порядком игры (game/world_session.cpp) ----
     //
     // Участники — герой и место кадра сценария: мир живёт и там, где
     // идёт кадр, даже если героя в нём нет. У места тела нет — напасть
@@ -240,7 +240,8 @@ void Presentation::steerHero(f32 dt) {
     pilot_.think(*world_, reg_, hero_, beat, now_.local, dt, plan_);
     const player::PlayerCommand& c = plan_.cmd;
 
-    // Дальше — то же, что делает игра с командой игрока (Engine::act).
+    // Дальше — то же, что делает игра с командой игрока
+    // (game::WorldSession, stepBody).
     // Хеш стареет раз в такт, как в игре: без этого он перестроился бы
     // один раз, когда твари ещё не было, и удар её не находил бы.
     hash_.tick();

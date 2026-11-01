@@ -9,6 +9,7 @@
 #include "world/dungeon.h"
 #include "map/known_map.h"
 #include "map/place_words.h"
+#include "world/story_sites.h"
 #include <algorithm>
 #include <deque>
 #include <functional>
@@ -951,15 +952,24 @@ void testSliceAroundStartVillage() {
             world::dungeonEntranceFits(gen, door.x, door.y))
             ++sites;
 
-        // Дорога между деревнями: камень по всей линии между ними.
+        // Дорога между деревнями — у каждого целого среза (на островке
+        // её может не быть): камень по всему её пути. Путь — RoadLink::
+        // path, а не прямая между колодцами: реку шире моста дорога
+        // обходит, и где пройдёт река, решает гидрология всего региона.
         if (v0.exists && v1.exists) {
-            bool road = true;
-            for (i32 i = 1; i < 8; ++i) {
-                const i32 x = v0.center.x + (v1.center.x - v0.center.x) * i / 8;
-                const i32 z = v0.center.z + (v1.center.z - v0.center.z) * i / 8;
-                road &= world::buildingNear(x, z, seed, &gen);
-            }
-            if (road) ++roads;
+            std::vector<world::RoadLink> links;
+            world::roadsFrom(0, 0, seed, &gen, links);
+            std::vector<glm::ivec2> path;
+            for (const world::RoadLink& r : links)
+                if (r.a == nv.cell || r.b == nv.cell) path = r.path;
+            bool road = path.size() >= 2;
+            for (usize sg = 1; road && sg < path.size(); ++sg)
+                for (i32 i = 1; i < 8; ++i) {
+                    const i32 x = path[sg - 1].x + (path[sg].x - path[sg - 1].x) * i / 8;
+                    const i32 z = path[sg - 1].y + (path[sg].y - path[sg - 1].y) * i / 8;
+                    road &= world::buildingNear(x, z, seed, &gen);
+                }
+            if (road && p.complete()) ++roads;
         }
 
         // Места не налезают друг на друга: логово не накрывает ни
@@ -1003,7 +1013,9 @@ void testSliceAroundStartVillage() {
     std::snprintf(m, sizeof(m), "места стоят в мире: %d, дорога между деревнями: %d, "
                   "не налезают друг на друга: %d, в пределах 800 блоков: %d (из %d целых)",
                   sites, roads, apart, close, complete);
-    check(sites == complete && roads == WORLDS && apart >= complete && close == complete, m);
+    // Дорога — у каждого целого среза: на островке её нет по
+    // определению (их — не больше шестнадцатой доли, выше).
+    check(sites == complete && roads == complete && apart >= complete && close == complete, m);
     std::snprintf(m, sizeof(m), "не меньше трёх враждебных видов в срезе: %d из %d; родов логова %zu",
                   kinds3, complete, lairKinds.size());
     check(kinds3 == complete && lairKinds.size() >= 3, m);
@@ -2556,6 +2568,10 @@ void testSwampsAndWitches() {
         jobs::gJobs.start(2);
         world::ChunkManager world(SEED, 1);
         ecs::Registry reg;
+        // Над непостроенным чанком тварь не шагает и не думает
+        // (WRT-004, COMBAT-007): землю под ведьмой строим.
+        check(loadUntilReady(world, { 4.5f, 64.f, 4.5f }, 4, 4),
+              "земля под ведьмой построена");
 
         const auto& def = mobs::mobRegistry().get(mobs::MOB_WITCH);
         const ecs::Entity w = reg.create();
@@ -4345,6 +4361,46 @@ void testFloraOnTheGrid() {
                       render::FLORA_MAX_SCALE - 1.f) < 1e-6f;
         check(one, "вблизи экземпляр не растянут: размер ровно 1");
     }
+}
+
+// ------------------------------------------------------------
+// Цели сюжета — в каждом мире (аудит AA-готовности, LOOP-001;
+// решение автора 31 октября 2026).
+//
+// Главы «Чёрный лес» и «Замок» ищут цель в мире, и в трети миров её
+// не было: замер по ста зёрнам — без леса в 1400 блоках 11, без замка
+// в 3200 — 20. Глава не выдавалась, сюжет вставал молча. Теперь пятно
+// порчи и замок в нём ставит генератор, а мир, где цель всё же не
+// встала, получает следующее зерно (world::storySeed).
+// ------------------------------------------------------------
+void testStoryTargetsInEveryWorld() {
+    group("мир: башня, Чёрный лес и замок сюжета — в каждом мире");
+    world::blocks();
+    constexpr int N = 8;
+    int ready = 0, ring = 0, near = 0, pure = 0;
+    for (int i = 0; i < N; ++i) {
+        const u64 typed = 0x5EED0000ull + (u64)i * 7919ull;
+        const u64 seed = world::storySeed(typed);
+        pure += world::storySeed(typed) == seed;
+        const world::StoryBlight sb = world::storyBlight(seed);
+        ring += std::max(std::abs(sb.cell.x), std::abs(sb.cell.y)) == world::STORY_BLIGHT_RING &&
+                !world::inSliceArea(sb.cell.x, sb.cell.y);
+        world::TerrainGenerator gen(seed);
+        const world::CastleSite c = world::castleAt(sb.cell.x, sb.cell.y, seed, &gen);
+        const bool inBlight = c.exists && gen.biomeAt(c.center.x, c.center.z) == world::Blight;
+        ready += world::storyTargetsReady(seed) && inBlight;
+        // Глава «Чёрный лес» ищет порчу в 1400 блоках от старосты
+        // стартовой деревни, «Замок» — в 3200 (quests/story.cpp).
+        const world::SliceSite& home = world::slicePlan(seed).at(world::SliceRole::StartVillage);
+        const f32 dx = (f32)(c.center.x - home.center.x), dz = (f32)(c.center.z - home.center.z);
+        near += home.exists && c.exists && std::sqrt(dx * dx + dz * dz) < 1360.f;
+    }
+    char m[160];
+    std::snprintf(m, sizeof(m), "башня среза и замок в Чёрном лесу встали: %d из %d миров", ready, N);
+    check(ready == N, m);
+    check(ring == N, "ячейка Чёрного леса сюжета — на кольце за срезом");
+    check(near == N, "Чёрный лес сюжета — в досягаемости главы от стартовой деревни");
+    check(pure == N, "зерно мира с целями — чистая функция набранного зерна");
 }
 
 void testBlightForestAndCastles() {

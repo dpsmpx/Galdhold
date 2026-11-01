@@ -5,6 +5,11 @@
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.
 // ============================================================
 #include "tests_common.h"
+#include "world/features.h"
+#include "content/stable_kinds.h"
+#include "ecs/stable_id.h"
+#include "settlement/settlement.h"
+#include "mobs/spawner.h"
 #include "map/known_map.h"
 #include "map/place_words.h"
 #include <algorithm>
@@ -329,7 +334,7 @@ void testFirstStepsGiveAGoal() {
     // — не выдача, его пропускаем; любое другое присваивание обязано
     // брать итог выдачи.
     {
-        const std::string src = readSource("app/src/main/cpp/src/main.cpp");
+        const std::string src = readSource("app/src/main/cpp/src/game/world_session.cpp");
         if (!src.empty()) {
             usize sets = 0, byOffer = 0, byValid = 0;
             for (usize at = src.find("firstStepsDone_ ="); at != std::string::npos;
@@ -1147,6 +1152,11 @@ void testReputationCanBeLost() {
 
     {
         const glm::vec3 guardPos{ 3.f, 64.f, 0.f };
+        // Над непостроенным чанком житель ждёт (NPC-007): землю под
+        // стражником строим.
+        jobs::gJobs.start(2);
+        check(loadUntilReady(world, guardPos, 3, 0),
+              "земля под стражником построена");
         const ecs::Entity guard = makeNpc(npc::NPC_GUARD, guardPos);
         auto* gai = reg.get<npc::NpcAI>(guard);
         check(gai != nullptr, "стражник создан");
@@ -1165,6 +1175,7 @@ void testReputationCanBeLost() {
             check(gai->guardTarget == (u32)player,
                   "и целью выбирает именно игрока");
         }
+        jobs::gJobs.stop();
     }
 
     // ---- Игрок узнаёт о случившемся ----
@@ -2110,6 +2121,179 @@ void testWholeBagIsOffered() {
 // засчитывался, а проверки звали completeStoryChapter напрямую — и
 // рывок за вторую главу был недостижим.
 // ------------------------------------------------------------
+// ------------------------------------------------------------
+// У задания есть исход (аудит AA-готовности, INTEG-001, QUEST-001).
+//
+// Смерть раздатчика запирала взятое у него навсегда — и главу сюжета
+// со всей цепочкой; глава «подземелье» засчитывалась только ударом
+// взявшего, и хозяин зала, сгоревший в лаве, оставлял её 0 из 1.
+// ------------------------------------------------------------
+void testQuestHasAnOutcome() {
+    group("задание: исход есть — глава сдаётся другому старейшине, поручение погибшего уходит");
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+    npc::npcRegistry();
+    const u64 seed = 21 * 0x2545F4914F6CDD1Dull + 5;
+    world::ChunkManager wd(seed, 1);
+    const world::SlicePlan& plan = world::slicePlan(seed);
+    const world::SliceSite& start = plan.at(world::SliceRole::StartVillage);
+    const glm::ivec3 home = start.center;
+
+    // ---- 1. Глава — любому старейшине ----
+    {
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(home) + glm::vec3(0.5f, 1.f, 0.5f));
+        const ecs::Entity p = pl.entity();
+        auto makeElder = [&](f32 dx) {
+            const ecs::Entity e = reg.create();
+            reg.add(e, ecs::Transform{ glm::vec3(home) + glm::vec3(dx, 1.f, 0.5f) });
+            npc::NpcTag tag; tag.id = npc::NPC_QUEST_GIVER;
+            reg.add(e, tag);
+            reg.add(e, npc::NpcAI{});
+            return e;
+        };
+        const ecs::Entity giver = makeElder(2.5f);
+        const char* root = npc::npcRegistry().get(npc::NPC_QUEST_GIVER).dialogueRoot;
+        auto choose = [&](ecs::Entity who, npc::DialogueAction want) {
+            if (!npc::startDialogue(reg, wd, (u32)p, (u32)who, root)) return false;
+            auto* d = reg.get<npc::ActiveDialogue>(p);
+            for (int step = 0; d && d->active && step < 6; ++step) {
+                const npc::DialogueNode* n = d->findNode(d->currentNodeId);
+                if (!n) break;
+                const npc::DialogueChoice* pick = nullptr;
+                for (const npc::DialogueChoice& c : n->choices)
+                    if (c.action == want) pick = &c;
+                if (pick) {
+                    npc::applyChoice(reg, wd, *d, *pick);
+                    npc::endDialogue(reg, (u32)p);
+                    return true;
+                }
+                const npc::DialogueChoice* next = nullptr;
+                for (const npc::DialogueChoice& c : n->choices)
+                    if (c.action == npc::DialogueAction::None && c.nextNodeId != 0) { next = &c; break; }
+                if (!next) break;
+                npc::applyChoice(reg, wd, *d, *next);
+            }
+            npc::endDialogue(reg, (u32)p);
+            return false;
+        };
+        bool ok = choose(giver, npc::DialogueAction::AcceptQuest);
+        quests::Quest* q = nullptr;
+        if (auto* log = reg.get<quests::QuestLog>(p))
+            for (const ecs::Entity qe : log->activeQuests)
+                if (auto* qq = reg.get<quests::Quest>(qe); qq && qq->isStory()) q = qq;
+        ok = ok && q;
+        if (ok) quests::notifyLocationReached(reg, (u32)p, q->tmpl.targetLocation);
+        ok = ok && q->state == quests::QuestState::Completed;
+        check(ok, "глава взята у раздатчика и выполнена");
+        // Раздатчик пал — его тела больше нет; сдать — другому старейшине.
+        reg.destroy(giver);
+        const ecs::Entity other = makeElder(-2.5f);
+        auto* sp = reg.get<quests::StoryProgress>(p);
+        const u8 before = sp ? sp->chapter : 0;
+        check(ok && choose(other, npc::DialogueAction::CompleteQuest) && sp && sp->chapter == before + 1,
+              "выполненную главу принял другой старейшина — цепочка идёт дальше");
+    }
+
+    // ---- 2. Поручение погибшего раздатчика уходит из журнала ----
+    {
+        ecs::Registry reg;
+        settlement::Settlements all;
+        reg.setService<settlement::Settlements>(&all);
+        settlement::Settlement* v = all.at(wd.generator(), start.cell.x, start.cell.y, seed);
+        check(v != nullptr && !v->residents.empty(), "деревня с жителями");
+        if (!v || v->residents.empty()) return;
+        const u64 giverKey = v->residents.front().key;
+        player::Player pl;
+        pl.init(reg, glm::vec3(home) + glm::vec3(0.5f, 1.f, 0.5f));
+        quests::Quest q{};
+        q.id = 77001;
+        q.state = quests::QuestState::Active;
+        q.tmpl.type = quests::QuestType::Kill;
+        q.tmpl.targetMobId = mobs::MOB_WOLF;
+        q.tmpl.requiredCount = 3;
+        q.giverId = ecs::keyedStableId(content::STABLE_NPC, giverKey);
+        q.villageId = v->id;
+        const ecs::Entity qe = reg.create();
+        reg.add(qe, q);
+        auto* log = reg.get<quests::QuestLog>(pl.entity());
+        check(log && log->addActive(qe), "поручение в журнале");
+        std::vector<quests::LostQuest> lost;
+        check(!quests::resolveGiverFate(reg, pl.entity(), &lost) && lost.empty(),
+              "пока раздатчик жив — поручение на месте");
+        // «Защити» того же раздатчика: отбитое сдают ему, и без него
+        // оно висело бы вечно (проверяющий 31 октября 2026).
+        quests::Quest d = q;
+        d.id = 77003;
+        d.tmpl.type = quests::QuestType::Defend;
+        const ecs::Entity de = reg.create();
+        reg.add(de, d);
+        check(log->addActive(de), "и «защити» от него же");
+        // Выполненное, но не сданное — засчитывается само: награда
+        // приходит (решение автора 31 октября 2026).
+        quests::Quest done = q;
+        done.id = 77004;
+        done.state = quests::QuestState::Completed;
+        done.progress = done.tmpl.requiredCount;
+        done.rewards.gold = 40;
+        const ecs::Entity ce = reg.create();
+        reg.add(ce, done);
+        check(log->addActive(ce), "и выполненное от него же");
+        const u64 goldBefore = pl.wallet() ? pl.wallet()->gold : 0;
+        all.markDead(v->id, giverKey);
+        const bool changed = quests::resolveGiverFate(reg, pl.entity(), &lost);
+        check(changed && lost.size() == 3 && log->activeQuests.empty() && !reg.alive(qe) &&
+              !reg.alive(de) && !reg.alive(ce) && lost[0].why == quests::LostWhy::GiverDied,
+              "раздатчик погиб — поручения ушли из журнала, игроку названо почему");
+        u32 failed = 0, rewarded = 0;
+        for (const quests::Quest& h : log->history) {
+            failed   += h.state == quests::QuestState::Failed;
+            rewarded += h.state == quests::QuestState::TurnedIn && h.id == 77004;
+        }
+        check(failed == 2, "невыполненные легли в историю проваленными");
+        check(rewarded == 1 && lost[2].why == quests::LostWhy::DoneForTheDead &&
+              pl.wallet() && pl.wallet()->gold == goldBefore + 40,
+              "выполненное — засчитано: награда пришла, хоть сдать и некому");
+        reg.setService<settlement::Settlements>(nullptr);
+    }
+
+    // ---- 3. Глава «подземелье» — по месту ----
+    {
+        ecs::Registry reg;
+        mobs::Spawner sp;
+        reg.setService<mobs::Spawner>(&sp);
+        player::Player pl;
+        pl.init(reg, glm::vec3(home) + glm::vec3(0.5f, 1.f, 0.5f));
+        const glm::ivec3 hall{ 3 * world::SUPER_CHUNK_BLOCKS + 40, 20, -2 * world::SUPER_CHUNK_BLOCKS + 40 };
+        u16 boss = 0;
+        for (u16 id = 1; id < 400 && !boss; ++id)
+            if (mobs::mobRegistry().get(id).isBoss) boss = id;
+        check(boss != 0, "босс в реестре есть");
+        quests::Quest q{};
+        q.id = 77002;
+        q.state = quests::QuestState::Active;
+        q.textSource = quests::QuestTextSource::Story;
+        q.tmpl.type = quests::QuestType::Kill;
+        q.tmpl.targetMobId = boss;
+        q.tmpl.requiredCount = 1;
+        q.tmpl.targetLocation = hall;
+        const ecs::Entity qe = reg.create();
+        reg.add(qe, q);
+        reg.get<quests::QuestLog>(pl.entity())->addActive(qe);
+        quests::resolveGiverFate(reg, pl.entity(), nullptr);
+        check(reg.get<quests::Quest>(qe)->state == quests::QuestState::Active,
+              "пока хозяин зала жив — глава взята");
+        // Хозяина добила лава — удар без источника: в спавнере он побеждён.
+        sp.setDefeatedBosses({ mobs::Spawner::siteKey(3, -2) });
+        quests::resolveGiverFate(reg, pl.entity(), nullptr);
+        check(reg.get<quests::Quest>(qe)->state == quests::QuestState::Completed,
+              "хозяин зала пал не от руки взявшего — глава всё равно выполнена");
+        reg.setService<mobs::Spawner>(nullptr);
+    }
+}
+
 void testStoryChainRealPath() {
     group("сюжет: глава берётся, место засчитывается, сдача — у раздатчика");
     world::blocks();

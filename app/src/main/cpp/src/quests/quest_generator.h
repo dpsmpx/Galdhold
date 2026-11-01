@@ -54,6 +54,10 @@ struct QuestGenOptions {
     /// отсюда вещь со склада и получателя, «защити» — работника.
     const settlement::Settlement* village = nullptr;
     u64                 giverKey      = 0;
+
+    /// Задание-искупление: раздатчик при «Враждебны» (SETL-001) —
+    /// репутация за него не меньше factions::REP_REDEMPTION.
+    bool                redemption    = false;
 };
 
 /// Сгенерировать квест. Создаёт ECS-сущность с компонентом Quest

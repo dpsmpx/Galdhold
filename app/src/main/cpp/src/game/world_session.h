@@ -1,0 +1,139 @@
+/**
+ * @file world_session.h
+ * @brief Сеанс мира игры: его состояние и один конвейер такта.
+ *
+ * Мир игры — реестр, чанки, спавнеры, правки, сутки, погода, тайники и
+ * участники — собран здесь, а не в полях окна и рендера. Такт идёт
+ * одним конвейером, `tick`: его зовёт игра (main.cpp, Engine), его же
+ * собирают проверки без окна и без Vulkan (tools/hostcheck), и мир в
+ * проверке идёт ровно тем порядком систем, что в игре (аудит
+ * AA-готовности, RC-01: TEST-001, ARCH-004).
+ *
+ * Тело участника живёт каждый такт — и без команды (ARCH-001; решение
+ * автора 30 октября 2026 «мир не стоит никогда», DECISIONS.md,
+ * история): открытый экран у участника — пустая команда, а не
+ * остановка его физики, дыхания и смерти. Команда несёт только
+ * действия (Р3).
+ *
+ * Интерфейса сеанс не знает: что такт сказал участнику (добыча,
+ * ловушка, тайник, подобранное, итог действия экрана), возвращается
+ * отчётом, а показывает его игра.
+ */
+#pragma once
+#include "../core/types.h"
+#include "../config/playtime.h"
+#include "../combat/spatial_hash.h"
+#include "../ecs/registry.h"
+#include "../items/item_pickup.h"
+#include "../player/player.h"
+#include "../player/player_command.h"
+#include "../player/screen_action.h"
+#include "../quests/quest.h"
+#include "../save/world_delta.h"
+#include "../sim/participants.h"
+#include "../world/chunk_manager.h"
+#include "../world/day_cycle.h"
+#include "../world/hazards.h"
+#include "../world/weather.h"
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace mobs { class Spawner; }
+namespace npc  { class NpcSpawner; }
+
+namespace game {
+
+/// Участник на этот такт: его тело, команда и действия из экранов.
+/// Пустая команда — тело живёт без действий (экран открыт, команда
+/// не пришла).
+struct TickParticipant {
+    player::Player*                   body = nullptr;
+    player::PlayerCommand             command{};
+    std::vector<player::ScreenAction> actions;
+};
+
+/// Что такт сказал участнику: показывает игра, мир не ждёт.
+struct ParticipantReport {
+    ecs::Entity                         who{};
+    /// Тело обновилось в этом такте: чанк под ним построен. Пока нет —
+    /// флаги тела (смерть, уровень, деревня) прошлые, и говорить о них
+    /// нечего.
+    bool                                bodyUpdated = false;
+    player::MineEvents                  mine{};
+    std::vector<player::ScreenOutcome>  outcomes;
+    /// Урон ловушки за такт; 0 — не наступил.
+    f32                                 trapHurt = 0.f;
+    /// Докопался до тайника.
+    bool                                treasure = false;
+    std::vector<items::PickedUp>        pickups;
+    /// Поручения, ушедшие из журнала без сдачи: проваленные — погиб
+    /// раздатчик (INTEG-001), получатель или работник; засчитанные сами
+    /// — раздатчик погиб, а дело сделано (LostWhy::DoneForTheDead).
+    std::vector<quests::LostQuest>      questsLost;
+};
+
+struct TickReport {
+    /// По участнику — в порядке TickParticipant.
+    std::vector<ParticipantReport> participants;
+    bool                           dayChanged = false;
+};
+
+class WorldSession {
+public:
+    WorldSession();
+    ~WorldSession();
+    WorldSession(const WorldSession&) = delete;
+    WorldSession& operator=(const WorldSession&) = delete;
+
+    /// Один такт мира: ключи случайности, часы, отрастание и погода,
+    /// тела участников с их командами, действия экранов, затем мир
+    /// вокруг участников. tick — номер такта, dt — его длина. Первый
+    /// участник — хозяин мира: вокруг него погода и первая цель.
+    void tick(u64 tick, f32 dt, std::vector<TickParticipant>& who, TickReport& out);
+
+    /// Участники глазами систем мира — из тел (sim/participants.h).
+    void refreshParticipants(const std::vector<TickParticipant>& who);
+
+    // ---- состояние одного мира ----
+    //
+    // Имена — прежние полей игры: Engine наследует сеанс, и код вокруг
+    // такта их видит как свои.
+    ecs::Registry                          registry;
+    std::unique_ptr<world::ChunkManager>   world;
+    std::unique_ptr<mobs::Spawner>         spawner;
+    std::unique_ptr<hazards::TrapSpawner>  trapSpawner;
+    /// Вскрытые тайники живут рядом с сохранением, а не в спавнере:
+    /// это то, что в мире УЖЕ случилось.
+    hazards::TreasureKeeper                treasures;
+    std::unique_ptr<npc::NpcSpawner>       npcSpawner;
+    save::WorldDeltaStore                  worldDelta;
+    u64                                    worldSeed = 0;
+    world::DayCycle                        dayCycle;
+    /// Погода у мира своя; кадр её показывает (осадки, свет).
+    world::Weather                         weather;
+    config::PlaytimeTracker                playtime;
+    combat::SpatialHash                    spatialHash;
+    /// Участники глазами систем мира: чья сущность и где.
+    std::vector<sim::ParticipantView>      participants_;
+    f32                                    locCheckTimer_ = 0.f;   ///< цели «дойти до места»
+    /// Первая цель уже выдана: выдаётся в мире, когда он вокруг хозяина
+    /// построен, и ровно однажды.
+    bool                                   firstStepsDone_ = false;
+
+private:
+    /// Тело участника и его команда: движение и бой, предмет из пояса,
+    /// установка блока, добыча.
+    void stepBody(player::Player& p, const player::PlayerCommand& c, f32 dt,
+                  ParticipantReport& rep);
+    /// Мир вокруг участников: твари, жители, ловушки, тайники,
+    /// подбор, бой, огонь, развитие, задания.
+    void tickAround(f32 dt, std::vector<TickParticipant>& who, TickReport& out);
+
+    std::vector<save::FloraRegrowth>    regrown_;
+    std::vector<hazards::TreasureFind>  treasureFinds_;
+    std::vector<items::PickedUp>        pickedUp_;
+    std::vector<hazards::WebTear>       webTears_;
+};
+
+} // namespace game

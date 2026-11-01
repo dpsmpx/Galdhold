@@ -82,6 +82,7 @@
 #include "player/player.h"
 #include "player/player_command.h"
 #include "player/screen_action.h"
+#include "game/world_session.h"
 #include "present/presentation.h"
 #include "physics/raycast.h"
 #include "physics/collision.h"
@@ -98,6 +99,7 @@
 #include "world/particles.h"
 #include "combat/focus.h"
 #include "combat/hurt_marks.h"
+#include "world/story_sites.h"
 #include "world/world_spec.h"
 #include "save/save_export.h"
 #include "mobs/mob_ai.h"
@@ -242,7 +244,10 @@ constexpr f32 MENU_ORBIT_PITCH       = -0.30f;
 /// это пустой экран, а не атмосфера.
 constexpr f32 MENU_NIGHT_SHOW_TIME   = 0.30f;
 
-struct Engine final : platform::App {
+/// Игра: окно, кадр, ввод и интерфейс поверх сеанса мира. Состояние
+/// мира и конвейер такта — у game::WorldSession: тот же сеанс собирают
+/// проверки без окна (аудит AA-готовности, RC-01).
+struct Engine final : platform::App, game::WorldSession {
     /// Платформа даёт окно, службы, ассеты и звуковой вывод; живут они
     /// дольше игры.
     explicit Engine(const platform::Host& host)
@@ -279,17 +284,15 @@ struct Engine final : platform::App {
     /// сюда в кадре, такт ставит в очередь и исполняет.
     std::vector<player::ScreenAction>        pendingActions_;
     sim::CommandQueue<player::ScreenAction>  screenActions_;
-    /// Участники глазами систем мира (sim/participants.h): чья
-    /// сущность и где. Пока — один хозяин мира, `player`; гости
-    /// появятся на этапе кооператива, а мир уже живёт вокруг всех из
-    /// списка.
-    std::vector<sim::ParticipantView>      participants_;
+    /// Участники на этот такт (game::TickParticipant) и что такт им
+    /// сказал. Пока — один хозяин мира, `player`; гости появятся на
+    /// этапе кооператива, а мир уже живёт вокруг всех из списка.
+    std::vector<game::TickParticipant>     tickWho_;
+    game::TickReport                       tickReport_;
     std::vector<glm::vec3>                 participantCenters_;
     /// Окно, в которое рисуем, — его даёт платформа.
     platform::Window&                      window_;
     input::TouchInput                      touch;
-    ecs::Registry                          registry;
-    std::unique_ptr<world::ChunkManager>   world;
     std::unique_ptr<render::RenderSystem>  render;
     /// Galdhold в кадре движка: существа, предметы, снаряды, свечение
     /// (render/entity_layer.h). Кадр движка зовёт его в своих местах.
@@ -302,19 +305,8 @@ struct Engine final : platform::App {
     std::vector<render::PointLight>        gameLights_;
     std::unique_ptr<player::Player>        player;
     std::unique_ptr<ui::UiSystem>          ui;
-    std::unique_ptr<mobs::Spawner>         spawner;
-    std::unique_ptr<hazards::TrapSpawner>  trapSpawner;
-    /// Вскрытые тайники живут рядом с сохранением, а не в спавнере:
-    /// это то, что в мире УЖЕ случилось.
-    hazards::TreasureKeeper                treasures;
-    std::vector<hazards::TreasureFind>     treasureFinds_;   ///< кто что нашёл за такт
-    std::unique_ptr<npc::NpcSpawner>       npcSpawner;
 
     save::SaveManager                      saveMgr;
-    save::WorldDeltaStore                  worldDelta;
-    /// Отросшее за такт (WorldDeltaStore::regrow) — буфер, чтобы не
-    /// заводить вектор каждый такт.
-    std::vector<save::FloraRegrowth>       regrown_;
 
     // Phase 14/15: audio
     audio::MusicDirector                   musicDirector;
@@ -323,8 +315,6 @@ struct Engine final : platform::App {
     u32                                    cachedBiome_ = (u32)world::Plains;
     f32                                    footstepTimer = 0.f;
 
-    // Phase 15: spatial hash
-    combat::SpatialHash                    spatialHash;
 
     // ---- Изометрический снимок мира ----
     //
@@ -393,19 +383,6 @@ struct Engine final : platform::App {
     vk::Texture2D                          worldPreviewTex;
     bool                                   previewsDirty_ = true;
 
-    /// Зерно текущего мира. Настоящее значение берётся при входе в
-    /// мир: до него мира нет, а ноль — честное «никакого».
-    u64  worldSeed      = 0;
-
-    /// Игровые сутки: спавн мобов, солнце, цвет неба, ассортимент
-    /// торговцев. Сохраняются вместе с миром.
-    world::DayCycle                        dayCycle;
-
-    /// Погода: циклоны, тучи, осадки, радуга.
-    ///
-    /// Отдельно сохранять её нечего: она выводится из зерна мира и
-    /// времени, а то и другое сейв уже помнит.
-    world::Weather                         weather;
 
     /// Капли и снежинки вокруг игрока.
     world::Precipitation                   precip;
@@ -414,7 +391,6 @@ struct Engine final : platform::App {
     std::vector<render::BoxInstance>       precipInstances;
     std::vector<render::BoxInstance>       particleInstances;
 
-    cfg::PlaytimeTracker playtime;
     f32  autosaveTimer  = 0.f;
 
     u32  lastSaveProfile = 0;
@@ -466,8 +442,10 @@ struct Engine final : platform::App {
     /// Нужен только там, где системного диалога нет вовсе.
     u32 importPick = 0;
 
-    /// В какой слот ляжет мир, который сейчас выбирают.
-    struct ImportTarget { u32 profile = 0; u32 slot = 0; };
+    /// В какой слот ляжет мир, который сейчас выбирают. requested — этот
+    /// запуск сам открыл выбор: файл, пришедший без запроса, никуда не
+    /// ложится (SAVE-014).
+    struct ImportTarget { u32 profile = 0; u32 slot = 0; bool requested = false; };
     ImportTarget importInto{};
 
     /// Профиль слота, который продолжаем при запуске; -1 — начинаем
@@ -551,14 +529,10 @@ struct Engine final : platform::App {
     bool branchHintShown_ = false;
     /// Первая ветка с куста: сказать, что куст срезают лезвием.
     bool bushHintShown_ = false;
-    /// Подобранное за кадр — для строки «+3 Камень».
-    std::vector<items::PickedUp> pickedUp_;
 
     bool running     = false;
     bool initialized = false;
 
-    /// Мир под игроком ещё генерируется — физику держим выключенной.
-    bool waitingForGround = false;
 
     // ------------------------------------------------------------
     // Счётчики редких задач.
@@ -575,20 +549,9 @@ struct Engine final : platform::App {
     // ------------------------------------------------------------
     f32  ambienceTimer_    = 1e9f;   ///< музыкальный контекст, 4 раза в секунду
     f32  loadProgressTimer_= 1e9f;   ///< индикатор загрузки, 4 раза в секунду
-    f32  locCheckTimer_    = 0.f;    ///< цели квестов «дойти до места»
-    /// Первая цель выдана. Без неё первые минуты — лес, пустые руки
-    /// и строка «текущее задание», которой нечего показать.
-    bool firstStepsDone_   = false;
-    /// Последнее конечное положение игрока: к нему возвращаем, если
-    /// физика (или испорченное сохранение) даст NaN/бесконечность.
-    glm::vec3 lastFinitePlayerPos_{ 0.f };
-    bool      haveFinitePlayerPos_ = false;
     i32  cachedHostiles_   = 0;
     i32  cachedAttacking_  = 0;   ///< из них бьют — «бой» для музыки
     bool cachedBossFight_ = false;
-    /// Порванная за такт паутина (hazards::tearWebs и рука игрока) —
-    /// тревога тварям рядом.
-    std::vector<hazards::WebTear> webTears_;
     bool cachedUnderground_= false;
 
     /// Последний известный размер окна. В нём приходят касания и в
@@ -651,14 +614,15 @@ struct Engine final : platform::App {
     void applyFrameRate() {
         pacingRefreshHz_ = window_.refreshRate();
         const cfg::FramePacing p = cfg::framePacing(cfg::settingsConst().graphics.vsync,
-                                                    pacingRefreshHz_);
+                                                    pacingRefreshHz_,
+                                                    cfg::settingsConst().graphics.fpsLimit);
         if (p.vsync != pacing_.vsync || p.capFps != pacing_.capFps ||
             p.targetFps != pacing_.targetFps)
             LOGI("Кадры: синхронизация %s, экран %.0f Гц%s — цель %.0f кадров%s",
                  p.vsync ? "включена" : "выключена", (double)pacingRefreshHz_,
                  pacingRefreshHz_ > 0.f ? "" : " (неизвестно, считаем 60)",
                  (double)p.targetFps,
-                 p.vsync ? ", держит экран" : p.capFps ? ", программный предел" : ", без предела");
+                 p.capFps ? ", программный предел" : p.vsync ? ", держит экран" : ", без предела");
         // Игрок включил синхронизацию на частом экране — автонастройка
         // будет держать его частоту ценой графики, и он должен это знать
         // (решение автора 12 октября 2026, Р15). Первая настройка запуска
@@ -786,9 +750,11 @@ struct Engine final : platform::App {
             lookSession_ = st.graphicsLadderLook;
             const bool continuing = !lookSession_ && save::continueWorld(
                 saveMgr.slots(), st.lastProfile, st.lastSlot, seed);
+            // Новый мир — такой, где цели сюжета встали (LOOP-001,
+            // world::storySeed).
             bootSeed_ = continuing          ? seed
                       : st.graphicsLadderLook ? LADDER_LOOK_SEED
-                                              : world::randomWorldSeed();
+                                              : world::storySeed(world::randomWorldSeed());
             continueSlot = continuing ? (i32)st.lastProfile : -1;
             // Прошлый мир есть, но эта версия его не открывает (другая
             // версия формата или повреждён): новый мир — не молча
@@ -906,8 +872,9 @@ struct Engine final : platform::App {
             // было вовсе, — и файлы перебирались по кругу: игрок
             // клал мир в единственную известную игре папку и жал
             // кнопку, пока не попадётся нужный.
-            importInto = { p, s };
+            importInto = { p, s, true };
             if (services_.openFilePicker()) return;
+            importInto.requested = false;
 
             // Диалога нет (активность без выбора файла) —
             // берём первый файл из общего каталога. Не изящно, зато
@@ -1726,7 +1693,7 @@ struct Engine final : platform::App {
     /// значит однажды забыть в одном из них про спавнеры, и жители
     /// прежнего мира останутся стоять в новом.
     void makeWorld(u64 seed) {
-        haveFinitePlayerPos_ = false;   // точка из прежнего мира не годится
+        if (player) player->haveFinitePos = false;   // точка из прежнего мира не годится
         noFreeSlotTold_ = false;
         // Своего слота у нового мира ещё нет: его даст загрузка, создание
         // или первое сохранение.
@@ -1857,8 +1824,10 @@ struct Engine final : platform::App {
                      u32 profile, u32 slot) {
         // Пустое поле зерна — не ошибка, а «мне всё равно»:
         // именно так мир и создают в первый раз.
-        const u64 seed = !seedText.empty() ? world::seedFromText(seedText.c_str())
-                                           : world::randomWorldSeed();
+        // Мир — такой, где цели сюжета встали: это зерно или следующее
+        // (LOOP-001, решение автора 31 октября 2026; world::storySeed).
+        const u64 seed = world::storySeed(!seedText.empty() ? world::seedFromText(seedText.c_str())
+                                                            : world::randomWorldSeed());
         makeWorld(seed);
 
         if (!name.empty())
@@ -1933,6 +1902,28 @@ struct Engine final : platform::App {
         }
         applyImport(files[importPick % files.size()], p, s);
         ++importPick;
+    }
+
+    /// Ответ системного диалога выбора файла — из потока Java, забирается
+    /// здесь. Отменил выбор — запроса больше нет, и опоздавший ответ уже
+    /// никуда не ляжет. «Ждёт ли» — до того, как забрать: ответ мог
+    /// прийти между двумя вопросами.
+    void pollPicked() {
+        const bool pending = services_.filePickerPending();
+        const std::string picked = services_.takePickedFile();
+        if (!picked.empty()) takePicked(picked);
+        else if (!pending) importInto.requested = false;
+    }
+
+    /// Файл из системного диалога: ложится туда, куда этот запуск его
+    /// просил, — и только раз (SAVE-014).
+    void takePicked(const std::string& file) {
+        if (!importInto.requested) {
+            LOGW("выбор файла: пришёл без запроса — не загружаем");
+            return;
+        }
+        importInto.requested = false;
+        applyImport(file, importInto.profile, importInto.slot);
     }
 
     /// Положить выбранный файл в слот и сказать об этом игроку.
@@ -2054,6 +2045,9 @@ struct Engine final : platform::App {
             // Здоровье из сейва — тоже не событие: трясти камеру за
             // урон прошлой жизни незачем.
             player->resyncImpactBaseline();
+            // И смерть прошлой жизни не переживает загрузку: павший в
+            // последнем такте перед ней встаёт тем, что в сохранении.
+            player->clearDeathState();
             if (ui) {
                 char buf[96];
                 std::snprintf(buf, sizeof(buf), "%s: %s",
@@ -2613,9 +2607,7 @@ struct Engine final : platform::App {
         // Мир из системного диалога выбирают теперь именно отсюда —
         // из списка миров в главном меню.
         {
-            const std::string picked = services_.takePickedFile();
-            if (!picked.empty())
-                applyImport(picked, importInto.profile, importInto.slot);
+            pollPicked();
         }
 
         syncPadButtons(!ui->padButtonsWanted());
@@ -3076,9 +3068,7 @@ struct Engine final : platform::App {
         // и ждёт, пока его заберут. Забираем здесь: игровой цикл —
         // единственное место, где можно трогать сейвы.
         {
-            const std::string picked = services_.takePickedFile();
-            if (!picked.empty())
-                applyImport(picked, importInto.profile, importInto.slot);
+            pollPicked();
         }
 
         const auto& s = cfg::settingsConst();
@@ -3181,225 +3171,38 @@ struct Engine final : platform::App {
     void simTick(u64 tick, f32 dt, bool uiBlockingInput) {
         // Время такта и его систем — в окно отладки (debug/game_metrics.h).
         dbg::Scope tickScope(dbg::SimTickMs);
-        // Ключи случайности этого такта (sim/keyed_random.h): зерно
-        // мира и номер такта — из реестра, чей выбор — у каждой
-        // системы свой.
-        registry.sim() = { worldSeed, tick };
-        // Где всё было до такта: между этим и тем, что станет после,
-        // рисование и смешивает (ecs/interpolation.h).
-        ecs::rememberPositions(registry);
+        // Где был игрок до такта: камера идёт за ним между тактами.
         prevPlayerPos_ = player->controller.state().position;
-
-        dbg::Collector& dm = dbg::metrics();
-        f64 sysT0 = dbg::now();
-        // Время системы такта: от прошлой отметки до этой.
-        auto lap = [&](u32 id) {
-            const f64 t = dbg::now();
-            dm.addAt(id, (f32)((t - sysT0) * 1000.0), t);
-            sysT0 = t;
-        };
-
-        playtime.tick(dt);
-        dayCycle.tick(dt);
-        // Сорванное и срезанное отрастает по часам мира (ROADMAP
-        // 3.4.14): хранилище отпускает правки с вышедшим сроком, и
-        // построенные чанки получают растение назад. Заодно у
-        // хранилища — часы для сроков новых правок этого такта.
-        // Мост мира для сбора жителей — к хранилищу до отрастания: он
-        // говорит, какие правки у колодцев держать после срока (3.4.14,
-        // шаг 8), и после загрузки первый regrow иначе стёр бы их.
-        if (npcSpawner) npcSpawner->attachWorld(*world, &worldDelta);
-        worldDelta.regrow(dayCycle.worldSeconds(), regrown_);
-        for (const save::FloraRegrowth& r : regrown_)
-            world->restoreFlora(r.wx, r.y, r.wz, (world::FloraKind)r.kind, r.variant);
-        weather.update(world->generator(),
-                       player->controller.state().position,
-                       dayCycle.worldSeconds(),
-                       dayCycle.sunElevation(), dt);
-
-        // Ассортимент торговцев сам собой больше не пополняется: прилавок
-        // — вид на склад поселения, а склад пополняют работа жителей и
-        // торговля (trade.h, settlement::advance).
-        if (dayCycle.dayJustChanged())
-            LOGI("Новый игровой день: %u", dayCycle.day());
-
-        // Phase 15: spatial hash стареет по тактам (лениво).
-        spatialHash.tick();
-        lap(dbg::SimWorldMs);
 
         // ---- Ввод → команда → участник (DECISIONS Р3) ----
         //
         // Такт не читает кнопок: ввод этого устройства становится
         // командой хозяина мира, и исполняется команда, а не нажатие.
-        // Пока открыт экран поверх игры, команды нет — игрок стоит,
-        // как стоял и раньше.
-        if (!uiBlockingInput)
-            commands_.push(tick, sim::HOST_PARTICIPANT, sampleLocalCommand());
+        // Пока открыт экран поверх игры, команда пустая: действий нет,
+        // а тело живёт — падает, тонет, умирает сразу (ARCH-001; решение
+        // автора 30 октября 2026 «мир не стоит никогда»).
+        commands_.push(tick, sim::HOST_PARTICIPANT,
+                       uiBlockingInput ? idleLocalCommand() : sampleLocalCommand());
+        tickWho_.resize(1);
+        game::TickParticipant& host = tickWho_[0];
+        host.body = player.get();
+        host.command = idleLocalCommand();
+        host.actions.clear();
         commands_.drain(tick, [&](sim::ParticipantId who, const player::PlayerCommand& c) {
-            if (who == sim::HOST_PARTICIPANT) act(c, dt);
+            if (who == sim::HOST_PARTICIPANT) host.command = c;
         });
-
         // Действия из экранов — той же очередью команд, в том числе
         // пока экран открыт: он для того и открыт.
         for (const player::ScreenAction& a : pendingActions_)
             screenActions_.push(tick, sim::HOST_PARTICIPANT, a);
         pendingActions_.clear();
         screenActions_.drain(tick, [&](sim::ParticipantId who, const player::ScreenAction& a) {
-            if (who != sim::HOST_PARTICIPANT || !player) return;
-            const player::ScreenOutcome o =
-                player::perform({ registry, *world }, *player, a);
-            if (ui) ui->showOutcome(*player, o);
+            if (who == sim::HOST_PARTICIPANT && player) host.actions.push_back(a);
         });
-        lap(dbg::SimPlayerMs);
 
-        // ---- Мир вокруг участников (DECISIONS Р3) ----
-        //
-        // Системы мира не знают, кто из участников сидит за этим
-        // устройством: твари, жители, ловушки, станки и алтари живут
-        // вокруг каждого из списка, подбирает ближайший. Сообщения на
-        // экран — только своему игроку.
-        refreshParticipants();
-        const ecs::Entity self = player->entity();
-
-        sysT0 = dbg::now();   // список участников — копейки, ни к чему не относим
-        // «Шире живой мир» (тяжёлая нагрузка) — настройка этого
-        // устройства: до кооператива хост и игрок — одно.
-        const bool wide = cfg::settingsConst().wideWorld();
-        if (spawner) {
-            spawner->setWide(wide);
-            spawner->update(*world, registry, participants_, dayCycle, worldSeed, dt);
-            mobs::updateMobs(*world, registry, participants_, dt);
-            // Хозяин подземелья пал (ROADMAP 3.2.10, след в мире): весть
-            // — в деревни ячейки зала и восьми соседних; жители о ней
-            // помнят и говорят.
-            for (const mobs::SlainBoss& sb : spawner->takeSlainHalls()) {
-                if (!npcSpawner) continue;
-                const i32 sx = (i32)std::floor((f32)sb.hall.x / (f32)world::SUPER_CHUNK_BLOCKS);
-                const i32 sz = (i32)std::floor((f32)sb.hall.y / (f32)world::SUPER_CHUNK_BLOCKS);
-                for (i32 dz = -1; dz <= 1; ++dz)
-                    for (i32 dx = -1; dx <= 1; ++dx)
-                        npcSpawner->settlements().bossSlain(settlement::settlementId(sx + dx, sz + dz),
-                                                            sb.by, sb.siteKey);
-            }
-        }
-        lap(dbg::SimMobsMs);
-        if (npcSpawner) {
-            // Поселения рядом с участниками живут по часам мира: за
-            // прошедшие сутки едят, работают и голодают (settlement::advance).
-            npcSpawner->settlements().setTime(dayCycle.worldSeconds());
-            npcSpawner->setWide(wide);
-            npcSpawner->update(*world, registry, participants_, worldSeed, dt);
-            npc::updateNpcs(*world, registry, participants_, dayCycle, dt);
-        }
-        lap(dbg::SimNpcsMs);
-        // Ловушки: сперва заводим и перезаряжаем, потом смотрим,
-        // не наступил ли кто. В обратном порядке только что
-        // заведённая ловушка срабатывала бы в тот же кадр, ещё до
-        // того, как игрок её увидит.
-        if (trapSpawner) {
-            trapSpawner->update(*world, registry, participants_, worldSeed, dt);
-            for (const sim::ParticipantView& p : participants_) {
-                const f32 hurt = hazards::tickTraps(registry, p.entity, p.position, dt);
-                if (hurt > 0.f && ui && p.entity == self)
-                    ui->notify(cfg::T(cfg::StrKey::Notif_Trap),
-                               ui::theme::NoticeKind::Danger);
-            }
-
-            // Тайник: докопавшемуся высыпается всё разом. Весть — тому,
-            // кто дошёл.
-            treasureFinds_.clear();
-            if (treasures.update(*world, registry, participants_, worldSeed, &treasureFinds_) > 0 && ui)
-                for (const hazards::TreasureFind& f : treasureFinds_)
-                    if (f.by == self) {
-                        ui->notify(cfg::T(cfg::StrKey::Notif_Treasure),
-                                   ui::theme::NoticeKind::Good);
-                        break;
-                    }
-        }
-
-        lap(dbg::SimHazardsMs);
-
-        // Лежащее падает, истлевает и подбирается и тогда, когда у
-        // своего игрока открыт экран: мир не стоит ради одного
-        // участника. Подобранное показывается тому, кто подобрал.
-        pickedUp_.clear();
-        items::updatePickups(*world, registry, participants_, dt, &pickedUp_);
-        if (ui)
-            for (const auto& pk : pickedUp_)
-                if (pk.by == self) ui->notePickup(pk.itemId, pk.count);
-        items::updateGustSeals(registry, dt);
-        lap(dbg::SimItemsMs);
-
-        combat::updateProjectiles(*world, registry, dt);
-        combat::updateHitFx(registry, dt);
-        combat::tickStatuses(registry, dt);
-        // Лава жжёт тех, кто в ней, — до огня: обожжённый в этот такт
-        // уже горит, и пламя на нём видно сразу.
-        hazards::burnInLava(*world, registry, dt);
-        // Паутина — сторожевая нить: задевший её участник рвёт её, а
-        // сорванная рукой — тот же шум; твари рядом идут на звук.
-        webTears_.clear();
-        hazards::tearWebs(*world, participants_, webTears_);
-        for (const hazards::WebTear& t : webTears_) {
-            audio::events().blockBreak(world::PROP_COBWEB, t.at);
-            world::blockBreakBurst(glm::ivec3(glm::floor(t.at)), world::PROP_COBWEB);
-        }
-        if (player && player->webTorn) {
-            webTears_.push_back({ player->webTornAt, player->entity() });
-            player->webTorn = false;
-        }
-        for (const hazards::WebTear& t : webTears_)
-            mobs::raiseAlarm(registry, t.by, t.at, hazards::webRules().alarm);
-        // Огонь — после статусов: погасший в этот кадр не должен
-        // пылать ещё кадр. Дождь гасит открытое пламя, снег — нет.
-        world::fires().update(*world, registry,
-                              weather.precip() * (1.f - weather.snowMix()), dt);
-        lap(dbg::SimCombatMs);
-        progression::tickProgression(registry, dt);
-
-        // Своё у каждого участника: отметки «откуда ударили» и цели
-        // «принеси N таких-то». Срока у заданий нет (решение автора
-        // 18 октября 2026).
-        for (const sim::ParticipantView& p : participants_) {
-            // Отметки гаснут сами: у них своё время жизни, не
-            // привязанное ни к бою, ни к здоровью.
-            if (auto* hm = registry.get<combat::HurtMarks>(p.entity))
-                combat::tickHurtMarks(*hm, dt);
-            // Цели «принеси N таких-то» считаются по сумке, а не по
-            // событиям подбора: потратил принесённое — цель снова не
-            // выполнена.
-            quests::syncCarriedProgress(registry, (u32)p.entity);
-            // Дела к жителям: получатель жив, стая «защити» и её время.
-            quests::tickErrands(registry, *world, p, participants_, dt);
-        }
-
-        locCheckTimer_ += dt;
-        if (locCheckTimer_ >= 0.5f) {
-            locCheckTimer_ = 0.f;
-            for (const sim::ParticipantView& p : participants_) {
-                const glm::ivec3 ip{ (i32)p.position.x, (i32)p.position.y,
-                                     (i32)p.position.z };
-                quests::notifyLocationReached(registry, (u32)p.entity, ip);
-                // Карта участника: земля вокруг, места рядом и места
-                // заданий (ROADMAP 3.3.9) — на той же доле такта.
-                map::explore(registry, p.entity, *world, p.position);
-            }
-
-            // Первая цель. Выдаётся здесь, а не при рождении: цель
-            // ищется В МИРЕ, а мир вокруг игрока к первому кадру ещё
-            // не готов. Проверяется на той же полусекундной доле,
-            // что и «дошёл ли» — чаще незачем, а сама выдача
-            // случается ровно однажды: журнал перестаёт быть пустым.
-            if (!firstStepsDone_) {
-                const glm::vec3 p = player->controller.state().position;
-                const glm::ivec3 ip{ (i32)p.x, (i32)p.y, (i32)p.z };
-                firstStepsDone_ =
-                    quests::offerFirstSteps(registry, *world,
-                                            player->entity(), ip).valid();
-            }
-        }
-
-        lap(dbg::SimProgressMs);
+        // Мир — одним конвейером с проверками (game::WorldSession).
+        WorldSession::tick(tick, dt, tickWho_, tickReport_);
+        reportTick(tickReport_);
 
         // Нажатие достаётся одному такту: на медленном кадре их
         // несколько, и прыжок не должен выполниться дважды. Кадр без
@@ -3439,13 +3242,15 @@ struct Engine final : platform::App {
         });
     }
 
-    /// Список участников — по их нынешним положениям.
-    void refreshParticipants() {
-        participants_.clear();
+    /// Где участники сейчас — для подгрузки мира. Список — тот же, что
+    /// у такта (tickWho_), и собирается тем же правилом сеанса
+    /// (WorldSession::refreshParticipants): второй участник войдёт в оба
+    /// сразу. До первого такта в нём — хозяин.
+    void refreshStreamCenters() {
+        if (tickWho_.empty()) tickWho_.resize(1);
+        tickWho_[0].body = player.get();
+        WorldSession::refreshParticipants(tickWho_);
         participantCenters_.clear();
-        if (!player) return;
-        participants_.push_back({ player->entity(), player->controller.state().position,
-                                  player->lookDir() });
         for (const sim::ParticipantView& p : participants_)
             participantCenters_.push_back(p.position);
     }
@@ -3479,297 +3284,214 @@ struct Engine final : platform::App {
         return c;
     }
 
-    /// Исполнить команду игрока на такте: движение и бой, установка,
-    /// предмет из пояса, добыча, подбор.
-    void act(const player::PlayerCommand& c, f32 dt) {
-        // Phase 15: обновляем spatial hash перед боем
-        spatialHash.ensureFresh(registry);
+    /// Команда хозяина мира, пока открыт экран поверх игры: взгляд и
+    /// стрела камеры прежние, действий и движения нет.
+    player::PlayerCommand idleLocalCommand() const {
+        player::PlayerCommand c;
+        c.yaw   = cameraYawPitch.x;
+        c.pitch = cameraYawPitch.y;
+        c.cameraBoom = render ? render->camera().thirdPersonBoom() : -1.f;
+        return c;
+    }
 
-        // Пока чанк под игроком не сгенерирован, мир о нём ничего
-        // не знает: всё вокруг считается камнем, и столкновения
-        // вытолкнут игрока вверх. Ждём — это доли секунды на старте.
-        const glm::vec3 prePos = player->controller.state().position;
-        const bool groundKnown = world->isReadyAt((i32)std::floor(prePos.x),
-                                                  (i32)std::floor(prePos.z));
-        if (!groundKnown) {
-            if (!waitingForGround) {
-                waitingForGround = true;
-                LOGI("Жду генерацию чанка под игроком (%.1f %.1f)",
-                     (double)prePos.x, (double)prePos.z);
-            }
-        } else {
-            if (waitingForGround) {
-                waitingForGround = false;
-                LOGI("Чанк под игроком готов, физика включена");
-            }
+    /// Что такт сказал своему игроку (game::ParticipantReport) — словами
+    /// журнала событий и звуком интерфейса. Мир этого не ждёт: такт уже
+    /// прошёл.
+    void reportTick(const game::TickReport& rt) {
+        if (!player || rt.participants.empty()) return;
+        if (!ui) {
+            // Слова некому — но износ этого такта не должен дожить до
+            // следующего и сказаться там.
+            player->brokenItem = player->wornItem = items::ITEM_NONE;
+            return;
+        }
+        const game::ParticipantReport& rep = rt.participants[0];
 
-            player->updateWithHash(*world, &spatialHash, player::toInput(c), dt,
-                                   c.yaw, c.pitch);
-
-            // Смерть, возвращение и запомненный колодец — игрок
-            // должен узнать о каждом.
-            if (ui) {
-                if (player->justDied) {
-                    // Цена поражения называется вслух и сразу:
-                    // молча отнятое золото читается как поломка,
-                    // а не как правило игры.
-                    const auto gold = (unsigned long long)player->lostGold;
-                    const auto xp   = (unsigned long long)player->lostXp;
-                    if (gold > 0 && xp > 0) {
-                        ui->notify(cfg::trf("Lost %llu gold and %llu XP — the gold "
-                                            "waits where you fell", gold, xp),
-                                   ui::theme::NoticeKind::Danger);
-                    } else if (gold > 0) {
-                        ui->notify(cfg::trf("Lost %llu gold — it waits "
-                                            "where you fell", gold),
-                                   ui::theme::NoticeKind::Danger);
-                    } else if (xp > 0) {
-                        ui->notify(cfg::trf("You died and lost %llu XP", xp),
-                                   ui::theme::NoticeKind::Danger);
-                    } else {
-                        ui->notify(cfg::T(cfg::StrKey::Notif_Died),
-                                   ui::theme::NoticeKind::Danger);
-                    }
-                    // Прошлый узелок пропал — об этом тоже вслух:
-                    // иначе игрок пойдёт за ним и не найдёт.
-                    if (player->burnedGold > 0)
-                        ui->notify(cfg::trf("The %llu gold left at your last "
-                                            "death is gone",
-                                            (unsigned long long)player->burnedGold),
-                                   ui::theme::NoticeKind::Danger);
-                    player->lostGold = player->lostXp = player->burnedGold = 0;
-                }
-                if (player->justRespawned)
-                    ui->notify(cfg::T(cfg::StrKey::Notif_Respawned),
-                               ui::theme::NoticeKind::Info);
-                if (player->newRespawnPoint)
-                    ui->notify(cfg::T(cfg::StrKey::Notif_WellBound),
-                               ui::theme::NoticeKind::Good);
-                // Новый уровень и смена репутации — строкой журнала, как
-                // всё прочее (3.3.5): прежде — плашками по центру.
-                if (player->justLeveledUp)
-                    ui->notify(std::string(cfg::T(cfg::StrKey::Notif_LevelUp)) + ": " +
-                                   std::to_string(player->lastLevelGained),
-                               ui::theme::NoticeKind::Good);
-                if (player->reputationChanged)
-                    ui->notify(std::string(factions::factionName(player->lastRepFaction)) + ": " +
-                                   factions::tierName(player->lastRepTier),
-                               player->reputationRose ? ui::theme::NoticeKind::Good
-                                                      : ui::theme::NoticeKind::Danger);
-                // Логово: без слова об этом «вокруг одни волки»
-                // читается как поломка спавна.
-                // Удар о землю: без слова игрок не поймёт, за
-                // что у него убавилось здоровья.
-                if (player->lastFallDamage > 0.f)
-                    ui->notify(cfg::T(cfg::StrKey::Notif_Fall),
+        // Смерть, возвращение и запомненный колодец — игрок должен
+        // узнать о каждом. Флаги тела — этого такта, только если тело
+        // обновилось: пока чанк под ним строится, они прошлые.
+        if (rep.bodyUpdated) {
+            if (player->justDied) {
+                // Цена поражения называется вслух и сразу:
+                // молча отнятое золото читается как поломка,
+                // а не как правило игры.
+                const auto gold = (unsigned long long)player->lostGold;
+                const auto xp   = (unsigned long long)player->lostXp;
+                if (gold > 0 && xp > 0) {
+                    ui->notify(cfg::trf("Lost %llu gold and %llu XP — the gold "
+                                        "waits where you fell", gold, xp),
                                ui::theme::NoticeKind::Danger);
-                // Деревня: чем она живёт, видно по домам, но
-                // сказать об этом словами дешевле и вернее.
-                if (player->justDrowned)
-                    ui->notify(cfg::T(cfg::StrKey::Notif_Drowning),
+                } else if (gold > 0) {
+                    ui->notify(cfg::trf("Lost %llu gold — it waits "
+                                        "where you fell", gold),
                                ui::theme::NoticeKind::Danger);
-                // Про парирование рассказываем ровно один раз и
-                // ровно тогда, когда игрок уже что-то принял на
-                // защиту: до первого блока объяснять нечего, а
-                // после него у него в руках половина механики и
-                // не хватает второй.
-                if (player->pendingParryHint) {
-                    player->pendingParryHint = false;
-                    ui->notify(cfg::T(cfg::StrKey::Hint_Parry),
-                               ui::theme::NoticeKind::Info);
+                } else if (xp > 0) {
+                    ui->notify(cfg::trf("You died and lost %llu XP", xp),
+                               ui::theme::NoticeKind::Danger);
+                } else {
+                    ui->notify(cfg::T(cfg::StrKey::Notif_Died),
+                               ui::theme::NoticeKind::Danger);
                 }
-                // Знак начала пути — словом, один раз: межа молчит, и
-                // правило «смерть вернёт сюда, пока нет колодца» иначе
-                // узнают только смертью (ROADMAP 3.2.4, шаг 3).
-                if (player->pendingStartHint != world::StartHint::None) {
-                    const bool well = player->pendingStartHint == world::StartHint::TouchWell;
-                    player->pendingStartHint = world::StartHint::None;
-                    ui->notify(well ? cfg::tr("Touch the well: death will bring you back to it.")
-                                    : cfg::tr("Until you find a well, death brings you back here."),
-                               ui::theme::NoticeKind::Info);
-                }
-                // Полученная способность — словом, один раз: кнопка
-                // появилась сама, и что она делает, иначе не понять
-                // («Первые пять минут»).
-                if (auto* ab = registry.get<progression::Abilities>(player->entity())) {
-                    if (ab->takeAwakening())
-                        ui->notify(cfg::tr("Something answered your strike: Resonance woke."),
-                                   ui::theme::NoticeKind::Good);
-                    // Первый настоящий финишер — голосом мира, а не «способность
-                    // открыта» (3.4.1, фаза 5; ответ автора 24 октября 2026).
-                    if (ab->takeFirstRelease())
-                        ui->notify(cfg::tr("The steel answered."), ui::theme::NoticeKind::Good);
-                    const u8 fresh = ab->takeFresh();
-                    struct Said { progression::Ability a; const char* text; };
-                    static constexpr Said SAID[] = {
-                        { progression::ABILITY_GUARD,
-                          "Guard learned: raise it to take a blow." },
-                        { progression::ABILITY_PARRY,
-                          "Parry learned: raise the guard just as the blow lands." },
-                        { progression::ABILITY_FINISHER,
-                          "Finisher: when the steel rings at its full, let it go." },
-                        { progression::ABILITY_DASH,
-                          "Dash learned: burst aside out of harm's way." },
-                    };
-                    for (const Said& s : SAID)
-                        if (fresh & s.a)
-                            ui->notify(cfg::tr(s.text), ui::theme::NoticeKind::Good);
-                }
-                // Нападение на деревню отбито — страж зовёт к себе: у
-                // него первое оружие для того, кто дрался голыми руками.
-                if (spawner && spawner->takeRaidEnded()) {
-                    const auto* ab = registry.get<progression::Abilities>(player->entity());
-                    if (ab && !ab->has(progression::ABILITY_GUARD))
-                        ui->notify(cfg::tr("The guard waves you over."),
-                                   ui::theme::NoticeKind::Info);
-                }
-                // Выученное заклинание: чем его колдовать, иначе
-                // не догадаться — руна молча появилась в поясе.
-                if (player->grantedRune != 0) {
-                    const auto& rdef = items::items().get(player->grantedRune);
-                    ui->notify(cfg::trf("New spell: %s. Equip its rune and attack to cast.",
-                                        cfg::tr(combat::weapons().get(
-                                            rdef.payload.weaponId).name)),
+                // Прошлый узелок пропал — об этом тоже вслух:
+                // иначе игрок пойдёт за ним и не найдёт.
+                if (player->burnedGold > 0)
+                    ui->notify(cfg::trf("The %llu gold left at your last "
+                                        "death is gone",
+                                        (unsigned long long)player->burnedGold),
+                               ui::theme::NoticeKind::Danger);
+                player->lostGold = player->lostXp = player->burnedGold = 0;
+            }
+            if (player->justRespawned)
+                ui->notify(cfg::T(cfg::StrKey::Notif_Respawned),
+                           ui::theme::NoticeKind::Info);
+            if (player->newRespawnPoint)
+                ui->notify(cfg::T(cfg::StrKey::Notif_WellBound),
+                           ui::theme::NoticeKind::Good);
+            // Новый уровень и смена репутации — строкой журнала, как
+            // всё прочее (3.3.5): прежде — плашками по центру.
+            if (player->justLeveledUp)
+                ui->notify(std::string(cfg::T(cfg::StrKey::Notif_LevelUp)) + ": " +
+                               std::to_string(player->lastLevelGained),
+                           ui::theme::NoticeKind::Good);
+            if (player->reputationChanged)
+                ui->notify(std::string(factions::factionName(player->lastRepFaction)) + ": " +
+                               factions::tierName(player->lastRepTier),
+                           player->reputationRose ? ui::theme::NoticeKind::Good
+                                                  : ui::theme::NoticeKind::Danger);
+            // Логово: без слова об этом «вокруг одни волки»
+            // читается как поломка спавна.
+            // Удар о землю: без слова игрок не поймёт, за
+            // что у него убавилось здоровья.
+            if (player->lastFallDamage > 0.f)
+                ui->notify(cfg::T(cfg::StrKey::Notif_Fall),
+                           ui::theme::NoticeKind::Danger);
+            // Деревня: чем она живёт, видно по домам, но
+            // сказать об этом словами дешевле и вернее.
+            if (player->justDrowned)
+                ui->notify(cfg::T(cfg::StrKey::Notif_Drowning),
+                           ui::theme::NoticeKind::Danger);
+            // Про парирование рассказываем ровно один раз и
+            // ровно тогда, когда игрок уже что-то принял на
+            // защиту: до первого блока объяснять нечего, а
+            // после него у него в руках половина механики и
+            // не хватает второй.
+            if (player->pendingParryHint) {
+                player->pendingParryHint = false;
+                ui->notify(cfg::T(cfg::StrKey::Hint_Parry),
+                           ui::theme::NoticeKind::Info);
+            }
+            // Знак начала пути — словом, один раз: межа молчит, и
+            // правило «смерть вернёт сюда, пока нет колодца» иначе
+            // узнают только смертью (ROADMAP 3.2.4, шаг 3).
+            if (player->pendingStartHint != world::StartHint::None) {
+                const bool well = player->pendingStartHint == world::StartHint::TouchWell;
+                player->pendingStartHint = world::StartHint::None;
+                ui->notify(well ? cfg::tr("Touch the well: death will bring you back to it.")
+                                : cfg::tr("Until you find a well, death brings you back here."),
+                           ui::theme::NoticeKind::Info);
+            }
+            // Полученная способность — словом, один раз: кнопка
+            // появилась сама, и что она делает, иначе не понять
+            // («Первые пять минут»).
+            if (auto* ab = registry.get<progression::Abilities>(player->entity())) {
+                if (ab->takeAwakening())
+                    ui->notify(cfg::tr("Something answered your strike: Resonance woke."),
                                ui::theme::NoticeKind::Good);
-                    player->grantedRune = 0;
+                // Первый настоящий финишер — голосом мира, а не «способность
+                // открыта» (3.4.1, фаза 5; ответ автора 24 октября 2026).
+                if (ab->takeFirstRelease())
+                    ui->notify(cfg::tr("The steel answered."), ui::theme::NoticeKind::Good);
+                const u8 fresh = ab->takeFresh();
+                struct Said { progression::Ability a; const char* text; };
+                static constexpr Said SAID[] = {
+                    { progression::ABILITY_GUARD,
+                      "Guard learned: raise it to take a blow." },
+                    { progression::ABILITY_PARRY,
+                      "Parry learned: raise the guard just as the blow lands." },
+                    { progression::ABILITY_FINISHER,
+                      "Finisher: when the steel rings at its full, let it go." },
+                    { progression::ABILITY_DASH,
+                      "Dash learned: burst aside out of harm's way." },
+                };
+                for (const Said& s : SAID)
+                    if (fresh & s.a)
+                        ui->notify(cfg::tr(s.text), ui::theme::NoticeKind::Good);
+            }
+            // Нападение на деревню отбито — страж зовёт к себе: у
+            // него первое оружие для того, кто дрался голыми руками.
+            if (spawner && spawner->takeRaidEnded()) {
+                const auto* ab = registry.get<progression::Abilities>(player->entity());
+                if (ab && !ab->has(progression::ABILITY_GUARD))
+                    ui->notify(cfg::tr("The guard waves you over."),
+                               ui::theme::NoticeKind::Info);
+            }
+            // Выученное заклинание: чем его колдовать, иначе
+            // не догадаться — руна молча появилась в поясе.
+            if (player->grantedRune != 0) {
+                const auto& rdef = items::items().get(player->grantedRune);
+                ui->notify(cfg::trf("New spell: %s. Equip its rune and attack to cast.",
+                                    cfg::tr(combat::weapons().get(
+                                        rdef.payload.weaponId).name)),
+                           ui::theme::NoticeKind::Good);
+                player->grantedRune = 0;
+            }
+            if (player->enteredVillage) {
+                cfg::StrKey k = cfg::StrKey::Notif_VillageFarmstead;
+                switch (player->villageStyle) {
+                    case world::VillageStyle::Stonemason:
+                        k = cfg::StrKey::Notif_VillageStonemason; break;
+                    case world::VillageStyle::Garrison:
+                        k = cfg::StrKey::Notif_VillageGarrison;   break;
+                    case world::VillageStyle::Woodland:
+                        k = cfg::StrKey::Notif_VillageWoodland;   break;
+                    default: break;
                 }
-                if (player->enteredVillage) {
-                    cfg::StrKey k = cfg::StrKey::Notif_VillageFarmstead;
-                    switch (player->villageStyle) {
-                        case world::VillageStyle::Stonemason:
-                            k = cfg::StrKey::Notif_VillageStonemason; break;
-                        case world::VillageStyle::Garrison:
-                            k = cfg::StrKey::Notif_VillageGarrison;   break;
-                        case world::VillageStyle::Woodland:
-                            k = cfg::StrKey::Notif_VillageWoodland;   break;
-                        default: break;
-                    }
-                    ui->notify(cfg::T(k), ui::theme::NoticeKind::Info);
+                ui->notify(cfg::T(k), ui::theme::NoticeKind::Info);
+            }
+            if (player->enteredLair) {
+                cfg::StrKey k = cfg::StrKey::Notif_LairWolves;
+                switch (player->lairKind) {
+                    case world::LairKind::Skeletons:
+                        k = cfg::StrKey::Notif_LairSkeletons; break;
+                    case world::LairKind::Goblins:
+                        k = cfg::StrKey::Notif_LairGoblins;   break;
+                    case world::LairKind::Slimes:
+                        k = cfg::StrKey::Notif_LairSlimes;    break;
+                    default: break;
                 }
-                if (player->enteredLair) {
-                    cfg::StrKey k = cfg::StrKey::Notif_LairWolves;
-                    switch (player->lairKind) {
-                        case world::LairKind::Skeletons:
-                            k = cfg::StrKey::Notif_LairSkeletons; break;
-                        case world::LairKind::Goblins:
-                            k = cfg::StrKey::Notif_LairGoblins;   break;
-                        case world::LairKind::Slimes:
-                            k = cfg::StrKey::Notif_LairSlimes;    break;
-                        default: break;
-                    }
-                    ui->notify(cfg::T(k), ui::theme::NoticeKind::Danger);
-                }
+                ui->notify(cfg::T(k), ui::theme::NoticeKind::Danger);
             }
 
-            // Спасение из-под мира. Провалиться теперь неоткуда — ниже
-            // нулевой отметки мир отвечает камнем, — но сохранения,
-            // сделанные до этой починки, хранят игрока далеко внизу, да
-            // и любая будущая щель в столкновениях не должна означать
-            // падение без возврата.
-            glm::vec3 p = player->controller.state().position;
-            // NaN проходил мимо обеих проверок высоты (сравнения с NaN
-            // ложны), а (i32)floor(NaN) — неопределённое поведение: игрок
-            // навсегда «исчезал», и то же NaN уходило в сохранение.
-            const bool finite = std::isfinite(p.x) && std::isfinite(p.y) &&
-                                std::isfinite(p.z);
-            if (!finite) {
-                p = haveFinitePlayerPos_ ? lastFinitePlayerPos_
-                                         : glm::vec3(0.f, -1.f, 0.f);
-                p.y = -1.f;                // пусть спасёт ветка ниже
-            }
-            if (!finite || p.y < 0.f || p.y > (f32)world::CHUNK_SIZE_Y + 16.f) {
-                const i32 surf = world->generator().surfaceHeight(
-                    (i32)std::floor(p.x), (i32)std::floor(p.z));
-                const glm::vec3 rescued{ p.x, (f32)surf + 1.5f, p.z };
-                LOGW("Игрок вне мира (y=%.1f) — возвращён на поверхность y=%.1f",
-                     (double)p.y, (double)rescued.y);
-                player->controller.setPosition(rescued);
-            } else {
-                lastFinitePlayerPos_ = p;
-                haveFinitePlayerPos_ = true;
-            }
         }
 
-        if (c.presses(player::PRESS_USE_ITEM)) {
-            if (auto* inv = player->inventory()) {
-                u32 slot = items::INV_HOTBAR_OFFSET + inv->activeHotbar;
-                player->useItem(*world, slot);
-            }
+        // Добыча: удар пришёлся, но взять нечем. Раньше это была полная
+        // тишина — неотличимая от «палец не попал»; теперь ещё и слово:
+        // чем же его брать. Стук — у такта.
+        const player::MineEvents& me = rep.mine;
+        if (me.refused) {
+            if (me.needTool != items::ITEM_NONE)
+                ui->notify(cfg::trf("Needs %s or better", items::items().name(me.needTool)),
+                           ui::theme::NoticeKind::Info);
+            else
+                ui->notify(cfg::tr("This can't be mined"), ui::theme::NoticeKind::Info);
         }
-
-        if (c.presses(player::PRESS_PLACE)) {
-            u16 blockId = player->selectedBlock();
-            if (blockId != 0) {
-                glm::vec3 before = player->controller.state().position;
-                if (player->tryPlaceBlock(*world, blockId)) {
-                    glm::vec3 d = player->aimDir();
-                    glm::vec3 target = player->controller.state().position +
-                                       glm::vec3(0.f, 1.3f, 0.f) + d * 2.f;
-                    audio::events().blockPlace(blockId, target);
-                }
-                (void)before;
-            }
+        // Первая ветка — и слово, откуда берут остальное дерево.
+        if (me.branch && !branchHintShown_) {
+            branchHintShown_ = true;
+            ui->notify(cfg::tr("Branches break off by hand; fell the trunk with an axe"),
+                       ui::theme::NoticeKind::Info);
+        } else if (me.branch && me.fromBush && !bushHintShown_) {
+            // Вторая ветка с куста — и слово, чем его срезают целиком
+            // (ROADMAP 3.4.14).
+            bushHintShown_ = true;
+            ui->notify(cfg::tr("A bush is cut down with an axe or a dagger"),
+                       ui::theme::NoticeKind::Info);
         }
-
-        // ---- Добыча ----
-        //
-        // Кнопку держат, а не жмут: блок бьют, пока она зажата, и
-        // сколько бить — решают блок и инструмент (Player::mine).
-        // Нажатие этого такта тоже в счёт: касание и первый опрос
-        // удержания приходятся на разные такты.
-        {
-            const bool pressed = c.presses(player::PRESS_BREAK);
-            const bool held = c.holds(player::HOLD_BREAK) || pressed;
-            const player::MineEvents me = player->mine(*world, pressed, held, dt);
-            const glm::vec3 at = glm::vec3(me.block) + glm::vec3(0.5f);
-            if (me.broke) {
-                audio::events().blockBreak(me.blockType, at);
-                // Щепки цвета самого блока.
-                world::blockBreakBurst(me.block, me.blockType);
-            } else if (me.hit) {
-                audio::events().hitBlock(me.blockType, at);
-                world::blockChipBurst(me.block, me.blockType, me.face);
-            } else if (me.refused) {
-                // Удар пришёлся, но взять нечем. Раньше это была
-                // полная тишина — неотличимая от «палец не попал»;
-                // теперь ещё и слово: чем же его брать.
-                audio::events().hitBlock(me.blockType, at);
-                if (ui) {
-                    if (me.needTool != items::ITEM_NONE)
-                        ui->notify(cfg::trf("Needs %s or better",
-                                            items::items().name(me.needTool)),
-                                   ui::theme::NoticeKind::Info);
-                    else
-                        ui->notify(cfg::tr("This can't be mined"),
-                                   ui::theme::NoticeKind::Info);
-                }
-            }
-            // Ткнул и отпустил — блок не поддался. Добывают
-            // удержанием, и сказать об этом надо один раз.
-            // Первая ветка — и слово, откуда берут остальное дерево.
-            if (me.branch && ui && !branchHintShown_) {
-                branchHintShown_ = true;
-                ui->notify(cfg::tr("Branches break off by hand; fell the trunk with an axe"),
-                           ui::theme::NoticeKind::Info);
-            } else if (me.branch && me.fromBush && ui && !bushHintShown_) {
-                // Вторая ветка с куста — и слово, чем его срезают целиком
-                // (ROADMAP 3.4.14).
-                bushHintShown_ = true;
-                ui->notify(cfg::tr("A bush is cut down with an axe or a dagger"),
-                           ui::theme::NoticeKind::Info);
-            }
-            if (me.shortTap && ui && !mineHoldHintShown_) {
-                mineHoldHintShown_ = true;
-                ui->notify(cfg::tr("Hold the button to mine"),
-                           ui::theme::NoticeKind::Info);
-            }
-            // Сорвано рукой (Player::tryInteract): шорох листвы с
-            // надломом стебля (ROADMAP 3.3.8) и горсть листочков там,
-            // где росло (ROADMAP 3.4.14).
-            if (const player::Player::Gathered g = player->takeGathered(); g.any) {
-                audio::events().gather(g.at);
-                world::blockBreakBurst(glm::ivec3(glm::floor(g.at)), world::LEAVES);
-            }
+        // Ткнул и отпустил — блок не поддался. Добывают удержанием, и
+        // сказать об этом надо один раз.
+        if (me.shortTap && !mineHoldHintShown_) {
+            mineHoldHintShown_ = true;
+            ui->notify(cfg::tr("Hold the button to mine"), ui::theme::NoticeKind::Info);
         }
 
         // Износ: сломалось или вот-вот сломается. Предупреждение —
@@ -3784,6 +3506,25 @@ struct Engine final : platform::App {
                        ui::theme::NoticeKind::Danger);
         player->brokenItem = player->wornItem = items::ITEM_NONE;
 
+        for (const player::ScreenOutcome& o : rep.outcomes) ui->showOutcome(*player, o);
+        if (rep.trapHurt > 0.f)
+            ui->notify(cfg::T(cfg::StrKey::Notif_Trap), ui::theme::NoticeKind::Danger);
+        if (rep.treasure)
+            ui->notify(cfg::T(cfg::StrKey::Notif_Treasure), ui::theme::NoticeKind::Good);
+        for (const items::PickedUp& pk : rep.pickups) ui->notePickup(pk.itemId, pk.count);
+        for (const quests::LostQuest& lq : rep.questsLost) {
+            if (lq.why == quests::LostWhy::DoneForTheDead) {
+                ui->notify(cfg::trf("%s — the one who gave it is dead, but the work is done: "
+                                    "the reward is yours", lq.title.c_str()),
+                           ui::theme::NoticeKind::Good);
+                continue;
+            }
+            ui->notify(cfg::trf(lq.why == quests::LostWhy::GiverDied
+                                    ? "%s — the one who gave it is dead"
+                                    : "%s — the one it was for is dead",
+                                lq.title.c_str()),
+                       ui::theme::NoticeKind::Danger);
+        }
     }
 
     /// Представление игрового кадра: всё, что только показывает.
@@ -3914,7 +3655,7 @@ struct Engine final : platform::App {
         // открытом экране тоже: мир не стоит ради одного участника.
         // Это не симуляция — подгрузка только заказывает чанки, и
         // чем чаще, тем раньше они придут.
-        refreshParticipants();
+        refreshStreamCenters();
         // Поток мира — заказ и выгрузка чанков — в окно отладки.
         const f64 streamT0 = dbg::now();
         world->update(participantCenters_);

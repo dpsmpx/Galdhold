@@ -1587,6 +1587,152 @@ void testLairHoldsOneBeast() {
 }
 
 // ------------------------------------------------------------
+// Твари на чанк — живые, место павшей отдыхает (COMBAT-001).
+//
+// Предел тварей на чанк считал появления, а не живых, и не убывал до
+// ухода за 320 блоков: днём места занимал скот — ночью у деревни, где
+// игрок провёл день, нечисть не появлялась; без «Шире живой мир»
+// ушедшие твари навсегда занимали места, и округа пустела, а с ним —
+// нет. Решения автора 31 октября 2026: предел по живым, мирные и
+// враждебные раздельно, место павшей отдыхает до смены дня и ночи,
+// место ушедшей свободно сразу.
+// ------------------------------------------------------------
+void testMobPlacesAreLiving() {
+    group("твари на чанк: живые, мирные и враждебные раздельно, перебитое отдыхает до смены дня и ночи (COMBAT-001)");
+
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+
+    constexpr u64 SEED = 0xC0B1;
+    jobs::gJobs.start(2);
+    world::ChunkManager world(SEED, 3);
+    const auto& gen = world.generator();
+
+    // Место, где и в кольце появления (три чанка) нет ни логова, ни
+    // Чёрного леса — там своя густота, — ни моря: ночью тварям нужна
+    // суша.
+    glm::ivec2 at{ 8, 8 };
+    bool clean = false;
+    for (i32 k = 0; k < 64 && !clean; ++k) {
+        const glm::ivec2 c{ 16 + (k % 8) * 256, 16 + (k / 8) * 256 };
+        clean = true;
+        for (i32 dz = -3; dz <= 3 && clean; ++dz)
+            for (i32 dx = -3; dx <= 3 && clean; ++dx) {
+                const i32 x = c.x + dx * world::CHUNK_SIZE, z = c.y + dz * world::CHUNK_SIZE;
+                clean = !world::lairCovering(x, z, SEED, &gen).exists && gen.biomeAt(x, z) != world::Blight &&
+                        gen.surfaceHeight(x, z) > world::TerrainGenerator::SEA_LEVEL + 2;
+            }
+        if (clean) at = c;
+    }
+    check(clean, "место без логова, Чёрного леса и моря в кольце появления нашлось");
+    const glm::vec3 P{ (f32)at.x + 0.5f, (f32)gen.surfaceHeight(at.x, at.y) + 1.f, (f32)at.y + 0.5f };
+    auto build = [&](const glm::vec3& where) {
+        bool ready = false;
+        for (int i = 0; i < 1500 && !ready; ++i) {
+            world.update(where);
+            ready = world.isReadyAt((i32)where.x, (i32)where.z) && world.pendingJobs() == 0;
+            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return ready;
+    };
+    check(build(P), "земля вокруг построена");
+
+    auto hostileNear = [](ecs::Registry& reg, const glm::vec3& c, f32 r) {
+        u32 n = 0;
+        auto& pool = reg.pool<mobs::MobTag>();
+        for (usize i = 0; i < pool.size(); ++i) {
+            const ecs::Entity e = pool.entityAt((u32)i);
+            const auto* t = reg.get<mobs::MobTag>(e);
+            const auto* tf = reg.get<ecs::Transform>(e);
+            if (!t || !tf || reg.has<combat::Slain>(e) || !mobs::mobRegistry().get(t->id).hostile) continue;
+            const glm::vec2 d{ tf->position.x - c.x, tf->position.z - c.z };
+            if (glm::dot(d, d) <= r * r) ++n;
+        }
+        return n;
+    };
+    auto run = [&](mobs::Spawner& sp, ecs::Registry& reg, world::DayCycle& day, const glm::vec3& who, f32 secs) {
+        for (f32 t = 0.f; t < secs; t += 0.6f)
+            sp.update(world, nextTick(reg), sim::one({ ecs::Entity{}, who }), day, SEED, 0.6f);
+    };
+    const i32 pcx = (i32)std::floor(P.x / world::CHUNK_SIZE), pcz = (i32)std::floor(P.z / world::CHUNK_SIZE);
+    char m[200];
+
+    // ---- 1. Ночь после дня у того же места ----
+    ecs::Registry reg;
+    mobs::Spawner sp;
+    world::DayCycle day;
+    day.reset(0.5f);
+    run(sp, reg, day, P, 300.f);
+    day.reset(0.9f);
+    run(sp, reg, day, P, 300.f);
+    const u32 night = hostileNear(reg, P, 64.f);
+    std::snprintf(m, sizeof(m), "полдень пять минут, потом ночь там же: враждебных в 64 блоках %u", night);
+    check(night > 0, m);
+    check(sp.maxSpawnedInChunk() <= mobs::Spawner::perChunkCap(false),
+          "мест одного рода в чанке — не больше предела поля");
+
+    // ---- 2. Перебитое отдыхает до смены дня и ночи ----
+    // Полные чанки: в них свободного места не было, и всё, что встанет
+    // после боя, встало бы на место павших.
+    std::vector<world::ChunkCoord> full;
+    for (i32 dz = -3; dz <= 3; ++dz)
+        for (i32 dx = -3; dx <= 3; ++dx)
+            if (sp.aliveInChunk({ pcx + dx, pcz + dz }, true) == mobs::Spawner::perChunkCap(false))
+                full.push_back({ pcx + dx, pcz + dz });
+    {
+        auto& pool = reg.pool<mobs::MobTag>();
+        std::vector<ecs::Entity> foes;
+        for (usize i = 0; i < pool.size(); ++i) {
+            const ecs::Entity e = pool.entityAt((u32)i);
+            if (const auto* t = reg.get<mobs::MobTag>(e); t && mobs::mobRegistry().get(t->id).hostile) foes.push_back(e);
+        }
+        for (const ecs::Entity e : foes) reg.add(e, combat::Slain{});
+        // Спавнер видит павших, потом тела уходят: в общий предел они
+        // не идут.
+        run(sp, reg, day, P, 0.6f);
+        for (const ecs::Entity e : foes) reg.destroy(e);
+    }
+    run(sp, reg, day, P, 60.f);
+    u32 refilled = 0;
+    for (const world::ChunkCoord& c : full) refilled += sp.aliveInChunk(c, true);
+    std::snprintf(m, sizeof(m), "перебил ночных в %u чанках — через минуту той же ночи там живых %u",
+                  (u32)full.size(), refilled);
+    check(!full.empty() && refilled == 0, m);
+    day.reset(0.5f);
+    run(sp, reg, day, P, 6.f);
+    day.reset(0.9f);
+    run(sp, reg, day, P, 300.f);
+    refilled = 0;
+    for (const world::ChunkCoord& c : full) refilled += sp.aliveInChunk(c, true);
+    std::snprintf(m, sizeof(m), "после смены дня и ночи места свободны: в тех чанках враждебных %u", refilled);
+    check(refilled > 0, m);
+
+    // ---- 3. Ушёл и вернулся — с тумблером и без одинаково (Р23) ----
+    u32 back[2] = { 0, 0 };
+    for (int wide = 0; wide < 2; ++wide) {
+        ecs::Registry r;
+        mobs::Spawner s;
+        s.setWide(wide == 1);
+        world::DayCycle d;
+        d.reset(0.9f);
+        run(s, r, d, P, 240.f);
+        const glm::vec3 away = P + glm::vec3(100.f, 0.f, 0.f);
+        run(s, r, d, away, 12.f);
+        run(s, r, d, P, 240.f);
+        // Чанки, которые достаёт и узкий круг появления (40 блоков):
+        // густота на чанк одна, а широкий круг населяет и дальние.
+        for (i32 dz = -1; dz <= 1; ++dz)
+            for (i32 dx = -1; dx <= 1; ++dx) back[wide] += s.aliveInChunk({ pcx + dx, pcz + dz }, true);
+    }
+    std::snprintf(m, sizeof(m), "ушёл на 100 блоков и вернулся: враждебных мест вокруг без тумблера %u, с ним %u",
+                  back[0], back[1]);
+    check(back[0] > 0 && back[1] > 0 && back[0] * 2 >= back[1] && back[1] * 2 >= back[0], m);
+
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
 void testDartFliesAndHits() {
     group("железный дротик: летит настильно и бьёт");
 
@@ -2037,6 +2183,146 @@ void testTreeSpells() {
 
     world::fires().reset();
     world::particles().reset();
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+// Одна прибавка Резонанса на залп; смена оружия стоит фазу (COMBAT-002).
+//
+// Каждая игла залпа давала свою прибавку — и та, чей урон съела
+// неуязвимость: шкала иглами росла втрое–впятеро быстрее меча, а смена
+// оружия шкалу не трогала — «залп игл → топор → финишер». Решения
+// автора 31 октября 2026: одна прибавка на залп и только при уроне,
+// смена оружия — минус фаза.
+// ------------------------------------------------------------
+void testResonanceOneGainPerVolley() {
+    group("бой: Резонанс — одна прибавка на залп и только при уроне, смена оружия стоит фазу (COMBAT-002)");
+
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+    combat::weapons();
+
+    jobs::gJobs.start(2);
+    world::ChunkManager world(0x5BE11, 2);
+    if (!spellWorldReady(world)) {
+        check(false, "мир построен");
+        jobs::gJobs.stop();
+        return;
+    }
+    const f32 air = (f32)world.generator().surfaceHeight(8, 8) + 20.f;
+
+    ecs::Registry reg;
+    player::Player pl;
+    pl.init(reg, glm::vec3(8.5f, air, 8.5f));
+    const ecs::Entity me = pl.entity();
+    auto* rs = reg.get<combat::ResonanceState>(me);
+    check(rs != nullptr, "у героя есть шкала");
+    if (!rs) { jobs::gJobs.stop(); return; }
+    const glm::vec3 origin = pl.controller.state().position + glm::vec3(0.f, 1.3f, 0.f);
+
+    // Два снаряда, каждый в свою цель: одного залпа — или сами по себе.
+    auto shoot = [&](u32 volley, bool invulnerable) {
+        rs->value = 0.f;
+        rs->stack = 0;
+        f32 dealt = 0.f;
+        std::vector<ecs::Entity> targets;
+        for (const f32 dx : { -2.f, 2.f }) {
+            const glm::vec3 at = origin + glm::vec3(dx, -0.9f, -8.f);
+            const ecs::Entity t = spellTarget(reg, at);
+            if (invulnerable) reg.get<ecs::Health>(t)->invulnTime = 100.f;
+            targets.push_back(t);
+            combat::ProjectileSpawnParams p{};
+            p.weaponId      = combat::WEAPON_ICE_NEEDLES;
+            p.origin        = origin;
+            p.direction     = glm::normalize(at + glm::vec3(0.f, 0.9f, 0.f) - origin);
+            p.ownerEntity   = (u32)me;
+            p.ownerFaction  = combat::Faction::of(reg, me);
+            p.damage.amount = 10.f;
+            p.damage.type   = combat::DamageType::Frost;
+            p.damage.sourceEntity = (u32)me;
+            p.speed         = 30.f;
+            p.volley        = volley;
+            combat::spawnProjectile(reg, p);
+        }
+        for (int i = 0; i < 60; ++i) combat::updateProjectiles(world, reg, 1.f / 60.f);
+        for (const ecs::Entity t : targets) {
+            if (const auto* h = reg.get<ecs::Health>(t)) dealt += h->max - h->current;
+            reg.destroy(t);
+        }
+        return std::pair<f32, f32>{ dealt, rs->value };
+    };
+    char m[200];
+    {
+        const auto [dealt, gained] = shoot(rs->newVolley(), false);
+        std::snprintf(m, sizeof(m), "залп ранил две цели (%.0f урона) — прибавка %.0f, одна", (double)dealt,
+                      (double)gained);
+        check(dealt > 15.f && gained > 0.f && gained <= combat::RESONANCE_PER_CRIT + 0.01f, m);
+    }
+    {
+        const auto [dealt, gained] = shoot(0, false);
+        std::snprintf(m, sizeof(m), "два отдельных выстрела по двум целям — две прибавки (%.0f)", (double)gained);
+        check(dealt > 15.f && gained >= 2.f * combat::RESONANCE_PER_HIT - 0.01f, m);
+    }
+    {
+        const auto [dealt, gained] = shoot(rs->newVolley(), true);
+        check(dealt == 0.f && gained == 0.f, "удар, съеденный неуязвимостью, прибавки не даёт");
+    }
+
+    // ---- Смена оружия — минус фаза ----
+    {
+        auto* eq = reg.get<combat::EquippedWeapon>(me);
+        check(eq != nullptr, "у героя есть рука");
+        if (eq) {
+            const glm::vec3 north{ 0.f, 0.f, -1.f };
+            auto tick = [&] {
+                combat::CombatAction act;
+                combat::updateCombat(world, reg, nullptr, me, origin, north, combat::CombatInput{},
+                                     1.f / 60.f, act);
+            };
+            eq->weaponId = combat::WEAPON_IRON_SWORD;
+            tick();
+            for (int i = 0; i < 12 && !rs->finisherReady; ++i) rs->onHit(false);
+            const f32 full = rs->value;
+            const i32 stack = rs->stack;
+            tick();
+            check(rs->finisherReady && rs->value > full - 1.f, "то же оружие — шкала цела");
+            eq->weaponId = combat::WEAPON_NONE;
+            tick();
+            const f32 perStack = combat::RESONANCE_MAX / (f32)combat::RESONANCE_MAX_STACKS;
+            std::snprintf(m, sizeof(m), "сменил оружие: шкала %.0f → %.0f, фаза %d → %d", (double)full,
+                          (double)rs->value, stack, rs->stack);
+            check(rs->value < full - perStack + 1.f && rs->value > full - perStack - 1.f &&
+                      rs->stack == stack - 1 && !rs->finisherReady,
+                  m);
+
+            // Поломка оружия фазы не стоит (уточнение автора 31 октября
+            // 2026): рука с кулаком — не смена оружия игроком. Меч на
+            // последнем ударе ломается настоящим ударом героя по цели.
+            eq->weaponId = combat::WEAPON_IRON_SWORD;
+            eq->wear = (u16)(items::wieldedMaxDurability(*eq) - 1);
+            tick();
+            for (int i = 0; i < 12 && !rs->finisherReady; ++i) rs->onHit(false);
+            const f32 whole = rs->value;
+            const i32 phases = rs->stack;
+            pl.update(world, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+            const glm::vec3 feet = pl.controller.state().position;
+            const glm::vec3 look = pl.lookDir();
+            const ecs::Entity dummy =
+                spellTarget(reg, feet + glm::normalize(glm::vec3(look.x, 0.f, look.z)) * 1.3f);
+            for (int i = 0; i < 40 && eq->weaponId != combat::WEAPON_NONE; ++i) {
+                player::PlayerInput in;
+                in.attackPressed = i == 0;
+                pl.update(world, in, 1.f / 60.f, 0.f, 0.f);
+            }
+            tick();
+            const auto* dh = reg.get<ecs::Health>(dummy);
+            std::snprintf(m, sizeof(m), "меч сломался о цель (урон %.1f): в руке %u, шкала %.0f → %.0f, "
+                          "фаза %d → %d", dh ? (double)(dh->max - dh->current) : 0.0,
+                          (unsigned)eq->weaponId, (double)whole, (double)rs->value, phases, rs->stack);
+            check(eq->weaponId == combat::WEAPON_NONE && rs->value > whole - 1.f && rs->stack == phases, m);
+        }
+    }
     jobs::gJobs.stop();
 }
 
@@ -3403,7 +3689,7 @@ void testHitsLeaveAMark() {
               "woundBurst", "обычное попадание" },
             { "app/src/main/cpp/src/combat/status_effects.cpp",
               "deathBurst", "смерть существа" },
-            { "app/src/main/cpp/src/main.cpp",
+            { "app/src/main/cpp/src/game/world_session.cpp",
               "blockBreakBurst", "слом блока" },
             { "app/src/main/cpp/src/player/player.cpp",
               "landingBurst", "приземление" },
@@ -4010,6 +4296,219 @@ void testGuardBlocksParriesAndBreaks() {
         check(src.find("combat::GUARD_SPEED_MULT") != std::string::npos,
               "а держащий защиту — идёт медленнее");
     }
+}
+
+// ------------------------------------------------------------
+// «Мороз» и «Молния» действуют при попадании (COMBAT-013).
+//
+// Добавочный удар зачарования шёл вторым вызовом воронки в том же
+// такте и упирался в неуязвимость, которую только что поставил
+// основной: ни урона, ни замедления, ни оглушения. Теперь он — часть
+// того же удара (DamageInstance::followUp). Оглушение — с отдыхом
+// (решение автора 31 октября 2026): иначе «Молния III» держала бы
+// цель в оглушении без перерыва.
+// ------------------------------------------------------------
+void testEnchantmentsActOnHit() {
+    group("бой: «Мороз» и «Молния» действуют при попадании, оглушение — с отдыхом (COMBAT-013)");
+
+    combat::weapons();
+
+    auto target = [](ecs::Registry& reg) {
+        const ecs::Entity e = reg.create();
+        ecs::Transform tf; tf.position = { 0.f, 0.f, 0.f }; reg.add(e, tf);
+        ecs::Health h; h.max = 500.f; h.current = 500.f; reg.add(e, h);
+        reg.add(e, combat::StatusEffects{});
+        return e;
+    };
+    combat::DamageInstance base{};
+    base.amount = 10.f;
+
+    // ---- 1. Добавочный удар — следом за основным, мимо его неуязвимости ----
+    for (const combat::EnchantmentId id : { combat::EnchantmentId::Frost, combat::EnchantmentId::Lightning }) {
+        const combat::EnchantResult er = combat::applyEnchantment(base, combat::Enchantment{ id, 2 });
+        const bool frost = id == combat::EnchantmentId::Frost;
+        // Как было: второй вызов воронки в том же такте.
+        ecs::Registry old;
+        const ecs::Entity a = target(old);
+        combat::applyDamage(old, a, er.primary);
+        const f32 oldSec = combat::applyDamage(old, a, er.secondary);
+        const auto* sa = old.get<combat::StatusEffects>(a);
+        check(oldSec == 0.f && sa->slowTime == 0.f && !sa->stunned(),
+              frost ? "без пометки «Мороз» упирается в неуязвимость основного"
+                    : "без пометки «Молния» упирается в неуязвимость основного");
+        // Теперь: добавочный удар того же удара.
+        ecs::Registry reg;
+        const ecs::Entity t = target(reg);
+        const f32 main = combat::applyDamage(reg, t, er.primary);
+        combat::DamageInstance sec = er.secondary;
+        sec.followUp = main > 0.f;
+        const f32 extra = combat::applyDamage(reg, t, sec);
+        const auto* se = reg.get<combat::StatusEffects>(t);
+        check(main > 0.f && extra > 0.f && (frost ? se->slowTime > 0.f : se->stunned()),
+              frost ? "«Мороз II»: попадание — и урон холодом, и замедление"
+                    : "«Молния II»: попадание — и урон молнией, и оглушение");
+    }
+    // Проводка: ближний удар и снаряд ставят пометку только за попавшим.
+    {
+        const std::string cc = readSource("app/src/main/cpp/src/combat/combat_controller.cpp");
+        const std::string pr = readSource("app/src/main/cpp/src/combat/projectile.cpp");
+        check(cc.find("sec.followUp = dmgMain > 0.f;") != std::string::npos &&
+                  pr.find("sec.followUp = dmgMain > 0.f;") != std::string::npos,
+              "ближний удар и снаряд ведут добавочный удар следом за попавшим основным");
+        // Добив добавочным — убийство бьющего: опыт, счёт задания,
+        // репутация (у снаряда бьющий в добавочном и так есть).
+        check(cc.find("sec.sourceEntity = (u32)attacker;") != std::string::npos,
+              "добавочный удар ближнего боя несёт бьющего");
+    }
+
+    // ---- 2. Оглушение не продлевается и не идёт подряд ----
+    {
+        combat::StatusEffects se;
+        check(se.stun(0.6f) && se.stunned(), "первое оглушение ложится");
+        check(!se.stun(0.6f), "по оглушённому — не продлевается");
+        ecs::Registry reg;
+        const ecs::Entity t = target(reg);
+        *reg.get<combat::StatusEffects>(t) = se;
+        constexpr f32 DT = 1.f / 60.f;
+        for (int i = 0; i < 40; ++i) combat::tickStatuses(reg, DT);
+        auto* st = reg.get<combat::StatusEffects>(t);
+        check(!st->stunned() && st->stunRest > 0.f && !st->stun(0.6f),
+              "кончилось — отдых: снова не оглушается");
+        for (int i = 0; i < (int)(combat::STUN_REST_S / DT) + 2; ++i) combat::tickStatuses(reg, DT);
+        check(st->stun(0.6f), "после отдыха оглушение снова ложится");
+    }
+
+    // ---- 3. «Молния III» не держит цель в оглушении ----
+    //
+    // Удар раз в 0,45 с десять секунд: в оглушении — меньше половины
+    // времени, и каждое оглушение не длиннее одного удара «Молнии».
+    {
+        const combat::EnchantResult er = combat::applyEnchantment(
+            base, combat::Enchantment{ combat::EnchantmentId::Lightning, 3 });
+        ecs::Registry reg;
+        const ecs::Entity t = target(reg);
+        reg.get<ecs::Health>(t)->max = reg.get<ecs::Health>(t)->current = 1e6f;
+        constexpr f32 DT = 1.f / 60.f;
+        u32 stunnedTicks = 0, ticks = 0;
+        for (f32 time = 0.f, next = 0.f; time < 10.f; time += DT, ++ticks) {
+            if (time >= next) {
+                next += 0.45f;
+                const f32 main = combat::applyDamage(reg, t, er.primary);
+                combat::DamageInstance sec = er.secondary;
+                sec.followUp = main > 0.f;
+                combat::applyDamage(reg, t, sec);
+            }
+            if (reg.get<combat::StatusEffects>(t)->stunned()) ++stunnedTicks;
+            combat::tickStatuses(reg, DT);
+            reg.get<ecs::Health>(t)->invulnTime = std::max(0.f, reg.get<ecs::Health>(t)->invulnTime - DT);
+        }
+        char m[160];
+        std::snprintf(m, sizeof(m), "«Молния III» раз в 0,45 с: в оглушении %.0f%% времени",
+                      100.0 * stunnedTicks / std::max(1u, ticks));
+        check(stunnedTicks > 0 && stunnedTicks * 2 < ticks, m);
+    }
+}
+
+// ------------------------------------------------------------
+// Добавочный удар ближнего боя (проверяющий, 31 октября 2026): защиту и
+// уворот решает основной удар, один раз, — отбитый парированием удар
+// добавочного не несёт; а добив добавочным — убийство бьющего: опыт,
+// счёт задания и репутация.
+// ------------------------------------------------------------
+void testFollowUpThroughMelee() {
+    group("бой: добавочный удар — за основным: не отбивается второй раз, добив — бьющего");
+
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+    combat::weapons();
+    char m[200];
+
+    jobs::gJobs.start(2);
+    world::ChunkManager wd(0x51A87ULL, 2);
+    if (!spellWorldReady(wd)) {
+        check(false, "мир для удара построен");
+        jobs::gJobs.stop();
+        return;
+    }
+    const f32 air = (f32)wd.generator().surfaceHeight(8, 8) + 20.f;
+
+    struct Out { f32 dealt = 0.f; f32 parryGain = 0.f; bool slowed = false; bool slain = false; u64 xp = 0; };
+    // Один замах мечом по одной твари со свежим реестром: тот же ключ
+    // крита в каждом прогоне, разница — только в зачаровании и защите.
+    auto swing = [&](combat::Enchantment ench, bool guards, f32 hp) {
+        Out o;
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(8.5f, air, 8.5f));
+        const ecs::Entity me = pl.entity();
+        auto* eq = reg.get<combat::EquippedWeapon>(me);
+        if (!eq) return o;
+        eq->weaponId = combat::WEAPON_IRON_SWORD;
+        eq->enchant = ench;
+        const ecs::Entity t = reg.create();
+        ecs::Transform tf;
+        tf.position = glm::vec3(8.5f, air, 7.2f);
+        reg.add(t, tf);
+        reg.add(t, ecs::Health{ hp, hp, 0.f, 0.f });
+        reg.add(t, ecs::Collider{ glm::vec3(0.4f, 0.9f, 0.4f) });
+        reg.add(t, ecs::EnemyTag{});
+        reg.add(t, combat::Combatant{});
+        reg.add(t, combat::StatusEffects{});
+        reg.add(t, mobs::MobTag{ mobs::MOB_WOLF });
+        ecs::AIAgent ai;
+        ai.state = ecs::AIAgent::Chase;
+        reg.add(t, ai);
+        if (guards) {
+            // Защита поднята в последний миг, к бьющему: парирование.
+            combat::GuardState g;
+            g.up = true;
+            g.armed = true;
+            g.raisedFor = 0.f;
+            g.facing = glm::vec3(0.f, 0.f, 1.f);
+            reg.add(t, g);
+            reg.add(t, combat::ResonanceState{});
+        }
+        const u64 xp0 = reg.get<progression::Progression>(me) ? reg.get<progression::Progression>(me)->xp : 0;
+        const glm::vec3 origin = pl.controller.state().position + glm::vec3(0.f, 1.3f, 0.f);
+        const glm::vec3 aim = glm::normalize(glm::vec3(0.f, -0.35f, -1.f));
+        for (int i = 0; i < 40; ++i) {
+            combat::CombatInput in;
+            in.attackPressed = i == 0;
+            combat::CombatAction act;
+            combat::updateCombat(wd, nextTick(reg), nullptr, me, origin, aim, in, 1.f / 60.f, act);
+        }
+        if (const auto* h = reg.get<ecs::Health>(t)) o.dealt = h->max - h->current;
+        if (const auto* r = reg.get<combat::ResonanceState>(t)) o.parryGain = r->value;
+        if (const auto* se = reg.get<combat::StatusEffects>(t)) o.slowed = se->slowTime > 0.f;
+        o.slain = reg.has<combat::Slain>(t);
+        if (const auto* p = reg.get<progression::Progression>(me)) o.xp = p->xp - xp0;
+        return o;
+    };
+    const combat::Enchantment frost{ combat::EnchantmentId::Frost, 2 };
+    const combat::Enchantment bolt{ combat::EnchantmentId::Lightning, 2 };
+
+    // ---- 1. Парирование: один раз, и добавочного нет ----
+    {
+        const Out plain = swing(combat::Enchantment{}, true, 400.f);
+        const Out cold  = swing(frost, true, 400.f);
+        std::snprintf(m, sizeof(m), "парировал: Резонанс защитника за простой меч %.0f, за «Мороз II» %.0f; "
+                      "урон %.1f и %.1f", (double)plain.parryGain, (double)cold.parryGain,
+                      (double)plain.dealt, (double)cold.dealt);
+        check(plain.parryGain > 0.f && cold.parryGain == plain.parryGain && plain.dealt == 0.f &&
+                  cold.dealt == 0.f, m);
+        check(!cold.slowed, "отбитый удар «Мороза» не морозит: добавочного за ним нет");
+    }
+
+    // ---- 2. Добив добавочным — убийство бьющего ----
+    {
+        const Out probe = swing(combat::Enchantment{}, false, 400.f);
+        const Out kill  = swing(bolt, false, probe.dealt + 0.5f);
+        std::snprintf(m, sizeof(m), "основной снимает %.1f; у твари %.1f — добила «Молния», опыт +%llu",
+                      (double)probe.dealt, (double)(probe.dealt + 0.5f), (unsigned long long)kill.xp);
+        check(probe.dealt > 1.f && kill.slain && kill.xp > 0, m);
+    }
+    jobs::gJobs.stop();
 }
 
 // ------------------------------------------------------------

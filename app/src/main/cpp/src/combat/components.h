@@ -13,6 +13,24 @@
 
 namespace combat {
 
+/// Павший: умер — и это у любого существа одно (аудит AA-готовности,
+/// INTEG-004, S1). Прежде «умереть можно один раз» держалось на
+/// ecs::AIAgent::Dead, а AIAgent есть только у тварей: житель, убитый
+/// огнём или ядом, «умирал» каждый такт горения, и за каждый такт
+/// снова падала репутация — до −27 300 за одно убийство; по телу
+/// жителя проходили и обычные удары. Ставит combat::killTarget, снимает
+/// возрождение игрока; тело твари и жителя уходит с отметкой.
+struct Slain {};
+
+/// Кто последним ударил жителя и ответила ли на это деревня (аудит
+/// AA-готовности, NPC-008). Ставит applyDamage — только жителям
+/// (npc::NpcTag), читает и гасит ИИ жителя (npc::updateNpcs): бой ничего
+/// не знает о деревне, а деревня — о том, чем ударили.
+struct HitBy {
+    u32  source = 0;
+    bool fresh  = false;
+};
+
 /// Combatant — добавляется всем, кто может получать урон.
 struct Combatant {
     DamageResistance resistance{};
@@ -64,6 +82,12 @@ struct WeaponState {
     f32         streamSound = 0.f;
 };
 
+/// Отдых после оглушения (решение автора 31 октября 2026, COMBAT-013):
+/// столько секунд после конца оглушения цель не оглушается снова — ни
+/// из какого источника. Иначе «Молния III» (0,6 с на удар при замахе
+/// раз в ~0,45 с) держала бы в оглушении любую тварь и хозяина зала.
+constexpr f32 STUN_REST_S = 2.f;
+
 /// Статусные эффекты.
 struct StatusEffects {
     f32 burnTime    = 0.f;
@@ -73,6 +97,8 @@ struct StatusEffects {
     f32 slowAmount  = 0.f;
 
     f32 stunTime    = 0.f;
+    /// Сколько ещё отдыхает после оглушения (STUN_REST_S).
+    f32 stunRest    = 0.f;
 
     f32 poisonTime  = 0.f;
     f32 poisonDps   = 0.f;
@@ -88,6 +114,15 @@ struct StatusEffects {
     u32 lastAttacker = 0;
 
     bool stunned()   const { return stunTime > 0.f; }
+    /// Оглушить на `seconds` — единственный путь оглушения: только цель,
+    /// которая не оглушена и не отдыхает после оглушения. Удар по
+    /// оглушённому его не продлевает — цепочка рвётся.
+    /// @return оглушило ли
+    bool stun(f32 seconds) {
+        if (seconds <= 0.f || stunTime > 0.f || stunRest > 0.f) return false;
+        stunTime = seconds;
+        return true;
+    }
     f32  speedMult() const {
         if (stunned()) return 0.f;
         f32 s = 1.f - slowAmount;

@@ -60,8 +60,15 @@ id = 1
 text = "Fine wares, friend. Interested?"
 choices = [
     { text = "Show me your wares.", action = "open_trade" },
+    { text = "Any work for me?", next = 2 },
     { text = "Just looking.", action = "end" },
 ]
+
+# Поручение от гильдии (SETL-001): задания торговца поднимают
+# репутацию «Торговцев». Узел заполняет предложение (npc::fillOfferNode).
+[[trader.node]]
+id = 2
+text = "The guild always has errands. Nothing for you just now."
 
 [blacksmith]
 [[blacksmith.node]]
@@ -136,8 +143,30 @@ text = "Wounds of body and mind. I can tend to both."
 choices = [
     { text = "Heal me (%u gold).", action = "heal" },
     { text = "Show me your herbs.", action = "open_trade" },
+    { text = "Can I help you?", next = 2 },
     { text = "Not now.", action = "end" },
 ]
+
+# Поручение лекаря (SETL-001): поднимает репутацию «Магов».
+[[healer.node]]
+id = 2
+text = "Not today. Come back when the herbs run low."
+
+# Раздатчик при «Враждебны» (SETL-001; решение автора 30 октября 2026):
+# не торгует и не лечит, но даёт задание-искупление — у репутации есть
+# путь вверх. Узел 2 — предложение (npc::fillOfferNode).
+[redemption]
+[[redemption.node]]
+id = 1
+text = "You are no friend of ours. If you want to be heard again — make it right."
+choices = [
+    { text = "What must I do?", next = 2 },
+    { text = "Leave.", action = "end" },
+]
+
+[[redemption.node]]
+id = 2
+text = "There is nothing I would trust you with today."
 
 # Что житель помнит (settlement/memory.h): реплика заменяет приветствие
 # его диалога (npc::startDialogue). Номер узла — вид воспоминания и
@@ -204,6 +233,15 @@ text = "The old diggings are empty now. Some of us have nothing to do."
 [[memories.node]]
 id = 14
 text = "They say someone went down to the old hall, and the thing at the bottom is gone. For the first time in years, the night was quiet."
+
+# Житель принял дело погибшего (SETL-004): сам — и о том, кто принял.
+[[memories.node]]
+id = 15
+text = "It fell to me now. I never asked for it, but someone has to keep the village going."
+
+[[memories.node]]
+id = 16
+text = "We lost a good one. Someone else has taken up the work — it is not the same, but we go on."
 
 # Что жителю видно в деревне сейчас (settlement::situationOf; ROADMAP,
 # «Уникальность мест и встреч», шаг 3): реплика заменяет приветствие,

@@ -57,7 +57,7 @@ DialogueNode readNode(data::Table& t, data::Errors& err) {
             "action",
             { "none", "accept_quest", "complete_quest", "open_trade", "open_craft",
               "heal", "end", "gift_weapon", "teach_parry",
-              "learn_resonance", "ask_around" },
+              "learn_resonance", "ask_around", "atone" },
             (u32)DialogueAction::None, err);
         ch.nextNodeId = (u32)c.integer("next", 0, err);
         c.finish(err);
@@ -188,6 +188,7 @@ u32 memoryNode(const settlement::Memory& m) {
         case MemoryKind::Hunger:      return 11u;
         case MemoryKind::SiteGone:    return m.bond == Bond::Self ? 12u : 13u;
         case MemoryKind::BossSlain:   return 14u;
+        case MemoryKind::TookOver:    return m.bond == Bond::Self ? 15u : 16u;
         default:                      return 0;
     }
 }
@@ -277,6 +278,42 @@ settlement::Settlement* npcHome(ecs::Registry& reg, u32 npcEntity) {
     return tag && hasHome(*tag) && all ? all->find(tag->home) : nullptr;
 }
 
+} // namespace
+
+bool givesQuests(u16 npcTypeId) {
+    return npcTypeId == NPC_QUEST_GIVER || npcTypeId == NPC_TRADER || npcTypeId == NPC_HEALER;
+}
+
+namespace {
+
+/// Отметка «напал» у деревни жителя на участника (NPC-008).
+bool assaultMarked(ecs::Registry& reg, const NpcTag& tag, u32 playerEntity) {
+    const auto* all = reg.service<settlement::Settlements>();
+    return all && hasHome(tag) &&
+           all->assaultedBy(tag.home, reg.stableId(reg.fromId(playerEntity)));
+}
+
+/// Гонится ли за участником стража деревни `home` (NpcAI::grudge):
+/// тревога ещё идёт. Отгнать — `calm`.
+bool guardsAfter(ecs::Registry& reg, u64 home, u32 playerEntity, bool calm = false) {
+    bool after = false;
+    auto& pool = reg.pool<NpcAI>();
+    for (usize i = 0; i < pool.size(); ++i) {
+        const ecs::Entity g = pool.entityAt((u32)i);
+        NpcAI* ai = pool.get(g);
+        const NpcTag* t = reg.get<NpcTag>(g);
+        if (!ai || !t || t->home != home || ai->grudge != playerEntity || ai->grudgeTimer <= 0.f)
+            continue;
+        after = true;
+        if (calm) {
+            ai->grudge = 0;
+            ai->grudgeTimer = 0.f;
+            if (ai->guardTarget == playerEntity) ai->guardTarget = 0;
+        }
+    }
+    return after;
+}
+
 /// Сутки поселений, которые закроет полночь (settlement::dayOf + 1).
 u64 settlementDay(ecs::Registry& reg) {
     const auto* all = reg.service<settlement::Settlements>();
@@ -332,6 +369,12 @@ bool turnsInHere(ecs::Registry& reg, const quests::Quest& q, u32 npcEntity, u64 
         return q.state == quests::QuestState::Completed && tag &&
                npcRegistry().get(tag->id).role == NpcRole::Blacksmith;
     }
+    // Главу сюжета — любому старейшине: раздатчик смертен, и с ним
+    // цепочка глав вставала навсегда (аудит AA-готовности, INTEG-001).
+    if (q.isStory() && q.state == quests::QuestState::Completed) {
+        const auto* tag = reg.get<NpcTag>(npcEntity);
+        if (tag && npcRegistry().get(tag->id).role == NpcRole::QuestGiver) return true;
+    }
     return quests::turnsInWith(q, speaker, inv);
 }
 
@@ -353,14 +396,24 @@ bool startDialogue(ecs::Registry& reg,
     // существовал с самого начала и не читался нигде: вырезав
     // полдеревни, игрок подходил к следующему жителю и спокойно брал
     // у него квест.
+    bool redemption = false;
     if (auto* tag = reg.get<NpcTag>(npcEntity)) {
         const NpcDef& ndef = npcRegistry().get(tag->id);
         if (ndef.faction != FactionId::None) {
             if (auto* rep = reg.get<Reputation>(playerEntity)) {
-                if (!factions::modifiersFor(rep->tier(ndef.faction)).talksToPlayer)
-                    return false;
+                const auto mods = factions::modifiersFor(rep->tier(ndef.faction));
+                // Раздатчик при «Враждебны» говорит — ради искупления
+                // (SETL-001): у репутации есть путь вверх. При «Ненависти»
+                // фракция нападает, и говорить не с кем.
+                if (!mods.talksToPlayer) {
+                    if (givesQuests(tag->id) && !mods.hostile) redemption = true;
+                    else return false;
+                }
             }
         }
+        // Ударившего жителя деревня эти сутки не слушает — кроме
+        // старосты: у него вину заглаживают (NPC-008).
+        if (tag->id != NPC_QUEST_GIVER && assaultMarked(reg, *tag, playerEntity)) return false;
     }
 
     // ---- Страж учит («Первые пять минут») ----
@@ -396,8 +449,12 @@ bool startDialogue(ecs::Registry& reg,
             dialogueRoot = BLACKSMITH_RESONANCE_DIALOGUE;
             active->resonanceOffered = true;
         }
+    if (redemption) dialogueRoot = REDEMPTION_DIALOGUE;
+    // Урок и искупление — не обычный разговор: ни приветствия по
+    // памяти, ни расспросов о месте.
     const bool teaching = std::strcmp(dialogueRoot, GUARD_GIFT_DIALOGUE) == 0 ||
-                          std::strcmp(dialogueRoot, BLACKSMITH_RESONANCE_DIALOGUE) == 0;
+                          std::strcmp(dialogueRoot, BLACKSMITH_RESONANCE_DIALOGUE) == 0 ||
+                          redemption;
 
     const auto& tmpl = dialogues().get(dialogueRoot);
     if (tmpl.nodes.empty()) return false;
@@ -498,6 +555,21 @@ bool startDialogue(ecs::Registry& reg,
                 root->choices.insert(end, ask);
             }
 
+    // ---- Загладить вину (NPC-008) ----
+    //
+    // Отметка «напал» — у старосты её снимают золотом; вариант —
+    // первым: ради него к старосте и пришли.
+    // Заглаживают вину после тревоги: пока стража гонится — не до слов.
+    if (const auto* tag = reg.get<NpcTag>(npcEntity);
+        !teaching && tag && tag->id == NPC_QUEST_GIVER && assaultMarked(reg, *tag, playerEntity) &&
+        !guardsAfter(reg, tag->home, playerEntity))
+        if (auto* root = active->findNode(tmpl.rootNodeId)) {
+            DialogueChoice amends{};
+            amends.text   = config::trf("Make amends (%u gold)", (unsigned)ATONE_COST);
+            amends.action = DialogueAction::Atone;
+            root->choices.insert(root->choices.begin(), amends);
+        }
+
     active->currentNodeId = startNode != 0 && active->findNode(startNode) ? startNode
                                                                           : tmpl.rootNodeId;
     active->highlightedChoice = -1;
@@ -505,10 +577,20 @@ bool startDialogue(ecs::Registry& reg,
     // Обработка элдера: динамически подставляем квесты
     auto* ai = reg.get<NpcAI>(npcEntity);
     auto* npcTag = reg.get<NpcTag>(npcEntity);
-    if (ai && npcTag && npcTag->id == NPC_QUEST_GIVER) {
+    if (ai && npcTag && givesQuests(npcTag->id)) {
         // Предложение — своё у каждого участника (Р3): есть — обновляем
         // опции, нет — генерируем по его знанию и его уровню.
         const u64 asker = reg.stableId(reg.fromId(playerEntity));
+        // Предложенное до ссоры — не искупление: уступает ему место.
+        if (redemption && ai->offeredTo(asker) != 0) {
+            const u32 had = ai->offeredTo(asker);
+            const auto* off = reg.get<quests::Quest>(had);
+            if (!off || (off->state == quests::QuestState::Available && !off->isStory() &&
+                         off->rewards.reputationDelta < factions::REP_REDEMPTION)) {
+                if (off) reg.destroy(reg.fromId(had));
+                ai->offerTo(asker, 0);
+            }
+        }
         if (ai->offeredTo(asker) == 0) {
             // Найдём позицию NPC
             glm::ivec3 npcPos{0};
@@ -524,7 +606,11 @@ bool startDialogue(ecs::Registry& reg,
             quests::QuestGenOptions opts{};
             opts.giverId      = reg.stableId(reg.fromId(npcEntity));
             opts.ownerId      = reg.stableId(reg.fromId(playerEntity));
-            opts.faction      = FactionId::Villagers;
+            // Фракция — раздатчика (SETL-001): задания торговца поднимают
+            // «Торговцев», лекаря — «Магов».
+            opts.faction      = npcRegistry().get(npcTag->id).faction != FactionId::None
+                                    ? npcRegistry().get(npcTag->id).faction : FactionId::Villagers;
+            opts.redemption   = redemption;
             opts.giverPos     = npcPos;
             opts.playerLevel  = playerLevel;
             opts.allowKill    = true;
@@ -555,9 +641,9 @@ bool startDialogue(ecs::Registry& reg,
                 opts.allowDeliver = canTakeDelivery(reg, playerEntity, *home);
             }
 
-            // Репутация
+            // Репутация — у той же фракции.
             if (auto* rep = reg.get<Reputation>(playerEntity)) {
-                opts.repTier = rep->tier(FactionId::Villagers);
+                opts.repTier = rep->tier(opts.faction);
             }
 
             // Сюжетная глава идёт ПЕРЕД побочным поручением: если
@@ -566,13 +652,18 @@ bool startDialogue(ecs::Registry& reg,
             // обычное поручение.
             ecs::Entity qe{};
             if (auto* tag = reg.get<NpcTag>(npcEntity)) {
-                if (npcRegistry().get(tag->id).role == NpcRole::QuestGiver)
+                if (npcRegistry().get(tag->id).role == NpcRole::QuestGiver && !redemption)
                     qe = offerNextChapter(reg, world, playerEntity, npcEntity, npcPos);
             }
             if (!qe.valid()) qe = quests::generateQuest(reg, world, opts);
             if (qe.valid()) {
-                if (auto* q = reg.get<quests::Quest>(qe))
+                if (auto* q = reg.get<quests::Quest>(qe)) {
                     q->giverId = opts.giverId;
+                    // Деревня раздатчика — у каждого задания: по ней
+                    // видно, жив ли он (quests::resolveGiverFate, INTEG-001).
+                    if (q->villageId == settlement::NO_SETTLEMENT)
+                        if (const auto* tag = reg.get<NpcTag>(npcEntity)) q->villageId = tag->home;
+                }
             }
             ai->offerTo(asker, (u32)qe);
         }
@@ -681,6 +772,40 @@ bool applyChoice(ecs::Registry& reg,
         return true;
     }
 
+    case DialogueAction::Atone: {
+        // Плата — в казну деревни, отметка «напал» снята (NPC-008;
+        // решение автора 31 октября 2026). Золота мало — староста так и
+        // говорит, отметка остаётся.
+        DialogueNode reply{};
+        reply.id = ATONE_NODE;
+        auto* wal = reg.get<items::Wallet>(dlg.playerEntity);
+        const auto* tag = reg.get<NpcTag>(dlg.npcEntity);
+        auto* all = reg.service<settlement::Settlements>();
+        const u64 who = reg.stableId(reg.fromId(dlg.playerEntity));
+        if (tag && all && hasHome(*tag) && all->assaultedBy(tag->home, who) &&
+            wal && wal->spend(ATONE_COST)) {
+            all->atone(tag->home, who);
+            // Откуп принят — стража больше не гонится.
+            guardsAfter(reg, tag->home, dlg.playerEntity, true);
+            if (settlement::Settlement* home = all->find(tag->home)) {
+                home->put(items::ITEM_GOLD_COIN, (u32)ATONE_COST);
+                home->touched = true;
+            }
+            reply.text = config::tr("So be it. The village will let it go — this time.");
+        } else {
+            reply.text = config::tr("Words cost nothing. Come back with the gold.");
+        }
+        DialogueChoice bye{};
+        bye.text   = config::tr("Farewell.");
+        bye.action = DialogueAction::EndDialogue;
+        reply.choices.push_back(bye);
+        std::erase_if(dlg.nodes, [](const DialogueNode& n) { return n.id == ATONE_NODE; });
+        dlg.nodes.push_back(std::move(reply));
+        dlg.currentNodeId = ATONE_NODE;
+        dlg.highlightedChoice = -1;
+        return true;
+    }
+
     case DialogueAction::AcceptQuest: {
         auto* ai = reg.get<NpcAI>(dlg.npcEntity);
         if (!ai) { dlg.active = false; return false; }
@@ -690,6 +815,25 @@ bool applyChoice(ecs::Registry& reg,
         if (!q) { dlg.active = false; return false; }
         if (q->state != quests::QuestState::Available) {
             dlg.active = false; return false;
+        }
+        // Журнал полон (quests::ACTIVE_QUESTS_MAX) — житель так и
+        // говорит, а задание остаётся предложенным: сдаст игрок что-то —
+        // возьмёт. Иначе журнал рос бы без предела, а сохранение с ним
+        // больше не читалось бы (аудит AA-готовности, SAVE-003).
+        if (const auto* full = reg.get<quests::QuestLog>(dlg.playerEntity); full && full->full()) {
+            DialogueNode reply{};
+            reply.id = STORY_REPLY_NODE;
+            reply.text = config::tr("You already carry plenty of work. Finish something first, "
+                                    "then come back.");
+            DialogueChoice bye{};
+            bye.text   = config::tr("Farewell.");
+            bye.action = DialogueAction::EndDialogue;
+            reply.choices.push_back(bye);
+            std::erase_if(dlg.nodes, [](const DialogueNode& n) { return n.id == STORY_REPLY_NODE; });
+            dlg.nodes.push_back(std::move(reply));
+            dlg.currentNodeId = STORY_REPLY_NODE;
+            dlg.highlightedChoice = -1;
+            return true;
         }
 
         // «Доставь»: вещь — со склада деревни в сумку (решение автора
@@ -773,17 +917,17 @@ bool applyChoice(ecs::Registry& reg,
             const u16 carried = quests::carriedItemOf(*q);
             if (!quests::consumeCarried(reg, dlg.playerEntity, *q)) continue;
 
-            // Награда
-            const quests::GrantedRewards got =
-                quests::grantRewards(reg, dlg.playerEntity, *q);
+            // Награда — золото из казны деревни раздатчика, сколько в ней
+            // есть, и ответ на беду, о которой поручение (quests::
+            // payReward — то же правило, что у «дела погибшего»).
+            settlement::Settlement* home = npcHome(reg, dlg.npcEntity);
+            const quests::GrantedRewards got = quests::payReward(reg, dlg.playerEntity, *q, home);
             dlg.lastRewards = got;
 
-            // Принесённое — на склад деревни раздатчика, награда золотом
-            // — из её казны, сколько в ней есть (решение автора
-            // 18 октября 2026; аудит связности: принесённое исчезало, а
-            // золото бралось из ниоткуда). Пустая казна — как прежде:
-            // обещанное игроку не урезается.
-            if (settlement::Settlement* home = npcHome(reg, dlg.npcEntity)) {
+            // Принесённое — на склад деревни раздатчика (решение автора
+            // 18 октября 2026; аудит связности: принесённое исчезало).
+            // Нужда уходит сама: принесённое — на складе.
+            if (home) {
                 // Доставленное — получателю в руки, в его личный запас:
                 // склад отдал его при взятии задания.
                 settlement::Resident* to = q->tmpl.type == quests::QuestType::Deliver
@@ -792,20 +936,7 @@ bool applyChoice(ecs::Registry& reg,
                     settlement::addStock(to->own, carried, (u32)q->tmpl.requiredCount);
                 else if (carried != items::ITEM_NONE && q->tmpl.requiredCount > 0)
                     home->put(carried, (u32)q->tmpl.requiredCount);
-                if (got.gold > 0)
-                    home->take(items::ITEM_GOLD_COIN, (u32)std::min<u64>(got.gold, 0xFFFFFFFFull));
-                home->touched = true;
             }
-
-            // Поручение о беде — ответ в журнал деревни (3.2.1, шаг 9):
-            // за убитого ответили, дорогу очистили, звери притихли — угрозой
-            // это больше не считается (settlement::situationOf), и стража
-            // уходит с околицы. Нужда уходит сама: принесённое — на складе.
-            if (q->cause == quests::QuestCause::Beasts || q->cause == quests::QuestCause::Violence ||
-                q->cause == quests::QuestCause::Roads)
-                if (auto* all = reg.service<settlement::Settlements>())
-                    all->answer(q->villageId, q->ownerId, q->causeKey,
-                                q->cause == quests::QuestCause::Beasts ? 0 : q->causeKey);
 
             // Сюжет двигается ТОЛЬКО сдачей: дойти до места мало,
             // надо вернуться и рассказать. Иначе следующая глава
@@ -819,10 +950,9 @@ bool applyChoice(ecs::Registry& reg,
                 // автора 18 октября 2026): угроза снята — стража уходит
                 // с околицы, у колодца горят все огни, жители говорят о
                 // победе.
-                if (ch.freesVillage)
-                    if (settlement::Settlement* home = npcHome(reg, dlg.npcEntity))
-                        if (auto* all = reg.service<settlement::Settlements>())
-                            freed = all->markFreed(home->id);
+                if (ch.freesVillage && home)
+                    if (auto* all = reg.service<settlement::Settlements>())
+                        freed = all->markFreed(home->id);
             }
 
             // ---- След в мире ----
@@ -935,6 +1065,11 @@ bool applyChoice(ecs::Registry& reg,
         // Экран открывает главный цикл: диалог не знает об интерфейсе.
         dlg.pendingAction = choice.action;
         dlg.active = false;
+        // Торговец держится у прилавка, пока идёт сделка (tradeHold).
+        if (choice.action == DialogueAction::OpenTrade) {
+            dlg.tradeNpc  = dlg.npcEntity;
+            dlg.tradeHold = TRADE_HOLD_S;
+        }
         return false;
 
     case DialogueAction::Heal: {

@@ -702,11 +702,13 @@ void UiSystem::drawEnchantScreen(player::Player& player) {
         ty += ui_.textHeight(theme::TEXT_LABEL)
             + layout_.dp(theme::SPACE_XS_DP);
 
+        // Состав — как у торговли и ремесла: «имя x2», через запятую.
+        // Склеенное «СЛИТОКx2 ДЕРЕВОx3» читалось одной фразой (VIS-005).
         char mats[192] = {};
         for (usize k = 0; k < r.materials.size(); ++k) {
             const auto& m = r.materials[k];
             char piece[64];
-            std::snprintf(piece, sizeof(piece), "%sx%u ",
+            std::snprintf(piece, sizeof(piece), "%s%s x%u", k ? ", " : "",
                           items::items().name(m.itemId), (unsigned)m.count);
             std::strncat(mats, piece, sizeof(mats) - std::strlen(mats) - 1);
         }

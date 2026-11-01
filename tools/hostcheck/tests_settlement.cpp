@@ -419,6 +419,98 @@ void testMigrantWalksTheRoad() {
 }
 
 // ------------------------------------------------------------
+// Роль погибшего наследуют (аудит AA-готовности, SETL-004; решение
+// автора 31 октября 2026).
+//
+// Погибший староста, торговец, кузнец или лекарь не заменялся никогда:
+// деревня навсегда теряла задания, прилавок, починку или лечение.
+// Теперь в полночь его дело принимает работник деревни, а нет такого —
+// работник соседа приходит и принимает его по приходе.
+// ------------------------------------------------------------
+void testRoleIsInherited() {
+    group("поселение: роль погибшего — наследнику, иначе пришлому");
+    using settlement::Profession;
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    constexpr u64 SEED = 0x1E1Bu;
+    world::TerrainGenerator gen(SEED);
+    const f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    settlement::Settlements store;
+    store.setTime(2.0 * DAY + 3.0);
+    settlement::Settlement* s = store.at(gen, 0, 0, SEED);
+    check(s != nullptr, "стартовая деревня");
+    if (!s) return;
+    auto holder = [](const settlement::Settlement& v, Profession p) -> const settlement::Resident* {
+        for (const settlement::Resident& r : v.residents)
+            if (r.alive && r.job == p) return &r;
+        return nullptr;
+    };
+    const settlement::Resident* trader = holder(*s, Profession::Trader);
+    check(trader != nullptr, "в деревне есть торговец");
+    if (!trader) return;
+    const u64 dead = trader->key;
+    check(store.markDead(s->id, dead), "торговец погиб");
+    settlement::EventId death = 0;
+    for (const settlement::Event& e : s->journal)
+        if (e.type == settlement::EventType::ResidentKilled && e.target == dead) death = e.id;
+
+    // Полночь — дело принял работник.
+    store.setTime(3.0 * DAY + 3.0);
+    s = store.at(gen, 0, 0, SEED);
+    const settlement::Resident* heir = s ? holder(*s, Profession::Trader) : nullptr;
+    check(heir && heir->heir && heir->key != dead && heir->npcType == npc::NPC_TRADER,
+          "в полночь дело торговца принял работник деревни");
+    bool told = false;
+    if (s && heir)
+        for (const settlement::Event& e : s->journal)
+            told = told || (e.type == settlement::EventType::Inherited && e.target == heir->key &&
+                            e.cause == death);
+    check(told, "в журнале — «принял дело», и причина — гибель торговца");
+    if (!s || !heir) return;
+    const u64 heirKey = heir->key;
+
+    // Сохранение — наследник остаётся торговцем.
+    save::ByteWriter w;
+    store.write(w);
+    settlement::Settlements loaded;
+    save::ByteReader rd(w.data());
+    check(loaded.read(rd), "записано и прочитано");
+    loaded.setTime(3.0 * DAY + 3.0);
+    settlement::Settlement* s2 = loaded.at(gen, 0, 0, SEED);
+    const settlement::Resident* again = s2 ? s2->resident(heirKey) : nullptr;
+    check(again && again->alive && again->heir && again->job == Profession::Trader &&
+              again->npcType == npc::NPC_TRADER,
+          "после загрузки наследник — по-прежнему торговец");
+    if (!s2) return;
+
+    // Работников не осталось — дело приносит пришлый от соседа.
+    if (s2->links.empty()) {
+        check(true, "у деревни нет соседей по дороге — пришлого ждать неоткуда (пропуск)");
+        return;
+    }
+    std::vector<u64> doomed;
+    for (const settlement::Resident& r : s2->residents)
+        if (r.alive && (r.job == Profession::Trader || r.job == Profession::Farmer ||
+                        r.job == Profession::Woodcutter || r.job == Profession::Miner ||
+                        r.job == Profession::Hunter))
+            doomed.push_back(r.key);
+    for (u64 k : doomed) loaded.markDead(s2->id, k);
+    // Еда на складе есть, работников нет: пришлого здесь прокормят
+    // (feedsOneMore) — в голодную деревню его бы не послали.
+    s2->put(items::ITEM_BREAD, 400);
+    // Сосед в пути до шести суток; роль торговца ждёт пришлого.
+    bool filled = false;
+    for (int d = 4; d <= 12 && !filled; ++d) {
+        loaded.setTime((f64)d * DAY + 3.0);
+        s2 = loaded.at(gen, 0, 0, SEED);
+        const settlement::Resident* t = s2 ? holder(*s2, Profession::Trader) : nullptr;
+        filled = t && t->newcomer && t->heir;
+    }
+    check(filled, "работников нет — дело торговца принял пришлый от соседа");
+}
+
 void testDeadNpcStaysDead() {
     group("NPC: убитый не возвращается");
 
@@ -2732,17 +2824,49 @@ void testMigration() {
                 if (a > b) ++saved;
                 if (a < b) ++worse;
 
-                // Причины: уход — из-за голода этого же поселения, приход —
-                // из-за ухода того же жителя.
+                // Причины: уход — из-за голода этого же поселения или гибели
+                // носителя роли у соседа (SETL-004), приход — из-за ухода
+                // того же жителя.
                 std::map<settlement::EventId, settlement::Event> byId;
                 for (const auto& s : v) for (const auto& e : s.journal) byId[e.id] = e;
                 for (const auto& s : v)
                     for (const auto& e : s.journal) {
                         if (e.type == settlement::EventType::Left) {
+                            // Или голод своего поселения, или гибель носителя
+                            // роли у соседа: туда идут принять дело
+                            // (наследование, SETL-004).
                             const auto it = byId.find(e.cause);
-                            causes = causes && it != byId.end() &&
-                                     it->second.type == settlement::EventType::HungerBegan &&
-                                     it->second.where == e.where;
+                            const bool hunger = it != byId.end() &&
+                                                it->second.type == settlement::EventType::HungerBegan &&
+                                                it->second.where == e.where;
+                            bool heir = it != byId.end() &&
+                                        (it->second.type == settlement::EventType::Starved ||
+                                         it->second.type == settlement::EventType::ResidentKilled) &&
+                                        it->second.where != e.where;
+                            // Погибший — носитель роли с наследником, и
+                            // ушедший идёт именно к нему: пришёл туда или
+                            // ещё в пути туда.
+                            if (heir) {
+                                const settlement::Settlement* there = nullptr;
+                                for (const auto& o : v) if (o.id == it->second.where) there = &o;
+                                const settlement::Resident* gone =
+                                    there ? there->resident(it->second.target) : nullptr;
+                                using P = settlement::Profession;
+                                heir = gone && !gone->alive &&
+                                       (gone->job == P::Elder || gone->job == P::Trader ||
+                                        gone->job == P::Smith || gone->job == P::Healer);
+                                bool goes = false;
+                                for (const auto& o : v) {
+                                    for (const auto& m2 : o.leaving)
+                                        goes = goes || (m2.who.key == e.target && m2.to == it->second.where);
+                                    if (o.id == it->second.where)
+                                        for (const auto& later : o.journal)
+                                            goes = goes || (later.type == settlement::EventType::Arrived &&
+                                                            later.target == e.target);
+                                }
+                                heir = heir && goes;
+                            }
+                            causes = causes && (hunger || heir);
                         }
                         if (e.type == settlement::EventType::Arrived) {
                             const auto it = byId.find(e.cause);
@@ -2756,7 +2880,9 @@ void testMigration() {
                             for (const auto& later : s.journal)
                                 movedOn = movedOn || (later.type == settlement::EventType::Left &&
                                                       later.target == e.target && later.day >= e.day);
-                            arrivedAlive = arrivedAlive && (who ? who->newcomer : movedOn);
+                            // Свой, вернувшийся принять дело погибшего, —
+                            // не пришлый, а наследник (SETL-004).
+                            arrivedAlive = arrivedAlive && (who ? (who->newcomer || who->heir) : movedOn);
                         }
                     }
             }
@@ -2766,8 +2892,8 @@ void testMigration() {
         check(cases > 0 && moved > 0 && saved > 0 && worse == 0, m);
         check(once, "каждый житель — ровно в одном месте: дома, у соседа или в пути");
         check(flow, "ушло = пришло + в пути");
-        check(causes, "уход — из-за голода своего поселения, приход — из-за ухода того же жителя");
-        check(arrivedAlive, "пришедший — в жителях соседа, пришлым, или ушёл оттуда дальше своим уходом");
+        check(causes, "уход — из-за голода своего поселения или на смену погибшему у соседа, приход — из-за ухода того же жителя");
+        check(arrivedAlive, "пришедший — в жителях соседа, пришлым или наследником, или ушёл оттуда дальше своим уходом");
         std::snprintf(m, sizeof(m), "в голод ушло не добывающих еду %d, добытчиков %d; вне очереди "
                       "(пришлые, свои без добычи, добытчики) — %d", othersLeft, feedersLeft, feedersFirst);
         check(othersLeft > 0 && feedersFirst == 0, m);
@@ -3145,6 +3271,193 @@ void testSettlementWork() {
 }
 
 // ------------------------------------------------------------
+// Товар с производителем (SETL-003; решение автора 31 октября 2026).
+//
+// 11 из 29 товаров прилавков не делал никто: купленный меч, лук,
+// зелье маны в деревне больше не появлялись. Теперь у профессий
+// запасные работы (ProfessionDef::also): каждый товар прилавка кто-то
+// делает или жители собирают, а готовое делается к нужде — до нормы,
+// не до ёмкости, и место под скупку у игрока остаётся. Готовое сверх
+// нормы жители тратят в деле (ProfessionDef::uses; уточнение автора
+// того же дня): проданное игроком сверх ёмкости скупку не закрывает.
+// ------------------------------------------------------------
+void testEveryWareHasAMaker() {
+    group("поселение: каждый товар прилавка кто-то делает, готовое сверх нормы тратят (SETL-003)");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    using settlement::Profession;
+    constexpr u64 SEED = 0x71A6E;
+    constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    world::TerrainGenerator gen(SEED);
+
+    // ---- 1. Данные: у товара есть производитель ----
+    std::unordered_set<u16> made;
+    for (u32 p = 0; p < (u32)Profession::Count; ++p) {
+        const settlement::ProfessionDef& d = settlement::professions().get((Profession)p);
+        for (const settlement::Stock& o : d.outputs) made.insert(o.itemId);
+        for (const settlement::ProfessionDef::Work& w : d.also)
+            for (const settlement::Stock& o : w.outputs) made.insert(o.itemId);
+    }
+    for (u32 k = 0; k < (u32)world::FloraKind::Count; ++k)
+        for (u32 v = 0; v < 256; ++v) {
+            u16 item = items::ITEM_NONE;
+            u32 count = 0;
+            if (settlement::gatherYield((world::FloraKind)k, (u8)v, item, count)) made.insert(item);
+        }
+    std::string orphans;
+    u32 wares = 0;
+    for (u32 p = 0; p < (u32)Profession::Count; ++p) {
+        const settlement::ProfessionDef& d = settlement::professions().get((Profession)p);
+        std::vector<u16> sold = d.deals;
+        for (const settlement::ProfessionDef::Ware& w : d.wares) sold.push_back(w.itemId);
+        for (const u16 id : sold) {
+            ++wares;
+            if (made.count(id)) continue;
+            orphans += " ";
+            orphans += items::itemKey(id);
+        }
+    }
+    char m[256];
+    std::snprintf(m, sizeof(m), "у каждого товара прилавков (%u) есть производитель или сборщик —%s",
+                  wares, orphans.empty() ? " без исключений" : orphans.c_str());
+    check(wares > 20 && orphans.empty(), m);
+
+    // ---- 2. Кузнец куёт меч, пока мечей меньше нормы ----
+    settlement::Settlement s;
+    bool found = false;
+    for (i32 sz = -10; sz <= 10 && !found; ++sz)
+        for (i32 sx = -10; sx <= 10 && !found; ++sx)
+            if (world::villageAt(sx, sz, SEED, &gen).exists) {
+                s = settlement::Settlement{};
+                settlement::baseline(gen, sx, sz, SEED, s);
+                found = s.count(Profession::Smith) == 1;
+            }
+    check(found, "нашлась деревня с одним кузнецом");
+    if (!found) return;
+    const u16 ORE = items::itemByKey("iron_ore"), INGOT = items::itemByKey("iron_ingot");
+    const u16 SWORD = items::itemByKey("iron_sword"), PICK = items::itemByKey("iron_pickaxe");
+    const u16 WOOD = items::itemByKey("wood");
+    for (auto& r : s.residents) r.own.clear();
+    killAll(s, Profession::Miner);
+    setStock(s, ORE, 0);
+    setStock(s, WOOD, 20);
+    setStock(s, INGOT, 6);
+    setStock(s, SWORD, 0);
+    setStock(s, PICK, 0);
+    settlement::Settlement a = s;
+    settlement::advance(a, DAY + 1.0);
+    check(a.stockOf(SWORD) + a.stockOf(PICK) == 1 && a.stockOf(INGOT) == 3,
+          "мечей и кирок нет, руды нет, слитки есть — кузнец выковал одно из слитков: три ушли");
+
+    // У нормы и без излишка слитков — не куёт: готовое делается к нужде
+    // или из излишка сырья, а не до ёмкости.
+    settlement::Settlement b = s;
+    setStock(b, SWORD, settlement::wantedOf(b, SWORD));
+    setStock(b, PICK, settlement::wantedOf(b, PICK));
+    const u32 ingotNorm = settlement::wantedOf(b, INGOT);
+    setStock(b, INGOT, ingotNorm);
+    settlement::advance(b, DAY + 1.0);
+    check(b.stockOf(SWORD) == settlement::wantedOf(b, SWORD) && b.stockOf(INGOT) == ingotNorm,
+          "мечей и кирок по норме, слитков по норме — слитки целы, место под скупку у игрока осталось");
+    check(settlement::wantedOf(b, SWORD) < b.capacityOf(SWORD), "норма мечей ниже ёмкости склада");
+    // Слитков вдвое больше нормы — излишек сырья в дело (решение автора
+    // 31 октября 2026): куёт и сверх нормы мечей.
+    // Излишек — по всему несъедобному сырью работы: и слиткам, и дереву.
+    // Выкованное сверх нормы стража и рудокопы тут же снашивают (uses),
+    // поэтому видно по слиткам: ушли три — на меч или кирку.
+    settlement::Settlement c = b;
+    setStock(c, INGOT, 2 * ingotNorm + 3);
+    setStock(c, WOOD, 2 * settlement::wantedOf(c, WOOD) + 10);
+    settlement::advance(c, 2.0 * DAY + 1.0);
+    check(c.stockOf(INGOT) == 2 * ingotNorm,
+          "слитков и дерева с излишком — кузнец пускает слитки в дело и сверх нормы готового");
+    settlement::Settlement e = b;
+    setStock(e, INGOT, 2 * ingotNorm + 3);
+    setStock(e, WOOD, settlement::wantedOf(e, WOOD));
+    settlement::advance(e, 2.0 * DAY + 1.0);
+    check(e.stockOf(INGOT) == 2 * ingotNorm + 3,
+          "излишек слитков, а дерева по норме — не куёт: дерево ему не лишнее");
+
+    // Догон тот же: одним вызовом — как по суткам (выбор работы — по
+    // состоянию, а не по номеру дня).
+    settlement::Settlement one = s, days = s;
+    settlement::advance(one, 40.0 * DAY + 1.0);
+    for (i32 d = 1; d <= 40; ++d) settlement::advance(days, (f64)d * DAY + 1.0);
+    check(one.stock.size() == days.stock.size() &&
+              std::equal(one.stock.begin(), one.stock.end(), days.stock.begin(),
+                         [](const settlement::Stock& x, const settlement::Stock& y) {
+                             return x.itemId == y.itemId && x.count == y.count;
+                         }),
+          "40 суток одним вызовом и по суткам — один склад");
+
+    // ---- 3. Готовое сверх нормы — в дело, до нормы ----
+    //
+    // Игрок продал деревне полный склад мечей: каждый страж тратит по
+    // мечу в сутки (uses), пока мечей больше нормы; дальше — не тратят,
+    // и место под скупку снова есть.
+    settlement::Settlement g;
+    bool guarded = false;
+    for (i32 sz = -10; sz <= 10 && !guarded; ++sz)
+        for (i32 sx = -10; sx <= 10 && !guarded; ++sx)
+            if (world::villageAt(sx, sz, SEED, &gen).exists) {
+                g = settlement::Settlement{};
+                settlement::baseline(gen, sx, sz, SEED, g);
+                guarded = g.count(Profession::Guard) > 0;
+            }
+    check(guarded, "нашлась деревня со стражей");
+    if (!guarded) return;
+    setStock(g, items::ITEM_BREAD, 5000);     // голод не убавит стражу
+    killAll(g, Profession::Smith);            // мечи только тратят
+    const u32 guards = g.count(Profession::Guard);
+    const u32 cap = g.capacityOf(SWORD), norm = settlement::wantedOf(g, SWORD);
+    setStock(g, SWORD, cap);
+    settlement::Report worn = settlement::advance(g, DAY + 1.0);
+    std::snprintf(m, sizeof(m), "мечей полный склад (%u), стражей %u: за сутки осталось %u",
+                  cap, guards, g.stockOf(SWORD));
+    check(g.stockOf(SWORD) == cap - std::min(guards, cap - norm) && worn.flow(SWORD) &&
+              worn.flow(SWORD)->consumed == std::min(guards, cap - norm),
+          m);
+    settlement::advance(g, 61.0 * DAY + 1.0);
+    check(g.stockOf(SWORD) == norm && norm < cap,
+          "через два месяца — ровно норма: ниже её не тратят, место под скупку есть");
+
+    // ---- 4. Собранное — в дело: знахарь пускает излишек цветов ----
+    //
+    // Цветы рвут жители каждый день; без излишка в деле они стояли бы на
+    // ёмкости, и знахарь не скупал бы их у игрока (SETL-003, пункт (г)).
+    settlement::Settlement h;
+    bool healer = false;
+    for (i32 sz = -10; sz <= 10 && !healer; ++sz)
+        for (i32 sx = -10; sx <= 10 && !healer; ++sx)
+            if (world::villageAt(sx, sz, SEED, &gen).exists) {
+                h = settlement::Settlement{};
+                settlement::baseline(gen, sx, sz, SEED, h);
+                healer = h.count(Profession::Healer) > 0;
+            }
+    check(healer, "нашлась деревня со знахарем");
+    if (!healer) return;
+    for (auto& r : h.residents) r.own.clear();
+    setStock(h, items::ITEM_BREAD, 5000);
+    setStock(h, items::ITEM_APPLE, 0);        // настой из яблок не сварить
+    u32 flowers = 0;
+    for (const char* f : { "flower_red", "flower_yellow", "flower_white", "flower_violet" }) {
+        const u16 id = items::itemByKey(f);
+        setStock(h, id, h.capacityOf(id));
+        flowers += h.capacityOf(id);
+    }
+    settlement::advance(h, DAY + 1.0);
+    u32 left = 0;
+    for (const char* f : { "flower_red", "flower_yellow", "flower_white", "flower_violet" })
+        left += h.stockOf(items::itemByKey(f));
+    std::snprintf(m, sizeof(m), "цветов полный склад (%u): за сутки знахари пустили в дело %u",
+                  flowers, flowers - left);
+    check(left < flowers, m);
+}
+
+// ------------------------------------------------------------
 // Работник на площадке: задача → цель → путь → действие → возврат.
 // ------------------------------------------------------------
 void testNpcGoesToWork() {
@@ -3478,7 +3791,11 @@ void testVillagersGather() {
         bool flows = true;
         for (const auto& [item, cnt] : yieldOf(f.picked)) {
             const settlement::Flow* fl = r.flow(item);
-            flows = flows && fl && fl->produced == cnt && a.stockOf(item) == twin.stockOf(item) + cnt;
+            // Сбор — утром, до работы: сорванное может уйти в дело в те же
+            // сутки (излишек сырья, SETL-003) — на складе принесённое минус
+            // потраченное.
+            flows = flows && fl && fl->produced == cnt &&
+                    (i64)a.stockOf(item) == (i64)twin.stockOf(item) + (i64)cnt - (i64)fl->consumed;
         }
         check(flows, "кусты — ягодами, по ягод с куста; цветы — цветами; трава — волокном: на складе");
         check(a.touched, "мир правлен — поселение сохраняется целиком");
@@ -4399,7 +4716,24 @@ void testVillagerRoutine() {
     // ---- 5. Дурная слава: житель отступает ----
     {
         const ecs::Entity rogue = reg.create();
-        const Body& near = bodies.front();
+        // Не раздатчик заданий: тот при «Враждебны» говорит ради
+        // искупления и не отходит (SETL-001), — и не защитник. Среди
+        // заселённых такого может не быть (первыми идут роли): тогда
+        // селянин у дома первого.
+        const Body* pick = nullptr;
+        for (const Body& b : bodies)
+            if (const auto* t = reg.get<npc::NpcTag>(b.e); t && !npc::givesQuests(t->id) && !b.defender) {
+                pick = &b;
+                break;
+            }
+        Body plain{};
+        if (!pick) {
+            const glm::vec3 home = bodies.front().home + glm::vec3(0.f, 0.f, 3.f);
+            plain = { npc::spawnNpc(world, reg, npc::NPC_VILLAGER, home, 0x5E1F0ull), 0x5E1F0ull, false, home };
+            if (auto* tag = reg.get<npc::NpcTag>(plain.e)) tag->home = s->id;
+            pick = &plain;
+        }
+        const Body& near = *pick;
         ecs::Transform tf;
         tf.position = near.home + glm::vec3(1.5f, 0.f, 0.f);
         reg.add(rogue, tf);
@@ -4436,6 +4770,55 @@ void testVillagerRoutine() {
         if (const auto* v = reg.get<ecs::Velocity>(near.e))
             speed = glm::length(glm::vec2(v->linear.x, v->linear.z));
         check(speed < 0.5f, "и стои́т, а не мечется между домом и ним");
+
+        // Раздатчик заданий при «Враждебны» у своей фракции не
+        // отходит: он говорит ради искупления (SETL-001), и гнаться за
+        // ним незачем (проверяющий, 31 октября 2026). Покой ему держим
+        // каждый кадр: от покоя житель уходит прогуляться в случайную
+        // сторону, и шаг прогулки не спутать с отходом — сам отход идёт
+        // в покое и от его длины не зависит.
+        const glm::vec3 deskAt = near.home + glm::vec3(0.f, 0.f, -3.f);
+        const ecs::Entity giver = npc::spawnNpc(world, reg, npc::NPC_TRADER, deskAt, 0x5E1F1ull);
+        if (auto* tag = reg.get<npc::NpcTag>(giver)) tag->home = s->id;
+        const factions::FactionId gf = npc::npcRegistry().get(npc::NPC_TRADER).faction;
+        auto* rrep = reg.get<factions::Reputation>(rogue);
+        rrep->values[(u8)gf] = -700;
+        check(npc::givesQuests(npc::NPC_TRADER) &&
+                  rrep->tier(gf) == factions::ReputationTier::Hostile,
+              "торговец даёт задания, и у его фракции игрок — «Враждебны»");
+        auto* gai = reg.get<npc::NpcAI>(giver);
+        auto* gtf = reg.get<ecs::Transform>(giver);
+        check(gai && gtf, "торговец поставлен");
+        if (gai && gtf) {
+            gai->state = npc::NpcAI::Idle;
+            gai->settled = false;
+            gai->homePos = gtf->position;
+            auto stand = [&](f32 seconds) {
+                for (f32 t = 0.f; t < seconds; t += dt) {
+                    gai->stateTime = 0.f;
+                    pump(dt, { rogue, rogueAt });
+                }
+                const glm::vec3 g = reg.get<ecs::Transform>(giver)->position;
+                return glm::length(glm::vec2(g.x - rogueAt.x, g.z - rogueAt.z));
+            };
+            const glm::vec3 g0 = gtf->position;
+            const f32 gBefore = glm::length(glm::vec2(g0.x - rogueAt.x, g0.z - rogueAt.z));
+            const f32 gAfter = stand(12.f);
+            // Тот же торговец, если б у фракции игрок был ниже
+            // «Враждебны» (значение прямо, мимо пола SETL-001), — отошёл
+            // бы: проверка видит отход.
+            rrep->values[(u8)gf] = -1000;
+            const bool hated = rrep->tier(gf) != factions::ReputationTier::Hostile &&
+                               !factions::modifiersFor(rrep->tier(gf)).talksToPlayer;
+            const f32 gHated = stand(12.f);
+            std::snprintf(m, sizeof(m), "торговец: было %.1f м, при «Враждебны» %.1f м, ниже — %.1f м",
+                          (double)gBefore, (double)gAfter, (double)gHated);
+            check(true, m);
+            check(gBefore < npc::SHUN_DISTANCE - 1.5f && gAfter < gBefore + 0.5f,
+                  "раздатчик при «Враждебны» не отходит — ждёт искупления");
+            check(hated && gHated >= npc::SHUN_DISTANCE - 1.5f,
+                  "а ниже «Враждебны» отошёл бы: проверка видит отход");
+        }
     }
 
     jobs::gJobs.stop();
@@ -6992,8 +7375,17 @@ void testErrandsToVillagers() {
         settlement::Resident* r = took ? live->resident(q->partnerKey) : nullptr;
         if (r) r->alive = false;
         const sim::ParticipantView me{ p, well, {} };
-        quests::tickErrands(reg, wd, me, sim::one(me), 0.1f);
-        check(r && q->state == quests::QuestState::Failed, "получатель умер — «доставь» провалено");
+        // Проваленное уходит из журнала в историю (quests::failQuest):
+        // сущность задания — прочь, поэтому номер — заранее.
+        const u32 qid = q ? q->id : 0;
+        std::vector<quests::LostQuest> lostNow;
+        quests::tickErrands(reg, wd, me, sim::one(me), 0.1f, &lostNow);
+        q = nullptr;
+        const bool failed = !reg.alive(dq) && !log->history.empty() &&
+                            log->history.back().id == qid &&
+                            log->history.back().state == quests::QuestState::Failed;
+        check(r && failed && lostNow.size() == 1 && lostNow[0].why == quests::LostWhy::PartnerDied,
+              "получатель умер — «доставь» провалено: в историю, из журнала, игроку названо");
         if (r) r->alive = true;
         log->clear();
     }
@@ -7158,15 +7550,19 @@ void testErrandsToVillagers() {
         quests::Quest* q2 = reg.get<quests::Quest>(fq);
         const bool took = q2 && q2->tmpl.type == quests::QuestType::Defend &&
                           choose(giver, npc::DialogueAction::AcceptQuest);
+        bool failed = false;
         if (took) {
             q2->defendStage = quests::DEFEND_UNDER_ATTACK;
             q2->defendTimer = 30.f;
             const ecs::Entity w2 = q2->partnerKey == q->partnerKey ? worker
                 : villager(live->resident(q2->partnerKey)->npcType, q2->partnerKey, siteAt);
             reg.get<ecs::Health>(w2)->current = 0.f;
+            const u32 qid = q2->id;
             quests::tickErrands(reg, wd, near, sim::one(near), 0.1f);
+            failed = !reg.alive(fq) && !log->history.empty() && log->history.back().id == qid &&
+                     log->history.back().state == quests::QuestState::Failed;
         }
-        check(took && q2->state == quests::QuestState::Failed, "работник погиб — «защити» провалено");
+        check(took && failed, "работник погиб — «защити» провалено и ушло в историю");
     }
     (void)rcv;
     jobs::gJobs.stop();

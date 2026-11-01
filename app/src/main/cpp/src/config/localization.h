@@ -26,7 +26,7 @@ enum class StrKey : u16 {
 
     // --- Меню ---
     Menu_NewGame, Menu_Continue, Menu_Settings, Menu_Quit,
-    Menu_Pause, Menu_Resume, Menu_Inventory, Menu_Skills,
+    Menu_Pause, Menu_PauseWorldGoesOn, Menu_Resume, Menu_Inventory, Menu_Skills,
     Menu_Attributes, Menu_Quests, Menu_Reputation, Menu_SaveLoad,
     Menu_Crafting, Menu_Trade, Menu_Worlds,
     // Главное меню и выход в него; группы паузы.
@@ -103,6 +103,8 @@ enum class StrKey : u16 {
     Gfx_Fov,
     Gfx_RenderScale,
     Gfx_Vsync,
+    Gfx_FpsLimit,
+    Gfx_NoLimit,
     Gfx_Brightness,
     Gfx_DynamicRes,
     Gfx_Vegetation,
@@ -247,7 +249,7 @@ enum class StrKey : u16 {
     Save_LastOtherVersion, Save_LastDamaged,
     // Почему мир не выгрузился в файл или не загрузился из него.
     Transfer_NoSource, Transfer_NoTarget, Transfer_ReadError,
-    Transfer_WriteError, Transfer_BadFile, Transfer_TooLarge,
+    Transfer_WriteError, Transfer_BadFile, Transfer_TooLarge, Transfer_TargetBusy,
 
     // --- Запуск ---
     // Без видеокарты с Vulkan 1.1 игре нечем рисовать: окно оставалось

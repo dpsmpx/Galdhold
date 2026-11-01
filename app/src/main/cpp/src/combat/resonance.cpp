@@ -86,6 +86,19 @@ void ResonanceState::onMiss() {
     comboCounter = 0;
 }
 
+bool ResonanceState::holdWeapon(u16 weaponId) {
+    const u16 was = weaponOf;
+    weaponOf = weaponId;
+    if (was == WEAPON_UNSEEN || was == weaponId) return false;
+    const f32 perStack = RESONANCE_MAX / (f32)RESONANCE_MAX_STACKS;
+    value = std::max(0.f, value - perStack);
+    i32 newStack = (i32)(value / perStack);
+    if (newStack > RESONANCE_MAX_STACKS) newStack = RESONANCE_MAX_STACKS;
+    stack = newStack;
+    if (stack < RESONANCE_MAX_STACKS) finisherReady = false;
+    return true;
+}
+
 void ResonanceState::update(f32 dt) {
     timeSinceHit += dt;
     if (finisherCooldown > 0.f) {

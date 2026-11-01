@@ -195,6 +195,9 @@ struct PauseLayout {
     Rect statsTitle{0.f, 0.f, 0.f, 0.f};
     Rect statsPanel{0.f, 0.f, 0.f, 0.f};
     std::array<Rect, PAUSE_STATS> stats{};
+    /// Строка под заголовком: мир не стоит (решение автора 31 октября
+    /// 2026, «Пауза» с предупреждением). Не нажимается.
+    Rect warning{0.f, 0.f, 0.f, 0.f};
     /// Разделы и статистика стоят рядом; на узком экране — стопкой.
     bool columns = true;
     /// Высота всего содержимого — для прокрутки.
@@ -405,7 +408,7 @@ u32 settingsRowCount(SettingsTab tab, bool desktop = false);
 /// Строки вкладки «Графика» по порядку (ui/settings_graphics.cpp).
 enum class GfxRow : u8 {
     // Основное
-    Preset = 0, AutoTune, Fov, RenderScale, ViewDistance, Vsync, Brightness, DynamicRes,
+    Preset = 0, AutoTune, Fov, RenderScale, ViewDistance, Vsync, FpsLimit, Brightness, DynamicRes,
     // Мир
     Vegetation, VegetationAnim, FloraFar, Sky, Particles,
     // Свет и тени

@@ -19,6 +19,125 @@
 // Теперь половина носимого золота остаётся там, где игрок пал, и
 // ждёт его столько, сколько нужно.
 // ------------------------------------------------------------
+// ------------------------------------------------------------
+// Сгорает только свой узелок (аудит AA-готовности, INTEG-005).
+//
+// Узелок смерти отличался одним флагом «ждёт», и новая смерть сжигала
+// всё ждущее: добычу хозяина подземелья, высыпанный клад, нож охотника
+// у логова — и узелок другого участника.
+// ------------------------------------------------------------
+void testDeathBurnsOnlyOwnBundle() {
+    group("смерть: сгорает только свой узелок — добыча босса и чужой ждут");
+    world::blocks();
+    items::items();
+    jobs::gJobs.start(2);
+    world::ChunkManager wd(0xB0D1Eull, 1);
+    ecs::Registry reg;
+    player::Player pl, other;
+    pl.init(reg, glm::vec3(0.5f, 80.f, 0.5f));
+    other.init(reg, glm::vec3(6.5f, 80.f, 6.5f), 1);
+
+    // Добыча босса: ждёт, но ничьим узелком не является.
+    items::ItemStack loot{};
+    loot.itemId = items::ITEM_IRON_INGOT;
+    loot.count  = 1;
+    const ecs::Entity bossLoot = items::spawnPickup(reg, glm::vec3(30.f, 64.f, 30.f), loot);
+    if (auto* pk = reg.get<items::ItemPickup>(bossLoot)) pk->waits = true;
+    // Узелок другого участника.
+    items::ItemStack coins{};
+    coins.itemId = items::ITEM_GOLD_COIN;
+    coins.count  = 10;
+    const ecs::Entity otherBundle = items::spawnPickup(reg, glm::vec3(-30.f, 64.f, 0.f), coins);
+    if (auto* pk = reg.get<items::ItemPickup>(otherBundle)) {
+        pk->waits = true;
+        pk->deathOf = reg.stableId(other.entity());
+        pk->currencyAmount = 10;
+    }
+
+    auto* hp = reg.get<ecs::Health>(pl.entity());
+    auto* wal = pl.wallet();
+    check(hp && wal, "у игрока есть здоровье и кошелёк");
+    if (!hp || !wal) { jobs::gJobs.stop(); return; }
+    auto ownBundles = [&]() {
+        u32 n = 0;
+        auto& pool = reg.pool<items::ItemPickup>();
+        for (usize i = 0; i < pool.size(); ++i)
+            if (const auto* p = pool.get(pool.entityAt((u32)i)); p && p->deathOf == reg.stableId(pl.entity()))
+                ++n;
+        return n;
+    };
+    // Две смерти подряд, с возвращением между ними.
+    for (int death = 0; death < 2; ++death) {
+        wal->receive(200);
+        hp->current = 0.f;
+        bool back = false;
+        for (int i = 0; i < 60 * 6 && !back; ++i) {
+            pl.update(wd, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+            if (pl.justRespawned) back = true;
+        }
+        check(back, death == 0 ? "первая смерть вернула игрока" : "вторая — тоже");
+    }
+    check(ownBundles() == 1, "свой узелок один: прежний сгорел при второй смерти");
+    check(reg.alive(bossLoot), "добыча босса пережила смерть игрока");
+    check(reg.alive(otherBundle), "и узелок другого участника — тоже");
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+// Павший мёртв и при здоровье, а загрузка мира снимает смерть
+// (INTEG-004; проверяющий 31 октября 2026). Тело живёт и под
+// открытым экраном (ARCH-001) — поэтому мёртвый не торгует и не
+// пьёт из сумки, а торговец дальше прилавка — без сделки.
+// ------------------------------------------------------------
+void testSlainStaysDeadAndActsNot() {
+    group("смерть: павший мёртв и при здоровье, загрузка снимает; мёртвый и далёкий — без сделки");
+    world::blocks();
+    items::items();
+    jobs::gJobs.start(2);
+    world::ChunkManager wd(0x51A1Eull, 1);
+    ecs::Registry reg;
+    player::Player pl;
+    pl.init(reg, glm::vec3(0.5f, 80.f, 0.5f));
+    auto* hp = reg.get<ecs::Health>(pl.entity());
+    check(hp != nullptr, "у героя есть здоровье");
+    if (!hp) { jobs::gJobs.stop(); return; }
+
+    // Удар твари пометил павшим, а стрела с вампиризмом в том же такте
+    // вернула здоровье: прежде метка оставалась на живом, и урон его
+    // больше не брал.
+    reg.add(pl.entity(), combat::Slain{});
+    hp->current = 3.f;
+    pl.update(wd, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+    check(pl.dead && pl.justDied, "павший мёртв, хоть здоровье и больше нуля");
+
+    const ecs::Entity trader = reg.create();
+    reg.add(trader, ecs::Transform{ glm::vec3(2.5f, 80.f, 0.5f) });
+    player::ScreenAction buy;
+    buy.kind = player::ScreenActionKind::TradeBuy;
+    buy.item = items::ITEM_BREAD;
+    buy.count = 1;
+    buy.target = reg.stableId(trader);
+    check((trade::TradeResult)player::perform({ reg, wd }, pl, buy).result ==
+              trade::TradeResult::NotAllowed, "мёртвый не покупает");
+    player::ScreenAction use;
+    use.kind = player::ScreenActionKind::UseItem;
+    use.slot = 0;
+    check((items::UseResult)player::perform({ reg, wd }, pl, use).result ==
+              items::UseResult::NoEffect, "и не ест и не пьёт из сумки");
+
+    // Загрузка мира — новая жизнь: ни метки, ни лежания.
+    pl.clearDeathState();
+    check(!pl.dead && !reg.has<combat::Slain>(pl.entity()),
+          "загрузка снимает смерть прошлой жизни");
+
+    // Торговец дальше прилавка — сделки нет, и сказано почему.
+    hp->current = hp->max;
+    reg.get<ecs::Transform>(trader)->position = glm::vec3(40.5f, 80.f, 0.5f);
+    check((trade::TradeResult)player::perform({ reg, wd }, pl, buy).result ==
+              trade::TradeResult::TooFar, "торговец далеко — сделки нет");
+    jobs::gJobs.stop();
+}
+
 void testDeathCostsGold() {
     group("смерть: половина золота остаётся там, где пал");
 

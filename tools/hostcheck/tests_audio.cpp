@@ -845,9 +845,9 @@ void testInteractionsSoundTheirOwn() {
               "перелистнутая — тоже");
     }
 
-    // Сорванное растение звучит своим, из места, где росло (main.cpp:
-    // такт отдаёт сорванное представлению).
-    const std::string mainSrc = readSource("app/src/main/cpp/src/main.cpp");
+    // Сорванное растение звучит своим, из места, где росло (сеанс мира:
+    // такт отдаёт сорванное представлению, game/world_session.cpp).
+    const std::string mainSrc = readSource("app/src/main/cpp/src/game/world_session.cpp");
     check(mainSrc.find("audio::events().gather(g.at)") != std::string::npos &&
               mainSrc.find("audio::events().blockBreak(world::LEAVES, g.at)") == std::string::npos,
           "сорванное растение — шорох и надлом стебля, а не разбитый блок");

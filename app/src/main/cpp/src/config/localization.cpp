@@ -45,6 +45,7 @@ static const char* EN[STR_KEY_COUNT] = {
     /* Menu_Settings */     "Settings",
     /* Menu_Quit */         "Quit",
     /* Menu_Pause */        "PAUSED",
+    /* Menu_PauseWorldGoesOn */ "Not paused: danger goes on",
     /* Menu_Resume */       "RESUME",
     /* Menu_Inventory */    "BAG",
     /* Menu_Skills */       "SKILLS",
@@ -181,6 +182,8 @@ static const char* EN[STR_KEY_COUNT] = {
     /* Gfx_Fov */ "Field of View",
     /* Gfx_RenderScale */ "Render Scale",
     /* Gfx_Vsync */ "Vertical Sync",
+    /* Gfx_FpsLimit */ "Frame Limit",
+    /* Gfx_NoLimit */ "None",
     /* Gfx_Brightness */ "Brightness",
     /* Gfx_DynamicRes */ "Dynamic Resolution",
     /* Gfx_Vegetation */ "Vegetation",
@@ -400,6 +403,7 @@ static const char* EN[STR_KEY_COUNT] = {
     /* Transfer_WriteError */ "the file could not be written; check free space",
     /* Transfer_BadFile */    "this is not a Galdhold world file, or it is from another version",
     /* Transfer_TooLarge */   "the world file is too large",
+    /* Transfer_TargetBusy */ "the slot already holds a world",
 
     /* Start_NoVulkan */    "The game needs a graphics card with Vulkan 1.1 support, "
                             "and none was found.\n\n"
@@ -471,6 +475,7 @@ static const char* RU[STR_KEY_COUNT] = {
     /* Menu_Settings */     "Настройки",
     /* Menu_Quit */         "Выход",
     /* Menu_Pause */        "ПАУЗА",
+    /* Menu_PauseWorldGoesOn */ "Мир не стоит: в бою опасно",
     /* Menu_Resume */       "ПРОДОЛЖИТЬ",
     /* Menu_Inventory */    "СУМКА",
     /* Menu_Skills */       "НАВЫКИ",
@@ -607,6 +612,8 @@ static const char* RU[STR_KEY_COUNT] = {
     /* Gfx_Fov */ "Угол обзора",
     /* Gfx_RenderScale */ "Разрешение",
     /* Gfx_Vsync */ "Вертикальная синхронизация",
+    /* Gfx_FpsLimit */ "Предел кадров",
+    /* Gfx_NoLimit */ "Нет",
     /* Gfx_Brightness */ "Яркость",
     /* Gfx_DynamicRes */ "Динамическое разрешение",
     /* Gfx_Vegetation */ "Растительность",
@@ -823,6 +830,7 @@ static const char* RU[STR_KEY_COUNT] = {
     /* Transfer_WriteError */ "файл не записался — проверь свободное место",
     /* Transfer_BadFile */    "это не файл мира Galdhold или он другой версии",
     /* Transfer_TooLarge */   "файл мира слишком большой",
+    /* Transfer_TargetBusy */ "в слоте уже есть мир",
 
     /* Start_NoVulkan */    "Игре нужна видеокарта с поддержкой Vulkan 1.1, "
                             "а такой не нашлось.\n\n"

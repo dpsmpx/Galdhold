@@ -523,6 +523,16 @@ void updateMobs(world::ChunkManager& world,
 
         const MobDef& def = mobRegistry().get(tag->id);
         if (tag->id == MOB_NONE) continue;
+        // Чанк под тварью не построен — мир о нём знает одно «камень до
+        // потолка», и шаг по нему выталкивал тело вверх: хозяин зала, от
+        // которого отошли за круг выгрузки, всплывал из подземелья и
+        // стоял на поверхности (аудит AA-готовности, COMBAT-007). Ждёт,
+        // как ждёт тело игрока, пока чанк не построится.
+        if (agent->state != AIAgent::Dead &&
+            !world.isReadyAt((i32)std::floor(tf->position.x), (i32)std::floor(tf->position.z))) {
+            vel->linear = glm::vec3(0.f);
+            continue;
+        }
         // Архетип особи — поправки к поведению вида (mob_def.h):
         // дальность тревоги, порог отхода, дистанция, рывок, засада,
         // привязь к месту; у мирных — робость и любопытство.
@@ -1438,13 +1448,16 @@ void updateMobs(world::ChunkManager& world,
              vel->linear.x * vel->linear.x + vel->linear.z * vel->linear.z > def.chaseSpeed * def.chaseSpeed);
         if (rushing && ai->motion.hitWall && chargeBlocked(world, tf->position, ai->roleDir, def)) {
             ai->rolePhase = RolePhase::None;
-            if (se) se->stunTime = std::max(se->stunTime, style.chargeStun);
             vel->linear.x = vel->linear.z = 0.f;
             audio::events().hitBlock(world::STONE, tf->position);
             // Хозяин зала, врезавшийся в колонну, её рушит — и сам
-            // оглушён дольше: колонн всё меньше, бой меняется.
-            if (bf && breakPillar(world, *bf, tf->position + ai->roleDir * (def.bodyRadius + 0.7f)) && se)
-                se->stunTime += def.pillarStun;
+            // оглушён дольше: колонн всё меньше, бой меняется. Одно
+            // оглушение на удар о преграду — с отдыхом, как любое
+            // (COMBAT-013).
+            f32 stunFor = style.chargeStun;
+            if (bf && breakPillar(world, *bf, tf->position + ai->roleDir * (def.bodyRadius + 0.7f)))
+                stunFor += def.pillarStun;
+            if (se) se->stun(stunFor);
         }
 
         // Упёрлись и не идём — прыжок. Ступенью берётся один блок,

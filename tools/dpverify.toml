@@ -82,8 +82,7 @@ executable = true
 
 [checks."docs.links"]
 path_prefixes = ["docs/", "tools/", "ROADMAP/"]
-# AGENT_PROCESS_PROPOSALS.md — текст автора, записанный как есть
-historical = ["docs/CHANGELOG.md", "docs/audits/**", "docs/archive/**", "docs/direction/AGENT_PROCESS_PROPOSALS.md"]
+historical = ["docs/CHANGELOG.md", "docs/audits/**", "docs/archive/**"]
 planned = [
   { path = "docs/SCRIPTING.md", reason = "описание скриптового языка — ROADMAP/Детерминированный скриптовый язык.md" },
 ]

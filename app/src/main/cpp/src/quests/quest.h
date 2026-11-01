@@ -8,9 +8,17 @@
 #include "quest_def.h"
 
 namespace items { struct Inventory; }
+namespace settlement { struct Settlement; }
+#include <string>
 #include <vector>
 
 namespace quests {
+
+/// Сколько заданий одновременно в журнале. Одно число на игру и на
+/// сохранение (аудит AA-готовности, SAVE-003): журнал больше не берёт,
+/// читатель сохранения больше не примет — и записанное всегда
+/// читается.
+constexpr u32 ACTIVE_QUESTS_MAX = 256;
 
 /// Журнал квестов. Один на игрока.
 struct QuestLog {
@@ -30,8 +38,10 @@ struct QuestLog {
     /// шестьдесят четыре байта.
     std::vector<Quest> history;
 
-    /// API — вызывается из логики игрока и NPC.
-    void addActive(ecs::Entity quest);
+    /// API — вызывается из логики игрока и NPC. Полный журнал
+    /// (ACTIVE_QUESTS_MAX) не берёт — false; уже взятое — true.
+    bool addActive(ecs::Entity quest);
+    bool full() const { return activeQuests.size() >= ACTIVE_QUESTS_MAX; }
     void removeActive(ecs::Entity quest);
     void addHistory(const Quest& q);
     void clear();
@@ -85,6 +95,52 @@ u16 carriedItemOf(const Quest& q);
 /// «доставь» — получателю, пока взято и вещь при себе: выполненным оно
 /// не становится, чтобы строка цели и карта вели к его дому.
 bool turnsInWith(const Quest& q, u64 speaker, const items::Inventory* inv);
+
+/// Почему поручение ушло из журнала без сдачи — для строки журнала
+/// событий.
+enum class LostWhy : u8 {
+    GiverDied,     ///< погиб тот, кто дал поручение: провалено
+    PartnerDied,   ///< погиб тот, ради кого оно: получатель «доставь», работник «защити»
+    DoneForTheDead,///< раздатчик погиб, а дело сделано: награда пришла сама
+};
+
+struct LostQuest {
+    std::string title;
+    LostWhy     why = LostWhy::GiverDied;
+};
+
+struct GrantedRewards;
+
+/// Расчёт за сделанное — одно правило на сдачу и на «дело погибшего»
+/// (rewardForTheDead): награда (grantRewards), золото — из казны
+/// деревни раздатчика `home`, сколько в ней есть (пустая казна обещанное
+/// не урезает), беда, о которой поручение, — с ответом (3.2.1, шаг 9).
+/// Принесённое и торжество в мире (факел деревни) — дело сдачи.
+GrantedRewards payReward(ecs::Registry& reg, u32 playerEntity, const Quest& q,
+                         settlement::Settlement* home);
+
+/// Провал поручения — одно правило на все пути: в историю
+/// проваленным, из журнала, сущность — прочь; название и причина — в
+/// `lost`, чтобы игрок узнал. Раньше провал по смерти получателя или
+/// работника оставлял поручение в журнале на вид действующим, и оно
+/// занимало место под новые (ACTIVE_QUESTS_MAX; проверяющий
+/// 31 октября 2026).
+void failQuest(ecs::Registry& reg, QuestLog& log, ecs::Entity quest, LostWhy why,
+               std::vector<LostQuest>* lost);
+
+/// У задания есть исход (аудит AA-готовности, INTEG-001, QUEST-001):
+///   - раздатчик побочного поручения погиб (запись его поселения) —
+///     невыполненное поручение уходит из журнала в историю проваленным
+///     (failQuest), выполненное, но не сданное, засчитывается само:
+///     награда приходит (решение автора 31 октября 2026);
+///     «защити» — тоже: отбитое сдают раздатчику; «доставь» решает
+///     своё (tickErrands): его сдают получателю; глава сюжета не
+///     проваливается: её сдают любому старейшине;
+///   - глава «подземелье» засчитывается по месту: хозяин зала пал — кто
+///     бы и чем бы его ни добил, лава или другой участник, и даже до
+///     того, как главу взяли.
+/// Зовёт такт мира у каждого участника; true — журнал изменился.
+bool resolveGiverFate(ecs::Registry& reg, ecs::Entity player, std::vector<LostQuest>* lost);
 
 bool notifyItemCollected(ecs::Registry& reg, u32 playerEntity,
                          u16 blockId, i32 amount = 1);

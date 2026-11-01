@@ -14,6 +14,17 @@
 
 namespace config {
 
+/// Предел кадров в секунду на выбор (GraphicsSettings::fpsLimit): без
+/// предела, 30 и 60 (решение автора 30 октября 2026, Р15).
+constexpr u32 FPS_LIMITS[] = { 0, 30, 60 };
+constexpr u32 FPS_LIMIT_COUNT = sizeof(FPS_LIMITS) / sizeof(FPS_LIMITS[0]);
+/// По умолчанию: телефон — 60, компьютер — без предела.
+#if defined(__ANDROID__)
+constexpr u32 FPS_LIMIT_DEFAULT = 60;
+#else
+constexpr u32 FPS_LIMIT_DEFAULT = 0;
+#endif
+
 /// Пресет. Low/Medium/High/Maximum — готовые наборы (LEVELS в
 /// graphics.cpp). Maximum — особый режим для самых мощных устройств
 /// (ROADMAP 3.5.1): снимает часть упрощений, которые обычные пресеты
@@ -93,6 +104,13 @@ struct GraphicsSettings {
     /// умолчанию: цель 60 кадров на экранах 60–120 Гц, и автонастройка не
     /// снижает графику ради частоты, которой игрок не просил.
     bool              vsync          = false;
+    /// Предел кадров в секунду (Р15, решение автора 30 октября 2026): 0 —
+    /// без предела, иначе одно из FPS_LIMITS. Действует при любом
+    /// положении синхронизации, и цель автонастройки не выше него. На
+    /// телефоне по умолчанию 60 — без предела он всё время на полной
+    /// нагрузке, греется, и троттлинг потом снимает графику до конца
+    /// сессии; на компьютере — без предела.
+    u32               fpsLimit       = FPS_LIMIT_DEFAULT;
     f32               brightness     = 1.f;
     DynamicResolution dynamicRes     = DynamicResolution::Off;
     /// Полная детальность растений и камней до стольких метров
@@ -276,6 +294,8 @@ constexpr f32 REFRESH_DEFAULT_HZ = 60.f;
 constexpr f32 VSYNC_OFF_MIN_FPS = 60.f;
 
 /// Как идёт кадр — одно правило для игры, полигона и тестов (Р15).
+/// fpsLimit — GraphicsSettings::fpsLimit (0 — без предела): потолок и
+/// программного предела, и цели автонастройки, и просьбы к экрану.
 struct FramePacing {
     /// Режим показа ждёт экран (FIFO). Без синхронизации — показ без
     /// ожидания (vk::Context::setVsync) и без предела частоты.
@@ -296,7 +316,7 @@ struct FramePacing {
 /// refreshHz — наибольшая частота, какую экран умеет
 /// (platform::Window::refreshRate); 0 — неизвестна, считается
 /// REFRESH_DEFAULT_HZ.
-FramePacing framePacing(bool vsync, f32 refreshHz);
+FramePacing framePacing(bool vsync, f32 refreshHz, u32 fpsLimit = 0);
 
 /// Сказать ли игроку, что графика будет снижена ради частоты экрана
 /// (решение автора 12 октября 2026, Р15): синхронизацию только что

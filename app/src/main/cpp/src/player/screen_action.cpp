@@ -23,6 +23,9 @@
 
 namespace player {
 
+static_assert(npc::TRADE_REACH == Player::INTERACT_REACH * 2.f,
+              "досягаемость сделки — две досягаемости касания");
+
 namespace {
 
 /// Кузнец работает как переносная мастерская: у него открываются
@@ -106,6 +109,32 @@ ScreenOutcome perform(ActionScene s, Player& actor, const ScreenAction& a) {
         return (inv && slot < items::INV_TOTAL_SLOTS) ? inv->at(slot).itemId
                                                       : (u16)items::ITEM_NONE;
     };
+
+    // Павший лежит до возвращения, а тело живёт и под открытым экраном
+    // (ARCH-001): пить и есть из сумки, торговать, работать у станка и
+    // у алтаря ему нечем. Перебрать сумку, поставить метку и закрыть
+    // разговор — можно (проверяющий 31 октября 2026).
+    if (actor.dead) {
+        switch (a.kind) {
+        case ScreenActionKind::UseItem:
+        case ScreenActionKind::TapHotbar:
+            o.result = (i32)items::UseResult::NoEffect;
+            return o;
+        case ScreenActionKind::Craft:
+        case ScreenActionKind::Repair:
+            o.result = (i32)crafting::CraftStatus::MissingStation;
+            return o;
+        case ScreenActionKind::Enchant:
+            o.result = (i32)world::EnchantResult::NoAltar;
+            return o;
+        case ScreenActionKind::TradeBuy:
+        case ScreenActionKind::TradeSell:
+            o.result = (i32)trade::TradeResult::NotAllowed;
+            return o;
+        default:
+            break;
+        }
+    }
 
     switch (a.kind) {
     case ScreenActionKind::UseItem:
@@ -200,9 +229,27 @@ ScreenOutcome perform(ActionScene s, Player& actor, const ScreenAction& a) {
             o.result = (i32)trade::TradeResult::NotAllowed;
             break;
         }
-        // Монеты отсчитывают у прилавка — у торговца.
-        if (const auto* tf = s.reg.get<ecs::Transform>(trader))
-            o.at = tf->position + glm::vec3(0.f, 1.f, 0.f);
+        // Монеты отсчитывают у прилавка — у торговца, и только рядом с
+        // ним: экран торговли живёт, пока его не закроют, а тело —
+        // каждый такт (ARCH-001), и без меры сделка шла бы с другого
+        // конца деревни. Мера — две досягаемости: торговлю открывают
+        // разговором с досягаемости, а вокруг прилавка ходят.
+        const auto* ttf = s.reg.get<ecs::Transform>(trader);
+        if (!ttf) {
+            o.result = (i32)trade::TradeResult::NotAllowed;
+            break;
+        }
+        o.at = ttf->position + glm::vec3(0.f, 1.f, 0.f);
+        {
+            const glm::vec3 d = ttf->position - pos;
+            if (glm::dot(d, d) > npc::TRADE_REACH * npc::TRADE_REACH) {
+                o.result = (i32)trade::TradeResult::TooFar;
+                break;
+            }
+        }
+        // Сделка продлевает торговлю: торговец ещё постоит у прилавка.
+        if (npc::ActiveDialogue* dlg = actor.activeDialogue(); dlg && dlg->tradeNpc == (u32)trader)
+            dlg->tradeHold = npc::TRADE_HOLD_S;
         o.result = (i32)(a.kind == ScreenActionKind::TradeBuy
             ? trade::buy(s.reg, actor.entity(), trader, a.item, a.count)
             : trade::sell(s.reg, actor.entity(), trader, a.item, a.count));

@@ -48,6 +48,7 @@ ecs::Entity spawnProjectile(ecs::Registry& reg,
     proj.needle            = p.needle;
     proj.shardColor        = p.shardColor;
     proj.itemId            = p.itemId;
+    proj.volley            = p.volley;
     reg.add(e, proj);
 
     reg.add(e, ecs::Kind{ ecs::EntityKind::Projectile });
@@ -226,10 +227,17 @@ void updateProjectiles(world::ChunkManager& world,
                 proj->secondary.slowDuration > 0.f ||
                 proj->secondary.stunDuration > 0.f)
             {
-                applyDamage(reg, target, proj->secondary);
+                // Как у ближнего удара (COMBAT-013): попала стрела —
+                // добавочный удар мимо её неуязвимости.
+                DamageInstance sec = proj->secondary;
+                sec.followUp = dmgMain > 0.f;
+                applyDamage(reg, target, sec);
             }
 
-            if (proj->lifesteal > 0.f && dmgMain > 0.f) {
+            // Павшего владельца стрела не лечит: долетевшая после его
+            // смерти, она подняла бы убитого (INTEG-004).
+            if (proj->lifesteal > 0.f && dmgMain > 0.f &&
+                !reg.has<Slain>(proj->ownerEntity)) {
                 auto* ah = reg.get<ecs::Health>(proj->ownerEntity);
                 if (ah) {
                     ah->current = std::min(ah->max,
@@ -237,9 +245,12 @@ void updateProjectiles(world::ChunkManager& world,
                 }
             }
 
-            if (auto* res = reg.get<ResonanceState>(proj->ownerEntity)) {
-                res->onHit(proj->damage.isCritical);
-            }
+            // Прибавка — когда удар что-то сделал, и одна на залп
+            // (COMBAT-002): игла, съеденная неуязвимостью, уворотом или
+            // защитой, и вторая игла того же залпа шкалу не растят.
+            if (auto* res = reg.get<ResonanceState>(proj->ownerEntity))
+                if (dmgMain > 0.f && res->creditVolley(proj->volley))
+                    res->onHit(proj->damage.isCritical);
 
             spawnHitFx(reg, tf->position, proj->colorRGBA,
                        0.25f, 1.10f, 0.22f);

@@ -86,6 +86,9 @@ struct Resident {
     /// Пришёл от соседа (шаг 4.7): в базе этого поселения его нет, и
     /// в сохранении он пишется целиком.
     bool       newcomer = false;
+    /// Принял дело погибшего (SETL-004): ремесло и вид — не из базы,
+    /// и в сохранении пишутся (Deviation::heirs).
+    bool       heir = false;
     /// Сутки (номер, который закроет полночь — advance), за которые
     /// житель уже отработал у всех на глазах (Settlements::deliver):
     /// догон второй раз его не считает.
@@ -206,6 +209,12 @@ constexpr u32 CARAVAN_LOAD = 64;
 /// тревоге вечернего сбора у колодца нет и растения у колодца никто не рвёт.
 constexpr u64 ALARM_DAYS = 2;
 
+/// Сколько суток держится отметка «напал» — удар или убийство жителя
+/// участником (NPC-008; решение автора 31 октября 2026): в тот же день
+/// и на следующий. С отметкой жители деревни сторонятся участника и не
+/// говорят с ним — кроме старосты: у него вину заглаживают золотом.
+constexpr u64 ASSAULT_MARK_DAYS = 1;
+
 struct Settlement {
     SettlementId id = 0;
     i32 sx = 0, sz = 0;
@@ -325,6 +334,8 @@ u32 wantedOf(const Settlement& s, u16 itemId);
 /// желаемый, 500 — вдвое больше и сверх того; между ними — прямые.
 /// Целые числа: та же цена на любом устройстве.
 u32 needPermille(u32 stock, u32 wanted);
+/// Нужда при запасе ровно желаемом: выше — запаса меньше нормы.
+constexpr u32 NEED_AT_NORM = 1000;
 
 /// Цена штуки у поселения при запасе `stock`, в монетах: стоимость
 /// предмета на нужду, с округлением, не меньше монеты.
@@ -477,6 +488,8 @@ struct Deviation {
     std::vector<u64>      departed;
     std::vector<Resident> arrived;
     std::vector<Migrant>  leaving;
+    /// Жители базы, принявшие дело погибшего (SETL-004): ключ и роль.
+    std::vector<std::pair<u64, Profession>> heirs;
     /// Settlement::freed.
     u64                   freed = 0;
     /// Settlement::errandDay.
@@ -630,6 +643,20 @@ public:
     /// ключ места). Жители о нём помнят и говорят (settlement/memory.h).
     /// false — поселение не построено: весть не дошла.
     bool bossSlain(SettlementId where, u64 source, u64 siteKey);
+
+    /// ---- Ответ деревни на удар (NPC-008) ----
+
+    /// Участник `source` ударил жителя `residentKey` поселения `home`:
+    /// событие Assaulted. true — запись новая (первый удар по этому
+    /// жителю за сутки): за неё и малый штраф репутации; false —
+    /// повтор того же дня или поселение не построено.
+    bool markAssault(SettlementId home, u64 residentKey, u64 source);
+    /// Есть ли у поселения отметка «напал» на участника: удар или
+    /// убийство жителя не старше ASSAULT_MARK_DAYS и без откупа после.
+    bool assaultedBy(SettlementId home, u64 source) const;
+    /// Участник загладил вину: событие Atoned, отметка снята. false —
+    /// отметки нет или поселение не построено.
+    bool atone(SettlementId home, u64 source);
 
     /// На беду деревни ответили (ROADMAP 3.2.1, шаг 9): сдано поручение
     /// с причиной `causeKey` (quests::Quest::causeKey) — событие Answered

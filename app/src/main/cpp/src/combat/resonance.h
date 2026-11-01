@@ -68,6 +68,20 @@ struct ResonanceState {
     i32  comboCounter       = 0;
     f32  recentHitFlash     = 0.f;
 
+    /// Залпы (COMBAT-002; решение автора 31 октября 2026): снаряды
+    /// одного броска несут общий номер (Projectile::volley), и
+    /// прибавку даёт только первый, что ранил. volleys — счёт бросков
+    /// владельца, credited — последние засчитанные: залпы в полёте
+    /// бывают вперемешку. Не хранятся.
+    static constexpr u32 CREDITED_KEEP = 4;
+    u32  volleys                  = 0;
+    u32  credited[CREDITED_KEEP]  = {};
+    /// Оружие в руке на прошлом такте боя: сменилось — минус фаза
+    /// (решение автора 31 октября 2026). WEAPON_UNSEEN — ещё не видели
+    /// (новый мир, загрузка): первая встреча фазы не стоит.
+    static constexpr u16 WEAPON_UNSEEN = 0xFFFF;
+    u16  weaponOf           = WEAPON_UNSEEN;
+
     /// Phase 9: gainMult — множитель накопления резонанса.
     void onHit(bool wasCritical, f32 gainMult = 1.f);
     /// Отбитый удар (ROADMAP 3.4.1, раздел 12; решение автора 18 октября
@@ -76,6 +90,24 @@ struct ResonanceState {
     void onParry(f32 gainMult = 1.f);
     void onMiss();
     void update(f32 dt);
+
+    /// Номер нового залпа — для снарядов одного броска; не ноль.
+    u32 newVolley() {
+        if (++volleys == 0) ++volleys;
+        return volleys;
+    }
+    /// Засчитать попадание снаряда залпа `volley`: снаряд сам по себе
+    /// (0) — всегда, снаряд уже засчитанного залпа — нет.
+    bool creditVolley(u32 volley) {
+        if (volley == 0) return true;
+        for (const u32 c : credited) if (c == volley) return false;
+        credited[volley % CREDITED_KEEP] = volley;
+        return true;
+    }
+    /// В руке теперь `weaponId`: сменилось оружие — шкала падает на
+    /// одну фазу, набранное сверх неё остаётся (решение автора
+    /// 31 октября 2026, COMBAT-002). @return сменилось ли
+    bool holdWeapon(u16 weaponId);
 
     /// Возвращает множитель урона финишера.
     f32 consumeFinisher();

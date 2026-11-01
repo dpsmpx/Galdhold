@@ -5,6 +5,7 @@
 // Общее — tests_common.h, порядок запуска — tests_main.cpp.
 // ============================================================
 #include "tests_common.h"
+#include "npc/dialogue.h"
 #include "content/identity.h"
 #include "entity/motion.h"
 
@@ -385,6 +386,302 @@ void testRigHierarchyIsSound() {
     check(problems == 0, "оснастка всех видов состоятельна");
 }
 
+// ------------------------------------------------------------
+// Деревня отвечает на удар (аудит AA-готовности, NPC-008; решение
+// автора 31 октября 2026).
+//
+// Удар по жителю на глазах у стражи прежде оставался без ответа до
+// седьмого убийства: раненый стоял, стража ходила у постов. Теперь
+// раненый бежит от ударившего, стража, видевшая удар, вступается, у
+// поселения — отметка «напал» на сутки и малый штраф раз на жителя;
+// с отметкой жители не говорят, а у старосты вину заглаживают золотом.
+// ------------------------------------------------------------
+void testVillageAnswersAssault() {
+    group("деревня: ответ на удар — бегство, стража, отметка и откуп");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+    world::DayCycle day;
+    jobs::gJobs.start(2);
+
+    constexpr u64 SEED = 0xA55A17u;
+    world::ChunkManager world(SEED, 2);
+    bool ready = false;
+    for (int i = 0; i < 900 && !ready; ++i) {
+        world.update({ 8.f, 70.f, 8.f });
+        ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
+        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    check(ready, "мир построен");
+    if (!ready) { jobs::gJobs.stop(); return; }
+    const i32 F = world.generator().surfaceHeight(8, 8) + 6;
+    for (i32 z = -30; z <= 30; ++z)
+        for (i32 x = -30; x <= 30; ++x) {
+            world.setVoxel(x, F - 1, z, world::STONE);
+            for (i32 y = F; y < F + 6; ++y) world.setVoxel(x, y, z, world::AIR);
+        }
+
+    ecs::Registry reg;
+    settlement::Settlements all;
+    reg.setService<settlement::Settlements>(&all);
+    settlement::Settlement* v = all.at(world.generator(), 0, 0, SEED);
+    check(v != nullptr && v->residents.size() >= 3, "стартовая деревня с жителями");
+    if (!v || v->residents.size() < 3) {
+        reg.setService<settlement::Settlements>(nullptr);
+        jobs::gJobs.stop();
+        return;
+    }
+    auto villager = [&](u16 id, glm::vec3 at, usize k) {
+        const ecs::Entity e = npc::spawnNpc(world, reg, id, at, v->residents[k].key);
+        if (auto* t = reg.get<npc::NpcTag>(e)) t->home = v->id;
+        return e;
+    };
+    const ecs::Entity trader = villager(npc::NPC_TRADER, { 8.5f, (f32)F, 8.5f }, 0);
+    const ecs::Entity guard  = villager(npc::NPC_GUARD, { 14.5f, (f32)F, 8.5f }, 1);
+    const ecs::Entity elder  = villager(npc::NPC_QUEST_GIVER, { 8.5f, (f32)F, 14.5f }, 2);
+    check(trader.valid() && guard.valid() && elder.valid(), "торговец, стражник и староста на месте");
+
+    player::Player pl;
+    pl.init(reg, glm::vec3(6.5f, (f32)F, 8.5f));
+    const sim::ParticipantView pv{ pl.entity(), glm::vec3(6.5f, (f32)F, 8.5f) };
+    const factions::FactionId fac = npc::npcRegistry().get(npc::NPC_TRADER).faction;
+    auto* rep = reg.get<factions::Reputation>(pl.entity());
+    const i32 before = rep ? rep->get(fac) : 0;
+    const u64 who = reg.stableId(pl.entity());
+    const f32 dt = 1.f / 60.f;
+
+    // Удар по торговцу.
+    combat::DamageInstance hit{};
+    hit.amount = 4.f;
+    hit.sourceEntity = (u32)pl.entity();
+    combat::applyDamage(reg, trader, hit);
+    for (int i = 0; i < 5; ++i) npc::updateNpcs(world, reg, sim::one(pv), day, dt);
+
+    const auto* tai = reg.get<npc::NpcAI>(trader);
+    const auto* gai = reg.get<npc::NpcAI>(guard);
+    check(tai && tai->state == npc::NpcAI::Flee && tai->fleeFrom == (u32)pl.entity(),
+          "раненый торговец бежит от ударившего");
+    check(gai && gai->state == npc::NpcAI::Combat && gai->guardTarget == (u32)pl.entity(),
+          "стражник, видевший удар, вступается");
+    check(all.assaultedBy(v->id, who), "у деревни — отметка «напал»");
+    check(rep && rep->get(fac) == before - factions::REP_ASSAULT_PENALTY,
+          "малый штраф у фракции торговца");
+
+    // Второй удар по тому же жителю в те же сутки штрафа не множит.
+    if (auto* h = reg.get<ecs::Health>(trader)) h->invulnTime = 0.f;
+    combat::applyDamage(reg, trader, hit);
+    npc::updateNpcs(world, reg, sim::one(pv), day, dt);
+    check(rep && rep->get(fac) == before - factions::REP_ASSAULT_PENALTY,
+          "второй удар по нему же в те же сутки — без нового штрафа");
+
+    // С отметкой торговец не говорит, староста — говорит и предлагает
+    // загладить вину первым вариантом.
+    const char* traderRoot = npc::npcRegistry().get(npc::NPC_TRADER).dialogueRoot;
+    const char* elderRoot  = npc::npcRegistry().get(npc::NPC_QUEST_GIVER).dialogueRoot;
+    check(!npc::startDialogue(reg, world, (u32)pl.entity(), (u32)trader, traderRoot),
+          "с отметкой торговец разговаривать не станет");
+    // Пока стража в тревоге — не до слов (dialogue.cpp, guardsAfter):
+    // загладить вину предлагают после неё.
+    {
+        const bool early = npc::startDialogue(reg, world, (u32)pl.entity(), (u32)elder, elderRoot);
+        auto* d0 = reg.get<npc::ActiveDialogue>(pl.entity());
+        const npc::DialogueNode* r0 = early && d0 ? d0->findNode(d0->currentNodeId) : nullptr;
+        check(!(r0 && !r0->choices.empty() && r0->choices.front().action == npc::DialogueAction::Atone),
+              "пока стража гонится, загладить вину не предлагают");
+        if (early) npc::endDialogue(reg, (u32)pl.entity());
+    }
+    // Участник ушёл за околицу — тревога проходит, стража остывает; он
+    // возвращается к старосте.
+    if (auto* ptf = reg.get<ecs::Transform>(pl.entity())) {
+        const glm::vec3 here = ptf->position;
+        sim::ParticipantView away = pv;
+        away.position += glm::vec3(300.f, 0.f, 0.f);
+        ptf->position += glm::vec3(300.f, 0.f, 0.f);
+        for (f32 t = 0.f; t < npc::ASSAULT_ALERT_S + 1.f; t += 0.1f)
+            npc::updateNpcs(world, reg, sim::one(away), day, 0.1f);
+        ptf->position = here;
+    }
+    check(all.assaultedBy(v->id, who), "тревога прошла, а отметка «напал» — до конца суток");
+    const bool talks = npc::startDialogue(reg, world, (u32)pl.entity(), (u32)elder, elderRoot);
+    auto* dlg = reg.get<npc::ActiveDialogue>(pl.entity());
+    const npc::DialogueNode* root = talks && dlg ? dlg->findNode(dlg->currentNodeId) : nullptr;
+    const bool offered = root && !root->choices.empty() &&
+                         root->choices.front().action == npc::DialogueAction::Atone;
+    check(talks && offered, "староста говорит и первым предлагает загладить вину");
+
+    auto* wal = pl.wallet();
+    if (offered && wal) {
+        const u32 treasury = v->stockOf(items::ITEM_GOLD_COIN);
+        const u64 had = wal->gold;
+        wal->receive(npc::ATONE_COST + 10);
+        const npc::DialogueChoice amends = root->choices.front();
+        npc::applyChoice(reg, world, *dlg, amends);
+        check(!all.assaultedBy(v->id, who), "откуп снял отметку");
+        check(wal->gold == had + 10 && v->stockOf(items::ITEM_GOLD_COIN) == treasury + npc::ATONE_COST,
+              "плата — из кошелька в казну деревни");
+        npc::endDialogue(reg, (u32)pl.entity());
+        check(npc::startDialogue(reg, world, (u32)pl.entity(), (u32)trader, traderRoot),
+              "и торговец снова разговаривает");
+        npc::endDialogue(reg, (u32)pl.entity());
+    }
+
+    reg.setService<settlement::Settlements>(nullptr);
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+// Путь репутации вверх (аудит AA-готовности, SETL-001; решение автора
+// 30 октября 2026).
+//
+// Задания давал один староста, от «Жителей», и у «Торговцев» и
+// «Магов» репутация только падала: четыре каравана навсегда закрывали
+// торговца деревни. Теперь торговец и лекарь дают задания своей
+// фракции, при «Враждебны» раздатчик говорит ради искупления, а цена у
+// прилавка — по фракции того, кто торгует.
+// ------------------------------------------------------------
+void testReputationHasAWayUp() {
+    group("репутация: задания фракции раздатчика, искупление, цена по фракции");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    // Пол репутации (решение автора 31 октября 2026): «Торговцы» и
+    // «Маги» не опускаются ниже «Враждебны» — их раздатчик всегда может
+    // дать искупление; у «Жителей» пола нет.
+    {
+        factions::Reputation r;
+        r.add(factions::FactionId::Traders, -7 * factions::REP_MURDER_PENALTY);
+        r.add(factions::FactionId::Mages, -5000);
+        r.add(factions::FactionId::Villagers, -7 * factions::REP_MURDER_PENALTY);
+        check(r.tier(factions::FactionId::Traders) == factions::ReputationTier::Hostile &&
+                  r.tier(factions::FactionId::Mages) == factions::ReputationTier::Hostile,
+              "семь убитых караванщиков — «Торговцы» и «Маги» не ниже «Враждебны»");
+        check(r.tier(factions::FactionId::Villagers) == factions::ReputationTier::Hated,
+              "у «Жителей» пола нет — «Ненависть»");
+        const i32 floor = r.get(factions::FactionId::Traders);
+        r.add(factions::FactionId::Traders, factions::REP_REDEMPTION);
+        check(floor == factions::reputationFloor(factions::FactionId::Traders) &&
+                  r.get(factions::FactionId::Traders) == floor + factions::REP_REDEMPTION,
+              "с пола искупление поднимает сразу, без долга ниже него");
+    }
+    jobs::gJobs.start(2);
+
+    constexpr u64 SEED = 0x5E7101u;
+    world::ChunkManager world(SEED, 2);
+    bool ready = false;
+    for (int i = 0; i < 900 && !ready; ++i) {
+        world.update({ 8.f, 70.f, 8.f });
+        ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
+        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    check(ready, "мир построен");
+    if (!ready) { jobs::gJobs.stop(); return; }
+    const i32 F = world.generator().surfaceHeight(8, 8) + 6;
+    for (i32 z = -20; z <= 20; ++z)
+        for (i32 x = -20; x <= 20; ++x) {
+            world.setVoxel(x, F - 1, z, world::STONE);
+            for (i32 y = F; y < F + 6; ++y) world.setVoxel(x, y, z, world::AIR);
+        }
+
+    ecs::Registry reg;
+    settlement::Settlements all;
+    reg.setService<settlement::Settlements>(&all);
+    settlement::Settlement* v = all.at(world.generator(), 0, 0, SEED);
+    check(v != nullptr && v->residents.size() >= 2, "стартовая деревня с жителями");
+    if (!v || v->residents.size() < 2) {
+        reg.setService<settlement::Settlements>(nullptr);
+        jobs::gJobs.stop();
+        return;
+    }
+    auto villager = [&](u16 id, glm::vec3 at, usize k) {
+        const ecs::Entity e = npc::spawnNpc(world, reg, id, at, v->residents[k].key);
+        if (auto* t = reg.get<npc::NpcTag>(e)) t->home = v->id;
+        return e;
+    };
+    const ecs::Entity trader = villager(npc::NPC_TRADER, { 8.5f, (f32)F, 8.5f }, 0);
+    const ecs::Entity healer = villager(npc::NPC_HEALER, { 8.5f, (f32)F, 12.5f }, 1);
+    check(trader.valid() && healer.valid(), "торговец и лекарь на месте");
+    player::Player pl;
+    pl.init(reg, glm::vec3(6.5f, (f32)F, 8.5f));
+    auto* rep = reg.get<factions::Reputation>(pl.entity());
+    check(rep != nullptr, "у героя есть репутация");
+    if (!trader.valid() || !healer.valid() || !rep) {
+        reg.setService<settlement::Settlements>(nullptr);
+        jobs::gJobs.stop();
+        return;
+    }
+    const u32 who = (u32)pl.entity();
+    const u64 asker = reg.stableId(pl.entity());
+    const factions::FactionId traders = npc::npcRegistry().get(npc::NPC_TRADER).faction;
+    const factions::FactionId mages   = npc::npcRegistry().get(npc::NPC_HEALER).faction;
+
+    // Предложенное задание — от фракции раздатчика.
+    auto offered = [&](ecs::Entity npc) -> const quests::Quest* {
+        const auto* ai = reg.get<npc::NpcAI>(npc);
+        return ai ? reg.get<quests::Quest>(ai->offeredTo(asker)) : nullptr;
+    };
+    auto talk = [&](ecs::Entity npc) {
+        npc::endDialogue(reg, who);
+        return npc::startDialogue(reg, world, who, (u32)npc,
+                                  npc::npcRegistry().get(reg.get<npc::NpcTag>(npc)->id).dialogueRoot);
+    };
+    check(talk(trader), "с торговцем говорят");
+    const quests::Quest* tq = offered(trader);
+    check(tq && tq->rewards.reputationFaction == traders && tq->rewards.reputationDelta > 0,
+          "торговец даёт задание — его выполнение поднимает «Торговцев»");
+    check(talk(healer), "с лекарем говорят");
+    const quests::Quest* hq = offered(healer);
+    check(hq && hq->rewards.reputationFaction == mages && hq->rewards.reputationDelta > 0,
+          "лекарь даёт задание — его выполнение поднимает «Магов»");
+
+    // «Враждебны» с «Торговцами»: торговец говорит — ради искупления.
+    rep->values[(u8)traders] = -600;
+    check(talk(trader), "при «Враждебны» торговец говорит");
+    auto* dlg = reg.get<npc::ActiveDialogue>(pl.entity());
+    const npc::DialogueNode* root = dlg ? dlg->findNode(dlg->currentNodeId) : nullptr;
+    bool trades = false;
+    if (root)
+        for (const npc::DialogueChoice& c : root->choices)
+            trades |= c.action == npc::DialogueAction::OpenTrade;
+    check(root && !trades, "но не торгует");
+    const quests::Quest* rq = offered(trader);
+    check(rq && rq->rewards.reputationFaction == traders &&
+              rq->rewards.reputationDelta >= factions::REP_REDEMPTION,
+          "и даёт задание-искупление — оно прощает одно убийство");
+    npc::endDialogue(reg, who);
+    // «Ненависти» у торговцев нет — пол «Враждебны» (решение автора
+    // 31 октября 2026): сколько ни убивай, торговец говорит ради
+    // искупления.
+    rep->add(traders, -10 * factions::REP_MURDER_PENALTY);
+    check(rep->tier(traders) == factions::ReputationTier::Hostile && talk(trader),
+          "после резни торговцы — на полу «Враждебны», и торговец всё ещё говорит");
+    npc::endDialogue(reg, who);
+
+    // Цена у прилавка — по фракции торгующего.
+    trade::TradeInventory counter{};
+    counter.home = v->id;
+    trade::TradeEntry bread{};
+    bread.itemId = items::ITEM_BREAD;
+    bread.basePrice = 10;
+    counter.entries.push_back(bread);
+    reg.add(trader, counter);
+    rep->values[(u8)traders] = 0;
+    rep->values[(u8)factions::FactionId::Villagers] = -600;
+    const u32 neutral = trade::quoteBuy(reg, pl.entity(), trader, items::ITEM_BREAD, 1).unitPrice;
+    rep->values[(u8)factions::FactionId::Villagers] = 0;
+    rep->values[(u8)traders] = -600;
+    const u32 hostile = trade::quoteBuy(reg, pl.entity(), trader, items::ITEM_BREAD, 1).unitPrice;
+    char m[160];
+    std::snprintf(m, sizeof(m), "цена хлеба у торговца: «Жители» враждебны — %u, «Торговцы» — %u",
+                  neutral, hostile);
+    check(neutral > 0 && hostile > neutral, m);
+
+    reg.setService<settlement::Settlements>(nullptr);
+    jobs::gJobs.stop();
+}
+
 void testGuardsDefendTheVillage() {
     group("деревня: защитники сражаются");
 
@@ -497,6 +794,45 @@ void testGuardsDefendTheVillage() {
                           wolfDead ? "убит" : "жив");
             check(wolfDead, m);
             check(guardFull > 0.f, "стражник при этом остался жив");
+        }
+
+        // ---- Стражник, с которым поговорили, защищает (NPC-001) ----
+        //
+        // «В разговоре» держал флаг жителя, который ставился и не
+        // снимался нигде: страж после «первого оружия» стоял до ухода
+        // из мира и волков не видел. Теперь разговор — у участника:
+        // пока он открыт, житель стоит; закрыт — живёт дальше.
+        {
+            ecs::Registry reg;
+            const ecs::Entity guard = npc::spawnNpc(
+                world, reg, npc::NPC_GUARD, { 8.5f, (f32)F, 8.5f }, 21);
+            const ecs::Entity talker = reg.create();
+            reg.add(talker, ecs::Transform{ glm::vec3(6.5f, (f32)F, 8.5f) });
+            npc::ActiveDialogue dlg{};
+            dlg.active = true;
+            dlg.npcEntity = (u32)guard;
+            dlg.playerEntity = (u32)talker;
+            reg.add(talker, dlg);
+            if (auto* ai = reg.get<npc::NpcAI>(guard)) ai->state = npc::NpcAI::Talk;
+            const sim::ParticipantView pv{ talker, glm::vec3(6.5f, (f32)F, 8.5f) };
+            const f32 dt = 1.f / 60.f;
+            for (int i = 0; i < 30; ++i) npc::updateNpcs(world, reg, sim::one(pv), day, dt);
+            const auto* ai = reg.get<npc::NpcAI>(guard);
+            check(guard.valid() && ai && ai->state == npc::NpcAI::Talk && npc::inDialogue(reg, sim::one(pv), guard),
+                  "пока разговор открыт, стражник в разговоре");
+            if (auto* d = reg.get<npc::ActiveDialogue>(talker)) d->active = false;
+            const ecs::Entity wolf = mobs::spawnMob(
+                world, reg, mobs::MOB_WOLF, { 18.5f, (f32)F, 8.5f });
+            for (f32 t = 0.f; t < 12.f; t += dt) {
+                npc::updateNpcs(world, reg, sim::one(pv), day, dt);
+                mobs::updateMobs(world, reg, sim::one(pv), dt);
+                combat::tickStatuses(reg, dt);
+            }
+            const bool wolfDead = !reg.has<ecs::Health>(wolf) ||
+                                  reg.get<ecs::Health>(wolf)->current <= 0.f;
+            ai = reg.get<npc::NpcAI>(guard);
+            check(ai && ai->state != npc::NpcAI::Talk, "разговор закрыт — стражник вышел из него");
+            check(wolf.valid() && wolfDead, "и защитил деревню от волка");
         }
 
         // ---- Бой идёт в ОБЕ стороны ----
@@ -1073,13 +1409,10 @@ struct LiveWorld {
         world::blocks();
         if (!jobs::gJobs.running()) jobs::gJobs.start(2);
         mgr = std::make_unique<world::ChunkManager>(seed, 3);
-        for (int i = 0; i < 3000; ++i) {
-            mgr->update({ 0.f, 70.f, 0.f });
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            auto c = mgr->findChunk(0, 0);
-            if (c && c->generated.load(std::memory_order_acquire)) return true;
-        }
-        return false;
+        // Ждать, пока подгрузка идёт, а не окно по часам: окно 3000 × 1 мс
+        // кончалось под нагрузкой полного прогона раньше мира (31 октября
+        // 2026, как долг 7 октября — tests_common.h, loadUntilReady).
+        return loadUntilReady(*mgr, { 0.f, 70.f, 0.f }, 0, 0);
     }
 
     f32 surfaceY(f32 x, f32 z) {
