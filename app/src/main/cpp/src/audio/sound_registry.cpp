@@ -250,6 +250,9 @@ void genFootstepSet(Sound& s, u32 sr, const StepVoice& v, u32 seed, f32 amp) {
     s.samples.assign(totalN, 0.f);
     s.frames = totalN;
     s.sampleRate = sr;
+    // Встык, а играется одна (Sound::parts; AUDIO-001): весь буфер
+    // звучал четырьмя шагами на каждый шаг.
+    s.parts = 4;
 
     Rng r(seed);
     for (i32 k = 0; k < 4; ++k) {

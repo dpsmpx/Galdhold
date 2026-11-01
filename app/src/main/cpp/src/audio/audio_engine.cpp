@@ -151,11 +151,21 @@ namespace {
 VoiceHandle startVoice(Voice& v, i32 idx, u16 id, const Sound& snd,
                        f32 gain, bool looping,
                        bool spatialized, const glm::vec3& pos,
-                       std::atomic<bool>& isMusicFlag)
+                       std::atomic<bool>& isMusicFlag,
+                       u32 part = AudioEngine::WHOLE)
 {
     v.soundId = id;
     v.sound   = &snd;
     v.cursor  = 0;
+    v.end     = 0;
+    // Одна часть звука: с её начала до её конца. Петля и звук из одной
+    // части играют целиком.
+    if (part != AudioEngine::WHOLE && snd.parts > 1 && !(looping || snd.looping)) {
+        const u64 len = snd.frames / snd.parts;
+        const u64 p   = part % snd.parts;
+        v.cursor = (p * len) << AudioEngine::FIXED_SHIFT;
+        v.end    = ((p + 1) * len) << AudioEngine::FIXED_SHIFT;
+    }
     v.baseGain.store(gain * snd.defaultGain, std::memory_order_relaxed);
     v.liveGain.store(gain * snd.defaultGain, std::memory_order_relaxed);
     v.atten.store(1.f, std::memory_order_relaxed);
@@ -199,7 +209,7 @@ VoiceHandle AudioEngine::play(u16 id, f32 gain, bool looping) {
 }
 
 VoiceHandle AudioEngine::play3D(u16 id, const glm::vec3& pos,
-                                 f32 gain, bool looping)
+                                 f32 gain, bool looping, u32 part)
 {
     const Sound* snd = bankSound(id);
     if (!snd) return {};
@@ -208,7 +218,7 @@ VoiceHandle AudioEngine::play3D(u16 id, const glm::vec3& pos,
     if (idx < 0) return {};
 
     return startVoice(voices_[idx], idx, id, *snd, gain, looping,
-                      /*spatialized=*/true, pos, isMusic_[idx]);
+                      /*spatialized=*/true, pos, isMusic_[idx], part);
 }
 
 void AudioEngine::stop(VoiceHandle v, f32 fadeSec) {
@@ -366,7 +376,8 @@ void AudioEngine::mixInto(f32* out, u32 frames) {
         const u64 step = snd->sampleRate == sampleRate_
                        ? (u64)FIXED_ONE
                        : ((u64)snd->sampleRate * FIXED_ONE) / (sampleRate_ ? sampleRate_ : 1);
-        const u64 total = (u64)totalFrames * FIXED_ONE;
+        // Одиночный голос части кончается с её концом (Voice::end).
+        const u64 total = !v.looping && v.end ? v.end : (u64)totalFrames * FIXED_ONE;
         u64 cursor = v.cursor;
         bool loop = v.looping;
 

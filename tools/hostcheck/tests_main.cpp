@@ -240,6 +240,7 @@ void testSettingIsWhole();
 void testDungeonGarrison();
 void testSpawnsStandOnGround();
 void testStepsSoundLikeStepsAndRainLikeRain();
+void testFootstepIsOneStep();
 void testContinueLastWorldAndFilePicker();
 void testFallsTrapsAndAmbushes();
 void testSoftLandings();
@@ -745,6 +746,7 @@ int main(int argc, char** argv) {
     RUN(testDungeonGarrison);
     RUN(testSpawnsStandOnGround);
     RUN(testStepsSoundLikeStepsAndRainLikeRain);
+    RUN(testFootstepIsOneStep);
     RUN(testContinueLastWorldAndFilePicker);
     RUN(testFallsTrapsAndAmbushes);
     RUN(testSoftLandings);

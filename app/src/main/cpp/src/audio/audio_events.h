@@ -120,6 +120,8 @@ private:
 
     AudioEngine* engine_ = nullptr;
     SoundId last_ = SOUND_NONE;
+    /// Какой вариант шага следующий (Sound::parts, AUDIO-001).
+    u32 stepPart_ = 0;
 
     /// Голос дождя. Живёт, пока идёт дождь, и гаснет вместе с ним.
     VoiceHandle rainVoice_{};
