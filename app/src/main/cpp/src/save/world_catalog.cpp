@@ -259,7 +259,8 @@ SaveStatus writeCatalog(const std::string& dir, const SlotMeta& meta,
                 const usize gdot = n.rfind('.', dot - 1);
                 if (gdot == std::string::npos || dot - gdot - 1 != 16) continue;
                 const u64 g = std::strtoull(n.substr(gdot + 1, 16).c_str(), nullptr, 16);
-                if (g >= m.gen) m.gen = g + 1;
+                // Чужой номер у предела счёта не переводит счёт через ноль.
+                if (g >= m.gen && g < ~0ull - 1) m.gen = g + 1;
             }
     }
     for (const CatalogPart& p : parts) {
@@ -325,10 +326,13 @@ SaveStatus writeCatalog(const std::string& dir, const SlotMeta& meta,
         return SaveStatus::WriteError;
     if (!writeManifestFile(dir, CATALOG_MANIFEST, encodeManifest(m))) return SaveStatus::WriteError;
     // Манифест прошлого другого мира — только после записи нового: не
-    // записался новый — прежнее цело.
+    // записался новый — прежнее цело. Не убрался — мир уже записан, и
+    // «не сохранено» было бы неправдой; чужое прошлое загрузка не
+    // откроет (SaveManager::read сверяет зерно с текущим).
     if (!keepPrev) {
         const std::string prev = dir + "/" + CATALOG_MANIFEST_PREV;
-        if (sys::isFile(prev.c_str()) && !sys::removeFile(prev.c_str())) return SaveStatus::WriteError;
+        if (sys::isFile(prev.c_str()) && !sys::removeFile(prev.c_str()))
+            LOGW("Каталог %s: манифест прошлого поколения другого мира не убран", dir.c_str());
     }
 
     // Уборка: файлы частей, на которые не ссылается ни новый манифест,

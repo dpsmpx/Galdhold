@@ -2752,6 +2752,11 @@ void testSaveDuringDeathPause() {
           "сохранение из паузы смерти читается");
     if (auto* tf = reg2.get<ecs::Transform>(me2)) p2.controller.setPosition(tf->position);
     p2.clearDeathState(wd);   // как doLoad
+    // Сущность — сразу у точки возвращения, до первого обновления тела:
+    // запись сразу после загрузки не унесёт места гибели.
+    if (const auto* tf2 = reg2.get<ecs::Transform>(me2))
+        check(glm::length(glm::vec2(tf2->position.x - home.x, tf2->position.z - home.z)) < 1.5f,
+              "сущность вернувшегося — у точки возвращения сразу, до первого такта");
     bool diedAgain = false;
     for (int i = 0; i < 60 * 4; ++i) {
         p2.update(wd, player::PlayerInput{}, DT, 0.f, 0.f);

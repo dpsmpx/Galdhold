@@ -4890,6 +4890,42 @@ void testWorldCatalog() {
         save::removeCatalog(pd);
     }
 
+    // Нечитаемый манифест без прошлого поколения: номер нового поколения —
+    // выше всех файлов на диске, и оборванная запись не ложится поверх
+    // прежних файлов частей (их ещё может спасти выгрузка).
+    {
+        const std::string gd = dir + "_gen";
+        save::removeCatalog(gd);
+        save::writeCatalog(gd, meta, { { "world", bytes(40, 1) } });
+        const std::vector<std::string> was = save::catalogFiles(gd);
+        const std::string first = was.size() == 2 ? gd + "/" + was[1] : std::string();
+        auto fileBytes = [](const std::string& path) {
+            std::string out;
+            if (std::FILE* f = std::fopen(path.c_str(), "rb")) {
+                char buf[4096];
+                for (usize k; (k = std::fread(buf, 1, sizeof(buf), f)) > 0;) out.append(buf, k);
+                std::fclose(f);
+            }
+            return out;
+        };
+        const std::string firstBytes = fileBytes(first);
+        if (std::FILE* f = std::fopen((gd + "/" + save::CATALOG_MANIFEST).c_str(), "r+b")) {
+            std::fseek(f, 20, SEEK_SET);
+            std::fputc(0x7F, f);
+            std::fclose(f);
+        }
+        std::vector<std::string> names;
+        check(!first.empty() &&
+                  save::writeCatalog(gd, meta, { { "world", bytes(40, 7) } }, &st, false) ==
+                      save::SaveStatus::Ok &&
+                  st.written == 1 && fileBytes(first) == firstBytes && sys::listDir(gd.c_str(), names) &&
+                  std::count_if(names.begin(), names.end(), [](const std::string& nm) {
+                      return nm.size() > 4 && nm.compare(nm.size() - 4, 4, ".vxp") == 0;
+                  }) == 2,
+              "манифест нечитаем, прошлого нет — новые части с новым номером, прежний файл цел");
+        save::removeCatalog(gd);
+    }
+
     // Манифест испорчен — мира нет; имя части не выведет за каталог.
     {
         std::FILE* f = std::fopen((dir + "/" + save::CATALOG_MANIFEST).c_str(), "r+b");

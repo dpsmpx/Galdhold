@@ -447,10 +447,16 @@ constexpr i32 HOUSE_BELOW = 2, HOUSE_ABOVE = 16;
 /// клетку или на разбиравшего; вплотную — слышно и так.
 constexpr f32 VANDAL_SEEN_R = 18.f;
 
+/// Природный грунт: им двор лежит у дома, и копать его — не разбирать дом.
+bool naturalGround(u16 b) {
+    return b == world::GRASS || b == world::DIRT || b == world::SAND || b == world::GRAVEL ||
+           b == world::SNOW;
+}
+
 } // namespace
 
 bool answerVandalism(world::ChunkManager& world, ecs::Registry& reg, ecs::Entity by,
-                     const glm::ivec3& cell)
+                     const glm::ivec3& cell, u16 broken)
 {
     const auto* byTf = reg.get<Transform>(by);
     const auto* byHp = reg.get<ecs::Health>(by);
@@ -489,7 +495,16 @@ bool answerVandalism(world::ChunkManager& world, ecs::Registry& reg, ecs::Entity
             // Пол дома, а не улицы у дорожки: на склоне они расходятся на
             // несколько блоков (проверяющий, 1 ноября 2026).
             const i32 floorY = world::houseFloorY(fctx, p.x, p.z, p.w, p.d);
-            if (cell.y >= floorY - HOUSE_BELOW && cell.y <= floorY + HOUSE_ABOVE) building = 1 + (i32)i;
+            if (cell.y > floorY + HOUSE_ABOVE) continue;
+            // Под стенами — и фундамент. Вне стен (свес, крыльцо, навес) —
+            // от настила крыльца вверх, и природный грунт двора на уровне
+            // земли — не дом: копать землю у порога — не разбирать дом.
+            const bool inWalls = cell.x >= p.x && cell.x < p.x + p.w && cell.z >= p.z && cell.z < p.z + p.d;
+            bool part = false;
+            if (inWalls)                part = cell.y >= floorY - HOUSE_BELOW;
+            else if (cell.y >= floorY)  part = true;
+            else                        part = cell.y == floorY - 1 && !naturalGround(broken);
+            if (part) building = 1 + (i32)i;
         }
     }
     if (building < 0) return false;

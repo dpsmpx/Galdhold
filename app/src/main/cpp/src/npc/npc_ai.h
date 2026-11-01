@@ -47,8 +47,10 @@ void updateNpcs(world::ChunkManager& world,
 /// участника и сутки; откуп у старосты снимает отметку. true — видели.
 /// Свой блок, поставленный участником, сюда не приходит: это решает
 /// зовущий по правкам мира (WorldSession::stepBody).
+/// `broken` — что стояло в клетке: природный грунт двора у дома —
+/// не постройка.
 bool answerVandalism(world::ChunkManager& world, ecs::Registry& reg, ecs::Entity by,
-                     const glm::ivec3& cell);
+                     const glm::ivec3& cell, u16 broken);
 
 /// Говорит ли с жителем хоть один участник (ActiveDialogue: active и
 /// npcEntity — он). Одна правда о разговоре — у участника, а не флагом

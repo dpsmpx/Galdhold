@@ -242,8 +242,8 @@ TransferStatus importSlot(const std::string& file, const SaveSlot& slot, u32 ver
     // пустым, и игрок слышит причину (SAVE-007).
     // Манифест той же раскладки, а тела — другой версии: «загружено»
     // было бы неправдой — слот показал бы «другая версия» и не открылся.
-    SlotMeta got;
-    if (catalogOtherFormat(to) || (version != 0 && readCatalogMeta(to, got) && got.version != version)) {
+    SlotMeta arrived;
+    if (catalogOtherFormat(to) || (version != 0 && readCatalogMeta(to, arrived) && arrived.version != version)) {
         slot.removeFiles();
         return TransferStatus::OtherVersion;
     }

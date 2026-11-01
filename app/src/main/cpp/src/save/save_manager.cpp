@@ -327,6 +327,13 @@ SaveStatus SaveManager::read(const SaveSlot& slot, LoadedSave& out) const {
                          st == SaveStatus::BadMagic || st == SaveStatus::ReadError ||
                          st == SaveStatus::FileNotFound;
     if (!damaged || !catalogHasPrevious(slot.path())) return st;
+    // Прошлое — того же мира, что текущий манифест, если тот читается:
+    // обрыв записи поверх слота другого мира мог оставить прошлым чужой
+    // мир, и открыть его вместо своего было бы подменой (проверяющий,
+    // 1 ноября 2026).
+    SlotMeta cur, prev;
+    if (readCatalogMeta(slot.path(), cur) && readCatalogMeta(slot.path(), prev, true) && cur.seed != prev.seed)
+        return st;
     if (readGen(true) != SaveStatus::Ok) {
         LOGW("Save: %s — и прошлое поколение не открывается", slot.path().c_str());
         out = LoadedSave{};

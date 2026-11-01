@@ -580,6 +580,7 @@ void testVillageAnswersVandalism() {
           "стартовая деревня с жителями и построенным домом");
     if (!v || v->residents.size() < 3 || houseIdx >= n) {
         reg.setService<settlement::Settlements>(nullptr);
+        jobs::gJobs.stop();
         return;
     }
     const world::VillagePlot& house = plots[houseIdx];
@@ -589,16 +590,13 @@ void testVillageAnswersVandalism() {
     const world::FeatureContext fctx{ &world.generator(), SEED };
     const i32 floorY = world::houseFloorY(fctx, house.x, house.z, house.w, house.d);
     const glm::ivec3 wall{ house.x, floorY + 1, house.z };
-    bool ready = false;
-    for (int i = 0; i < 1500 && !ready; ++i) {
-        world.update(glm::vec3(wall));
-        ready = world.isReadyAround((f32)wall.x, (f32)wall.z, 2.f) && world.pendingJobs() == 0;
-        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+    // Ждём по ходу работ, а не окном по часам: под санитайзерами окно
+    // кончалось раньше подгрузки (tests_common.h, loadUntilReady).
+    const bool ready = loadUntilReady(world, glm::vec3(wall), wall.x, wall.z);
     check(ready, "мир вокруг дома построен");
-    if (!ready) { reg.setService<settlement::Settlements>(nullptr); return; }
-    check(world::blocks().isSolid(world.getVoxel(wall.x, wall.y, wall.z)),
-          "в углу над полом — стена дома, а не воздух");
+    if (!ready) { reg.setService<settlement::Settlements>(nullptr); jobs::gJobs.stop(); return; }
+    const u16 wallBlock = world.getVoxel(wall.x, wall.y, wall.z);
+    check(world::blocks().isSolid(wallBlock), "в углу над полом — стена дома, а не воздух");
 
     // Своё поставленное и блок мира различает правка в клетке после
     // разбора (WorldSession::stepBody) — поведением хранилища правок.
@@ -642,13 +640,13 @@ void testVillageAnswersVandalism() {
     // Улица — не постройка: селянин стоит вплотную, а ответа нет.
     if (auto* ftf = reg.get<ecs::Transform>(farmer))
         ftf->position = glm::vec3(street) + glm::vec3(1.5f, 0.f, 0.5f);
-    check(!npc::answerVandalism(world, reg, pl.entity(), street) && !all.assaultedBy(v->id, who),
+    check(!npc::answerVandalism(world, reg, pl.entity(), street, world::STONE) && !all.assaultedBy(v->id, who),
           "улица — не постройка: и вплотную видевший ответа не даёт");
     if (auto* ftf = reg.get<ecs::Transform>(farmer)) ftf->position = w + glm::vec3(0.f, 0.f, 2.f);
     if (auto* fai = reg.get<npc::NpcAI>(farmer))
         check(fai->state != npc::NpcAI::Flee, "и селянин не бежит");
 
-    check(npc::answerVandalism(world, reg, pl.entity(), wall), "стена дома разобрана на глазах — ответ есть");
+    check(npc::answerVandalism(world, reg, pl.entity(), wall, wallBlock), "стена дома разобрана на глазах — ответ есть");
     const auto* gai = reg.get<npc::NpcAI>(guard);
     const auto* fai = reg.get<npc::NpcAI>(farmer);
     const auto* eai = reg.get<npc::NpcAI>(elder);
@@ -671,14 +669,19 @@ void testVillageAnswersVandalism() {
         default:                  porch = { house.x + house.w + 1, floorY + 1, house.z + house.d / 2 };    break;
     }
     if (auto* gtf = reg.get<ecs::Transform>(guard)) gtf->position = glm::vec3(porch) + glm::vec3(1.5f, -1.f, 0.5f);
-    check(npc::answerVandalism(world, reg, pl.entity(), porch) && rep && rep->get(houseFac) == houseBefore - P,
+    check(npc::answerVandalism(world, reg, pl.entity(), porch, world::PLANK) && rep &&
+              rep->get(houseFac) == houseBefore - P,
           "крыльцо того же дома в те же сутки — ответ, но без нового штрафа");
+    // Земля двора у порога — не дом: природный грунт ниже пола вне стен.
+    const glm::ivec3 yard = porch - glm::ivec3(0, 2, 0);
+    check(!npc::answerVandalism(world, reg, pl.entity(), yard, world::GRASS),
+          "трава у порога ниже пола — не постройка, ответа нет");
 
     // Колодец — своя постройка: свой штраф, у фракции жителей.
     const glm::ivec3 well = v->site.center + glm::ivec3(2, 1, 0);
     if (auto* gtf = reg.get<ecs::Transform>(guard)) gtf->position = glm::vec3(well) + glm::vec3(0.5f, -1.f, 2.5f);
     const i32 wellNow = rep ? rep->get(wellFac) : 0;
-    check(npc::answerVandalism(world, reg, pl.entity(), well) && rep &&
+    check(npc::answerVandalism(world, reg, pl.entity(), well, world::STONE) && rep &&
               rep->get(wellFac) == wellNow - P && (houseFac == wellFac || wellNow == wellBefore),
           "колодец — своя постройка: свой штраф у фракции жителей");
 
@@ -686,20 +689,32 @@ void testVillageAnswersVandalism() {
     for (const ecs::Entity e : { guard, farmer, elder })
         if (auto* tf = reg.get<ecs::Transform>(e)) tf->position += glm::vec3(200.f, 0.f, 0.f);
     const glm::ivec3 wall2 = wall + glm::ivec3(0, 2, 0);
-    check(!npc::answerVandalism(world, reg, pl.entity(), wall2), "без видевших — ответа нет");
+    check(!npc::answerVandalism(world, reg, pl.entity(), wall2, wallBlock), "без видевших — ответа нет");
 
     // Проводка: ответ — только на блок, поставленный миром (правка в
     // клетке после разбора), и после самого разбора.
     const std::string src = readSource("app/src/main/cpp/src/game/world_session.cpp");
     const usize broke = src.find("if (me.broke) {");
     const usize mod   = src.find("worldDelta.blockModAt(me.block.x, me.block.y, me.block.z", broke);
-    const usize call  = src.find("npc::answerVandalism(*world, registry, p.entity(), me.block)", broke);
+    const usize call  = src.find("npc::answerVandalism(*world, registry, p.entity(), me.block, me.blockType)", broke);
     check(broke != std::string::npos && mod != std::string::npos && call != std::string::npos &&
               mod < call && src.find("} else if (me.hit) {", broke) > call &&
               src.compare(mod - 3, 3, "&& ") == 0,
           "сеанс отвечает на разбор блока мира, а не своего поставленного");
 
+    // Память штрафов суток — о своде: clear её забывает, и тот же удар
+    // в новом своде снова стоит штрафа.
+    {
+        const u64 k = 0x5EA1ull;
+        check(all.markAssault(v->id, k, who) && !all.markAssault(v->id, k, who),
+              "штраф за постройку — раз в сутки");
+        all.clear();
+        settlement::Settlement* v2 = all.at(world.generator(), 0, 0, SEED);
+        check(v2 && all.markAssault(v2->id, k, who), "сброс свода забывает штрафы суток");
+    }
+
     reg.setService<settlement::Settlements>(nullptr);
+    jobs::gJobs.stop();
 }
 
 // ------------------------------------------------------------

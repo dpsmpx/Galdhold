@@ -79,7 +79,10 @@ SlotMeta SaveSlotManager::scan(u32 profile, u32 s) const {
     // возьмёт прошлое и скажет игроку, что последние минуты потеряны.
     // Без этого список показывал бы мир повреждённым, и до прошлого
     // поколения игрок не дошёл бы — только до «Удалить».
-    if (sl.occupied() && catalogComplete(sl.path(), true) && readCatalogMeta(sl.path(), m, true)) {
+    SlotMeta cur;
+    const bool curSeed = readCatalogMeta(sl.path(), cur);
+    if (sl.occupied() && catalogComplete(sl.path(), true) && readCatalogMeta(sl.path(), m, true) &&
+        (!curSeed || cur.seed == m.seed)) {
         m.exists = true;
         m.state = (version_ == 0 || m.version == version_) ? SlotState::Ready
                                                           : SlotState::OtherVersion;

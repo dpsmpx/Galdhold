@@ -216,7 +216,7 @@ void WorldSession::stepBody(player::Player& p, const player::PlayerCommand& c, f
         // возвращает клетку к генерации, и правки нет.
         u16 now = 0;
         if (!me.branch && !me.cut && worldDelta.blockModAt(me.block.x, me.block.y, me.block.z, now))
-            npc::answerVandalism(*world, registry, p.entity(), me.block);
+            npc::answerVandalism(*world, registry, p.entity(), me.block, me.blockType);
     } else if (me.hit) {
         audio::events().hitBlock(me.blockType, at);
         world::blockChipBurst(me.block, me.blockType, me.face);
