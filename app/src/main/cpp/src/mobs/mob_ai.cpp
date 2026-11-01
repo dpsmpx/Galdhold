@@ -528,8 +528,10 @@ void updateMobs(world::ChunkManager& world,
         // которого отошли за круг выгрузки, всплывал из подземелья и
         // стоял на поверхности (аудит AA-готовности, COMBAT-007). Ждёт,
         // как ждёт тело игрока, пока чанк не построится.
+        // И чанки вокруг: коробка у границы задевает соседний, и
+        // непостроенный выталкивал тварь вверх спасением из блока.
         if (agent->state != AIAgent::Dead &&
-            !world.isReadyAt((i32)std::floor(tf->position.x), (i32)std::floor(tf->position.z))) {
+            !world.isReadyAround(tf->position.x, tf->position.z, world::VoxelWorld::BODY_READY_MARGIN)) {
             vel->linear = glm::vec3(0.f);
             continue;
         }

@@ -120,9 +120,11 @@ void WorldSession::stepBody(player::Player& p, const player::PlayerCommand& c, f
     // Пока чанк под участником не сгенерирован, мир о нём ничего не
     // знает: всё вокруг считается камнем, и столкновения вытолкнут его
     // вверх. Ждём — это доли секунды на старте.
+    // И чанки вокруг: коробка у границы задевает соседний, и
+    // непостроенный — «камень до потолка» — выталкивал бы вверх.
     const glm::vec3 prePos = p.controller.state().position;
-    const bool groundKnown = world->isReadyAt((i32)std::floor(prePos.x),
-                                              (i32)std::floor(prePos.z));
+    const bool groundKnown = world->isReadyAround(prePos.x, prePos.z,
+                                                  world::VoxelWorld::BODY_READY_MARGIN);
     if (!groundKnown) {
         if (!p.waitingForGround) {
             p.waitingForGround = true;

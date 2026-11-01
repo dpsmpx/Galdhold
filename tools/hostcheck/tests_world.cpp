@@ -2391,6 +2391,62 @@ void testFallsTrapsAndAmbushes() {
 }
 
 // ------------------------------------------------------------
+// ------------------------------------------------------------
+// Тело у границы непостроенного чанка (аудит AA-готовности, WRT-004,
+// хвост проверяющего: «чанк по ходу движения»). Центр твари — на
+// построенном чанке, а коробка задевает соседний, которого ещё нет:
+// мир отвечает за него «камнем до потолка», и спасение из блока
+// поднимало тварь на три блока в секунду. Теперь тело ждёт, пока
+// построены все чанки, которых оно может коснуться.
+// ------------------------------------------------------------
+void testBodyWaitsForNeighbourChunk() {
+    group("мир: тварь у границы непостроенного чанка ждёт, а не всплывает");
+    world::blocks();
+    mobs::mobRegistry();
+    constexpr u64 SEED = 0x5EED5u;
+
+    jobs::gJobs.start(2);
+    world::ChunkManager world(SEED, 1);
+    const glm::vec3 centre{ 16.f, 70.f, 16.f };
+    check(loadUntilReady(world, centre, 16, 16), "мир у начала построен");
+    // Граница: последний построенный чанк по x и за ним — непостроенный.
+    i32 border = 0;
+    for (i32 cx = 0; cx < 16 && border == 0; ++cx)
+        if (!world.isReadyAt(cx * world::CHUNK_SIZE + 1, 16)) border = cx * world::CHUNK_SIZE;
+    check(border > 0 && world.isReadyAt(border - 1, 16) && !world.isReadyAt(border + 1, 16),
+          "у края построенного — непостроенный соседний чанк");
+    if (border <= 0) { jobs::gJobs.stop(); return; }
+
+    const auto& def = mobs::mobRegistry().get(mobs::MOB_WOLF);
+    ecs::Registry reg;
+    const ecs::Entity w = reg.create();
+    ecs::Transform tf;
+    tf.position = { (f32)border - 0.15f, (f32)world.generator().surfaceHeight(border - 1, 16) + 1.f, 16.5f };
+    reg.add(w, tf);
+    reg.add(w, ecs::Velocity{});
+    reg.add(w, ecs::Health{ def.maxHealth, def.maxHealth, 0.f, 0.f });
+    reg.add(w, ecs::Kind{ ecs::EntityKind::Mob });
+    reg.add(w, ecs::EnemyTag{});
+    reg.add(w, mobs::MobTag{ mobs::MOB_WOLF });
+    reg.add(w, mobs::MobAI{});
+    reg.add(w, ecs::AIAgent{});
+    reg.add(w, combat::StatusEffects{});
+    const f32 y0 = tf.position.y;
+    f32 yMax = y0;
+    for (int i = 0; i < 60 * 3; ++i) {
+        mobs::updateMobs(world, reg, sim::one({ ecs::Entity{}, centre }), 1.f / 60.f);
+        yMax = std::max(yMax, reg.get<ecs::Transform>(w)->position.y);
+    }
+    char m[160];
+    std::snprintf(m, sizeof(m), "волк у границы (x = %.2f): высота %.1f, наибольшая за 3 с — %.1f",
+                  (double)((f32)border - 0.15f), (double)y0, (double)yMax);
+    check(yMax <= y0 + 0.5f, m);
+    check(!world.isReadyAround((f32)border - 0.15f, 16.5f, world::VoxelWorld::BODY_READY_MARGIN) &&
+              world.isReadyAround(16.f, 16.f, world::VoxelWorld::BODY_READY_MARGIN),
+          "готово вокруг — только там, где построены все чанки, которых коснётся тело");
+    jobs::gJobs.stop();
+}
+
 void testSwampsAndWitches() {
     group("болота и ведьмы: стоячая вода, отрава и самолечение");
 

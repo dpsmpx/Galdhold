@@ -595,7 +595,8 @@ void updateNpcs(world::ChunkManager& world,
         // Чанк под жителем не построен — мир о нём знает «камень до
         // потолка», и шаг по нему поднимал тело над крышами (NPC-007).
         // Житель ждёт, как тело игрока.
-        if (!world.isReadyAt((i32)std::floor(tf->position.x), (i32)std::floor(tf->position.z))) {
+        // И чанки вокруг: коробка у границы задевает соседний.
+        if (!world.isReadyAround(tf->position.x, tf->position.z, world::VoxelWorld::BODY_READY_MARGIN)) {
             vel->linear = glm::vec3(0.f);
             continue;
         }
