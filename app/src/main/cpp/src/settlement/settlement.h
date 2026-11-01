@@ -29,6 +29,7 @@
 #include <glm/glm.hpp>
 #include <map>
 #include <set>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -647,9 +648,9 @@ public:
     /// ---- Ответ деревни на удар (NPC-008) ----
 
     /// Участник `source` ударил жителя `residentKey` поселения `home`:
-    /// событие Assaulted. true — запись новая (первый удар по этому
-    /// жителю за сутки): за неё и малый штраф репутации; false —
-    /// повтор того же дня или поселение не построено.
+    /// событие Assaulted — одно на участника и сутки. true — первый
+    /// удар по этому жителю за сутки: за него малый штраф репутации;
+    /// false — повтор того же дня или поселение не построено.
     bool markAssault(SettlementId home, u64 residentKey, u64 source);
     /// Есть ли у поселения отметка «напал» на участника: удар или
     /// убийство жителя не старше ASSAULT_MARK_DAYS и без откупа после.
@@ -723,6 +724,10 @@ private:
     void advanceRegion(RegionId region);
 
     std::map<SettlementId, Settlement> built_;
+    /// Кто кого ударил в эти сутки — для штрафа раз на жителя
+    /// (markAssault); сутки сменились — пусто. Не сохраняется.
+    std::unordered_set<u64>            assaultPenalized_;
+    u64                                assaultDay_ = ~0ull;
     /// Регионы, построенные целиком (в том числе без единой деревни).
     std::set<RegionId> regions_;
     /// Прочитанное и ещё не наложенное ни на какое построенное.

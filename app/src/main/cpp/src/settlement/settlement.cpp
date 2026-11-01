@@ -1857,23 +1857,40 @@ bool Settlements::markAssault(SettlementId home, u64 residentKey, u64 source) {
     if (it == built_.end() || source == 0) return false;
     Settlement& s = it->second;
     const u64 day = dayOf(now_);
-    // Номер — от жителя И участника: двое, ударившие одного жителя в
-    // один день, — две записи, у каждого своя отметка.
+    // Штраф — раз на жителя, участника и сутки: молотить одного жителя
+    // не дороже одного удара. Помнит его сам свод, а не журнал (сутки
+    // сменились — память чистая): запись в журнале о каждом ударе
+    // вытесняла из его 64 мест беды и ответы на них (проверяющий,
+    // 31 октября 2026). После загрузки в те же сутки удар по тому же
+    // жителю стоит штрафа ещё раз — редкость, и в сторону строгости.
+    if (day != assaultDay_) {
+        assaultPenalized_.clear();
+        assaultDay_ = day;
+    }
+    const bool fresh = assaultPenalized_
+        .insert(sim::mix64(home ^ (residentKey * 0x9E3779B97F4A7C15ull) ^
+                           (source * 0xC2B2AE3D27D4EB4Full)))
+        .second;
+    // В журнале — одна запись на участника и сутки: отметке «напал»
+    // этого хватает (assaultedBy), двое ударивших — две записи.
     const EventId id = eventId(s.worldSeed, home, EventType::Assaulted, day,
-                               residentKey ^ (source * 0x9E3779B97F4A7C15ull));
-    for (const Event& seen : s.journal) if (seen.id == id) return false;
-    Event e;
-    e.id     = id;
-    e.type   = EventType::Assaulted;
-    e.day    = day;
-    e.where  = home;
-    e.source = source;
-    e.target = residentKey;
-    remember(s, e);
-    s.touched = true;
-    LOGI("Поселение (%d, %d), сутки %llu: %s", s.sx, s.sz, (unsigned long long)day,
-         eventName(e.type));
-    return true;
+                               source * 0x9E3779B97F4A7C15ull);
+    bool seen = false;
+    for (const Event& e : s.journal) seen = seen || e.id == id;
+    if (!seen) {
+        Event e;
+        e.id     = id;
+        e.type   = EventType::Assaulted;
+        e.day    = day;
+        e.where  = home;
+        e.source = source;
+        e.target = residentKey;
+        remember(s, e);
+        s.touched = true;
+        LOGI("Поселение (%d, %d), сутки %llu: %s", s.sx, s.sz, (unsigned long long)day,
+             eventName(e.type));
+    }
+    return fresh;
 }
 
 bool Settlements::assaultedBy(SettlementId home, u64 source) const {

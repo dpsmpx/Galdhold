@@ -475,6 +475,24 @@ void testVillageAnswersAssault() {
     check(rep && rep->get(fac) == before - factions::REP_ASSAULT_PENALTY,
           "второй удар по нему же в те же сутки — без нового штрафа");
 
+    // Удар по другому жителю — свой штраф у его фракции, а запись в
+    // журнале деревни — одна на участника и сутки: удары не вытесняют
+    // из его 64 мест беды и ответы на них (проверяющий, 31 октября 2026).
+    {
+        const factions::FactionId gfac = npc::npcRegistry().get(npc::NPC_GUARD).faction;
+        const i32 gBefore = rep ? rep->get(gfac) : 0;
+        if (auto* h = reg.get<ecs::Health>(guard)) h->invulnTime = 0.f;
+        combat::applyDamage(reg, guard, hit);
+        npc::updateNpcs(world, reg, sim::one(pv), day, dt);
+        u32 records = 0;
+        for (const settlement::Event& e : v->journal)
+            records += (e.type == settlement::EventType::Assaulted && e.source == who) ? 1u : 0u;
+        check(records == 1, "два жителя ударены в одни сутки — в журнале деревни одна запись");
+        check(gfac == factions::FactionId::None ||
+                  (rep && rep->get(gfac) == gBefore - factions::REP_ASSAULT_PENALTY),
+              "а штраф — за каждого ударенного жителя");
+    }
+
     // С отметкой торговец не говорит, староста — говорит и предлагает
     // загладить вину первым вариантом.
     const char* traderRoot = npc::npcRegistry().get(npc::NPC_TRADER).dialogueRoot;
