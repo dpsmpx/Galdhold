@@ -769,3 +769,105 @@ void testSeamsHoldInLiveWorld() {
     check(watch.broken.empty() && watch.ticks == (u32)(tick - 1), m);
     jobs::gJobs.stop();
 }
+
+// ------------------------------------------------------------
+// Сохранение в паузе смерти — дорогой сеанса (аудит AA-готовности, RC-01:
+// сценарная проверка SAVE-006). testSaveDuringDeathPause держит записи
+// игрока; здесь — то, что делает игра: гибель тактом мира, запись
+// WorldSession::saveTo в паузе смерти, загрузка в новый сеанс
+// (applyLoaded) и такты после неё. Второй цены нет: золото, счёт смертей
+// и узелок — те же, герой — вернувшийся.
+// ------------------------------------------------------------
+void testDeathPauseReloadOnSession() {
+    group("сеанс мира: запись в паузе смерти и загрузка — без второй цены (SAVE-006)");
+    if (!jobs::gJobs.running()) jobs::gJobs.start(2);
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+    npc::npcRegistry();
+    char m[256];
+
+    ::mkdir("build", 0777);
+    ::mkdir("build/hostcheck", 0777);
+    ::mkdir("build/hostcheck/slots_death", 0777);
+    save::SaveManager mgr;
+    mgr.init("build/hostcheck/slots_death");
+    const save::SaveSlot slot = mgr.slots().slot(0, 0);
+    slot.removeFiles();
+
+    auto bundles = [](ecs::Registry& r) {
+        u32 n = 0;
+        u64 gold = 0;
+        auto& pool = r.pool<items::ItemPickup>();
+        for (usize i = 0; i < pool.size(); ++i)
+            if (const auto* pk = pool.get(pool.entityAt((u32)i)); pk && pk->deathOf != 0) {
+                ++n;
+                gold += pk->currencyAmount;
+            }
+        return std::pair<u32, u64>{ n, gold };
+    };
+
+    constexpr u64 SEED = 0xDEA7D5EEDull;
+    u64 gold0 = 0;
+    u32 deaths0 = 0;
+    std::pair<u32, u64> bundle0{};
+    {
+        game::WorldSession a;
+        player::Player hero;
+        a.build(SEED, 2);
+        enter(a, hero);
+        if (auto* w = hero.wallet()) w->receive(200);
+        check(settleAround(*a.world, a.playerSpawn), "мир A достроен");
+        // Точка возвращения — в стороне от места гибели: иначе
+        // вернувшийся стоял бы на своём узелке и подобрал бы его.
+        {
+            const i32 hx = (i32)std::floor(a.playerSpawn.x) + 12, hz = (i32)std::floor(a.playerSpawn.z) + 12;
+            const glm::vec3 home{ (f32)hx + 0.5f, (f32)a.world->generator().surfaceHeight(hx, hz) + 1.05f,
+                                  (f32)hz + 0.5f };
+            if (!a.registry.get<ecs::Respawn>(hero.entity())) a.registry.add(hero.entity(), ecs::Respawn{});
+            a.registry.get<ecs::Respawn>(hero.entity())->point = home;
+            a.registry.get<ecs::Respawn>(hero.entity())->set = true;
+        }
+        u64 tick = 1;
+        runTicks(a, hero, tick, 60);
+        // Гибель — тактом мира: цена взята, возвращение ждёт.
+        if (auto* hp = a.registry.get<ecs::Health>(hero.entity())) hp->current = 0.f;
+        runTicks(a, hero, tick, 1);
+        const auto* dc = a.registry.get<player::DeathCount>(hero.entity());
+        check(hero.dead && dc && dc->fallen, "герой пал в такте, возвращение ждёт");
+        gold0 = hero.wallet() ? hero.wallet()->gold : 0;
+        deaths0 = dc ? dc->value : 0;
+        bundle0 = bundles(a.registry);
+        check(bundle0.first == 1 && bundle0.second > 0 && deaths0 == 1,
+              "узелок с половиной золота лежит, смерть сочтена");
+        check(a.saveTo(mgr, slot, hero) == save::SaveStatus::Ok, "запись в паузе смерти");
+    }
+
+    game::WorldSession b;
+    player::Player back;
+    check(openInto(mgr, slot, b, back), "запись из паузы смерти легла в новый сеанс");
+    const auto* dc = b.registry.get<player::DeathCount>(back.entity());
+    check(dc && !dc->fallen && !back.dead, "загруженный — вернувшийся: метка «пал» снята");
+    bool diedAgain = false;
+    {
+        std::vector<game::TickParticipant> one(1);
+        one[0].body = &back;
+        game::TickReport rep;
+        for (u64 t = 1; t <= 60 * 4; ++t) {
+            b.tick(t, TICK, one, rep);
+            diedAgain = diedAgain || back.justDied;
+        }
+    }
+    const auto* hp = b.registry.get<ecs::Health>(back.entity());
+    const auto bundle1 = bundles(b.registry);
+    std::snprintf(m, sizeof(m), "после загрузки: золото %llu → %llu, смертей %u → %u, узелков %u → %u "
+                  "(в них %llu → %llu)",
+                  (unsigned long long)gold0, (unsigned long long)(back.wallet() ? back.wallet()->gold : 0),
+                  deaths0, dc ? dc->value : 0u, bundle0.first, bundle1.first,
+                  (unsigned long long)bundle0.second, (unsigned long long)bundle1.second);
+    check(!diedAgain && back.wallet() && back.wallet()->gold == gold0 && dc && dc->value == deaths0 &&
+              bundle1 == bundle0, m);
+    check(hp && hp->current > 0.f && !back.dead, "вернувшийся жив и не гибнет второй раз");
+    slot.removeFiles();
+    jobs::gJobs.stop();
+}
