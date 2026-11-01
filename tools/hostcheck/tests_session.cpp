@@ -1068,13 +1068,18 @@ void testPlacesDoNotOpenTreasures() {
             for (u64 k = 1; k <= 30; ++k) ws.tick(k, TICK, spot, rep);
             check(lying() == 0, "место без тела в кладе — клад закрыт");
             // Участник с телом — там же (мир вокруг не построен: тело ждёт
-            // землю на месте, а клад видит его там).
+            // землю на месте, а клад видит его там). Открытие — по отчёту
+            // такта: высыпанное герой тут же подбирает, на земле его нет.
             player::Player hero;
             hero.init(ws.registry, inside);
             std::vector<game::TickParticipant> body(1);
             body[0].body = &hero;
-            for (u64 k = 31; k <= 60; ++k) ws.tick(k, TICK, body, rep);
-            check(lying() > 0, "тело в кладе — клад открыт, добыча высыпалась");
+            bool opened = false;
+            for (u64 k = 31; k <= 60; ++k) {
+                ws.tick(k, TICK, body, rep);
+                opened = opened || (!rep.participants.empty() && rep.participants[0].treasure);
+            }
+            check(opened, "тело в кладе — клад открыт, добыча высыпалась ему");
         }
     }
     jobs::gJobs.stop();

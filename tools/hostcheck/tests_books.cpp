@@ -539,11 +539,11 @@ void testGuideBook() {
              at = src.find("session_->enter(*player);", at + 1))
             ++enters;
         const std::string ws = readSource("app/src/main/cpp/src/game/world_session.cpp");
-        const usize at = ws.find("void WorldSession::enter(player::Player& who) {");
+        const usize at = ws.find("void WorldSession::enter(player::Player& who, u32 participant) {");
         const usize end = at == std::string::npos ? std::string::npos : ws.find("\n}\n", at);
         const std::string body = at == std::string::npos || end == std::string::npos
                                      ? std::string() : ws.substr(at, end - at);
-        const usize init = body.find("who.init(registry, playerSpawn);");
+        const usize init = body.find("who.init(registry, playerSpawn, participant);");
         const usize give = body.find("books::giveGuide(registry, who.entity());");
         char m[160];
         std::snprintf(m, sizeof(m), "Записки кладёт каждое создание участника (созданий в игре — %u)", enters);
