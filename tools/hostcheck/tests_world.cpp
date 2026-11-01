@@ -953,22 +953,18 @@ void testSliceAroundStartVillage() {
             ++sites;
 
         // Дорога между деревнями — у каждого целого среза (на островке
-        // её может не быть): камень по всему её пути. Путь — RoadLink::
-        // path, а не прямая между колодцами: реку шире моста дорога
-        // обходит, и где пройдёт река, решает гидрология всего региона.
+        // её может не быть): у стартовой деревни есть дорога к соседней
+        // (RoadLink с путём). Путь — не прямая между колодцами: реку
+        // шире моста дорога обходит, и где пройдёт река, решает
+        // гидрология всего региона. Камень и мосты на пути — по вокселям,
+        // ниже (раздел 1б, 12 миров): buildingNear читает тот же путь и
+        // сам себя не проверяет (проверяющий PR #218).
         if (v0.exists && v1.exists) {
             std::vector<world::RoadLink> links;
             world::roadsFrom(0, 0, seed, &gen, links);
-            std::vector<glm::ivec2> path;
+            bool road = false;
             for (const world::RoadLink& r : links)
-                if (r.a == nv.cell || r.b == nv.cell) path = r.path;
-            bool road = path.size() >= 2;
-            for (usize sg = 1; road && sg < path.size(); ++sg)
-                for (i32 i = 1; i < 8; ++i) {
-                    const i32 x = path[sg - 1].x + (path[sg].x - path[sg - 1].x) * i / 8;
-                    const i32 z = path[sg - 1].y + (path[sg].y - path[sg - 1].y) * i / 8;
-                    road &= world::buildingNear(x, z, seed, &gen);
-                }
+                road = road || ((r.a == nv.cell || r.b == nv.cell) && r.path.size() >= 2);
             if (road && p.complete()) ++roads;
         }
 
