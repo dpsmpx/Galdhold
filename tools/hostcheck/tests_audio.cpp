@@ -1337,7 +1337,8 @@ void testMusicPlaceFromWorld() {
     }
     jobs::gJobs.stop();
     const std::string src = readSource("app/src/main/cpp/src/main.cpp");
-    check(src.find("world->underground(pos) || (world->roofed(pos) && world->insideHallBuilding(pos))") !=
+    check(src.find("session_->world->underground(pos) || (session_->world->roofed(pos) && "
+                     "session_->world->insideHallBuilding(pos))") !=
               std::string::npos,
           "музыка: подземелье — под землёй или под крышей дерева-подземелья и замка; "
           "под другой крышей (дом, башня, навес) — нет");

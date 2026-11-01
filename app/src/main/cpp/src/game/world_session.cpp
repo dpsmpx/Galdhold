@@ -46,6 +46,8 @@ void WorldSession::refreshParticipants(const std::vector<TickParticipant>& who) 
 }
 
 void WorldSession::tick(u64 tick, f32 dt, std::vector<TickParticipant>& who, TickReport& out) {
+    // Прожитый такт — мир уже не свежий (SAVE-001).
+    fresh = false;
     // Ключи случайности этого такта (sim/keyed_random.h): зерно мира и
     // номер такта — из реестра, чей выбор — у каждой системы свой.
     registry.sim() = { worldSeed, tick };

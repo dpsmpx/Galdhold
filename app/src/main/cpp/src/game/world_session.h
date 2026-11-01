@@ -35,6 +35,8 @@
 #include "../world/day_cycle.h"
 #include "../world/fire.h"
 #include "../world/hazards.h"
+#include "../world/start_marker.h"
+#include "../world/world_spec.h"
 #include "../world/weather.h"
 #include <memory>
 #include <string>
@@ -98,8 +100,8 @@ public:
 
     // ---- состояние одного мира ----
     //
-    // Имена — прежние полей игры: Engine наследует сеанс, и код вокруг
-    // такта их видит как свои.
+    // Игра держит сеанс одним указателем (Engine::session_): новый мир
+    // и загрузка — новый сеанс, прежний уходит целиком (ARCH-004).
     ecs::Registry                          registry;
     std::unique_ptr<world::ChunkManager>   world;
     std::unique_ptr<mobs::Spawner>         spawner;
@@ -125,6 +127,19 @@ public:
     /// Первая цель уже выдана: выдаётся в мире, когда он вокруг хозяина
     /// построен, и ровно однажды.
     bool                                   firstStepsDone_ = false;
+    /// Где встаёт новый участник этого мира (world::startPointOf).
+    glm::vec3                              playerSpawn{ 4.5f, 60.f, 4.5f };
+    /// Знак начала пути у точки появления (world/start_marker.h) — факт
+    /// мира: лежит сервисом реестра, полевой колодец из него берёт
+    /// каждый участник (Player::noticeWell).
+    world::StartMarker                     startMarker;
+    /// Как игрок назвал этот мир: метаданные слота и имя выгруженного
+    /// файла.
+    char                                   worldName[world::WORLD_NAME_CAP] = {};
+    /// Мир построен и ещё не прожил ни такта и не принял сохранения:
+    /// загрузка того же зерна не строит его второй раз (SAVE-001). Такт
+    /// снимает сам; наложение сохранения снимает тот, кто накладывает.
+    bool                                   fresh = true;
 
 private:
     /// Тело участника и его команда: движение и бой, предмет из пояса,

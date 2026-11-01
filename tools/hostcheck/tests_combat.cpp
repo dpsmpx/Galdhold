@@ -969,7 +969,7 @@ void testBossProfiles() {
         const usize end = at == std::string::npos ? std::string::npos : mn.find("\n    }\n", at);
         const std::string body = at == std::string::npos || end == std::string::npos
                                      ? std::string() : mn.substr(at, end - at);
-        check(body.find("all->at(world->generator(), sx + dx, sz + dz, worldSeed)") != std::string::npos &&
+        check(body.find("all->at(session_->world->generator(), sx + dx, sz + dz, session_->worldSeed)") != std::string::npos &&
                   body.find("all->find(") == std::string::npos,
               "злость считается по деревням, построенным по требованию, а не по уже построенным");
     }

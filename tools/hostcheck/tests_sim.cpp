@@ -1153,6 +1153,7 @@ void testWindowLifecycle() {
     check(term.find("vk.shutdown()") == std::string::npos &&
           term.find("world.reset()") == std::string::npos &&
           term.find("registry.clear()") == std::string::npos &&
+          term.find("session_ = std::make_unique<game::WorldSession>()") == std::string::npos &&
           term.find("render.reset()") == std::string::npos &&
           term.find("audio::engine().shutdown()") == std::string::npos,
           "и ничего не разбирает: ни устройства, ни мира, ни сущностей, ни звука");
@@ -1319,7 +1320,7 @@ void testTickAndFrameInGame() {
         if (tick != std::string::npos && pres != std::string::npos && next != std::string::npos) {
             const std::string t = src.substr(tick, pres - tick);
             const std::string p = src.substr(pres, next - pres);
-            check(t.find("WorldSession::tick(tick, dt, tickWho_, tickReport_)") != std::string::npos,
+            check(t.find("session_->tick(tick, dt, tickWho_, tickReport_)") != std::string::npos,
                   "такт игры — конвейер сеанса мира");
             static const char* SIM[] = {
                 "updateWithHash", "mobs::updateMobs", "npc::updateNpcs",

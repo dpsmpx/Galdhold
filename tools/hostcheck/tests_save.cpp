@@ -2076,8 +2076,8 @@ void testFailedLoadKeepsOpenWorld() {
     // Тот же мир — заново (SAVE-001): свежим он остаётся только до
     // первого наложения, иначе второе открытие из главного меню (там
     // тактов нет) легло бы поверх первого.
-    const usize freshAt = body.find("|| !worldFresh_) makeWorld(meta.seed);");
-    const usize staleAt = body.find("worldFresh_ = false;");
+    const usize freshAt = body.find("|| !session_->fresh) makeWorld(meta.seed);");
+    const usize staleAt = body.find("session_->fresh = false;");
     const usize applyAt = body.find("saveMgr.apply(");
     check(freshAt != std::string::npos && staleAt != std::string::npos && freshAt < staleAt &&
               staleAt < applyAt,
@@ -2089,7 +2089,7 @@ void testFailedLoadKeepsOpenWorld() {
               body.find("Save_LoadPrevious", prevAt) != std::string::npos,
           "открытое прошлое поколение становится текущим, и игроку сказано");
     // Пауза смерти (SAVE-006) снимается до погоды: возвращение двигает героя.
-    const usize deathAt = body.find("player->clearDeathState(*world);");
+    const usize deathAt = body.find("player->clearDeathState(*session_->world);");
     const usize snapAt  = body.find("weather.snap(", applyAt);
     check(deathAt != std::string::npos && applyAt < deathAt && deathAt < snapAt,
           "смерть прошлой жизни снимается после наложения и до погоды по месту героя");

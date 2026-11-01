@@ -376,6 +376,7 @@ void testInventoryInvariants();
 void testTrade();
 void testBooks();
 void testWorldSessionTick();
+void testTwoSessionsApart();
 void testBodiesWaitForGround();
 void testBookScreens();
 void testGuideBook();
@@ -855,6 +856,7 @@ int main(int argc, char** argv) {
     RUN(testInventoryInvariants);
     RUN(testTrade);
     RUN(testWorldSessionTick);
+    RUN(testTwoSessionsApart);
     RUN(testBodiesWaitForGround);
     RUN(testBooks);
     RUN(testBookScreens);
