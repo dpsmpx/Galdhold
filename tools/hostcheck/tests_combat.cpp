@@ -4433,10 +4433,16 @@ void testFollowUpThroughMelee() {
     }
     const f32 air = (f32)wd.generator().surfaceHeight(8, 8) + 20.f;
 
-    struct Out { f32 dealt = 0.f; f32 parryGain = 0.f; bool slowed = false; bool slain = false; u64 xp = 0; };
+    struct Out {
+        f32 dealt = 0.f; f32 parryGain = 0.f; bool slowed = false; bool slain = false; u64 xp = 0;
+        bool guardHit = false; f32 stamSpent = 0.f; bool burning = false;
+    };
     // Один замах мечом по одной твари со свежим реестром: тот же ключ
     // крита в каждом прогоне, разница — только в зачаровании и защите.
-    auto swing = [&](combat::Enchantment ench, bool guards, f32 hp) {
+    // Защита: 0 — нет, 1 — поднята в последний миг (парирование),
+    // 2 — держится давно (блок).
+    enum { NO_GUARD = 0, PARRY = 1, BLOCK = 2 };
+    auto swing = [&](combat::Enchantment ench, int guard, f32 hp, bool invulnerable = false) {
         Out o;
         ecs::Registry reg;
         player::Player pl;
@@ -4459,16 +4465,19 @@ void testFollowUpThroughMelee() {
         ecs::AIAgent ai;
         ai.state = ecs::AIAgent::Chase;
         reg.add(t, ai);
-        if (guards) {
-            // Защита поднята в последний миг, к бьющему: парирование.
+        if (guard != NO_GUARD) {
+            // Защита к бьющему: поднята в последний миг — парирование,
+            // держится давно — блок, за выносливость.
             combat::GuardState g;
             g.up = true;
-            g.armed = true;
-            g.raisedFor = 0.f;
+            g.armed = guard == PARRY;
+            g.raisedFor = guard == PARRY ? 0.f : 5.f;
             g.facing = glm::vec3(0.f, 0.f, 1.f);
             reg.add(t, g);
             reg.add(t, combat::ResonanceState{});
+            reg.add(t, ecs::Stamina{});
         }
+        if (invulnerable) reg.get<ecs::Health>(t)->invulnTime = 100.f;
         const u64 xp0 = reg.get<progression::Progression>(me) ? reg.get<progression::Progression>(me)->xp : 0;
         const glm::vec3 origin = pl.controller.state().position + glm::vec3(0.f, 1.3f, 0.f);
         const glm::vec3 aim = glm::normalize(glm::vec3(0.f, -0.35f, -1.f));
@@ -4483,6 +4492,9 @@ void testFollowUpThroughMelee() {
         if (const auto* se = reg.get<combat::StatusEffects>(t)) o.slowed = se->slowTime > 0.f;
         o.slain = reg.has<combat::Slain>(t);
         if (const auto* p = reg.get<progression::Progression>(me)) o.xp = p->xp - xp0;
+        if (auto* g = reg.get<combat::GuardState>(t)) o.guardHit = g->takeResult() != combat::GuardResult::None;
+        if (const auto* st = reg.get<ecs::Stamina>(t)) o.stamSpent = st->max - st->current;
+        if (const auto* se = reg.get<combat::StatusEffects>(t)) o.burning = se->burnTime > 0.f;
         return o;
     };
     const combat::Enchantment frost{ combat::EnchantmentId::Frost, 2 };
@@ -4490,8 +4502,8 @@ void testFollowUpThroughMelee() {
 
     // ---- 1. Парирование: один раз, и добавочного нет ----
     {
-        const Out plain = swing(combat::Enchantment{}, true, 400.f);
-        const Out cold  = swing(frost, true, 400.f);
+        const Out plain = swing(combat::Enchantment{}, PARRY, 400.f);
+        const Out cold  = swing(frost, PARRY, 400.f);
         std::snprintf(m, sizeof(m), "парировал: Резонанс защитника за простой меч %.0f, за «Мороз II» %.0f; "
                       "урон %.1f и %.1f", (double)plain.parryGain, (double)cold.parryGain,
                       (double)plain.dealt, (double)cold.dealt);
@@ -4502,11 +4514,31 @@ void testFollowUpThroughMelee() {
 
     // ---- 2. Добив добавочным — убийство бьющего ----
     {
-        const Out probe = swing(combat::Enchantment{}, false, 400.f);
-        const Out kill  = swing(bolt, false, probe.dealt + 0.5f);
+        const Out probe = swing(combat::Enchantment{}, NO_GUARD, 400.f);
+        const Out kill  = swing(bolt, NO_GUARD, probe.dealt + 0.5f);
         std::snprintf(m, sizeof(m), "основной снимает %.1f; у твари %.1f — добила «Молния», опыт +%llu",
                       (double)probe.dealt, (double)(probe.dealt + 0.5f), (unsigned long long)kill.xp);
         check(probe.dealt > 1.f && kill.slain && kill.xp > 0, m);
+    }
+
+    // ---- 3. Основной остановила неуязвимость — защиту решает добавочный ----
+    //
+    // Цель неуязвима после чужого удара и держит блок. Основной удар
+    // кончается на неуязвимости, до защиты; поджог «Огня» её проходит —
+    // и защиту решает сам, один раз: блок принят, выносливость
+    // списана (проверяющий, 1 ноября 2026; прежде добавочный минул
+    // защиту вовсе).
+    {
+        const combat::Enchantment fire{ combat::EnchantmentId::Fire, 2 };
+        const Out plain = swing(combat::Enchantment{}, BLOCK, 400.f, true);
+        const Out hot   = swing(fire, BLOCK, 400.f, true);
+        std::snprintf(m, sizeof(m), "неуязвимая под блоком: простой меч — защита %s, выносливость −%.1f; "
+                      "«Огонь II» — защита %s, выносливость −%.1f, горит %s",
+                      plain.guardHit ? "решена" : "не тронута", (double)plain.stamSpent,
+                      hot.guardHit ? "решена" : "не тронута", (double)hot.stamSpent, hot.burning ? "да" : "нет");
+        check(!plain.guardHit && plain.stamSpent == 0.f && plain.dealt == 0.f, m);
+        check(hot.guardHit && hot.stamSpent > 0.f && hot.burning,
+              "поджог «Огня» по неуязвимой цели под блоком решает защиту сам: блок принят, а горит она всё равно");
     }
     jobs::gJobs.stop();
 }
