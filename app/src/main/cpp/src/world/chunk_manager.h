@@ -54,6 +54,11 @@ private:
 /// Мир Galdhold: воксельный мир движка, наполняемый TerrainSource.
 class ChunkManager : public VoxelWorld {
 public:
+    /// Запас вокруг тела для VoxelWorld::isReadyAround: полширины самой
+    /// широкой твари Galdhold с шагом такта — с запасом. Знание игры, а не
+    /// движка (проверяющий, 1 ноября 2026).
+    static constexpr f32 BODY_READY_MARGIN = 2.f;
+
     explicit ChunkManager(u64 seed, i32 viewDistance = 8);
     /// Вне заголовка нарочно: деструктор — ключевая функция класса, и
     /// таблица виртуальных функций вместе со сведениями о типе

@@ -953,22 +953,18 @@ void testSliceAroundStartVillage() {
             ++sites;
 
         // Дорога между деревнями — у каждого целого среза (на островке
-        // её может не быть): камень по всему её пути. Путь — RoadLink::
-        // path, а не прямая между колодцами: реку шире моста дорога
-        // обходит, и где пройдёт река, решает гидрология всего региона.
+        // её может не быть): у стартовой деревни есть дорога к соседней
+        // (RoadLink с путём). Путь — не прямая между колодцами: реку
+        // шире моста дорога обходит, и где пройдёт река, решает
+        // гидрология всего региона. Камень и мосты на пути — по вокселям,
+        // ниже (раздел 1б, 12 миров): buildingNear читает тот же путь и
+        // сам себя не проверяет (проверяющий PR #218).
         if (v0.exists && v1.exists) {
             std::vector<world::RoadLink> links;
             world::roadsFrom(0, 0, seed, &gen, links);
-            std::vector<glm::ivec2> path;
+            bool road = false;
             for (const world::RoadLink& r : links)
-                if (r.a == nv.cell || r.b == nv.cell) path = r.path;
-            bool road = path.size() >= 2;
-            for (usize sg = 1; road && sg < path.size(); ++sg)
-                for (i32 i = 1; i < 8; ++i) {
-                    const i32 x = path[sg - 1].x + (path[sg].x - path[sg - 1].x) * i / 8;
-                    const i32 z = path[sg - 1].y + (path[sg].y - path[sg - 1].y) * i / 8;
-                    road &= world::buildingNear(x, z, seed, &gen);
-                }
+                road = road || ((r.a == nv.cell || r.b == nv.cell) && r.path.size() >= 2);
             if (road && p.complete()) ++roads;
         }
 
@@ -2395,6 +2391,61 @@ void testFallsTrapsAndAmbushes() {
 }
 
 // ------------------------------------------------------------
+// Тело у границы непостроенного чанка (аудит AA-готовности, WRT-004,
+// хвост проверяющего: «чанк по ходу движения»). Центр твари — на
+// построенном чанке, а коробка задевает соседний, которого ещё нет:
+// мир отвечает за него «камнем до потолка», и спасение из блока
+// поднимало тварь на три блока в секунду. Теперь тело ждёт, пока
+// построены все чанки, которых оно может коснуться.
+// ------------------------------------------------------------
+void testBodyWaitsForNeighbourChunk() {
+    group("мир: тварь у границы непостроенного чанка ждёт, а не всплывает");
+    world::blocks();
+    mobs::mobRegistry();
+    constexpr u64 SEED = 0x5EED5u;
+
+    jobs::gJobs.start(2);
+    world::ChunkManager world(SEED, 1);
+    const glm::vec3 centre{ 16.f, 70.f, 16.f };
+    check(loadUntilReady(world, centre, 16, 16), "мир у начала построен");
+    // Граница: последний построенный чанк по x и за ним — непостроенный.
+    i32 border = 0;
+    for (i32 cx = 0; cx < 16 && border == 0; ++cx)
+        if (!world.isReadyAt(cx * world::CHUNK_SIZE + 1, 16)) border = cx * world::CHUNK_SIZE;
+    check(border > 0 && world.isReadyAt(border - 1, 16) && !world.isReadyAt(border + 1, 16),
+          "у края построенного — непостроенный соседний чанк");
+    if (border <= 0) { jobs::gJobs.stop(); return; }
+
+    const auto& def = mobs::mobRegistry().get(mobs::MOB_WOLF);
+    ecs::Registry reg;
+    const ecs::Entity w = reg.create();
+    ecs::Transform tf;
+    tf.position = { (f32)border - 0.15f, (f32)world.generator().surfaceHeight(border - 1, 16) + 1.f, 16.5f };
+    reg.add(w, tf);
+    reg.add(w, ecs::Velocity{});
+    reg.add(w, ecs::Health{ def.maxHealth, def.maxHealth, 0.f, 0.f });
+    reg.add(w, ecs::Kind{ ecs::EntityKind::Mob });
+    reg.add(w, ecs::EnemyTag{});
+    reg.add(w, mobs::MobTag{ mobs::MOB_WOLF });
+    reg.add(w, mobs::MobAI{});
+    reg.add(w, ecs::AIAgent{});
+    reg.add(w, combat::StatusEffects{});
+    const f32 y0 = tf.position.y;
+    f32 yMax = y0;
+    for (int i = 0; i < 60 * 3; ++i) {
+        mobs::updateMobs(world, reg, sim::one({ ecs::Entity{}, centre }), 1.f / 60.f);
+        yMax = std::max(yMax, reg.get<ecs::Transform>(w)->position.y);
+    }
+    char m[160];
+    std::snprintf(m, sizeof(m), "волк у границы (x = %.2f): высота %.1f, наибольшая за 3 с — %.1f",
+                  (double)((f32)border - 0.15f), (double)y0, (double)yMax);
+    check(yMax <= y0 + 0.5f, m);
+    check(!world.isReadyAround((f32)border - 0.15f, 16.5f, world::ChunkManager::BODY_READY_MARGIN) &&
+              world.isReadyAround(16.f, 16.f, world::ChunkManager::BODY_READY_MARGIN),
+          "готово вокруг — только там, где построены все чанки, которых коснётся тело");
+    jobs::gJobs.stop();
+}
+
 void testSwampsAndWitches() {
     group("болота и ведьмы: стоячая вода, отрава и самолечение");
 

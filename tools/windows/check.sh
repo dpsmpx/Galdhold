@@ -129,7 +129,10 @@ llvm-readobj --file-headers "$EXE" | grep -q 'TimeDateStamp: .*(0x0)' \
 # Символы по коммиту сборки (S3): отчёт о падении называет сборку, и
 # tools/symbolize.sh без подсказок берёт символы ровно её.
 BUILD="$(cat "$PROJ/build/windows/symbols/Galdhold.debug.build" 2>/dev/null || true)"
-MAIN_VA="$(llvm-nm "$PROJ/build/windows/symbols/Galdhold.debug" 2>/dev/null | awk '$3 == "main" {print $1; exit}')"
+# awk дочитывает вывод до конца: выйди он на первой строке — llvm-nm
+# получит обрыв трубы и выйдет с кодом 74, а pipefail выше уронит весь
+# скрипт (1 ноября 2026, проверка перед вливанием PR #218).
+MAIN_VA="$(llvm-nm "$PROJ/build/windows/symbols/Galdhold.debug" 2>/dev/null | awk '$3 == "main" && !f {print $1; f=1}')"
 if [ -n "$BUILD" ] && [ -n "$MAIN_VA" ] && [ -f "$PROJ/build/windows/symbols/$BUILD/Galdhold.debug" ]; then
     RVA=$(( 16#$MAIN_VA - 0x140000000 + 4 ))
     printf 'программа: Galdhold, сборка: %s\nместо падения:\n  @@@  pc %012x  Galdhold.exe\n' "$BUILD" "$RVA" \

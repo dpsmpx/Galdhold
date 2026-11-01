@@ -16,7 +16,12 @@
  *     записи, и заменяется атомарно ПОСЛЕ того, как все части на
  *     диске. Оборванная запись оставляет прежний манифест с прежними
  *     файлами: участник одной версии и регион другой не соберутся;
- *   - файлы, на которые новый манифест не ссылается, убираются.
+ *   - прежний манифест остаётся прошлым поколением
+ *     (`manifest.prev.vxm`), и его файлы уборка не трогает: часть
+ *     текущего поколения, испорченная на диске, не уносит мир целиком
+ *     — загрузка откроет прошлое (SAVE-004);
+ *   - файлы, на которые не ссылается ни новый манифест, ни прошлый,
+ *     убираются.
  *
  * При чтении каждая часть сверяется с манифестом по хешу тела: чужой
  * или подменённый файл не пройдёт, даже если он сам по себе цел.
@@ -43,6 +48,9 @@ bool validPartName(const std::string& name);
 
 /// Имя файла манифеста в каталоге.
 constexpr const char* CATALOG_MANIFEST = "manifest.vxm";
+/// Манифест прошлого поколения: прежний, перед последней записью
+/// (аудит AA-готовности, SAVE-004).
+constexpr const char* CATALOG_MANIFEST_PREV = "manifest.prev.vxm";
 
 /// Предел суммы развёрнутых тел всех частей. Мир читается целиком
 /// (readCatalog), и предел одной части (SAVE_PART_MAX_BYTES) этого не
@@ -74,19 +82,37 @@ SaveStatus writeCatalog(const std::string& dir, const SlotMeta& meta,
                         CatalogWriteStats* stats = nullptr, bool commit = true,
                         u64 maxBytes = CATALOG_MAX_BYTES);
 
-/// Прочитать только манифест — для списка слотов.
-bool readCatalogMeta(const std::string& dir, SlotMeta& out);
+/// Прочитать только манифест — для списка слотов. `previous` — манифест
+/// прошлого поколения.
+bool readCatalogMeta(const std::string& dir, SlotMeta& out, bool previous = false);
 
 /// Прочитать каталог: манифест и все части, каждая сверена с ним.
 /// Версия тел — ровно expectedVersion. Сумма тел по манифесту больше
 /// maxBytes — CorruptedData до чтения первой части: своя запись такого
 /// не оставит (writeCatalog).
+/// `previous` — прошлое поколение (CATALOG_MANIFEST_PREV) вместо текущего.
 SaveStatus readCatalog(const std::string& dir, u32 expectedVersion,
                        SlotMeta& meta, std::vector<CatalogPart>& parts,
-                       u64 maxBytes = CATALOG_MAX_BYTES);
+                       u64 maxBytes = CATALOG_MAX_BYTES, bool previous = false);
+
+/// Манифест — другого формата (свой номер раскладки у каждой версии
+/// игры, MANIFEST_FORMAT): мир другой версии, а не повреждённый
+/// (аудит AA-готовности, SAVE-007). readCatalog отвечает на такой
+/// `UnsupportedVersion`.
+bool catalogOtherFormat(const std::string& dir);
+
+/// Есть прошлое поколение: его манифест читается.
+bool catalogHasPrevious(const std::string& dir);
+
+/// Сделать прошлое поколение текущим — атомарной заменой манифеста.
+/// Зовёт загрузка, открывшая прошлое, когда текущее не читается:
+/// следующая запись пойдёт поверх целого мира, а испорченное уберёт
+/// её уборка. false — прошлого нет или запись не удалась.
+bool promotePreviousCatalog(const std::string& dir);
 
 /// Мир в каталоге целиком: манифест читается и все его части на месте.
-bool catalogComplete(const std::string& dir);
+/// `previous` — то же о прошлом поколении.
+bool catalogComplete(const std::string& dir, bool previous = false);
 
 /// В каталоге хоть что-то лежит — пусть и повреждённый мир.
 bool catalogPresent(const std::string& dir);

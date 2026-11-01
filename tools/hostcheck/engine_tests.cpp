@@ -4740,13 +4740,19 @@ void testWorldCatalog() {
               "предел мира — несколько частей наибольшего размера");
     }
 
-    // Меняется один регион — пишется один файл, старый убирается.
+    // Меняется один регион — пишется один файл; прежний остаётся в
+    // прошлом поколении (SAVE-004) и уходит со следующей записью.
+    const std::vector<u8> region2Before = parts[2].body;
     parts[2].body[100] ^= 0x55;
     check(save::writeCatalog(dir, meta, parts, &st) == save::SaveStatus::Ok &&
-              st.written == 1 && st.kept == 3 && st.removed == 1,
-          "изменился один регион — записан он один, прежний его файл убран");
+              st.written == 1 && st.kept == 3 && st.removed == 0,
+          "изменился один регион — записан он один, прежний его файл — в прошлом поколении");
     check(save::readCatalog(dir, 5, back, got) == save::SaveStatus::Ok &&
               got[2].body == parts[2].body, "и читается новый");
+    check(save::catalogHasPrevious(dir) &&
+              save::readCatalog(dir, 5, back, got, save::CATALOG_MAX_BYTES, true) == save::SaveStatus::Ok &&
+              got.size() == 4 && got[2].body == region2Before,
+          "прошлое поколение читается целиком — с прежним регионом");
 
     // Обрыв записи: части нового поколения на диске, манифест прежний.
     const std::vector<std::string> before = save::catalogFiles(dir);
@@ -4759,8 +4765,8 @@ void testWorldCatalog() {
               got[0].body == parts[0].body && got[3].body == parts[3].body &&
               save::catalogFiles(dir) == before,
           "после обрыва читается прежний мир целиком — не половина нового");
-    check(save::writeCatalog(dir, meta, parts, &st) == save::SaveStatus::Ok && st.removed == 2,
-          "следующая запись убирает брошенные файлы");
+    check(save::writeCatalog(dir, meta, parts, &st) == save::SaveStatus::Ok && st.removed == 3,
+          "следующая запись убирает брошенные файлы и позапрошлое поколение — одно прошлое остаётся");
 
     // Новая версия игры пишет поверх слота старой: части с теми же телами
     // — тоже заново, со своей версией в заголовке. Иначе манифест новой
@@ -4778,11 +4784,14 @@ void testWorldCatalog() {
               "обратно — тоже заново");
     }
 
-    // Часть исчезла — мир не целый; убранная часть — не пишется снова.
+    // Часть исчезла — мир не целый; убранная часть — не пишется снова и
+    // остаётся только в прошлом поколении.
     parts.pop_back();
     check(save::writeCatalog(dir, meta, parts, &st) == save::SaveStatus::Ok &&
-              st.written == 0 && st.removed == 1 && save::catalogFiles(dir).size() == 4,
-          "регион без правок ушёл из каталога");
+              st.written == 0 && save::catalogFiles(dir).size() == 4 &&
+              save::readCatalog(dir, 5, back, got, save::CATALOG_MAX_BYTES, true) == save::SaveStatus::Ok &&
+              got.size() == 4,
+          "регион без правок ушёл из каталога — остался в прошлом поколении");
 
     // Подмена: файл части из другого поколения на месте нужного.
     {
@@ -4800,6 +4809,121 @@ void testWorldCatalog() {
         save::removeCatalog(otherDir);
         save::writeCatalog(dir, meta, { { "world", bytes(1, 0) } });
         check(save::catalogComplete(dir), "каталог переписан заново");
+    }
+
+    // Прошлое поколение (аудит AA-готовности, SAVE-004): часть текущего
+    // поколения испорчена на диске — мир не пропал, читается прошлое, и
+    // оно становится текущим. Прошлое — одно: третья запись уносит
+    // позапрошлое.
+    {
+        const std::string pd = dir + "_prev";
+        save::removeCatalog(pd);
+        const std::vector<save::CatalogPart> a = { { "world", bytes(40, 1) }, { "region_0_0", bytes(60, 2) } };
+        std::vector<save::CatalogPart> b = a;
+        b[1].body = bytes(61, 3);
+        check(save::writeCatalog(pd, meta, a) == save::SaveStatus::Ok && !save::catalogHasPrevious(pd),
+              "первая запись — прошлого поколения нет");
+        check(save::writeCatalog(pd, meta, b) == save::SaveStatus::Ok && save::catalogHasPrevious(pd),
+              "вторая — прежняя запись стала прошлым поколением");
+        std::string region;
+        for (const std::string& f : save::catalogFiles(pd))
+            if (f.rfind("region_0_0.", 0) == 0) region = pd + "/" + f;
+        if (std::FILE* f = std::fopen(region.c_str(), "r+b")) {
+            std::fseek(f, -2, SEEK_END);
+            const int c = std::fgetc(f);
+            std::fseek(f, -2, SEEK_END);
+            std::fputc(c ^ 0x5A, f);
+            std::fclose(f);
+        }
+        check(!region.empty() && save::readCatalog(pd, 5, back, got) != save::SaveStatus::Ok,
+              "часть текущего поколения испорчена — текущее не читается");
+        check(save::readCatalog(pd, 5, back, got, save::CATALOG_MAX_BYTES, true) == save::SaveStatus::Ok &&
+                  got.size() == 2 && got[1].body == a[1].body,
+              "прошлое поколение читается — с прежним регионом");
+        check(save::promotePreviousCatalog(pd) && save::readCatalog(pd, 5, back, got) == save::SaveStatus::Ok &&
+                  got[1].body == a[1].body,
+              "прошлое стало текущим");
+        std::vector<save::CatalogPart> c = a;
+        c[0].body = bytes(41, 4);
+        check(save::writeCatalog(pd, meta, c, &st) == save::SaveStatus::Ok && st.removed == 1 &&
+                  save::readCatalog(pd, 5, back, got, save::CATALOG_MAX_BYTES, true) == save::SaveStatus::Ok &&
+                  got[0].body == a[0].body,
+              "следующая запись: прошлое — то, что было текущим; испорченная часть убрана");
+
+        // Другой мир поверх («Заменить мир?»): чужой мир прошлым поколением
+        // не становится, а части с тем же телом пишутся заново — со своим
+        // зерном в заголовке, иначе чтение отвергло бы их как чужие.
+        save::SlotMeta otherWorld = meta;
+        otherWorld.seed = meta.seed + 1;
+        check(save::writeCatalog(pd, otherWorld, c, &st) == save::SaveStatus::Ok && st.kept == 0 &&
+                  !save::catalogHasPrevious(pd) && save::readCatalog(pd, 5, back, got) == save::SaveStatus::Ok,
+              "другой мир поверх: все части заново, прошлого поколения нет, мир читается");
+        // Испорченный текущий манифест при целом прошлом поколении
+        // (загрузка открыла прошлое, а сделать текущим не смогла):
+        // прежнее — прошлое поколение, его файлы новая запись не затирает,
+        // и оно остаётся прошлым (проверяющий, 1 ноября 2026).
+        check(save::writeCatalog(pd, otherWorld, c) == save::SaveStatus::Ok && save::catalogHasPrevious(pd),
+              "та же запись ещё раз — прошлое поколение есть");
+        if (std::FILE* f = std::fopen((pd + "/" + save::CATALOG_MANIFEST).c_str(), "r+b")) {
+            std::fseek(f, 20, SEEK_SET);
+            std::fputc(0x7F, f);
+            std::fclose(f);
+        }
+        std::vector<save::CatalogPart> d = c;
+        d[1].body = bytes(62, 5);
+        check(save::writeCatalog(pd, otherWorld, d, &st) == save::SaveStatus::Ok && save::catalogComplete(pd) &&
+                  save::catalogHasPrevious(pd) &&
+                  save::readCatalog(pd, 5, back, got, save::CATALOG_MAX_BYTES, true) == save::SaveStatus::Ok &&
+                  got.size() == 2 && got[1].body == c[1].body,
+              "поверх испорченного манифеста — прежнее из прошлого поколения, и оно цело");
+        // Ни текущего, ни прошлого не прочесть: новое поколение — с номером
+        // выше всех файлов на диске, чужие файлы не затираются, мир целый.
+        for (const char* mf : { save::CATALOG_MANIFEST, save::CATALOG_MANIFEST_PREV })
+            if (std::FILE* f = std::fopen((pd + "/" + mf).c_str(), "r+b")) {
+                std::fseek(f, 20, SEEK_SET);
+                std::fputc(0x7F, f);
+                std::fclose(f);
+            }
+        check(save::writeCatalog(pd, otherWorld, c, &st) == save::SaveStatus::Ok && st.written == c.size() &&
+                  save::readCatalog(pd, 5, back, got) == save::SaveStatus::Ok && got.size() == 2,
+              "оба манифеста испорчены — мир пишется заново целиком и читается");
+        save::removeCatalog(pd);
+    }
+
+    // Нечитаемый манифест без прошлого поколения: номер нового поколения —
+    // выше всех файлов на диске, и оборванная запись не ложится поверх
+    // прежних файлов частей (их ещё может спасти выгрузка).
+    {
+        const std::string gd = dir + "_gen";
+        save::removeCatalog(gd);
+        save::writeCatalog(gd, meta, { { "world", bytes(40, 1) } });
+        const std::vector<std::string> was = save::catalogFiles(gd);
+        const std::string first = was.size() == 2 ? gd + "/" + was[1] : std::string();
+        auto fileBytes = [](const std::string& path) {
+            std::string out;
+            if (std::FILE* f = std::fopen(path.c_str(), "rb")) {
+                char buf[4096];
+                for (usize k; (k = std::fread(buf, 1, sizeof(buf), f)) > 0;) out.append(buf, k);
+                std::fclose(f);
+            }
+            return out;
+        };
+        const std::string firstBytes = fileBytes(first);
+        if (std::FILE* f = std::fopen((gd + "/" + save::CATALOG_MANIFEST).c_str(), "r+b")) {
+            std::fseek(f, 20, SEEK_SET);
+            std::fputc(0x7F, f);
+            std::fclose(f);
+        }
+        std::vector<std::string> names;
+        check(!first.empty() &&
+                  save::writeCatalog(gd, meta, { { "world", bytes(40, 7) } }, &st, false) ==
+                      save::SaveStatus::Ok &&
+                  st.written == 1 && fileBytes(first) == firstBytes && sys::listDir(gd.c_str(), names) &&
+                  std::count_if(names.begin(), names.end(), [](const std::string& nm) {
+                      return nm.size() > 4 && nm.compare(nm.size() - 4, 4, ".vxp") == 0;
+                  }) == 2,
+              "манифест нечитаем, прошлого нет — новые части с новым номером, прежний файл цел");
+        save::removeCatalog(gd);
     }
 
     // Манифест испорчен — мира нет; имя части не выведет за каталог.

@@ -561,6 +561,20 @@ inline void reachPose(const entity::Rig& rig, entity::Pose& pose, f32 k,
     pose.euler[lo] = pose.euler[lo] * (1.f - k) + loAngles * k;
 }
 
+/// Падение при смерти (ART-003): за столько секунд тело ложится.
+constexpr f32 DEATH_FALL_S   = 0.55f;
+/// Крен лежащего тела, радианы: набок, чуть дальше прямого угла не
+/// заходит — модель не проваливается боком в землю.
+constexpr f32 DEATH_LIE_ROLL = 1.4f;
+/// Доля падения 0..1 за `death` секунд после смерти: тело валится с
+/// разгоном, как под тяжестью — медленно в начале, быстро у земли, —
+/// дальше 1 и держится.
+inline f32 deathFall(f32 death) {
+    if (death <= 0.f) return 0.f;
+    const f32 t = death >= DEATH_FALL_S ? 1.f : death / DEATH_FALL_S;
+    return t * t;
+}
+
 /// Поза сущности: покой смешивается с шагом по нормированной скорости.
 ///
 /// Смешивание, а не переключение: иначе при трогании поза прыгает.
@@ -642,11 +656,19 @@ inline void poseFor(const entity::Rig& rig, entity::Pose& pose,
                st.attackShape);
     guardPose(rig, pose, st.guard);
     if (st.death > 0.f) {
-        // Заваливается набок, а не тонет в земле.
-        const f32 t = st.death / 1.6f;
-        const f32 fall = (1.f - (t < 0.f ? 0.f : (t > 1.f ? 1.f : t))) * 1.4f;
-        for (u8 i = 0; i < rig.count && i < entity::MAX_PARTS; ++i)
-            if (rig.parts[i].parent < 0) pose.euler[i].z += fall;
+        // Заваливается набок и лежит (аудит AA-готовности, ART-003):
+        // крен растёт от нуля до DEATH_LIE_ROLL за DEATH_FALL_S и
+        // держится. Прежде он убывал от полного — тварь падала за кадр
+        // и 1,6 с вставала. Конечности обмякают вместе с падением.
+        const f32 fall = deathFall(st.death);
+        for (u8 i = 0; i < rig.count && i < entity::MAX_PARTS; ++i) {
+            if (rig.parts[i].parent < 0) pose.euler[i].z += fall * DEATH_LIE_ROLL;
+            const entity::PartRole r = rig.parts[i].role;
+            if (r >= entity::PartRole::LowerLegFL && r <= entity::PartRole::LowerLegBR)
+                pose.euler[i].x += 0.5f * fall;
+            else if (r == entity::PartRole::LowerArmL || r == entity::PartRole::LowerArmR)
+                pose.euler[i].x -= 0.4f * fall;
+        }
     }
 }
 

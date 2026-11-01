@@ -117,10 +117,12 @@ namespace save {
 ///       heirs, SETL-004): ключ и роль; у жителя целиком — флаг 4
 ///       «принял дело»; в журнале — события Assaulted, Atoned
 ///       (NPC-008) и Inherited.
+///   38 — у участника за счётом смертей — «пал, цена взята, возвращения
+///       ещё не было» (ecs::DeathCount::fallen, SAVE-006).
 ///
 /// Загрузчик отвергает файлы другой версии: лучше честно сказать
 /// «не поддерживается», чем прочитать данные со сдвигом.
-constexpr u32 SAVE_VERSION = 37;
+constexpr u32 SAVE_VERSION = 38;
 
 /// Что сказать игроку, если мир не открылся (`writing` = false) или
 /// не записался (true): строка из таблиц (config::T) с тем, что
@@ -142,6 +144,10 @@ constexpr i32 REGION_CHUNKS = 32;
 struct LoadedSave {
     SlotMeta                 meta;
     std::vector<CatalogPart> parts;
+    /// Открыто прошлое поколение: текущее не читается или не
+    /// разбирается (SAVE-004). Загрузке — сказать игроку и, открыв мир,
+    /// сделать прошлое текущим (SaveManager::promotePrevious).
+    bool                     previous = false;
 };
 
 /// Разобрать части сохранения в черновик — пустой реестр, свои правки,
@@ -191,7 +197,13 @@ public:
     /// общее, что задевает разбор, — счётчик номеров заданий
     /// (quests::ensureQuestIdAbove): он только растёт, и номер выше
     /// нужного вреда не делает.
+    /// Текущее поколение повреждено — не читается или не разбирается,
+    /// — а прошлое цело: открывается прошлое, out.previous (SAVE-004).
     SaveStatus read(const SaveSlot& slot, LoadedSave& out) const;
+
+    /// Сделать прошлое поколение слота текущим — после того как мир,
+    /// открытый из прошлого (LoadedSave::previous), лёг в игру.
+    bool promotePrevious(const SaveSlot& slot) const;
 
     /// Положить прочитанное read() в мир. world должен быть уже создан
     /// с зерном сохранения (in.meta.seed).
@@ -208,7 +220,10 @@ public:
                      mobs::Spawner* mobSpawner = nullptr) const;
 
     /// Загрузить состояние: read() и apply(). world должен быть уже
-    /// создан с тем же seed.
+    /// создан с тем же seed. Прошлое поколение открывается, как у read(),
+    /// но текущим не становится и игроку не сказано: это дорога проверок
+    /// и инструментов; игра грузит через read(), apply() и
+    /// promotePrevious() (main.cpp, doLoad).
     SaveStatus load(const SaveSlot& slot,
                     world::ChunkManager& world,
                     ecs::Registry& registry,

@@ -171,6 +171,7 @@ f32 applyDamage(ecs::Registry& reg, ecs::Entity target, const DamageInstance& dm
     // проходят — укус, принятый на клинок, всё равно остаётся
     // укусом.
     DamageInstance incoming = dmg;
+    if (outcome) outcome->guarded = true;
     const bool defended = incoming.followUp || incoming.defended;
     if (!defended && resolveGuard(reg, target, incoming) == GuardResult::Parried) {
         if (outcome) outcome->parried = true;

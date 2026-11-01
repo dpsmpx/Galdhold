@@ -3813,6 +3813,34 @@ void testVillagersGather() {
               "назавтра — другие растения, по ключу тех суток");
     }
 
+    // ---- Сорванное утром съедено в ту же полночь ----
+    //
+    // Порядок суток: груз домой, сбор, еда, работа (settlement::liveDay).
+    // Деревня без еды на складе и в личных запасах: ягоды, сорванные
+    // утром, — единственная еда, и полночь их ест; съешь она раньше
+    // сбора — ели бы ничего, а ягоды легли бы на завтра (проверяющий
+    // PR #218).
+    {
+        settlement::Settlement a = twin;
+        for (const settlement::Stock st : std::vector<settlement::Stock>(a.stock))
+            if (items::items().isFood(st.itemId)) a.take(st.itemId, st.count);
+        for (settlement::Resident& r : a.residents)
+            r.own.erase(std::remove_if(r.own.begin(), r.own.end(),
+                                       [](const settlement::Stock& st) { return items::items().isFood(st.itemId); }),
+                        r.own.end());
+        FakeGather f = fresh;
+        const settlement::Report r = settlement::advance(a, MIDNIGHT, &f);
+        u64 food = 0, eaten = 0;
+        for (const auto& [item, cnt] : yieldOf(f.picked)) {
+            if (!items::items().isFood(item)) continue;
+            food += cnt;
+            if (const settlement::Flow* fl = r.flow(item)) eaten += fl->consumed;
+        }
+        std::snprintf(m, sizeof(m), "без иной еды: сорвано съестного %llu, в ту же полночь съедено %llu",
+                      (unsigned long long)food, (unsigned long long)eaten);
+        check(food > 0 && eaten > 0, m);
+    }
+
     // ---- Полный склад: на полный не рвут, растение остаётся спелым ----
     {
         settlement::Settlement a = twin;
@@ -4786,38 +4814,41 @@ void testVillagerRoutine() {
         check(npc::givesQuests(npc::NPC_TRADER) &&
                   rrep->tier(gf) == factions::ReputationTier::Hostile,
               "торговец даёт задания, и у его фракции игрок — «Враждебны»");
+        // Простой житель при тех же «Враждебны» у своей фракции — с
+        // другой стороны от игрока, на том же расстоянии: он отходит, —
+        // так проверка видит отход и отличает ровно раздатчика.
+        const glm::vec3 sideAt = near.home + glm::vec3(0.f, 0.f, 3.f);
+        const ecs::Entity plainOne = npc::spawnNpc(world, reg, npc::NPC_VILLAGER, sideAt, 0x5E1F2ull);
+        if (auto* tag = reg.get<npc::NpcTag>(plainOne)) tag->home = s->id;
+        auto distOf = [&](ecs::Entity who) {
+            const glm::vec3 g = reg.get<ecs::Transform>(who)->position;
+            return glm::length(glm::vec2(g.x - rogueAt.x, g.z - rogueAt.z));
+        };
         auto* gai = reg.get<npc::NpcAI>(giver);
-        auto* gtf = reg.get<ecs::Transform>(giver);
-        check(gai && gtf, "торговец поставлен");
-        if (gai && gtf) {
-            gai->state = npc::NpcAI::Idle;
-            gai->settled = false;
-            gai->homePos = gtf->position;
-            auto stand = [&](f32 seconds) {
-                for (f32 t = 0.f; t < seconds; t += dt) {
-                    gai->stateTime = 0.f;
-                    pump(dt, { rogue, rogueAt });
-                }
-                const glm::vec3 g = reg.get<ecs::Transform>(giver)->position;
-                return glm::length(glm::vec2(g.x - rogueAt.x, g.z - rogueAt.z));
-            };
-            const glm::vec3 g0 = gtf->position;
-            const f32 gBefore = glm::length(glm::vec2(g0.x - rogueAt.x, g0.z - rogueAt.z));
-            const f32 gAfter = stand(12.f);
-            // Тот же торговец, если б у фракции игрок был ниже
-            // «Враждебны» (значение прямо, мимо пола SETL-001), — отошёл
-            // бы: проверка видит отход.
-            rrep->values[(u8)gf] = -1000;
-            const bool hated = rrep->tier(gf) != factions::ReputationTier::Hostile &&
-                               !factions::modifiersFor(rrep->tier(gf)).talksToPlayer;
-            const f32 gHated = stand(12.f);
-            std::snprintf(m, sizeof(m), "торговец: было %.1f м, при «Враждебны» %.1f м, ниже — %.1f м",
-                          (double)gBefore, (double)gAfter, (double)gHated);
+        auto* pai = reg.get<npc::NpcAI>(plainOne);
+        check(gai && pai && reg.get<ecs::Transform>(giver) && reg.get<ecs::Transform>(plainOne),
+              "торговец и простой житель поставлены");
+        if (gai && pai && reg.get<ecs::Transform>(giver) && reg.get<ecs::Transform>(plainOne)) {
+            for (npc::NpcAI* a : { gai, pai }) {
+                a->state = npc::NpcAI::Idle;
+                a->settled = false;
+            }
+            gai->homePos = reg.get<ecs::Transform>(giver)->position;
+            pai->homePos = reg.get<ecs::Transform>(plainOne)->position;
+            const f32 gBefore = distOf(giver), pBefore = distOf(plainOne);
+            for (f32 t = 0.f; t < 12.f; t += dt) {
+                gai->stateTime = 0.f;
+                pai->stateTime = 0.f;
+                pump(dt, { rogue, rogueAt });
+            }
+            const f32 gAfter = distOf(giver), pAfter = distOf(plainOne);
+            std::snprintf(m, sizeof(m), "при «Враждебны»: торговец %.1f → %.1f м, простой житель %.1f → %.1f м",
+                          (double)gBefore, (double)gAfter, (double)pBefore, (double)pAfter);
             check(true, m);
             check(gBefore < npc::SHUN_DISTANCE - 1.5f && gAfter < gBefore + 0.5f,
                   "раздатчик при «Враждебны» не отходит — ждёт искупления");
-            check(hated && gHated >= npc::SHUN_DISTANCE - 1.5f,
-                  "а ниже «Враждебны» отошёл бы: проверка видит отход");
+            check(pBefore < npc::SHUN_DISTANCE - 1.5f && pAfter >= npc::SHUN_DISTANCE - 1.5f,
+                  "а простой житель при тех же «Враждебны» отходит: проверка видит отход");
         }
     }
 

@@ -300,7 +300,8 @@ void updateFlameStream(world::ChunkManager& world, ecs::Registry& reg,
             world::particles().emit(b);
         }
     }
-    world::fires().addGlow(hand + aim * std::min(2.5f, freeDist * 0.6f), 0.9f, 9.f);
+    if (auto* fire = reg.service<world::FireField>())
+        fire->addGlow(hand + aim * std::min(2.5f, freeDist * 0.6f), 0.9f, 9.f);
 
     // ---- Жар: тики урона и поджог ----
     st.streamTick += dt;
@@ -339,8 +340,8 @@ void updateFlameStream(world::ChunkManager& world, ecs::Registry& reg,
             const glm::vec3 dir = glm::normalize(aim + side * a + up * b);
             const physics::RayHit hit = physics::raycastVoxels(world, origin, dir, reach);
             if (!hit.hit) continue;
-            world::fires().ignite(world, hit.block, hit.block + hit.normal,
-                                  (u32)caster, faction);
+            if (auto* fire = reg.service<world::FireField>())
+                fire->ignite(world, hit.block, hit.block + hit.normal, (u32)caster, faction);
         }
     }
 }

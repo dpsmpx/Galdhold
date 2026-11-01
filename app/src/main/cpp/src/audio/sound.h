@@ -16,6 +16,10 @@ struct Sound {
     u32 frames     = 0;
     bool looping   = false;
     f32 defaultGain = 1.0f;
+    /// Сколько равных вариантов лежит встык (шаги: одинаковый шаг подряд
+    /// слышен как запись). Голос с номером части играет одну
+    /// (AudioEngine::play3D, `part`), без номера — весь звук.
+    u32 parts = 1;
 
     bool valid() const {
         return frames > 0 && samples.size() == frames;

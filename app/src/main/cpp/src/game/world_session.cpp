@@ -34,8 +34,16 @@
 
 namespace game {
 
-WorldSession::WorldSession() = default;
-WorldSession::~WorldSession() = default;
+WorldSession::WorldSession() { registry.setService<world::FireField>(&fire); }
+WorldSession::~WorldSession() {
+    // Кто кладёт службу, тот и снимает (ecs::Registry::setService): огонь,
+    // знак начала пути, спавнеры и поселения — члены сеанса и уходят
+    // раньше реестра.
+    registry.setService<world::FireField>(nullptr);
+    registry.setService<world::StartMarker>(nullptr);
+    registry.setService<mobs::Spawner>(nullptr);
+    registry.setService<settlement::Settlements>(nullptr);
+}
 
 void WorldSession::refreshParticipants(const std::vector<TickParticipant>& who) {
     participants_.clear();
@@ -46,6 +54,8 @@ void WorldSession::refreshParticipants(const std::vector<TickParticipant>& who) 
 }
 
 void WorldSession::tick(u64 tick, f32 dt, std::vector<TickParticipant>& who, TickReport& out) {
+    // Прожитый такт — мир уже не свежий (SAVE-001).
+    fresh = false;
     // Ключи случайности этого такта (sim/keyed_random.h): зерно мира и
     // номер такта — из реестра, чей выбор — у каждой системы свой.
     registry.sim() = { worldSeed, tick };
@@ -120,9 +130,11 @@ void WorldSession::stepBody(player::Player& p, const player::PlayerCommand& c, f
     // Пока чанк под участником не сгенерирован, мир о нём ничего не
     // знает: всё вокруг считается камнем, и столкновения вытолкнут его
     // вверх. Ждём — это доли секунды на старте.
+    // И чанки вокруг: коробка у границы задевает соседний, и
+    // непостроенный — «камень до потолка» — выталкивал бы вверх.
     const glm::vec3 prePos = p.controller.state().position;
-    const bool groundKnown = world->isReadyAt((i32)std::floor(prePos.x),
-                                              (i32)std::floor(prePos.z));
+    const bool groundKnown = world->isReadyAround(prePos.x, prePos.z,
+                                                  world::ChunkManager::BODY_READY_MARGIN);
     if (!groundKnown) {
         if (!p.waitingForGround) {
             p.waitingForGround = true;
@@ -197,6 +209,14 @@ void WorldSession::stepBody(player::Player& p, const player::PlayerCommand& c, f
         audio::events().blockBreak(me.blockType, at);
         // Щепки цвета самого блока.
         world::blockBreakBurst(me.block, me.blockType);
+        // Разобрана постройка деревни на глазах у жителей — ответ, как
+        // на удар (NPC-008; решение автора 1 ноября 2026). Только блок,
+        // поставленный миром: после разбора правка в клетке осталась —
+        // значит, там стояло сгенерированное; свой поставленный блок
+        // возвращает клетку к генерации, и правки нет.
+        u16 now = 0;
+        if (!me.branch && !me.cut && worldDelta.blockModAt(me.block.x, me.block.y, me.block.z, now))
+            npc::answerVandalism(*world, registry, p.entity(), me.block, me.blockType);
     } else if (me.hit) {
         audio::events().hitBlock(me.blockType, at);
         world::blockChipBurst(me.block, me.blockType, me.face);
@@ -315,7 +335,7 @@ void WorldSession::tickAround(f32 dt, std::vector<TickParticipant>& who, TickRep
         mobs::raiseAlarm(registry, t.by, t.at, hazards::webRules().alarm);
     // Огонь — после статусов: погасший в этот кадр не должен пылать ещё
     // кадр. Дождь гасит открытое пламя, снег — нет.
-    world::fires().update(*world, registry, weather.precip() * (1.f - weather.snowMix()), dt);
+    fire.update(*world, registry, weather.precip() * (1.f - weather.snowMix()), dt);
     lap(dbg::SimCombatMs);
     progression::tickProgression(registry, dt);
 

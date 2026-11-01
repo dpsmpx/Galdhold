@@ -1337,7 +1337,8 @@ void testMusicPlaceFromWorld() {
     }
     jobs::gJobs.stop();
     const std::string src = readSource("app/src/main/cpp/src/main.cpp");
-    check(src.find("world->underground(pos) || (world->roofed(pos) && world->insideHallBuilding(pos))") !=
+    check(src.find("session_->world->underground(pos) || (session_->world->roofed(pos) && "
+                     "session_->world->insideHallBuilding(pos))") !=
               std::string::npos,
           "музыка: подземелье — под землёй или под крышей дерева-подземелья и замка; "
           "под другой крышей (дом, башня, навес) — нет");
@@ -1409,4 +1410,66 @@ void testMusicPlaceFromWorld() {
     }
     check(src.find("musicCtx.inCombat = cachedAttacking_ > 0;") != std::string::npos,
           "бой для музыки — когда бьют, погоня — ступенчатое «враги рядом»");
+}
+
+// ------------------------------------------------------------
+// Шаг — один вариант, а не четыре подряд (аудит AA-готовности, AUDIO-001).
+//
+// Банк хранит четыре варианта шага встык, а движок играл буфер целиком:
+// на каждый шаг звучали четыре удара пятки, всегда с первого варианта.
+// Теперь голос играет одну часть звука (Sound::parts), и шаги идут по
+// очереди вариантов.
+// ------------------------------------------------------------
+void testFootstepIsOneStep() {
+    group("звук: шаг — один вариант, а не четыре подряд");
+    world::blocks();
+    audio::SoundRegistry::instance().init(48000);
+    const audio::Sound& s = audio::SoundRegistry::instance().get(audio::SOUND_FOOTSTEP_STONE);
+    check(s.valid() && s.parts == 4 && s.frames % 4 == 0, "у шага четыре равных варианта встык");
+    if (!s.valid() || s.parts == 0) return;
+    const u32 part = s.frames / s.parts;
+    char m[200];
+
+    // Голос шага живёт одну часть, а не весь буфер.
+    {
+        audio::AudioEngine eng;
+        eng.setMasterVolume(1.f);
+        eng.setSfxVolume(1.f);
+        eng.play3D(audio::SOUND_FOOTSTEP_STONE, glm::vec3(0.f), 1.f, false, 2);
+        eng.update(0.01f, {});
+        std::vector<f32> buf((usize)part * 2, 0.f);
+        eng.mixInto(buf.data(), part * 9 / 10);
+        const u32 during = eng.activeVoiceCount();
+        eng.mixInto(buf.data(), part * 2 / 10);
+        std::snprintf(m, sizeof(m), "голос шага: на 0,9 части жив (%u), на 1,1 — ушёл (%u)", during,
+                      eng.activeVoiceCount());
+        check(during == 1 && eng.activeVoiceCount() == 0, m);
+    }
+
+    // Два шага подряд — разные варианты: событие шага берёт их по очереди.
+    {
+        audio::AudioEngine e1, e2;
+        for (audio::AudioEngine* e : { &e1, &e2 }) {
+            e->setMasterVolume(1.f);
+            e->setSfxVolume(1.f);
+        }
+        audio::AudioEvents ev;
+        ev.setEngine(&e1);
+        ev.footstep(world::STONE, glm::vec3(0.f));
+        ev.setEngine(&e2);
+        ev.footstep(world::STONE, glm::vec3(0.f));
+        std::vector<f32> a((usize)part * 2, 0.f), b((usize)part * 2, 0.f);
+        e1.update(0.01f, {});
+        e2.update(0.01f, {});
+        e1.mixInto(a.data(), part);
+        e2.mixInto(b.data(), part);
+        f64 diff = 0.0, energy = 0.0;
+        for (usize i = 0; i < a.size(); ++i) {
+            diff += std::fabs((f64)a[i] - (f64)b[i]);
+            energy += std::fabs((f64)a[i]);
+        }
+        std::snprintf(m, sizeof(m), "два шага подряд звучат по-разному: разница %.1f при громкости %.1f",
+                      diff, energy);
+        check(energy > 0.0 && diff > energy * 0.1, m);
+    }
 }

@@ -1153,6 +1153,7 @@ void testWindowLifecycle() {
     check(term.find("vk.shutdown()") == std::string::npos &&
           term.find("world.reset()") == std::string::npos &&
           term.find("registry.clear()") == std::string::npos &&
+          term.find("session_ = std::make_unique<game::WorldSession>()") == std::string::npos &&
           term.find("render.reset()") == std::string::npos &&
           term.find("audio::engine().shutdown()") == std::string::npos,
           "и ничего не разбирает: ни устройства, ни мира, ни сущностей, ни звука");
@@ -1172,9 +1173,13 @@ void testWindowLifecycle() {
           "возвращение — новая поверхность, размеры и звук; мир не строится заново");
 
     const std::string all = body("void shutdownAll() {");
-    check(all.find("vk.shutdown()") != std::string::npos &&
-          all.find("world.reset()") != std::string::npos &&
-          all.find("audio::engine().shutdown()") != std::string::npos,
+    // Мир уходит новым сеансом (ARCH-004), участник — раньше него: он
+    // держит реестр сеанса.
+    const usize allGone = all.find("player.reset();");
+    const usize allNew  = all.find("session_ = std::make_unique<game::WorldSession>()");
+    check(all.find("vk.shutdown()") != std::string::npos && allNew != std::string::npos &&
+              allGone != std::string::npos && allGone < allNew &&
+              all.find("audio::engine().shutdown()") != std::string::npos,
           "полная разборка — только при выходе");
     // Выход из меню и закрытие активности идут через App::shutdown:
     // полная разборка и мир, а не сворачивание.
@@ -1319,14 +1324,14 @@ void testTickAndFrameInGame() {
         if (tick != std::string::npos && pres != std::string::npos && next != std::string::npos) {
             const std::string t = src.substr(tick, pres - tick);
             const std::string p = src.substr(pres, next - pres);
-            check(t.find("WorldSession::tick(tick, dt, tickWho_, tickReport_)") != std::string::npos,
+            check(t.find("session_->tick(tick, dt, tickWho_, tickReport_)") != std::string::npos,
                   "такт игры — конвейер сеанса мира");
             static const char* SIM[] = {
                 "updateWithHash", "mobs::updateMobs", "npc::updateNpcs",
                 "combat::updateProjectiles", "combat::tickStatuses",
-                "items::updatePickups", "world::fires().update", "dayCycle.tick",
+                "items::updatePickups", "fire.update(", "dayCycle.tick",
                 "weather.update(", "spawner->update", ".mine(",
-                "ecs::rememberPositions(registry)",
+                "ecs::rememberPositions(",
             };
             for (const char* s : SIM) {
                 std::snprintf(m, sizeof(m), "%s — в такте, а не в кадре", s);

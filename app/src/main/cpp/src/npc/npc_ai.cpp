@@ -13,6 +13,10 @@
 #include "../combat/hit_detection.h"
 #include "../factions/faction.h"
 #include "../world/block_types.h"
+#include "../world/features.h"
+#include "../world/village_deeds.h"
+#include "../world/building_plan.h"
+#include "../sim/keyed_random.h"
 #include "../world/ai/pathfinding.h"
 #include "../physics/creature_motion.h"
 #include "../combat/weapon.h"
@@ -358,6 +362,35 @@ ecs::Entity threatNear(ecs::Registry& reg, const glm::vec3& pos, f32 radius) {
     return {};
 }
 
+/// Защитник берёт участника `by` целью на время тревоги (NPC-008).
+void grudgeOn(NpcAI& g, ecs::Entity by) {
+    g.grudge      = (u32)by;
+    g.grudgeTimer = ASSAULT_ALERT_S;
+    g.guardTarget = (u32)by;
+    g.alertTimer  = std::max(g.alertTimer, 6.f);
+    if (g.state != NpcAI::Combat) {
+        g.state = NpcAI::Combat;
+        g.stateTime = 0.f;
+    }
+    g.repathCooldown = 0.f;
+}
+
+/// Безоружный бежит от участника `by` (NPC-008). Кого прикрывают
+/// («защити»), не бежит: бегство увело бы стаю; путник — в дороге.
+void fleeFromParticipant(NpcAI& ai, ecs::Entity by) {
+    if (ai.holdAtWork || ai.state == NpcAI::Travel) return;
+    ai.state     = NpcAI::Flee;
+    ai.fleeFrom  = (u32)by;
+    ai.gathering = false;
+    ai.stateTime = 0.f;
+}
+
+/// Малый штраф репутации у фракции `f` (NPC-008).
+void assaultPenalty(ecs::Registry& reg, ecs::Entity by, factions::FactionId f) {
+    if (f == factions::FactionId::None) return;
+    if (auto* rep = reg.get<factions::Reputation>(by)) rep->add(f, -factions::REP_ASSAULT_PENALTY);
+}
+
 /// Ответ деревни на удар участника `by` по жителю `victim` (NPC-008;
 /// решение автора 31 октября 2026).
 void answerAssault(world::ChunkManager& world, ecs::Registry& reg, ecs::Entity victim,
@@ -368,33 +401,13 @@ void answerAssault(world::ChunkManager& world, ecs::Registry& reg, ecs::Entity v
     // жителя за сутки: молотить одного жителя не дороже одного удара,
     // а обходить деревню с мечом — дорого.
     if (settlements && hasHome(tag) && tag.persistKey &&
-        settlements->markAssault(tag.home, tag.persistKey, reg.stableId(by)) &&
-        def.faction != factions::FactionId::None)
-        if (auto* rep = reg.get<factions::Reputation>(by))
-            rep->add(def.faction, -factions::REP_ASSAULT_PENALTY);
+        settlements->markAssault(tag.home, tag.persistKey, reg.stableId(by)))
+        assaultPenalty(reg, by, def.faction);
 
-    auto grudgeOn = [&](NpcAI& g) {
-        g.grudge      = (u32)by;
-        g.grudgeTimer = ASSAULT_ALERT_S;
-        g.guardTarget = (u32)by;
-        g.alertTimer  = std::max(g.alertTimer, 6.f);
-        if (g.state != NpcAI::Combat) {
-            g.state = NpcAI::Combat;
-            g.stateTime = 0.f;
-        }
-        g.repathCooldown = 0.f;
-    };
     // Раненый: защитник отвечает сам, безоружный бежит от ударившего.
-    // Кого прикрывают («защити»), не бежит: бегство увело бы стаю.
     // Убитому отвечать нечем — за него отвечает стража.
-    if (victimAlive && def.defender) {
-        grudgeOn(ai);
-    } else if (victimAlive && !ai.holdAtWork && ai.state != NpcAI::Travel) {
-        ai.state     = NpcAI::Flee;
-        ai.fleeFrom  = (u32)by;
-        ai.gathering = false;
-        ai.stateTime = 0.f;
-    }
+    if (victimAlive && def.defender) grudgeOn(ai, by);
+    else if (victimAlive)            fleeFromParticipant(ai, by);
 
     // Стража, видевшая удар: защитники той же деревни на расстоянии
     // взгляда и с видом на раненого. Сквозь стену дома удара не видно;
@@ -417,11 +430,133 @@ void answerAssault(world::ChunkManager& world, ecs::Registry& reg, ecs::Entity v
             !hasLOS(world, gtf->position + glm::vec3(0.f, 1.5f, 0.f),
                     pos + glm::vec3(0.f, 0.9f, 0.f)))
             continue;
-        grudgeOn(*pool.get(g));
+        grudgeOn(*pool.get(g), by);
     }
 }
 
+/// Колодец деревни — квадрат 5 на 5 с навесом (world::stampWell):
+/// столько от его середины по сторонам и столько по высоте.
+constexpr i32 WELL_HALF = 2;
+constexpr i32 WELL_BELOW = 3, WELL_ABOVE = 5;
+/// Дом — участок со стенами (VillagePlot) и свесом кровли в блок, а с
+/// фасада — крыльцо, навес и горн на два блока от стены; по высоте — от
+/// фундамента под полом (world::houseFloorY) до конька.
+constexpr i32 HOUSE_EAVES = 1, HOUSE_FRONT = 2;
+constexpr i32 HOUSE_BELOW = 2, HOUSE_ABOVE = 16;
+/// Видевший — житель той же деревни не дальше этого, с видом на
+/// клетку или на разбиравшего; вплотную — слышно и так.
+constexpr f32 VANDAL_SEEN_R = 18.f;
+
+/// Природный грунт: им двор лежит у дома, и копать его — не разбирать дом.
+bool naturalGround(u16 b) {
+    return b == world::GRASS || b == world::DIRT || b == world::SAND || b == world::GRAVEL ||
+           b == world::SNOW;
+}
+
 } // namespace
+
+bool answerVandalism(world::ChunkManager& world, ecs::Registry& reg, ecs::Entity by,
+                     const glm::ivec3& cell, u16 broken)
+{
+    const auto* byTf = reg.get<Transform>(by);
+    const auto* byHp = reg.get<ecs::Health>(by);
+    if (!byTf || !byHp || byHp->current <= 0.f || reg.has<combat::Slain>(by)) return false;
+
+    // Чья деревня: ближайшая, той же меркой, что у дел мира
+    // (world::villageAtPoint). Колодец — в её участке сетки, и номер
+    // поселения — по нему.
+    const world::VillageSite site = world::villageAtPoint(world, cell);
+    if (!site.exists) return false;
+    const i32 vsx = (i32)std::floor((f32)site.center.x / (f32)world::SUPER_CHUNK_BLOCKS);
+    const i32 vsz = (i32)std::floor((f32)site.center.z / (f32)world::SUPER_CHUNK_BLOCKS);
+
+    // Какая постройка: колодец (0) или дом участка i (1 + i). Земля
+    // между домами, улица и огород — не постройка.
+    i32 building = -1;
+    if (std::abs(cell.x - site.center.x) <= WELL_HALF && std::abs(cell.z - site.center.z) <= WELL_HALF &&
+        cell.y >= site.center.y - WELL_BELOW && cell.y <= site.center.y + WELL_ABOVE) {
+        building = 0;
+    } else {
+        world::VillagePlot plots[world::VILLAGE_PLOTS_MAX];
+        const u32 n = world::villagePlots(site, world.generator(), world.seed(), plots);
+        const world::FeatureContext fctx{ &world.generator(), world.seed() };
+        for (u32 i = 0; i < n && building < 0; ++i) {
+            const world::VillagePlot& p = plots[i];
+            if (!p.built) continue;
+            i32 x0 = p.x - HOUSE_EAVES, x1 = p.x + p.w - 1 + HOUSE_EAVES;
+            i32 z0 = p.z - HOUSE_EAVES, z1 = p.z + p.d - 1 + HOUSE_EAVES;
+            switch (p.face) {
+                case world::Facing::NegZ: z0 = p.z - HOUSE_FRONT;           break;
+                case world::Facing::PosZ: z1 = p.z + p.d - 1 + HOUSE_FRONT; break;
+                case world::Facing::NegX: x0 = p.x - HOUSE_FRONT;           break;
+                default:                  x1 = p.x + p.w - 1 + HOUSE_FRONT; break;
+            }
+            if (cell.x < x0 || cell.x > x1 || cell.z < z0 || cell.z > z1) continue;
+            // Пол дома, а не улицы у дорожки: на склоне они расходятся на
+            // несколько блоков (проверяющий, 1 ноября 2026).
+            const i32 floorY = world::houseFloorY(fctx, p.x, p.z, p.w, p.d);
+            if (cell.y > floorY + HOUSE_ABOVE) continue;
+            // Под стенами — и фундамент. Вне стен (свес, крыльцо, навес) —
+            // от настила крыльца вверх, и природный грунт двора на уровне
+            // земли — не дом: копать землю у порога — не разбирать дом.
+            const bool inWalls = cell.x >= p.x && cell.x < p.x + p.w && cell.z >= p.z && cell.z < p.z + p.d;
+            bool part = false;
+            if (inWalls)                part = cell.y >= floorY - HOUSE_BELOW;
+            else if (cell.y >= floorY)  part = true;
+            else                        part = cell.y == floorY - 1 && !naturalGround(broken);
+            if (part) building = 1 + (i32)i;
+        }
+    }
+    if (building < 0) return false;
+
+    // Видевшие — живые жители этой деревни.
+    const settlement::SettlementId home = settlement::settlementId(vsx, vsz);
+    const glm::vec3 at = glm::vec3(cell) + glm::vec3(0.5f);
+    const glm::vec3 byBody = byTf->position + glm::vec3(0.f, 0.9f, 0.f);
+    // Чья постройка — того и фракция штрафа: хозяина дома (жилец
+    // участка), у колодца и у дома без хозяина — фракция жителей деревни
+    // (проверяющий, 1 ноября 2026: прежде — фракция первого в пуле).
+    factions::FactionId faction = factions::FactionId::None;
+    settlement::Settlements* settlements = reg.service<settlement::Settlements>();
+    if (const settlement::Settlement* st = settlements ? settlements->find(home) : nullptr; st && building > 0)
+        for (const settlement::Resident& r : st->residents)
+            if (r.alive && r.house == (u8)(building - 1)) {
+                faction = npcRegistry().get(r.npcType).faction;
+                break;
+            }
+    if (faction == factions::FactionId::None) faction = factions::FactionId::Villagers;
+    bool seen = false;
+    auto& pool = reg.pool<NpcAI>();
+    for (usize i = 0; i < pool.size(); ++i) {
+        const ecs::Entity e = pool.entityAt((u32)i);
+        NpcAI* ai = pool.get(e);
+        const auto* tag = reg.get<NpcTag>(e);
+        const auto* tf  = reg.get<Transform>(e);
+        const auto* hp  = reg.get<ecs::Health>(e);
+        if (!ai || !tag || !tf || !hp || hp->current <= 0.f || ai->state == NpcAI::Dead) continue;
+        if (tag->home != home) continue;
+        // По прямой, а не по горизонтали: житель этажом ниже за
+        // перекрытием «вплотную» не слышит (проверяющий, 1 ноября 2026).
+        const glm::vec3 eye = tf->position + glm::vec3(0.f, 1.5f, 0.f);
+        const f32 dist = glm::length(at - eye);
+        if (dist > VANDAL_SEEN_R) continue;
+        if (dist >= 4.f && !hasLOS(world, eye, at) && !hasLOS(world, eye, byBody)) continue;
+        const NpcDef& def = npcRegistry().get(tag->id);
+        if (def.defender) grudgeOn(*ai, by);
+        else              fleeFromParticipant(*ai, by);
+        seen = true;
+    }
+    if (!seen) return false;
+
+    // Отметка «напал» и малый штраф — раз на постройку, участника и
+    // сутки, как за жителя: ключ постройки — от зерна деревни.
+    const u64 buildingKey = sim::mix64(((u64)site.seed << 8) ^ 0xB11D000000000000ull ^ (u64)building);
+    if (settlements && settlements->markAssault(home, buildingKey, reg.stableId(by)))
+        assaultPenalty(reg, by, faction);
+    LOGI("деревня (%d, %d): участник разобрал %s на глазах у жителей", vsx, vsz,
+         building == 0 ? "колодец" : "дом");
+    return true;
+}
 
 bool inDialogue(ecs::Registry& reg, sim::Participants who, ecs::Entity npc) {
     for (const sim::ParticipantView& p : who) {
@@ -595,7 +730,8 @@ void updateNpcs(world::ChunkManager& world,
         // Чанк под жителем не построен — мир о нём знает «камень до
         // потолка», и шаг по нему поднимал тело над крышами (NPC-007).
         // Житель ждёт, как тело игрока.
-        if (!world.isReadyAt((i32)std::floor(tf->position.x), (i32)std::floor(tf->position.z))) {
+        // И чанки вокруг: коробка у границы задевает соседний.
+        if (!world.isReadyAround(tf->position.x, tf->position.z, world::ChunkManager::BODY_READY_MARGIN)) {
             vel->linear = glm::vec3(0.f);
             continue;
         }

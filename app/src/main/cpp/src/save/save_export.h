@@ -17,7 +17,11 @@ enum class TransferStatus : u8 {
     NoTarget,     ///< некуда: общий каталог недоступен
     ReadError,
     WriteError,
-    BadFile,      ///< это не сейв: не тот магический номер или версия
+    BadFile,      ///< это не мир: не тот магический номер, обрезан, без манифеста
+    /// Мир, но из другой версии игры: другой номер контейнера
+    /// (EXPORT_VERSION) или формата манифеста (аудит AA-готовности,
+    /// SAVE-007). «Это не мир» сказало бы игроку неправду.
+    OtherVersion,
     TooLarge,     ///< больше EXPORT_MAX_BYTES: такой не выгружают и не загружают
     /// В слоте уже лежит мир — загрузка в него стёрла бы его без
     /// вопроса (аудит AA-готовности, SAVE-014). Загружают только в
@@ -68,8 +72,10 @@ TransferStatus exportSlot(const SaveSlot& slot, const std::string& dir,
 ///
 /// Слот перезаписывается целиком — каталог мира. Спрашивать
 /// подтверждение — дело вызывающего: здесь про то, что было в слоте,
-/// знать уже поздно.
-TransferStatus importSlot(const std::string& file, const SaveSlot& slot);
+/// знать уже поздно. `version` — версия тел, которую читает игра
+/// (SAVE_VERSION): мир другой версии в слот не ложится, ответ —
+/// OtherVersion (SAVE-007); 0 — не сверять.
+TransferStatus importSlot(const std::string& file, const SaveSlot& slot, u32 version = 0);
 
 /// Список выгруженных миров в каталоге, отсортированный по имени.
 std::vector<std::string> listExports(const std::string& dir);

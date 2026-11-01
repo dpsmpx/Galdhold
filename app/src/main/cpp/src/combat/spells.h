@@ -54,7 +54,7 @@ f32 flameReach(u8 rank);
 /// Пока держат кнопку и хватает маны — ладонь выдыхает пламя: мана
 /// уходит каждый кадр, всё в конусе раз в десятую секунды получает
 /// урон и загорается, а то, во что струя упирается, загорается само
-/// (world::fires()). Отпустили или кончилась мана — струя гаснет.
+/// (огонь мира — сервис реестра world::FireField). Отпустили или кончилась мана — струя гаснет.
 void updateFlameStream(world::ChunkManager& world, ecs::Registry& reg,
                        const SpatialHash* hash, ecs::Entity caster,
                        const WeaponDef& def, u8 rank,

@@ -39,6 +39,9 @@ struct Voice {
     const Sound*  sound        = nullptr;
     /// Положение в источнике, 16.16 долей сэмпла. Только микшер.
     u64           cursor       = 0;
+    /// Где одиночный голос кончается, 16.16; 0 — с концом звука. Часть
+    /// звука (Sound::parts) — до конца своей части.
+    u64           end          = 0;
     /// Громкость, которую заказал владелец голоса. Игровой поток
     /// меняет её через setVoiceGain, update() домножает на громкость
     /// категории и кладёт результат в liveGain.
@@ -103,8 +106,13 @@ public:
     void update(f32 dt, const AudioListener& listener);
 
     VoiceHandle play(u16 id, f32 gain = 1.f, bool looping = false);
+    /// Нет части: голос играет звук целиком.
+    static constexpr u32 WHOLE = ~0u;
+    /// `part` — какую из равных частей звука играть (Sound::parts, по
+    /// модулю их числа): шаг — один вариант, а не четыре подряд (аудит
+    /// AA-готовности, AUDIO-001). У петли и звука из одной части — весь.
     VoiceHandle play3D(u16 id, const glm::vec3& pos,
-                       f32 gain = 1.f, bool looping = false);
+                       f32 gain = 1.f, bool looping = false, u32 part = WHOLE);
 
     void stop(VoiceHandle v, f32 fadeSec = 0.f);
     void setVoiceGain(VoiceHandle v, f32 gain);

@@ -212,7 +212,8 @@ void gameLights(const ecs::Registry& reg, sim::Participants who, std::vector<Poi
     constexpr world::BlockColor fc = world::FireField::LIGHT_COLOR;
     const glm::vec3 flame = glm::vec3((f32)((fc >> 24) & 0xFFu), (f32)((fc >> 16) & 0xFFu),
                                       (f32)((fc >> 8) & 0xFFu)) / 255.f;
-    for (const world::FireGlow& fg : world::fires().glows()) {
+    if (const auto* fire = reg.service<world::FireField>())
+    for (const world::FireGlow& fg : fire->glows()) {
         if (fg.power <= 0.f) continue;
         PointLight l;
         l.pos    = fg.pos;

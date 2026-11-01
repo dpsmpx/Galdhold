@@ -24,7 +24,10 @@ namespace save {
 
 config::StrKey problemText(SaveStatus st, bool writing) {
     using config::StrKey;
-    if (writing) return StrKey::Save_WriteFailed;
+    // Записанное не разобралось бы при загрузке — мир не записан,
+    // прежнее сохранение цело (SAVE-004).
+    if (writing) return st == SaveStatus::CorruptedData ? StrKey::Save_WriteUnreadable
+                                                        : StrKey::Save_WriteFailed;
     switch (st) {
         case SaveStatus::FileNotFound:       return StrKey::Save_LoadNotFound;
         case SaveStatus::UnsupportedVersion: return StrKey::Save_LoadOtherVersion;
@@ -47,6 +50,7 @@ config::StrKey transferText(TransferStatus st) {
         case TransferStatus::WriteError: return StrKey::Transfer_WriteError;
         case TransferStatus::TooLarge:   return StrKey::Transfer_TooLarge;
         case TransferStatus::TargetBusy: return StrKey::Transfer_TargetBusy;
+        case TransferStatus::OtherVersion: return StrKey::Transfer_OtherVersion;
         case TransferStatus::BadFile:
         case TransferStatus::Ok:         break;
     }
@@ -170,6 +174,18 @@ SaveStatus SaveManager::save(const SaveSlot& slot,
         world::defaultWorldName(meta.worldName, sizeof(meta.worldName), worldSeed);
     std::snprintf(meta.playerName, sizeof(meta.playerName), "Adventurer");
 
+    // Запись, которая себя не прочитает, — не запись (SAVE-004): части
+    // разбираются тем же кодом, что у загрузки (checkParts), до того как
+    // лечь на диск. Писатель и читатель разошлись или состояние вышло за
+    // предел чтения — мир не пишется, прежнее сохранение цело, игроку —
+    // слово. Целость на диске держат хеши и CRC при чтении и прошлое
+    // поколение каталога.
+    if (const SaveStatus chk = checkParts(parts); chk != SaveStatus::Ok) {
+        LOGE("Save: %s — записанное не разобралось бы, мир не записан, прежнее цело",
+             slot.path().c_str());
+        return SaveStatus::CorruptedData;
+    }
+
     // Каталог — движковый (world_catalog.h): неизменные части не
     // переписываются, манифест держит целостность.
     CatalogWriteStats stats;
@@ -288,24 +304,48 @@ SaveStatus SaveManager::read(const SaveSlot& slot, LoadedSave& out) const {
     if (!initialized_) return SaveStatus::ReadError;
 
     // Весь каталог — до того, как трогать мир: часть, не сошедшаяся с
-    // манифестом, отменяет загрузку целиком.
-    if (const SaveStatus st = readCatalog(slot.path(), SAVE_VERSION, out.meta, out.parts);
-        st != SaveStatus::Ok)
-    {
-        LOGW("Save: %s не читается — %s", slot.path().c_str(), statusString(st));
-        out.parts.clear();
+    // манифестом, отменяет загрузку целиком. Черновик: те же разборщики,
+    // что и при загрузке, — часть, которая сошлась с манифестом, но не
+    // разбирается (ошибка записи прошлой версии, правка на диске),
+    // отбивается здесь, пока живой мир цел.
+    auto readGen = [&](bool previous) {
+        SaveStatus st = readCatalog(slot.path(), SAVE_VERSION, out.meta, out.parts,
+                                    CATALOG_MAX_BYTES, previous);
+        if (st == SaveStatus::Ok) st = checkParts(out.parts);
+        if (st != SaveStatus::Ok) out.parts.clear();
         return st;
-    }
+    };
+    const SaveStatus st = readGen(false);
+    if (st == SaveStatus::Ok) return st;
+    LOGW("Save: %s не открывается — %s", slot.path().c_str(), statusString(st));
 
-    // Черновик: те же разборщики, что и при загрузке. Часть, которая
-    // сошлась с манифестом, но не разбирается (ошибка записи прошлой
-    // версии, правка на диске), отбивается здесь, пока живой мир цел.
-    if (const SaveStatus st = checkParts(out.parts); st != SaveStatus::Ok) {
-        LOGW("Save: %s не разбирается", slot.path().c_str());
-        out.parts.clear();
+    // Повреждено — открыть прошлое поколение, если оно цело (SAVE-004).
+    // Пропавшая часть или манифест при живом прошлом — тоже повреждение;
+    // у пустого слота прошлого нет. Другая версия — не повреждение:
+    // прошлое у неё того же формата.
+    const bool damaged = st == SaveStatus::CorruptedData || st == SaveStatus::ChecksumMismatch ||
+                         st == SaveStatus::BadMagic || st == SaveStatus::ReadError ||
+                         st == SaveStatus::FileNotFound;
+    if (!damaged || !catalogHasPrevious(slot.path())) return st;
+    // Прошлое — того же мира, что текущий манифест, если тот читается:
+    // обрыв записи поверх слота другого мира мог оставить прошлым чужой
+    // мир, и открыть его вместо своего было бы подменой (проверяющий,
+    // 1 ноября 2026).
+    SlotMeta cur, prev;
+    if (readCatalogMeta(slot.path(), cur) && readCatalogMeta(slot.path(), prev, true) && cur.seed != prev.seed)
+        return st;
+    if (readGen(true) != SaveStatus::Ok) {
+        LOGW("Save: %s — и прошлое поколение не открывается", slot.path().c_str());
+        out = LoadedSave{};
         return st;
     }
+    LOGW("Save: %s — открыто прошлое поколение", slot.path().c_str());
+    out.previous = true;
     return SaveStatus::Ok;
+}
+
+bool SaveManager::promotePrevious(const SaveSlot& slot) const {
+    return initialized_ && promotePreviousCatalog(slot.path());
 }
 
 SaveStatus SaveManager::apply(const LoadedSave& in,

@@ -59,7 +59,10 @@ SoundId hitSoundForBlock(u16 id) {
 void AudioEvents::footstep(u16 blockId, const glm::vec3& worldPos) {
     if (!engine_) return;
     SoundId id = footstepSoundForBlock(blockId);
-    say3D(id, worldPos, 0.7f);
+    // Один вариант шага, по очереди (AUDIO-001): подряд идущие шаги —
+    // разные, и общий генератор для этого не нужен.
+    last_ = id;
+    engine_->play3D(id, worldPos, 0.7f, false, stepPart_++);
 }
 
 void AudioEvents::jump(const glm::vec3& worldPos) {

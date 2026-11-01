@@ -310,10 +310,12 @@ void serializePlayer(ByteWriter& w, ecs::Registry& reg, ecs::Entity player) {
         w.varU32(sp->activeId);
     } else w.writeU8(0);
 
-    // Счёт смертей — статистика мира в паузе.
+    // Счёт смертей — статистика мира в паузе — и «пал, цена взята,
+    // возвращения ещё не было» (SAVE-006, ecs::DeathCount::fallen).
     {
         const auto* dc = reg.get<ecs::DeathCount>(player);
         w.varU32(dc ? dc->value : 0u);
+        w.writeU8(dc && dc->fallen ? 1u : 0u);
     }
 
     // Полученные способности и первое проявление Резонанса. Без них
@@ -626,13 +628,14 @@ bool deserializePlayer(ByteReader& r, ecs::Registry& reg, ecs::Entity player) {
 
     {
         u32 deaths = 0;
-        if (!r.varU32v(deaths)) return false;
+        u8 fallen = 0;
+        if (!r.varU32v(deaths) || !r.u8v(fallen) || fallen > 1) return false;
         auto* dc = reg.get<ecs::DeathCount>(player);
         if (!dc) {
             reg.add(player, ecs::DeathCount{});
             dc = reg.get<ecs::DeathCount>(player);
         }
-        if (dc) dc->value = deaths;
+        if (dc) { dc->value = deaths; dc->fallen = fallen != 0; }
     }
 
     {

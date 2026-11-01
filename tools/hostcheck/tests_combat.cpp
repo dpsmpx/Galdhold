@@ -687,7 +687,6 @@ void testStoryItems() {
         ecs::Registry reg;
         player::Player pl;
         pl.init(reg, glm::vec3(0.5f, 64.f, 0.5f));
-        world::fires().reset();
         std::vector<render::PointLight> lights;
         const sim::ParticipantView one{ pl.entity(), pl.controller.state().position };
         render::gameLights(reg, sim::one(one), lights);
@@ -970,7 +969,7 @@ void testBossProfiles() {
         const usize end = at == std::string::npos ? std::string::npos : mn.find("\n    }\n", at);
         const std::string body = at == std::string::npos || end == std::string::npos
                                      ? std::string() : mn.substr(at, end - at);
-        check(body.find("all->at(world->generator(), sx + dx, sz + dz, worldSeed)") != std::string::npos &&
+        check(body.find("all->at(session_->world->generator(), sx + dx, sz + dz, session_->worldSeed)") != std::string::npos &&
                   body.find("all->find(") == std::string::npos,
               "злость считается по деревням, построенным по требованию, а не по уже построенным");
     }
@@ -1917,6 +1916,9 @@ void testTreeSpells() {
     const f32 air = (f32)world.generator().surfaceHeight(8, 8) + 20.f;
 
     ecs::Registry reg;
+    // Огонь мира — у сеанса, сервисом реестра (RC-01): здесь свой.
+    world::FireField fire;
+    reg.setService<world::FireField>(&fire);
     player::Player pl;
     pl.init(reg, glm::vec3(8.5f, air, 8.5f));
     const ecs::Entity me = pl.entity();
@@ -2028,7 +2030,7 @@ void testTreeSpells() {
         eq->weaponId = combat::WEAPON_FLAME;
         mana->current = mana->max;
         mana->regen = 0.f;
-        world::fires().reset();
+        fire.reset();
 
         const ecs::Entity t = spellTarget(reg, origin + glm::vec3(0.f, -0.9f, -3.f));
         const f32 m0 = mana->current;
@@ -2056,14 +2058,14 @@ void testTreeSpells() {
 
         // Горящий пылает: частицы огня на теле.
         world::particles().reset();
-        world::fires().update(world, reg, 0.f, 0.2f);
+        fire.update(world, reg, 0.f, 0.2f);
         check(world::particles().liveCount() > 0, "горящая цель пылает");
         reg.destroy(t);
     }
 
     // ---- 5. Огонь на поверхности ----
     {
-        world::fires().reset();
+        fire.reset();
         const i32 gx = 8, gz = 8;
         const i32 gy = world.generator().surfaceHeight(gx, gz);
         // Верхний твёрдый блок колонки: на нём и разведём.
@@ -2085,39 +2087,39 @@ void testTreeSpells() {
                 combat::updateCombat(world, reg, nullptr, me, low, down, in,
                                      1.f / 60.f, act);
             }
-            check(world::fires().liveCount() > 0, "струя в землю — земля горит");
-            world::fires().reset();
+            check(fire.liveCount() > 0, "струя в землю — земля горит");
+            fire.reset();
         }
 
-        check(!world::fires().ignite(world, base, base + glm::ivec3(0, 2, 0),
+        check(!fire.ignite(world, base, base + glm::ivec3(0, 2, 0),
                                      (u32)me, combat::Faction::Player),
               "гореть можно только на грани блока");
-        check(!world::fires().ignite(world, base + glm::ivec3(0, -1, 0), base,
+        check(!fire.ignite(world, base + glm::ivec3(0, -1, 0), base,
                                      (u32)me, combat::Faction::Player),
               "и не внутри твёрдого");
         if (dry) {
-            check(world::fires().ignite(world, base, cell, (u32)me, combat::Faction::Player),
+            check(fire.ignite(world, base, cell, (u32)me, combat::Faction::Player),
                   "грань под открытым небом загорается");
-            check(world::fires().liveCount() == 1, "одно пятно");
-            world::fires().ignite(world, base, cell, (u32)me, combat::Faction::Player);
-            check(world::fires().liveCount() == 1, "повторный поджог его подпитывает, не множит");
+            check(fire.liveCount() == 1, "одно пятно");
+            fire.ignite(world, base, cell, (u32)me, combat::Faction::Player);
+            check(fire.liveCount() == 1, "повторный поджог его подпитывает, не множит");
 
             // Кто стоит в огне — горит. Житель — нет: убийство деревни
             // из-за перекинувшегося огня игрок бы себе не выбрал.
             const glm::vec3 feet{ (f32)cell.x + 0.5f, (f32)cell.y, (f32)cell.z + 0.5f };
             const ecs::Entity foe = spellTarget(reg, feet);
             const ecs::Entity folk = spellTarget(reg, feet, true);
-            for (int i = 0; i < 20; ++i) world::fires().update(world, reg, 0.f, 1.f / 30.f);
+            for (int i = 0; i < 20; ++i) fire.update(world, reg, 0.f, 1.f / 30.f);
             const auto* fh = reg.get<ecs::Health>(foe);
             const auto* vh = reg.get<ecs::Health>(folk);
             check(fh && fh->current < fh->max, "враг, стоящий в пламени, обожжён");
             check(vh && vh->current == vh->max, "житель — нет");
-            check(!world::fires().glows().empty(), "огонь светит");
+            check(!fire.glows().empty(), "огонь светит");
             // Свет пятна — в сетке чанка (ROADMAP 3.5.10): террейну он
             // светит оттуда, точечным — только моделям.
             {
                 bool fixedGlow = false;
-                for (const world::FireGlow& g : world::fires().glows()) fixedGlow |= g.fixed;
+                for (const world::FireGlow& g : fire.glows()) fixedGlow |= g.fixed;
                 check(fixedGlow, "свет пятна помечен как стоящий на месте");
                 std::vector<world::LightSeed> seeds;
                 world.lightSourcesNear({ cell.x >> 5, cell.z >> 5 }, seeds);
@@ -2132,17 +2134,17 @@ void testTreeSpells() {
             reg.destroy(folk);
 
             // Дождь гасит открытое пламя вчетверо быстрее.
-            if (world::fires().spots()[0].open) {
-                for (int i = 0; i < 90; ++i) world::fires().update(world, reg, 1.f, 1.f / 30.f);
-                check(world::fires().liveCount() == 0, "ливень гасит огонь под открытым небом");
+            if (fire.spots()[0].open) {
+                for (int i = 0; i < 90; ++i) fire.update(world, reg, 1.f, 1.f / 30.f);
+                check(fire.liveCount() == 0, "ливень гасит огонь под открытым небом");
             }
         }
 
         // Погасший огонь уходит из сетки: список пуст не позже чем
         // через LIGHT_EVERY.
-        world::fires().reset();
+        fire.reset();
         for (f32 t = 0.f; t <= world::FireField::LIGHT_EVERY + 0.1f; t += 1.f / 30.f)
-            world::fires().update(world, reg, 0.f, 1.f / 30.f);
+            fire.update(world, reg, 0.f, 1.f / 30.f);
         {
             std::vector<world::LightSeed> seeds;
             world.lightSourcesNear({ base.x >> 5, base.z >> 5 }, seeds);
@@ -2151,18 +2153,18 @@ void testTreeSpells() {
 
         // Места под пятна ограничены: сорок первое вытесняет самое
         // догоревшее, а не растит список.
-        world::fires().reset();
+        fire.reset();
         u32 lit = 0;
         for (i32 dx = -8; dx <= 8 && lit < world::FireField::MAX + 8; ++dx)
             for (i32 dz = -8; dz <= 8 && lit < world::FireField::MAX + 8; ++dz) {
                 const i32 x = gx + dx, z = gz + dz;
                 i32 y = gy + 8;
                 while (y > 0 && !world::blocks().get(world.getVoxel(x, y, z)).isSolid) --y;
-                if (world::fires().ignite(world, { x, y, z }, { x, y + 1, z },
+                if (fire.ignite(world, { x, y, z }, { x, y + 1, z },
                                           (u32)me, combat::Faction::Player)) ++lit;
             }
-        std::snprintf(m, sizeof(m), "поджогов %u, горит %u", lit, world::fires().liveCount());
-        check(lit > world::FireField::MAX && world::fires().liveCount() == world::FireField::MAX, m);
+        std::snprintf(m, sizeof(m), "поджогов %u, горит %u", lit, fire.liveCount());
+        check(lit > world::FireField::MAX && fire.liveCount() == world::FireField::MAX, m);
     }
 
     // ---- 6. Горящий гаснет в воде ----
@@ -2175,13 +2177,13 @@ void testTreeSpells() {
         const glm::ivec3 mid{ (i32)std::floor(feet.x), (i32)std::floor(feet.y + 0.9f),
                               (i32)std::floor(feet.z) };
         world.setVoxel(mid.x, mid.y, mid.z, world::WATER);
-        world::fires().update(world, reg, 0.f, 1.f / 30.f);
+        fire.update(world, reg, 0.f, 1.f / 30.f);
         check(se->burnTime == 0.f, "нырнувший гаснет");
         world.setVoxel(mid.x, mid.y, mid.z, world::AIR);
         reg.destroy(t);
     }
 
-    world::fires().reset();
+    fire.reset();
     world::particles().reset();
     jobs::gJobs.stop();
 }
@@ -4433,10 +4435,16 @@ void testFollowUpThroughMelee() {
     }
     const f32 air = (f32)wd.generator().surfaceHeight(8, 8) + 20.f;
 
-    struct Out { f32 dealt = 0.f; f32 parryGain = 0.f; bool slowed = false; bool slain = false; u64 xp = 0; };
+    struct Out {
+        f32 dealt = 0.f; f32 parryGain = 0.f; bool slowed = false; bool slain = false; u64 xp = 0;
+        bool guardHit = false; f32 stamSpent = 0.f; bool burning = false;
+    };
     // Один замах мечом по одной твари со свежим реестром: тот же ключ
     // крита в каждом прогоне, разница — только в зачаровании и защите.
-    auto swing = [&](combat::Enchantment ench, bool guards, f32 hp) {
+    // Защита: 0 — нет, 1 — поднята в последний миг (парирование),
+    // 2 — держится давно (блок).
+    enum { NO_GUARD = 0, PARRY = 1, BLOCK = 2 };
+    auto swing = [&](combat::Enchantment ench, int guard, f32 hp, bool invulnerable = false) {
         Out o;
         ecs::Registry reg;
         player::Player pl;
@@ -4459,16 +4467,19 @@ void testFollowUpThroughMelee() {
         ecs::AIAgent ai;
         ai.state = ecs::AIAgent::Chase;
         reg.add(t, ai);
-        if (guards) {
-            // Защита поднята в последний миг, к бьющему: парирование.
+        if (guard != NO_GUARD) {
+            // Защита к бьющему: поднята в последний миг — парирование,
+            // держится давно — блок, за выносливость.
             combat::GuardState g;
             g.up = true;
-            g.armed = true;
-            g.raisedFor = 0.f;
+            g.armed = guard == PARRY;
+            g.raisedFor = guard == PARRY ? 0.f : 5.f;
             g.facing = glm::vec3(0.f, 0.f, 1.f);
             reg.add(t, g);
             reg.add(t, combat::ResonanceState{});
+            reg.add(t, ecs::Stamina{});
         }
+        if (invulnerable) reg.get<ecs::Health>(t)->invulnTime = 100.f;
         const u64 xp0 = reg.get<progression::Progression>(me) ? reg.get<progression::Progression>(me)->xp : 0;
         const glm::vec3 origin = pl.controller.state().position + glm::vec3(0.f, 1.3f, 0.f);
         const glm::vec3 aim = glm::normalize(glm::vec3(0.f, -0.35f, -1.f));
@@ -4483,6 +4494,9 @@ void testFollowUpThroughMelee() {
         if (const auto* se = reg.get<combat::StatusEffects>(t)) o.slowed = se->slowTime > 0.f;
         o.slain = reg.has<combat::Slain>(t);
         if (const auto* p = reg.get<progression::Progression>(me)) o.xp = p->xp - xp0;
+        if (auto* g = reg.get<combat::GuardState>(t)) o.guardHit = g->takeResult() != combat::GuardResult::None;
+        if (const auto* st = reg.get<ecs::Stamina>(t)) o.stamSpent = st->max - st->current;
+        if (const auto* se = reg.get<combat::StatusEffects>(t)) o.burning = se->burnTime > 0.f;
         return o;
     };
     const combat::Enchantment frost{ combat::EnchantmentId::Frost, 2 };
@@ -4490,8 +4504,8 @@ void testFollowUpThroughMelee() {
 
     // ---- 1. Парирование: один раз, и добавочного нет ----
     {
-        const Out plain = swing(combat::Enchantment{}, true, 400.f);
-        const Out cold  = swing(frost, true, 400.f);
+        const Out plain = swing(combat::Enchantment{}, PARRY, 400.f);
+        const Out cold  = swing(frost, PARRY, 400.f);
         std::snprintf(m, sizeof(m), "парировал: Резонанс защитника за простой меч %.0f, за «Мороз II» %.0f; "
                       "урон %.1f и %.1f", (double)plain.parryGain, (double)cold.parryGain,
                       (double)plain.dealt, (double)cold.dealt);
@@ -4502,11 +4516,31 @@ void testFollowUpThroughMelee() {
 
     // ---- 2. Добив добавочным — убийство бьющего ----
     {
-        const Out probe = swing(combat::Enchantment{}, false, 400.f);
-        const Out kill  = swing(bolt, false, probe.dealt + 0.5f);
+        const Out probe = swing(combat::Enchantment{}, NO_GUARD, 400.f);
+        const Out kill  = swing(bolt, NO_GUARD, probe.dealt + 0.5f);
         std::snprintf(m, sizeof(m), "основной снимает %.1f; у твари %.1f — добила «Молния», опыт +%llu",
                       (double)probe.dealt, (double)(probe.dealt + 0.5f), (unsigned long long)kill.xp);
         check(probe.dealt > 1.f && kill.slain && kill.xp > 0, m);
+    }
+
+    // ---- 3. Основной остановила неуязвимость — защиту решает добавочный ----
+    //
+    // Цель неуязвима после чужого удара и держит блок. Основной удар
+    // кончается на неуязвимости, до защиты; поджог «Огня» её проходит —
+    // и защиту решает сам, один раз: блок принят, выносливость
+    // списана (проверяющий, 1 ноября 2026; прежде добавочный минул
+    // защиту вовсе).
+    {
+        const combat::Enchantment fire{ combat::EnchantmentId::Fire, 2 };
+        const Out plain = swing(combat::Enchantment{}, BLOCK, 400.f, true);
+        const Out hot   = swing(fire, BLOCK, 400.f, true);
+        std::snprintf(m, sizeof(m), "неуязвимая под блоком: простой меч — защита %s, выносливость −%.1f; "
+                      "«Огонь II» — защита %s, выносливость −%.1f, горит %s",
+                      plain.guardHit ? "решена" : "не тронута", (double)plain.stamSpent,
+                      hot.guardHit ? "решена" : "не тронута", (double)hot.stamSpent, hot.burning ? "да" : "нет");
+        check(!plain.guardHit && plain.stamSpent == 0.f && plain.dealt == 0.f, m);
+        check(hot.guardHit && hot.stamSpent > 0.f && hot.burning,
+              "поджог «Огня» по неуязвимой цели под блоком решает защиту сам: блок принят, а горит она всё равно");
     }
     jobs::gJobs.stop();
 }
@@ -4825,4 +4859,56 @@ void testFinisherAndTalkSameTick() {
         }
     }
     jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+// Смерть ложится, а не встаёт (аудит AA-готовности, ART-003).
+//
+// Крен смерти убывал от полного к нулю: тварь падала за один кадр и
+// 1,6 с вставала, житель ещё и тонул стоя, а павший участник 2,5 с
+// паузы смерти стоял в позе покоя. Теперь крен растёт от нуля, тело
+// ложится и лежит; участнику позу ставит его счёт смертей.
+// ------------------------------------------------------------
+void testDeathPoseLiesDown() {
+    group("анимация: смерть — тело ложится и лежит");
+    char m[200];
+
+    auto rootRoll = [](const entity::Rig& rig, f32 death) {
+        anim::AnimState st;
+        st.death = death;
+        entity::Pose pose;
+        anim::poseFor(rig, pose, st);
+        f32 roll = 0.f;
+        for (u8 i = 0; i < rig.count && i < entity::MAX_PARTS; ++i)
+            if (rig.parts[i].parent < 0) roll = std::fabs(pose.euler[i].z);
+        return roll;
+    };
+    struct Who { const char* name; const entity::Rig* rig; };
+    const Who who[] = { { "волк", &mobs::rigFor(mobs::MOB_WOLF) },
+                        { "разбойник", &mobs::rigFor(mobs::MOB_BANDIT) },
+                        { "участник", &player::rig() } };
+    for (const Who& w : who) {
+        const f32 early = rootRoll(*w.rig, 0.05f), late = rootRoll(*w.rig, 1.5f);
+        bool rising = true;
+        f32 prev = 0.f;
+        for (f32 t = 0.01f; t < 3.f; t += 0.05f) {
+            const f32 r = rootRoll(*w.rig, t);
+            rising = rising && r + 1e-5f >= prev;
+            prev = r;
+        }
+        std::snprintf(m, sizeof(m), "%s: крен через 0,05 с — %.2f рад (< 0,2), через 1,5 с — %.2f (> 1,2), "
+                      "и не убывает", w.name, (double)early, (double)late);
+        check(early < 0.2f && late > 1.2f && rising, m);
+    }
+
+    // Павший участник лежит в чужих глазах: поза — по его счёту смертей.
+    const std::string r = readSource("app/src/main/cpp/src/render/npc_renderer.cpp");
+    const usize at = r.find("void NpcRenderer::appendPlayer(");
+    const usize pose = r.find("anim::poseFor(rg, pose, st);", at);
+    const usize death = r.find("st.death  = std::max(dc->fallenFor, 1e-3f);", at);
+    check(at != std::string::npos && death != std::string::npos && death < pose,
+          "павший участник — в позе смерти по секундам с гибели (ecs::DeathCount)");
+    const std::string pc = readSource("app/src/main/cpp/src/player/player.cpp");
+    check(pc.find("dc->fallenFor = DEATH_DELAY - deathTimer;") != std::string::npos,
+          "секунды с гибели считает пауза смерти участника");
 }

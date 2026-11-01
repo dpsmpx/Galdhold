@@ -247,12 +247,20 @@ constexpr f32 MENU_NIGHT_SHOW_TIME   = 0.30f;
 /// Игра: окно, кадр, ввод и интерфейс поверх сеанса мира. Состояние
 /// мира и конвейер такта — у game::WorldSession: тот же сеанс собирают
 /// проверки без окна (аудит AA-готовности, RC-01).
-struct Engine final : platform::App, game::WorldSession {
+struct Engine final : platform::App {
     /// Платформа даёт окно, службы, ассеты и звуковой вывод; живут они
     /// дольше игры.
     explicit Engine(const platform::Host& host)
         : window_(host.window), services_(host.services),
           assets_(host.assets), audioOut_(host.audio) {}
+
+    /// Сеанс мира — единственное поле мира у игры (аудит AA-готовности,
+    /// ARCH-004): реестр, чанки, спавнеры, правки, сутки, погода, огонь.
+    /// Новый мир и загрузка — новый сеанс (makeWorld), полная разборка
+    /// (shutdownAll) — тоже; прежний уходит целиком, и сбрасывать его
+    /// поштучно незачем. Дескрипторы и номера сущностей сеанса за его
+    /// пределами не хранить: новый реестр выдаёт их с нуля.
+    std::unique_ptr<game::WorldSession>    session_ = std::make_unique<game::WorldSession>();
 
     vk::Context                            vk;
     /// Программный предел частоты кадров (config::framePacing).
@@ -433,10 +441,6 @@ struct Engine final : platform::App, game::WorldSession {
     /// подбирается и без него.
     std::string externalDataPath;
 
-    /// Как игрок назвал текущий мир. Попадает в метаданные слота и
-    /// в имя выгруженного файла.
-    char worldName[world::WORLD_NAME_CAP] = {};
-
     /// Какой из выгруженных файлов возьмёт запасной путь загрузки.
     ///
     /// Нужен только там, где системного диалога нет вовсе.
@@ -454,11 +458,6 @@ struct Engine final : platform::App, game::WorldSession {
     i32 continueSlot = -1;
 
     glm::vec2 cameraYawPitch{ 0.f, -0.35f };
-    glm::vec3 playerSpawn{ 4.5f, 60.f, 4.5f };
-    /// Знак начала пути у точки появления (world/start_marker.h) — факт
-    /// мира: лежит сервисом реестра, полевой колодец из него берёт
-    /// каждый участник (Player::noticeWell).
-    world::StartMarker startMarker;
 
     u32 btnJump_    = 0;
     u32 btnDash_    = 0;
@@ -935,12 +934,12 @@ struct Engine final : platform::App, game::WorldSession {
             if (services_.desktop()) window_.setFullscreen(s.fullscreen);
 
             if (ui) ui->showFps = s.showFps;
-            if (world) world->setViewDistance(s.graphics.viewDistance);
+            if (session_->world) session_->world->setViewDistance(s.graphics.viewDistance);
             // Потолок памяти мира — вместе с дальностью: «Дальше предела»
             // поднимает его до предела по памяти устройства, выключил —
             // лишнее уходит выгрузкой по потолку, как всегда.
-            if (const i32 mb = s.graphics.worldMemoryMbNow(); world && mb > 0)
-                world->setMemoryBudget((usize)mb << 20);
+            if (const i32 mb = s.graphics.worldMemoryMbNow(); session_->world && mb > 0)
+                session_->world->setMemoryBudget((usize)mb << 20);
 
             // Режим показа — свойство цепочки, поэтому смена тумблера
             // пересоздаёт её. Context сам решит, когда: он поднимет
@@ -1121,9 +1120,9 @@ struct Engine final : platform::App, game::WorldSession {
             render->setTargetFps(pacing_.targetFps);
             applySurfaceGeometry();
             render->camera().setFog(140.f, 380.f);
-            render->camera().setSunDir(dayCycle.sunDirection());
-            render->camera().setSky(dayCycle.skyColor(), dayCycle.skyLight(),
-                                    dayCycle.timeOfDay());
+            render->camera().setSunDir(session_->dayCycle.sunDirection());
+            render->camera().setSky(session_->dayCycle.skyColor(), session_->dayCycle.skyLight(),
+                                    session_->dayCycle.timeOfDay());
 
             crash::step("снимок мира");
             // Подсистема снимка. Не встаёт — игра работает дальше: это
@@ -1143,11 +1142,11 @@ struct Engine final : platform::App, game::WorldSession {
             });
 
             player = std::make_unique<player::Player>();
-            player->init(registry, playerSpawn);
+            player->init(session_->registry, session_->playerSpawn);
             // Записки путника — книга-гайд, она же справка (ROADMAP 3.3.5):
             // в сумке каждого нового участника. Загруженное сохранение
             // заменит сумку и полку целиком (save_inventory, save_player).
-            books::giveGuide(registry, player->entity());
+            books::giveGuide(session_->registry, player->entity());
             // Дальность камеры — та, до которой игрок довёл щипком в
             // прошлый раз: это привычка руки, а не состояние мира.
             player->thirdPersonDistance =
@@ -1157,17 +1156,11 @@ struct Engine final : platform::App, game::WorldSession {
             // В сумке — только Записки путника: игра начинается с нуля.
             // Всё нужное добывается в мире — палки с кроны, кремень из
             // щебня, дальше по цепочке (crafting/recipe.cpp).
+            //
+            // Спавнеры этого мира завёл makeWorld на этапе «Мир» — вместе
+            // с сеансом; второй набор здесь заменял бы их молча.
 
-            spawner        = std::make_unique<mobs::Spawner>();
-            // Спавнер помнит побеждённых боссов — сюжет спрашивает его,
-            // жив ли ещё босс подземелья, куда он посылает (quests/story.cpp).
-            registry.setService<mobs::Spawner>(spawner.get());
-            wireBossWrath();
-            trapSpawner    = std::make_unique<hazards::TrapSpawner>();
-            registry.setService<settlement::Settlements>(nullptr);
-            npcSpawner     = std::make_unique<npc::NpcSpawner>();
-
-            done(ui::BootStage::Shaders, "шейдеры, игрок, спавнеры");
+            done(ui::BootStage::Shaders, "шейдеры, игрок");
             boot_ = Boot::Sounds;
             return;
 
@@ -1239,7 +1232,7 @@ struct Engine final : platform::App, game::WorldSession {
             initialized = true;
             updateRunning();
             running     = true;
-            LOGI("=== Galdhold готов (Phase 15). Spawn y=%.1f ===", playerSpawn.y);
+            LOGI("=== Galdhold готов (Phase 15). Spawn y=%.1f ===", session_->playerSpawn.y);
             // Метки времени GPU внутри прохода рендера стоят двух
             // миллисекунд на плиточном GPU и всё равно не делят кадр —
             // см. config::Settings::gpuPassTiming. По умолчанию их нет.
@@ -1274,14 +1267,14 @@ struct Engine final : platform::App, game::WorldSession {
                 if (cfg::settingsConst().renderPassSweep || cfg::settingsConst().graphicsLadderSweep) {
                     LOGW("заметность лестницы не начата: идёт развёртка цены");
                 } else {
-                    lookHome_ = player ? player->controller.state().position : playerSpawn;
+                    lookHome_ = player ? player->controller.state().position : session_->playerSpawn;
                     render->startLadderLook(LADDER_LOOK_SCENES);
                     LOGI("заметность лестницы: включена, снимки — в %s/ladder_look, выход по завершении: %s",
                          internalDataPath.c_str(), cfg::settingsConst().exitAfterSweep ? "да" : "нет");
                 }
             }
             LOGI("зерно мира: %llu, дальность %d чанков",
-                 (unsigned long long)worldSeed, world->viewDistance());
+                 (unsigned long long)session_->worldSeed, session_->world->viewDistance());
             boot_ = Boot::Off;
             // Развёртки меряют кадр игры: экран загрузки поверх него
             // испортил бы замер.
@@ -1340,8 +1333,8 @@ struct Engine final : platform::App, game::WorldSession {
         RangeProbeRun& p = *probe_;
         constexpr i32 SIDE = RangeProbeRun::SIDE;
         if (p.step == 0) {
-            p.origin = { (i32)std::floor(playerSpawn.x / (f32)world::CHUNK_SIZE) - 1,
-                         (i32)std::floor(playerSpawn.z / (f32)world::CHUNK_SIZE) - 1 };
+            p.origin = { (i32)std::floor(session_->playerSpawn.x / (f32)world::CHUNK_SIZE) - 1,
+                         (i32)std::floor(session_->playerSpawn.z / (f32)world::CHUNK_SIZE) - 1 };
             p.chunks.resize((usize)(SIDE * SIDE));
         }
         if (p.step < SIDE * SIDE) {
@@ -1352,7 +1345,7 @@ struct Engine final : platform::App, game::WorldSession {
             c->coord = { p.origin.x + x, 0, p.origin.z + z };
             const f64 t0 = dbg::now();
             c->draft();   // как задача мира: черновик, генерация, слои
-            world->source().generate(*c);
+            session_->world->source().generate(*c);
             c->pack();
             p.genMs.push_back((dbg::now() - t0) * 1000.0);
             p.chunks[(usize)p.step] = std::move(c);
@@ -1416,7 +1409,7 @@ struct Engine final : platform::App, game::WorldSession {
         st.graphics.worldMemoryFarMb = (i32)((v.farBudget + (1ull << 20) - 1) >> 20);
         st.clamp();
         st.save(settingsPath);
-        if (world) world->setMemoryBudget((usize)st.graphics.worldMemoryMbNow() << 20);
+        if (session_->world) session_->world->setMemoryBudget((usize)st.graphics.worldMemoryMbNow() << 20);
         LOGI("замер дальности: чанк %.1f мс (генерация %.1f, меш %.1f), потоков %u, "
              "меш %.0f КБ; память %lld из %lld МБ — по памяти %d, по подгрузке %d, "
              "предел %d чанков, потолок мира %d МБ; только по памяти — %d чанков, %d МБ",
@@ -1430,8 +1423,8 @@ struct Engine final : platform::App, game::WorldSession {
     /// вокруг p, у которых уже есть данные. Её показывают и индикатор
     /// подгрузки в игре, и экран загрузки.
     f32 nearChunksReady(const glm::vec3& p) const {
-        if (!world) return 1.f;
-        const i32 r = std::min(4, world->viewDistance());
+        if (!session_->world) return 1.f;
+        const i32 r = std::min(4, session_->world->viewDistance());
         const i32 pcx = (i32)std::floor(p.x / (f32)world::CHUNK_SIZE);
         const i32 pcz = (i32)std::floor(p.z / (f32)world::CHUNK_SIZE);
         u32 total = 0, ready = 0;
@@ -1439,7 +1432,7 @@ struct Engine final : platform::App, game::WorldSession {
             for (i32 dx = -r; dx <= r; ++dx) {
                 if (dx*dx + dz*dz > r*r) continue;
                 ++total;
-                auto c = world->findChunk(pcx + dx, pcz + dz);
+                auto c = session_->world->findChunk(pcx + dx, pcz + dz);
                 if (c && c->generated.load(std::memory_order_acquire)) ++ready;
             }
         }
@@ -1458,7 +1451,7 @@ struct Engine final : platform::App, game::WorldSession {
             surroundPoll_ += dt;
             // Четыре раза в секунду, как индикатор подгрузки в игре:
             // поиски чанков мешают тем, кто их сейчас генерирует.
-            if (surroundPoll_ >= 0.25f && world && player) {
+            if (surroundPoll_ >= 0.25f && session_->world && player) {
                 surroundPoll_ = 0.f;
                 ls.setProgress(ui::BootStage::Surroundings,
                                nearChunksReady(player->controller.state().position));
@@ -1484,7 +1477,7 @@ struct Engine final : platform::App, game::WorldSession {
     /// уже после создания мира (например, на неудаче рендера), и
     /// тогда мир доживал до деструктора Engine, то есть до момента,
     /// когда ждать уже некого.
-    void releaseWorld() { world.reset(); }
+    void releaseWorld() { session_->world.reset(); }
 
     // ============================================================
     // Жизненный цикл окна
@@ -1506,7 +1499,7 @@ struct Engine final : platform::App, game::WorldSession {
     /// Уход из игры — общее у сворачивания и выхода: мир в свой слот,
     /// превью, настройки, журнал в буфер обмена.
     void leaveWindow() {
-        const bool inGame = initialized && player && world &&
+        const bool inGame = initialized && player && session_->world &&
                             !(ui && ui->atMainMenu);
         if (inGame) {
             // Только из игры. В главном меню мир уже сохранён —
@@ -1655,14 +1648,6 @@ struct Engine final : platform::App, game::WorldSession {
             render->shutdown();
             render.reset();
         }
-        // Поселения спавнера — служба реестра (trade::marketOf): снять
-        // до того, как они умрут.
-        registry.setService<settlement::Settlements>(nullptr);
-        registry.setService<mobs::Spawner>(nullptr);
-        registry.setService<world::StartMarker>(nullptr);
-        npcSpawner.reset();
-        spawner.reset();
-        trapSpawner.reset();
         // У UiSystem нет деструктора, освобождающего ресурсы Vulkan:
         // атлас шрифта, его память и сэмплер, пул дескрипторов,
         // конвейер, модули шейдеров и вершинные буферы кадров жили до
@@ -1670,13 +1655,14 @@ struct Engine final : platform::App, game::WorldSession {
         // раз — и всё это накапливалось в видеопамяти.
         if (ui) ui->destroy();
         ui.reset();
+        // Сеанс мира уходит целиком (ARCH-004): при возвращении окна мир,
+        // игрок и все жители строятся заново из сохранения, и оставленное
+        // здесь стояло бы вторым набором. Участник держит реестр сеанса —
+        // уходит раньше него.
+        overlayPlayer_ = nullptr;
+        overlayWorld_  = nullptr;
         player.reset();
-        world.reset();
-        // Сущности этого сеанса уходят вместе с игроком и спавнерами:
-        // при возвращении окна мир, игрок и все жители строятся заново
-        // из сохранения, и оставленные здесь стояли бы вторым набором.
-        registry.clear();
-        spatialHash.invalidate();   // держал дескрипторы только что убитых
+        session_ = std::make_unique<game::WorldSession>();
         // Кнопки заведёт setupButtons() при следующем окне.
         touch.clearButtons();
         for (u32& id : buttonIds_) id = 0;
@@ -1702,8 +1688,8 @@ struct Engine final : platform::App, game::WorldSession {
         // Меши старого мира лежат в видеопамяти и к новому рельефу
         // отношения не имеют. Забыть их обязан рендер, и поимённо —
         // иначе по тем же координатам покажется прежняя земля.
-        if (world && render)
-            for (const auto& c : world->loadedCoords()) render->forgetChunk(c);
+        if (session_->world && render)
+            for (const auto& c : session_->world->loadedCoords()) render->forgetChunk(c);
 
         // Мобы, жители, лут и снаряды принадлежали ТОМУ миру, а сумка,
         // уровень, навыки, способности, задания и репутация — ТОМУ
@@ -1712,40 +1698,55 @@ struct Engine final : platform::App, game::WorldSession {
         // заново. Участник заводится ниже, в точке появления этого мира;
         // загрузка сейва с другим зерном идёт этой же дорогой, и
         // участник из сейва ложится уже на нового (saveMgr.apply).
-        // Дальность камеры — привычка руки, а не мира: она остаётся.
+        // Дальность и вид камеры (от первого или третьего лица) —
+        // привычка руки, а не мира: они остаются, в том числе при
+        // откате «к последнему сохранению».
         const bool hadPlayer = player != nullptr;
         const f32  camDist   = hadPlayer ? player->thirdPersonDistance : 0.f;
-        registry.clear();
-        spatialHash.invalidate();   // держал дескрипторы только что убитых
-        firstStepsDone_ = false;
+        const player::CameraMode camMode =
+            hadPlayer ? player->cameraMode : player::CameraMode::ThirdPerson;
 
-        worldSeed = seed;
-        world = std::make_unique<world::ChunkManager>(
+        // Прежний мир уходит целиком — новым сеансом (аудит AA-готовности,
+        // ARCH-004): реестр со всеми сущностями, чанки, спавнеры, правки,
+        // тайники, сутки, погода, огонь, первая цель. Поштучный сброс
+        // забывал то, что появлялось позже списка (SAVE-001). Участник
+        // держит реестр прежнего сеанса — уходит раньше него; интерфейс
+        // и кадр больше не смотрят в прежний мир. Команды и действия,
+        // набранные в прежнем мире, к новому отношения не имеют.
+        overlayPlayer_ = nullptr;
+        overlayWorld_  = nullptr;
+        player.reset();
+        session_ = std::make_unique<game::WorldSession>();
+        // Такты прежнего мира — тоже: часы такта, очереди команд и
+        // прошлые положения сбросит первый кадр нового (simSettled_), а
+        // камера не смешает место прежнего героя с новым.
+        simSettled_ = false;
+        autosaveTimer = 0.f;
+        // Номера сущностей прежнего сеанса за его пределами не живут:
+        // новый реестр выдаёт их с нуля, и прежний номер торговца указал
+        // бы на чужую сущность.
+        if (ui) ui->tradeCtx.traderEntity = 0;
+
+        session_->worldSeed = seed;
+        session_->world = std::make_unique<world::ChunkManager>(
             seed, cfg::settingsConst().graphics.viewDistance);
         // Потолок памяти мира — по мини-замеру первого запуска: ровно
         // под предел ползунка дальности этого устройства (при «Дальше
         // предела» — под предел по памяти; дальше следит update).
         if (const i32 mb = cfg::settingsConst().graphics.worldMemoryMbNow(); mb > 0)
-            world->setMemoryBudget((usize)mb << 20);
+            session_->world->setMemoryBudget((usize)mb << 20);
         // Правки игрока — и записываются, и накладываются на каждый
         // строящийся чанк: ушедший из памяти и построенный заново чанк
         // обязан вернуться с ними, а не таким, каким его сделал мир.
-        worldDelta.attach(*world);
+        session_->worldDelta.attach(*session_->world);
 
-        // Всё, что помнит про прошлый мир: изменённые блоки, вскрытые
-        // тайники, время суток и спавнеры со своим «здесь уже было».
-        worldDelta.clearAll();
-        treasures      = hazards::TreasureKeeper{};
-        dayCycle       = world::DayCycle{};
-        playtime.set(0);
-        spawner        = std::make_unique<mobs::Spawner>();
+        session_->spawner        = std::make_unique<mobs::Spawner>();
         // Спавнер помнит побеждённых боссов — сюжет спрашивает его,
         // жив ли ещё босс подземелья, куда он посылает (quests/story.cpp).
-        registry.setService<mobs::Spawner>(spawner.get());
+        session_->registry.setService<mobs::Spawner>(session_->spawner.get());
         wireBossWrath();
-        trapSpawner    = std::make_unique<hazards::TrapSpawner>();
-        registry.setService<settlement::Settlements>(nullptr);
-        npcSpawner     = std::make_unique<npc::NpcSpawner>();
+        session_->trapSpawner    = std::make_unique<hazards::TrapSpawner>();
+        session_->npcSpawner     = std::make_unique<npc::NpcSpawner>();
 
         // Где появиться — не «в точке (4,4)»: там с равным успехом
         // море, обрыв или чужая стена. Перебор области сто на сто
@@ -1757,49 +1758,49 @@ struct Engine final : platform::App, game::WorldSession {
         // Знак начала пути — после точки и вокруг неё, правкой мира:
         // проверка точки его не видит, и она та же, что без знака.
         // Чанков мира ещё нет, правки лягут на них при постройке.
-        world::SpawnVoxelProbe probe(world->generator(), seed);
+        world::SpawnVoxelProbe probe(session_->world->generator(), seed);
         {
-            world::StartPoint sp = world::startPointOf(world->generator(), seed, probe);
-            playerSpawn = sp.spawn;
-            startMarker = std::move(sp.marker);
+            world::StartPoint sp = world::startPointOf(session_->world->generator(), seed, probe);
+            session_->playerSpawn = sp.spawn;
+            session_->startMarker = std::move(sp.marker);
         }
-        for (const world::MarkerBlock& b : startMarker.blocks)
-            worldDelta.recordBlock(b.x, b.y, b.z, b.block, b.was);
-        registry.setService<world::StartMarker>(&startMarker);
+        for (const world::MarkerBlock& b : session_->startMarker.blocks)
+            session_->worldDelta.recordBlock(b.x, b.y, b.z, b.block, b.was);
+        session_->registry.setService<world::StartMarker>(&session_->startMarker);
         // Новый участник — тем же путём, что при первом запуске: точка
         // возвращения, счёт смертей, сумка и всё остальное — с нуля.
         if (hadPlayer) {
             player = std::make_unique<player::Player>();
-            player->init(registry, playerSpawn);
+            player->init(session_->registry, session_->playerSpawn);
             // С Записками путника, как при первом запуске (ROADMAP 3.3.5).
-            books::giveGuide(registry, player->entity());
+            books::giveGuide(session_->registry, player->entity());
             player->thirdPersonDistance = camDist;
+            player->cameraMode = camMode;
         }
 
         // Погода у нового мира своя, и догоняется она сразу: плавный
         // переход от погоды ПРОШЛОГО мира не имел бы смысла.
-        weather.init(seed);
-        weather.snap(world->generator(), playerSpawn, dayCycle.worldSeconds());
+        session_->weather.init(seed);
+        session_->weather.snap(session_->world->generator(), session_->playerSpawn, session_->dayCycle.worldSeconds());
         precip.reset();
         world::particles().reset();
-        world::fires().reset();
 
         // Имя по умолчанию — чтобы мир было чем назвать в списке.
         // Игрок переименует его на экране создания, если захочет.
-        world::defaultWorldName(worldName, sizeof(worldName), seed);
+        world::defaultWorldName(session_->worldName, sizeof(session_->worldName), seed);
         if (ui) {
             ui->currentWorldSeed = seed;
-            ui->currentWorldName = worldName;
+            ui->currentWorldName = session_->worldName;
         }
 
         LOGI("мир: зерно %llu, появление (%.1f, %.1f, %.1f), "
              "построено чанков для проверки места: %u",
-             (unsigned long long)seed, (double)playerSpawn.x,
-             (double)playerSpawn.y, (double)playerSpawn.z,
+             (unsigned long long)seed, (double)session_->playerSpawn.x,
+             (double)session_->playerSpawn.y, (double)session_->playerSpawn.z,
              probe.chunksBuilt());
         LOGI("знак начала пути: %s — (%d, %d, %d), блоков %u",
-             world::startMarkerKindName(startMarker.kind), startMarker.at.x,
-             startMarker.at.y, startMarker.at.z, (u32)startMarker.blocks.size());
+             world::startMarkerKindName(session_->startMarker.kind), session_->startMarker.at.x,
+             session_->startMarker.at.y, session_->startMarker.at.z, (u32)session_->startMarker.blocks.size());
         // Срез у начала пути — в журнал: где что стоит, по нему
         // разбирают «глава не выдалась» и «башни не видно».
         {
@@ -1831,16 +1832,16 @@ struct Engine final : platform::App, game::WorldSession {
         makeWorld(seed);
 
         if (!name.empty())
-            std::snprintf(worldName, sizeof(worldName), "%s", name.c_str());
+            std::snprintf(session_->worldName, sizeof(session_->worldName), "%s", name.c_str());
         else
-            world::defaultWorldName(worldName, sizeof(worldName), seed);
+            world::defaultWorldName(session_->worldName, sizeof(session_->worldName), seed);
 
         setHome({ true, profile, slot });
         saveWorld();
 
         if (ui) {
             ui->currentWorldSeed = seed;
-            ui->currentWorldName = worldName;
+            ui->currentWorldName = session_->worldName;
             ui->enterGame();
             ui->notify(cfg::T(cfg::StrKey::Notif_WorldCreated),
                        ui::theme::NoticeKind::Good);
@@ -1928,7 +1929,7 @@ struct Engine final : platform::App, game::WorldSession {
 
     /// Положить выбранный файл в слот и сказать об этом игроку.
     void applyImport(const std::string& file, u32 p, u32 s) {
-        const auto st = save::importSlot(file, saveMgr.slots().slot(p, s));
+        const auto st = save::importSlot(file, saveMgr.slots().slot(p, s), save::SAVE_VERSION);
         // Загруженный файл лёг в слот открытого мира — слот теперь
         // чужой, и следующее сохранение не должно его затереть.
         if (st == save::TransferStatus::Ok && home_.valid &&
@@ -1947,14 +1948,14 @@ struct Engine final : platform::App, game::WorldSession {
     }
 
     void doSave(u32 profile, u32 slot) {
-        if (!player || !world || !npcSpawner || lookSession_) return;
+        if (!player || !session_->world || !session_->npcSpawner || lookSession_) return;
         dbg::Scope saveScope(dbg::SaveMs);
         auto sl = saveMgr.slots().slot(profile, slot);
 
-        auto st = saveMgr.save(sl, *world, registry,
-                               player->entity(), worldDelta,
-                               worldSeed, playtime.seconds(), dayCycle,
-                               *npcSpawner, treasures, worldName, spawner.get());
+        auto st = saveMgr.save(sl, *session_->world, session_->registry,
+                               player->entity(), session_->worldDelta,
+                               session_->worldSeed, session_->playtime.seconds(), session_->dayCycle,
+                               *session_->npcSpawner, session_->treasures, session_->worldName, session_->spawner.get());
 
         if (st == save::SaveStatus::Ok) {
             lastSaveProfile = profile;
@@ -1968,7 +1969,7 @@ struct Engine final : platform::App, game::WorldSession {
                 // не говорило ничего (И9).
                 char buf[96];
                 std::snprintf(buf, sizeof(buf), "%s: %s",
-                              cfg::T(cfg::StrKey::Notif_Saved), worldName);
+                              cfg::T(cfg::StrKey::Notif_Saved), session_->worldName);
                 ui->setStatus(buf);
             }
             refreshSlots();
@@ -1981,7 +1982,7 @@ struct Engine final : platform::App, game::WorldSession {
     }
 
     void doLoad(u32 profile, u32 slot) {
-        if (!player || !world || !npcSpawner) return;
+        if (!player || !session_->world || !session_->npcSpawner) return;
         auto sl = saveMgr.slots().slot(profile, slot);
 
         // Сначала — всё сохранение с диска, разобранное в черновик.
@@ -2004,40 +2005,67 @@ struct Engine final : platform::App, game::WorldSession {
         // константой, этого не случалось никогда; со случайным зерном
         // при запуске не грузился бы ни один сейв. Поэтому мир
         // перестраивается под сейв — уже прочитанный и проверенный.
-        if (meta.seed != worldSeed) makeWorld(meta.seed);
+        //
+        // И того же зерна — тоже (аудит AA-готовности, SAVE-001, WRT-001):
+        // откат «к последнему сохранению» и открытие текущего мира из
+        // списка ложились на живое состояние — задания-сироты, смерть
+        // умирающего жителя в загруженных записях, твари, огонь и
+        // снаряды, флаги смерти героя, чанки с правками брошенной ветки.
+        // Одна дорога: новый сеанс (makeWorld), и сохранение ложится на
+        // него, как в свежем процессе. Свежий сеанс того же зерна — без
+        // такта и без наложенного (только что построенный при запуске) —
+        // второй раз не строится.
+        if (meta.seed != session_->worldSeed || !session_->fresh) makeWorld(meta.seed);
+        // Наложенное сохранение — уже не свежий мир, даже без единого
+        // такта: из главного меню (там тактов нет) тот же мир открывают
+        // второй раз, и второе наложение легло бы поверх первого.
+        session_->fresh = false;
 
-        u64 loadedSeed = worldSeed;
+        u64 loadedSeed = session_->worldSeed;
         u32 loadedPlaytime = 0;
 
-        auto st = saveMgr.apply(loaded, *world, registry, player->entity(),
-                                worldDelta, &loadedSeed, &loadedPlaytime,
-                                &dayCycle, *npcSpawner, treasures, spawner.get());
+        auto st = saveMgr.apply(loaded, *session_->world, session_->registry, player->entity(),
+                                session_->worldDelta, &loadedSeed, &loadedPlaytime,
+                                &session_->dayCycle, *session_->npcSpawner, session_->treasures, session_->spawner.get());
 
         if (st == save::SaveStatus::Ok) {
-            worldSeed = loadedSeed;
-            playtime.set(loadedPlaytime);
+            session_->worldSeed = loadedSeed;
+            session_->playtime.set(loadedPlaytime);
             // Имя мира живёт в метаданных слота: мир, открытый из
             // списка, обязан и называться так же, как в списке.
             if (meta.worldName[0] != '\0')
-                std::snprintf(worldName, sizeof(worldName), "%s", meta.worldName);
+                std::snprintf(session_->worldName, sizeof(session_->worldName), "%s", meta.worldName);
             if (ui) {
-                ui->currentWorldSeed = worldSeed;
-                ui->currentWorldName = worldName;
+                ui->currentWorldSeed = session_->worldSeed;
+                ui->currentWorldName = session_->worldName;
             }
             lastSaveProfile = profile;
             lastSaveSlot    = slot;
             setHome({ true, profile, slot });
             rememberWorld(profile, slot);
+            // Открыто прошлое поколение: последнее сохранение повреждено
+            // (SAVE-004). Оно становится текущим — следующая запись ляжет
+            // поверх целого мира, — и игрок знает, что потерял минуты.
+            if (loaded.previous) {
+                if (!saveMgr.promotePrevious(sl))
+                    LOGW("мир П%u С%u: прошлое поколение не стало текущим", profile + 1, slot + 1);
+                if (ui) ui->notify(cfg::T(cfg::StrKey::Save_LoadPrevious), ui::theme::NoticeKind::Danger);
+            }
 
-            if (auto* tf = registry.get<ecs::Transform>(player->entity())) {
+            if (auto* tf = session_->registry.get<ecs::Transform>(player->entity())) {
                 player->controller.setPosition(tf->position);
             }
+            // Смерть прошлой жизни не переживает загрузку: павший в
+            // последнем такте перед ней встаёт тем, что в сохранении, а
+            // записанный в паузе смерти — вернувшимся, у точки
+            // возвращения (SAVE-006). До погоды: она — по месту героя.
+            player->clearDeathState(*session_->world);
             // Время в загруженном мире другое, а погода считается от
             // него: без этого первые полминуты в мире стояла бы погода
             // того момента, когда сейв открывали.
-            weather.snap(world->generator(),
+            session_->weather.snap(session_->world->generator(),
                          player->controller.state().position,
-                         dayCycle.worldSeconds());
+                         session_->dayCycle.worldSeconds());
 
             // Загруженная репутация — не событие: объявлять смену тира
             // за прошлую жизнь незачем.
@@ -2045,13 +2073,10 @@ struct Engine final : platform::App, game::WorldSession {
             // Здоровье из сейва — тоже не событие: трясти камеру за
             // урон прошлой жизни незачем.
             player->resyncImpactBaseline();
-            // И смерть прошлой жизни не переживает загрузку: павший в
-            // последнем такте перед ней встаёт тем, что в сохранении.
-            player->clearDeathState();
             if (ui) {
                 char buf[96];
                 std::snprintf(buf, sizeof(buf), "%s: %s",
-                              cfg::T(cfg::StrKey::Notif_Loaded), worldName);
+                              cfg::T(cfg::StrKey::Notif_Loaded), session_->worldName);
                 ui->setStatus(buf);
                 ui->setDialogueActive(false);
                 // Открытый мир — это вход в игру, откуда бы его ни
@@ -2131,11 +2156,11 @@ struct Engine final : platform::App, game::WorldSession {
 
     /// Шаг снимка. Зовётся раз в кадр, пока открыт его экран.
     void tickIso() {
-        if (!isoReady_ || !ui || !world) return;
+        if (!isoReady_ || !ui || !session_->world) return;
         if (ui->screen != ui::Screen::IsoSnapshot) return;
 
         const render::IsoStage before = isoSnap.stage();
-        isoSnap.step(*world);
+        isoSnap.step(*session_->world);
 
         ui->iso.stage    = (u8)isoSnap.stage();
         ui->iso.error    = (u8)isoSnap.error();
@@ -2210,10 +2235,10 @@ struct Engine final : platform::App, game::WorldSession {
 
         // ---- Нужен новый расчёт? ----
         const bool stale = !genDone_ || genDone_->scale != scale ||
-                           genDone_->seed != worldSeed || v.recenter != genRecenterSeen_;
+                           genDone_->seed != session_->worldSeed || v.recenter != genRecenterSeen_;
         if (stale && !genJob_ && jobs::gJobs.running()) {
             auto job = std::make_shared<GenLayerJob>();
-            job->seed = worldSeed;
+            job->seed = session_->worldSeed;
             job->cx = (i32)std::floor(at.x);
             job->cz = (i32)std::floor(at.z);
             job->px = GEN_LAYER_PX;
@@ -2308,7 +2333,7 @@ struct Engine final : platform::App, game::WorldSession {
     void refreshSlots() {
         if (!ui) return;
         ui->refreshSlotMeta(saveMgr.slots());
-        std::vector<u64> keep{ worldSeed };
+        std::vector<u64> keep{ session_->worldSeed };
         for (const auto& row : ui->slotMeta)
             for (const auto& m : row)
                 if (m.exists) keep.push_back(m.seed);
@@ -2322,7 +2347,7 @@ struct Engine final : platform::App, game::WorldSession {
     /// Зовётся при выгрузке мира и доводит снимок до конца сразу:
     /// кадров после этого не будет (см. IsoSnapshot::runNow).
     bool renderWorldPreview() {
-        if (!isoReady_ || !world || !player || worldSeed == 0) return false;
+        if (!isoReady_ || !session_->world || !player || session_->worldSeed == 0) return false;
         const auto t0 = std::chrono::steady_clock::now();
 
         render::IsoRequest req;
@@ -2337,12 +2362,12 @@ struct Engine final : platform::App, game::WorldSession {
         isoCapturing_ = false;
         if (ui) { ui->iso.capturing = false; ui->iso.stage = 0; }
 
-        if (!isoSnap.runNow(req, *world, WORLD_PREVIEW_MAX_SEC)) {
+        if (!isoSnap.runNow(req, *session_->world, WORLD_PREVIEW_MAX_SEC)) {
             LOGW("превью мира не снято (ошибка %d)", (int)isoSnap.error());
             return false;
         }
         const std::string path =
-            save::worldPreviewPath(saveMgr.slots().savesDir(), worldSeed);
+            save::worldPreviewPath(saveMgr.slots().savesDir(), session_->worldSeed);
         const bool ok = render::writePngFile(path.c_str(),
                                              isoSnap.pixels().data(),
                                              isoSnap.width(), isoSnap.height());
@@ -2406,7 +2431,7 @@ struct Engine final : platform::App, game::WorldSession {
         ui->enterMainMenu();
         // Меню смотрит на мир в то же время суток, что и игрок, — но
         // своими часами: игровые в меню стоят.
-        menuDay_ = dayCycle;
+        menuDay_ = session_->dayCycle;
         if (menuDay_.isNight())
             menuDay_.reset(MENU_NIGHT_SHOW_TIME,
                            menuDay_.day() + (menuDay_.timeOfDay() >= 0.5f ? 1u : 0u));
@@ -2422,15 +2447,15 @@ struct Engine final : platform::App, game::WorldSession {
         if (!ui) return;
         ui->enterGame();
         // Погода в меню шла по часам меню; в игре — по игровым.
-        if (world && player)
-            weather.snap(world->generator(), player->controller.state().position,
-                         dayCycle.worldSeconds());
+        if (session_->world && player)
+            session_->weather.snap(session_->world->generator(), player->controller.state().position,
+                         session_->dayCycle.worldSeconds());
         touch.cancelAll();
     }
 
     /// Пауза → главное меню: сохранить, снять превью, выйти.
     void exitToMenu() {
-        if (!ui || !player || !world) return;
+        if (!ui || !player || !session_->world) return;
         saveWorld();
         renderWorldPreview();
         enterMainMenu();
@@ -2460,7 +2485,7 @@ struct Engine final : platform::App, game::WorldSession {
         // по руке («Первые пять минут»).
         controls::PadNeeds needs;
         if (player) {
-            if (const auto* ab = registry.get<progression::Abilities>(player->entity()))
+            if (const auto* ab = session_->registry.get<progression::Abilities>(player->entity()))
                 needs.abilities = ab->known;
             needs.blockInHand = player->selectedBlock() != 0;
             if (const auto* inv = player->inventory()) {
@@ -2616,18 +2641,18 @@ struct Engine final : platform::App, game::WorldSession {
         menuDay_.tick(dt);
         const glm::vec3 focus = player->controller.state().position;
 
-        weather.update(world->generator(), focus, menuDay_.worldSeconds(),
+        session_->weather.update(session_->world->generator(), focus, menuDay_.worldSeconds(),
                        menuDay_.sunElevation(), dt);
         const glm::vec3 eye = render->camera().position();
         precip.setDensity(render::particleBudget(
             effectiveGraphics().particles).precipDensity);
-        precip.update(*world, eye, weather.precip(), weather.snowMix(),
-                      weather.wind(), dt);
-        world::chimneySmoke(*world, eye, dt);
-        world::particles().update(*world, eye, dt);
-        audio::events().setRain(weather.precip() * (1.f - weather.snowMix()));
+        precip.update(*session_->world, eye, session_->weather.precip(), session_->weather.snowMix(),
+                      session_->weather.wind(), dt);
+        world::chimneySmoke(*session_->world, eye, dt);
+        world::particles().update(*session_->world, eye, dt);
+        audio::events().setRain(session_->weather.precip() * (1.f - session_->weather.snowMix()));
 
-        world->update(focus);
+        session_->world->update(focus);
 
         // ---- Облёт ----
         menuYaw_ = std::remainder(menuYaw_ + dt * MENU_ORBIT_RAD_PER_SEC,
@@ -2642,10 +2667,10 @@ struct Engine final : platform::App, game::WorldSession {
         cam.setYawPitch(menuYaw_, MENU_ORBIT_PITCH);
         cam.setSunDir(menuDay_.sunDirection());
         cam.setSky(menuDay_.skyColor(), menuDay_.skyLight(), menuDay_.timeOfDay());
-        cam.setWeather(weather.cloud(), weather.precip(), weather.rainbow(),
-                       weather.snowMix(), weather.wind());
-        cam.setWorldSeed(worldSeed);
-        cam.followTarget(*world, cam.forward());
+        cam.setWeather(session_->weather.cloud(), session_->weather.precip(), session_->weather.rainbow(),
+                       session_->weather.snowMix(), session_->weather.wind());
+        cam.setWorldSeed(session_->worldSeed);
+        cam.followTarget(*session_->world, cam.forward());
 
         {
             audio::AudioListener listener;
@@ -2766,13 +2791,13 @@ struct Engine final : platform::App, game::WorldSession {
     /// правки игрока живут в save::WorldDeltaStore и лягут на чанки,
     /// когда меню построит их заново.
     void startPresentation() {
-        if (world) {
-            const auto coords = world->loadedCoords();
+        if (session_->world) {
+            const auto coords = session_->world->loadedCoords();
             for (const auto& c : coords) render->forgetChunk(c);
-            world->removeChunks(coords);
+            session_->world->removeChunks(coords);
         }
+        // Огонь — у сеанса мира игрока, ролик его не гасит (ARCH-004).
         world::particles().reset();
-        world::fires().reset();
         precip.reset();
         render->invalidateLights();
         presentation_ = std::make_unique<present::Presentation>(
@@ -2793,12 +2818,11 @@ struct Engine final : platform::App, game::WorldSession {
         });
         presentation_.reset();
         world::particles().reset();
-        world::fires().reset();
         precip.reset();
         render->invalidateLights();
         render->camera().setCinematic(false);
-        if (world && player)
-            weather.snap(world->generator(), player->controller.state().position,
+        if (session_->world && player)
+            session_->weather.snap(session_->world->generator(), player->controller.state().position,
                          menuDay_.worldSeconds());
         touch.cancelAll();
         LOGI("презентация закрыта");
@@ -2941,7 +2965,7 @@ struct Engine final : platform::App, game::WorldSession {
         chasing = attacking = 0;
         if (!player) return;
         const glm::vec3 ppos = player->controller.state().position;
-        auto& reg = const_cast<ecs::Registry&>(registry);
+        auto& reg = const_cast<ecs::Registry&>(session_->registry);
         auto& pool = reg.pool<ecs::AIAgent>();
         for (usize i = 0; i < pool.size(); ++i) {
             const auto& agent = pool.at((u32)i);
@@ -2963,7 +2987,7 @@ struct Engine final : platform::App, game::WorldSession {
     bool bossFightNearby() const {
         if (!player) return false;
         const glm::vec3 ppos = player->controller.state().position;
-        auto& reg = const_cast<ecs::Registry&>(registry);
+        auto& reg = const_cast<ecs::Registry&>(session_->registry);
         auto& pool = reg.pool<mobs::BossFight>();
         for (usize i = 0; i < pool.size(); ++i) {
             const ecs::Entity e = pool.entityAt((u32)i);
@@ -2983,8 +3007,8 @@ struct Engine final : platform::App, game::WorldSession {
     /// или под крышей дерева-подземелья и замка — они стоят над землёй.
     /// Под любой другой крышей — дом, башня, навес — нет.
     bool isUnderground(const glm::vec3& pos) const {
-        if (!world) return false;
-        return world->underground(pos) || (world->roofed(pos) && world->insideHallBuilding(pos));
+        if (!session_->world) return false;
+        return session_->world->underground(pos) || (session_->world->roofed(pos) && session_->world->insideHallBuilding(pos));
     }
 
     /// Переносит геометрию поверхности в камеру и интерфейс.
@@ -3030,7 +3054,7 @@ struct Engine final : platform::App, game::WorldSession {
     }
 
     void update(f32 dt, f32 timeSec) {
-        if (!player || !world || !render) return;
+        if (!player || !session_->world || !render) return;
         // Вне игры тактов нет — рисуется всё там, где стоит.
         drawAlpha_ = 1.f;
 
@@ -3057,12 +3081,12 @@ struct Engine final : platform::App, game::WorldSession {
             commands_.clear();
             screenActions_.clear();
             pendingActions_.clear();
-            ecs::rememberPositions(registry);
+            ecs::rememberPositions(session_->registry);
             prevPlayerPos_ = player->controller.state().position;
         }
 
         // Время в мире — в паузу, к статистике.
-        if (ui) ui->worldPlaytimeSec = playtime.seconds();
+        if (ui) ui->worldPlaytimeSec = session_->playtime.seconds();
 
         // Выбранный в системном диалоге файл приходит из потока Java
         // и ждёт, пока его заберут. Забираем здесь: игровой цикл —
@@ -3106,9 +3130,9 @@ struct Engine final : platform::App, game::WorldSession {
             if (act == npc::DialogueAction::OpenTrade) {
                 // Прилавок — с личным запасом жителя (3.2.9): он
                 // меняется, поэтому собирается при каждом открытии.
-                const ecs::Entity who = registry.fromId(dlg->npcEntity);
-                if (const auto* tag = registry.get<npc::NpcTag>(who))
-                    trade::prepareCounter(registry, who, tag->home, tag->persistKey);
+                const ecs::Entity who = session_->registry.fromId(dlg->npcEntity);
+                if (const auto* tag = session_->registry.get<npc::NpcTag>(who))
+                    trade::prepareCounter(session_->registry, who, tag->home, tag->persistKey);
                 ui->openTrade(dlg->npcEntity);
             } else if (act == npc::DialogueAction::OpenCraft) {
                 // Кузнец работает как переносная мастерская: свой
@@ -3201,7 +3225,7 @@ struct Engine final : platform::App, game::WorldSession {
         });
 
         // Мир — одним конвейером с проверками (game::WorldSession).
-        WorldSession::tick(tick, dt, tickWho_, tickReport_);
+        session_->tick(tick, dt, tickWho_, tickReport_);
         reportTick(tickReport_);
 
         // Нажатие достаётся одному такту: на медленном кадре их
@@ -3224,17 +3248,17 @@ struct Engine final : platform::App, game::WorldSession {
     /// догоняет время — то же состояние, что увидел бы пришедший в
     /// деревню.
     void wireBossWrath() {
-        spawner->setBossWrath([this](glm::ivec2 hall) -> u8 {
-            auto* all = registry.service<settlement::Settlements>();
-            if (!all || !world) return 0;
+        session_->spawner->setBossWrath([this](glm::ivec2 hall) -> u8 {
+            auto* all = session_->registry.service<settlement::Settlements>();
+            if (!all || !session_->world) return 0;
             const i32 sx = (i32)std::floor((f32)hall.x / (f32)world::SUPER_CHUNK_BLOCKS);
             const i32 sz = (i32)std::floor((f32)hall.y / (f32)world::SUPER_CHUNK_BLOCKS);
             u8 worst = 0;
             for (i32 dz = -1; dz <= 1; ++dz)
                 for (i32 dx = -1; dx <= 1; ++dx) {
-                    const settlement::Settlement* st = all->at(world->generator(), sx + dx, sz + dz, worldSeed);
+                    const settlement::Settlement* st = all->at(session_->world->generator(), sx + dx, sz + dz, session_->worldSeed);
                     if (!st) continue;
-                    const settlement::Situation sit = settlement::situationOf(*st, &world->generator());
+                    const settlement::Situation sit = settlement::situationOf(*st, &session_->world->generator());
                     if (sit.threat == settlement::Threat::Violence || sit.threat == settlement::Threat::Roads)
                         worst = std::max(worst, sit.threatLevel);
                 }
@@ -3249,9 +3273,9 @@ struct Engine final : platform::App, game::WorldSession {
     void refreshStreamCenters() {
         if (tickWho_.empty()) tickWho_.resize(1);
         tickWho_[0].body = player.get();
-        WorldSession::refreshParticipants(tickWho_);
+        session_->refreshParticipants(tickWho_);
         participantCenters_.clear();
-        for (const sim::ParticipantView& p : participants_)
+        for (const sim::ParticipantView& p : session_->participants_)
             participantCenters_.push_back(p.position);
     }
 
@@ -3393,7 +3417,7 @@ struct Engine final : platform::App, game::WorldSession {
             // Полученная способность — словом, один раз: кнопка
             // появилась сама, и что она делает, иначе не понять
             // («Первые пять минут»).
-            if (auto* ab = registry.get<progression::Abilities>(player->entity())) {
+            if (auto* ab = session_->registry.get<progression::Abilities>(player->entity())) {
                 if (ab->takeAwakening())
                     ui->notify(cfg::tr("Something answered your strike: Resonance woke."),
                                ui::theme::NoticeKind::Good);
@@ -3419,8 +3443,8 @@ struct Engine final : platform::App, game::WorldSession {
             }
             // Нападение на деревню отбито — страж зовёт к себе: у
             // него первое оружие для того, кто дрался голыми руками.
-            if (spawner && spawner->takeRaidEnded()) {
-                const auto* ab = registry.get<progression::Abilities>(player->entity());
+            if (session_->spawner && session_->spawner->takeRaidEnded()) {
+                const auto* ab = session_->registry.get<progression::Abilities>(player->entity());
                 if (ab && !ab->has(progression::ABILITY_GUARD))
                     ui->notify(cfg::tr("The guard waves you over."),
                                ui::theme::NoticeKind::Info);
@@ -3541,24 +3565,24 @@ struct Engine final : platform::App, game::WorldSession {
             // глаза. Сама погода — сила дождя, тучи, снег — не меняется.
             precip.setDensity(render::particleBudget(
                 effectiveGraphics().particles).precipDensity);
-            precip.update(*world, eye, weather.precip(), weather.snowMix(),
-                          weather.wind(), dt);
+            precip.update(*session_->world, eye, session_->weather.precip(), session_->weather.snowMix(),
+                          session_->weather.wind(), dt);
 
             // Дым из труб деревень вокруг (3.3.4, шаг 7.4) — в тот же
             // пул, до его хода.
-            world::chimneySmoke(*world, eye, dt);
+            world::chimneySmoke(*session_->world, eye, dt);
             // Осколки живут в том же кадре и вокруг тех же глаз.
-            world::particles().update(*world, eye, dt);
+            world::particles().update(*session_->world, eye, dt);
 
             // Дождь слышно. Снег — нет: он и в жизни беззвучен, и
             // шипение под снегопадом читалось бы как дождь.
-            audio::events().setRain(weather.precip() *
-                                    (1.f - weather.snowMix()));
+            audio::events().setRain(session_->weather.precip() *
+                                    (1.f - session_->weather.snowMix()));
         }
 
         // Ориентация сущностей, фаза шага и походка — из скорости
         // (entity::advanceBodies; тот же проход — у мира ролика).
-        entity::advanceBodies(registry, dt);
+        entity::advanceBodies(session_->registry, dt);
 
         // Взаимодействие с тем, что под прицелом, такт отметил — экран
         // открывает представление: станок — ремесло у него, алтарь —
@@ -3586,7 +3610,7 @@ struct Engine final : platform::App, game::WorldSession {
                         i32 bx = (i32)std::floor(p.x);
                         i32 by = (i32)std::floor(p.y - 0.1f);
                         i32 bz = (i32)std::floor(p.z);
-                        u16 block = world->getVoxel(bx, by, bz);
+                        u16 block = session_->world->getVoxel(bx, by, bz);
                         audio::events().footstep(block, p);
                     }
                 } else {
@@ -3600,8 +3624,8 @@ struct Engine final : platform::App, game::WorldSession {
                 // Кого игрок сейчас бьёт — в интерфейс обычной
                 // структурой, как и всё остальное: сам он реестр не
                 // спрашивает.
-                if (auto* f = registry.get<combat::FocusTarget>(player->entity()))
-                    combat::focusView(registry, *f, ui->target);
+                if (auto* f = session_->registry.get<combat::FocusTarget>(player->entity()))
+                    combat::focusView(session_->registry, *f, ui->target);
                 else
                     ui->target = combat::FocusView{};
 
@@ -3623,8 +3647,8 @@ struct Engine final : platform::App, game::WorldSession {
                     if (item != items::ITEM_NONE) ui->lookGather = items::items().name(item);
                 }
                 if (beingNear) {
-                    const auto* tag = registry.get<npc::NpcTag>(look.entity);
-                    const auto* nai = registry.get<npc::NpcAI>(look.entity);
+                    const auto* tag = session_->registry.get<npc::NpcTag>(look.entity);
+                    const auto* nai = session_->registry.get<npc::NpcAI>(look.entity);
                     if (tag && nai && nai->state != npc::NpcAI::Dead &&
                         npc::npcRegistry().get(tag->id).name)
                         ui->lookTalk = npc::npcRegistry().name(tag->id);
@@ -3636,11 +3660,11 @@ struct Engine final : platform::App, game::WorldSession {
                 ui->lookSign.clear();
                 constexpr f32 SIGN_READ_REACH = 8.f;
                 const physics::RayHit far = with == With::None || with == With::Block
-                    ? player->targetBlock(*world, SIGN_READ_REACH) : physics::RayHit{};
+                    ? player->targetBlock(*session_->world, SIGN_READ_REACH) : physics::RayHit{};
                 if (far.hit && (far.blockType == world::WOOD || far.blockType == world::PLANK)) {
                     world::RoadSign sign;
-                    if (world::roadSignAt(far.block.x, far.block.z, world->seed(),
-                                          &world->generator(), sign)) {
+                    if (world::roadSignAt(far.block.x, far.block.z, session_->world->seed(),
+                                          &session_->world->generator(), sign)) {
                         const glm::vec3 feet = player->controller.state().position;
                         const f32 dx = (f32)sign.toWell.x + 0.5f - feet.x;
                         const f32 dz = (f32)sign.toWell.z + 0.5f - feet.z;
@@ -3658,14 +3682,14 @@ struct Engine final : platform::App, game::WorldSession {
         refreshStreamCenters();
         // Поток мира — заказ и выгрузка чанков — в окно отладки.
         const f64 streamT0 = dbg::now();
-        world->update(participantCenters_);
+        session_->world->update(participantCenters_);
 
         unloadTimer += dt;
         // Подгрузка упёрлась в потолок памяти — выгрузка раньше
         // обычных двух секунд: недостающие чанки ждут места.
-        if (unloadTimer >= 2.0f || (world->cappedLastUpdate() && unloadTimer >= 0.25f)) {
+        if (unloadTimer >= 2.0f || (session_->world->cappedLastUpdate() && unloadTimer >= 0.25f)) {
             unloadTimer = 0.f;
-            auto toUnload = world->collectUnloadCandidates(participantCenters_);
+            auto toUnload = session_->world->collectUnloadCandidates(participantCenters_);
 
             // Сверх круга — ещё и потолок памяти. Круг считает
             // чанки, потолок считает мегабайты, и второе система
@@ -3676,16 +3700,16 @@ struct Engine final : platform::App, game::WorldSession {
             // Тем же путём, что и обычная выгрузка: меши этих
             // чанков лежат в видеопамяти, и забыть их обязан ещё
             // и рендер.
-            auto overBudget = world->collectOverBudget(participantCenters_);
+            auto overBudget = session_->world->collectOverBudget(participantCenters_);
             if (!overBudget.empty()) {
                 // Выгрузку решает число чанков под потолок (по
                 // CHUNK_BYTES на чанк, с запасом), а не занятое: оно
                 // по настоящим вокселям меньше заложенного.
                 LOGI("память мира: чанков %zu при вместимости %zu (потолок %zu МБ, "
                      "занято %zu МБ) — выгружаем %zu дальних",
-                     world->loadedChunks(), world->chunkCapacity(),
-                     world->memoryBudget()  >> 20,
-                     world->residentBytes() >> 20,
+                     session_->world->loadedChunks(), session_->world->chunkCapacity(),
+                     session_->world->memoryBudget()  >> 20,
+                     session_->world->residentBytes() >> 20,
                      overBudget.size());
                 toUnload.insert(toUnload.end(),
                                 overBudget.begin(), overBudget.end());
@@ -3700,7 +3724,7 @@ struct Engine final : platform::App, game::WorldSession {
 
             if (!toUnload.empty()) {
                 for (const auto& c : toUnload) render->forgetChunk(c);
-                world->removeChunks(toUnload);
+                session_->world->removeChunks(toUnload);
             }
         }
         dbg::metrics().add(dbg::StreamMs, (f32)((dbg::now() - streamT0) * 1000.0));
@@ -3725,20 +3749,20 @@ struct Engine final : platform::App, game::WorldSession {
         cam.addShake(player->takeCameraShake());
         cam.tickShake(dt);
         cam.setYawPitch(cameraYawPitch.x, cameraYawPitch.y);
-        cam.setSunDir(dayCycle.sunDirection());
-        cam.setSky(dayCycle.skyColor(), dayCycle.skyLight(), dayCycle.timeOfDay());
-        cam.setWeather(weather.cloud(), weather.precip(), weather.rainbow(),
-                       weather.snowMix(), weather.wind());
+        cam.setSunDir(session_->dayCycle.sunDirection());
+        cam.setSky(session_->dayCycle.skyColor(), session_->dayCycle.skyLight(), session_->dayCycle.timeOfDay());
+        cam.setWeather(session_->weather.cloud(), session_->weather.precip(), session_->weather.rainbow(),
+                       session_->weather.snowMix(), session_->weather.wind());
         // Зерно мира — каждый кадр, а не в makeWorld.
         //
         // Мир меняется двумя путями: созданием нового и загрузкой
         // сохранения, и каждый из них пришлось бы помнить отдельно.
         // Присваивание float'а раз в кадр стоит ровно ничего, а
         // разойтись с текущим миром уже не может.
-        cam.setWorldSeed(worldSeed);
+        cam.setWorldSeed(session_->worldSeed);
 
         // Стрела смотрит взглядом этого кадра, а не такта (camera.h).
-        cam.followTarget(*world, cam.forward(), dt);
+        cam.followTarget(*session_->world, cam.forward(), dt);
 
         // Phase 14: audio update
         {
@@ -3764,9 +3788,9 @@ struct Engine final : platform::App, game::WorldSession {
                 hostilesNearby(cachedHostiles_, cachedAttacking_);
                 cachedBossFight_   = bossFightNearby();
                 cachedUnderground_ = isUnderground(player->controller.state().position);
-                if (world) {
+                if (session_->world) {
                     const auto pp = player->controller.state().position;
-                    cachedBiome_ = (u32)world->generator().biomeAt((i32)std::floor(pp.x),
+                    cachedBiome_ = (u32)session_->world->generator().biomeAt((i32)std::floor(pp.x),
                                                                    (i32)std::floor(pp.z));
                 }
             }
@@ -3788,7 +3812,7 @@ struct Engine final : platform::App, game::WorldSession {
             musicCtx.underground = cachedUnderground_;
             musicCtx.bossFight = cachedBossFight_;
 
-            if (auto* hp = registry.get<ecs::Health>(player->entity()))
+            if (auto* hp = session_->registry.get<ecs::Health>(player->entity()))
                 musicCtx.playerHealthPct = hp->max > 0.f ? hp->current / hp->max : 1.f;
             musicDirector.update(dt, musicCtx);
         }
@@ -3837,22 +3861,22 @@ struct Engine final : platform::App, game::WorldSession {
             frameCount = 0;
             fpsTime = now;
 
-            if (player && world) {
+            if (player && session_->world) {
                 auto* prog = player->progression();
                 auto* inv = player->inventory();
                 auto* wal = player->wallet();
                 char timeBuf[32];
-                playtime.format(timeBuf, sizeof(timeBuf));
+                session_->playtime.format(timeBuf, sizeof(timeBuf));
 
                 LOGI("FPS=%u LV=%u gold=%llu inv=%u mobs=%u npc=%u voices=%u cells=%zu time=%s",
                      (u32)fps,
                      prog ? prog->level : 0u,
                      (unsigned long long)(wal ? wal->gold : 0),
                      inv ? inv->usedSlotCount() : 0u,
-                     spawner ? spawner->mobCount() : 0u,
-                     npcSpawner ? npcSpawner->activeNpcCount() : 0u,
+                     session_->spawner ? session_->spawner->mobCount() : 0u,
+                     session_->npcSpawner ? session_->npcSpawner->activeNpcCount() : 0u,
                      audio::engine().activeVoiceCount(),
-                     spatialHash.cellCount(),
+                     session_->spatialHash.cellCount(),
                      timeBuf);
             }
         }
@@ -3896,18 +3920,18 @@ struct Engine final : platform::App, game::WorldSession {
             return;
         }
 
-        if (render && world && player) {
+        if (render && session_->world && player) {
             // Целиться можно только из игры: в главном меню, под любым
             // экраном поверх игры (сумка, пауза, разговор) и мёртвым
             // рамки блока быть не должно — касание там не ломает блок,
             // и рамка обещала бы действие, которого нет.
             const bool aiming = !player->dead &&
                                 (!ui || (!ui->atMainMenu && ui->screen == ui::Screen::Hud));
-            const physics::RayHit hit = aiming ? player->mineTarget(*world)
+            const physics::RayHit hit = aiming ? player->mineTarget(*session_->world)
                                                : physics::RayHit{};
             const render::ParticleBudget budget =
                 render::particleBudget(effectiveGraphics().particles);
-            render::precipInstances(precip, weather.snowMix(),
+            render::precipInstances(precip, session_->weather.snowMix(),
                                     render->camera().position(), precipInstances, budget);
             entityLayer_.setPrecip(precipInstances.data(), (u32)precipInstances.size());
 
@@ -3918,7 +3942,7 @@ struct Engine final : platform::App, game::WorldSession {
             // `material` — вещество.
             const u32 material = (u32)particleInstances.size();
             // Искры над тем, что лежит и ждёт, — тем же потоком.
-            render::pickupGlints(registry, timeSec, render->camera().position(),
+            render::pickupGlints(session_->registry, timeSec, render->camera().position(),
                                  particleInstances, drawAlpha_);
             entityLayer_.setParticles(particleInstances.data(),
                                       (u32)particleInstances.size(), material);
@@ -3937,22 +3961,22 @@ struct Engine final : platform::App, game::WorldSession {
             // обводится, у блока остаётся только набитое при добыче.
             const bool aimFrame = cfg::settingsConst().showTargetOutline;
             if (beingFirst && aimFrame)
-                kind = registry.get<npc::NpcTag>(look.entity) ? render::OutlineKind::Friend
-                     : registry.get<ecs::EnemyTag>(look.entity) ? render::OutlineKind::Enemy
+                kind = session_->registry.get<npc::NpcTag>(look.entity) ? render::OutlineKind::Friend
+                     : session_->registry.get<ecs::EnemyTag>(look.entity) ? render::OutlineKind::Enemy
                      : render::OutlineKind::Neutral;
             entityLayer_.setOutline(look.entity, kind);
             // Камера в глазах — в глазах этого участника; прибитая
             // отладочная — ничьих (EntityLayer::setEyes).
             entityLayer_.setEyes(render->camera().debugCamera() ? ecs::Entity{} : player->entity());
-            render->setOutline(render::aimOutline(*world, beingFirst ? physics::RayHit{} : hit,
+            render->setOutline(render::aimOutline(*session_->world, beingFirst ? physics::RayHit{} : hit,
                                                   player.get(), aimFrame));
             // Свет в руке и на поясе — у каждого участника с телом (Р3).
-            render::gameLights(registry, participants_, gameLights_);
+            render::gameLights(session_->registry, session_->participants_, gameLights_);
             render->setTransientLights(gameLights_.data(), (u32)gameLights_.size());
             overlayPlayer_ = player.get();
-            overlayWorld_  = world.get();
+            overlayWorld_  = session_->world.get();
             render->setFrameInterval(frameInterval_);
-            render->prepareFrame(vk, *world, registry, timeSec, dt, drawAlpha_);
+            render->prepareFrame(vk, *session_->world, session_->registry, timeSec, dt, drawAlpha_);
             // Автонастройка сменила глубину по замеру — настройки
             // поменялись сами и должны пережить перезапуск; игроку —
             // короткое уведомление, почему картинка сменилась сама.
@@ -4010,7 +4034,7 @@ struct Engine final : platform::App, game::WorldSession {
             // Только из игры: в главном меню мир уже сохранён выходом в
             // меню или в нём вовсе не играли — и свежий мир первого
             // запуска не должен занимать слот.
-            if (initialized && player && world && !(ui && ui->atMainMenu))
+            if (initialized && player && session_->world && !(ui && ui->atMainMenu))
                 saveWorld();
         }
         hasFocus = gained;
@@ -4033,19 +4057,19 @@ struct Engine final : platform::App, game::WorldSession {
         // появится, и по мере того, как игрок пойдёт в их сторону.
         // И свёрнутому тоже: мир теперь живёт, пока окна нет, и
         // система просит память как раз у фоновых приложений.
-        if (!world || !player) {
+        if (!session_->world || !player) {
             LOGW("APP_CMD_LOW_MEMORY (мир ещё не создан)");
             return;
         }
         constexpr i32 KEEP_CHUNKS = 3;   // ~96 блоков вокруг игрока
         const glm::vec3 pos = player->controller.state().position;
-        const usize before = world->loadedChunks();
-        auto doomed = world->collectUnloadCandidates(pos, KEEP_CHUNKS);
+        const usize before = session_->world->loadedChunks();
+        auto doomed = session_->world->collectUnloadCandidates(pos, KEEP_CHUNKS);
         if (render)
             for (const auto& c : doomed) render->forgetChunk(c);
-        world->removeChunks(doomed);
+        session_->world->removeChunks(doomed);
         LOGW("APP_CMD_LOW_MEMORY: чанков было %zu, выгружено %zu, осталось %zu",
-             before, doomed.size(), world->loadedChunks());
+             before, doomed.size(), session_->world->loadedChunks());
     }
 
     bool acceptsInput() const override { return initialized; }
@@ -4117,7 +4141,7 @@ struct Engine final : platform::App, game::WorldSession {
             // Удар — по месту: по блоку под прицелом, когда бить некого,
             // — добыча. Цель добычи — и блок, и куст: по кусту кнопка
             // ломает ветки, а не машет впустую.
-            const bool aimed = player && world && player->mineTarget(*world).hit;
+            const bool aimed = player && session_->world && player->mineTarget(*session_->world).hit;
             const u32 btn = controls::leftClickAction(enemyInReach(), aimed) == controls::LeftClick::Break
                           ? btnBreak_ : btnAttack_;
             mouseHolds_.press(b, a, btn);
@@ -4242,16 +4266,16 @@ struct Engine final : platform::App, game::WorldSession {
     /// Есть ли перед прицелом, в досягаемости оружия в руке, тот, кого
     /// можно ударить: тогда левая кнопка бьёт, а не копает стену за ним.
     bool enemyInReach() {
-        if (!player || !world) return false;
-        const auto* eq = registry.get<combat::EquippedWeapon>(player->entity());
+        if (!player || !session_->world) return false;
+        const auto* eq = session_->registry.get<combat::EquippedWeapon>(player->entity());
         const combat::WeaponDef& def = combat::weapons().get(eq ? eq->weaponId : 0);
         // Дальнее оружие и чары — всегда удар: копать им нечем.
         if (def.style != combat::AttackStyle::Melee) return true;
         std::vector<combat::HitTarget> hits;
-        combat::meleeConeHits(*world, registry, &spatialHash,
+        combat::meleeConeHits(*session_->world, session_->registry, &session_->spatialHash,
                               player->controller.state().position + glm::vec3(0.f, 1.3f, 0.f),
                               player->aimDir(), def.reach, def.coneAngle,
-                              combat::Faction::of(registry, player->entity()),
+                              combat::Faction::of(session_->registry, player->entity()),
                               player->entity(), hits);
         return !hits.empty();
     }
@@ -4265,7 +4289,7 @@ struct Engine final : platform::App, game::WorldSession {
     /// Захват курсора — по тому, что на экране (controls::wantsMouseCapture).
     void updateMouseCapture() {
         controls::CaptureInputs in;
-        in.inGame    = initialized && player && world && ui && !ui->atMainMenu &&
+        in.inGame    = initialized && player && session_->world && ui && !ui->atMainMenu &&
                        !ui->bootScreen.active();
         in.hudOnly   = ui && ui->screen == ui::Screen::Hud;
         in.dead      = player && player->dead;
@@ -4517,12 +4541,12 @@ struct Engine final : platform::App, game::WorldSession {
     /// Мир потом идёт LadderLook::WARM_SEC — дождь набирает капли, —
     /// и встаёт на время снимков.
     void applyLadderLookScene(u32 scene) {
-        if (!world || !player) return;
+        if (!session_->world || !player) return;
         static constexpr const char* NAMES[] = { "день у деревни", "вечер, длинные тени",
                                                  "ночь, факелы и дождь", "лес" };
         static constexpr f32 HOURS[] = { 0.35f, 0.72f, 0.92f, 0.40f };
         const u32 s = std::min(scene, LADDER_LOOK_SCENES - 1);
-        const world::TerrainGenerator& terrain = world->generator();
+        const world::TerrainGenerator& terrain = session_->world->generator();
         glm::vec3 at = lookHome_;
         if (s == 3) {
             // Лес — ближайший к деревне по кольцам.
@@ -4541,18 +4565,18 @@ struct Engine final : platform::App, game::WorldSession {
         // Сутки, в которые в этот час у места идёт дождь (ночью) или ясно
         // (остальные сцены): погода — чистая функция места и времени.
         const bool wantRain = s == 2;
-        u32 day = dayCycle.day();
+        u32 day = session_->dayCycle.day();
         for (u32 d = day; d < day + 4000; ++d) {
             const f64 t = ((f64)d + (f64)HOURS[s]) * (f64)world::DayCycle::DAY_LENGTH_SEC;
-            const world::WeatherSample w = weather.field().at(terrain, (i32)at.x, (i32)at.z, t);
+            const world::WeatherSample w = session_->weather.field().at(terrain, (i32)at.x, (i32)at.z, t);
             if (wantRain ? (w.precip >= 0.5f && !w.snow) : (w.precip < 0.05f && w.cloud < 0.3f)) {
                 day = d;
                 break;
             }
         }
         player->controller.setPosition(at);
-        dayCycle.setRaw(HOURS[s], day);
-        weather.snap(terrain, at, dayCycle.worldSeconds());
+        session_->dayCycle.setRaw(HOURS[s], day);
+        session_->weather.snap(terrain, at, session_->dayCycle.worldSeconds());
         LOGI("заметность лестницы: сцена %u — %s (час %.2f, сутки %u, место %.0f %.0f %.0f)", s + 1,
              NAMES[s], (double)HOURS[s], day, (double)at.x, (double)at.y, (double)at.z);
     }
@@ -4987,7 +5011,7 @@ struct Engine final : platform::App, game::WorldSession {
         }
         if (ui) g.uiVertices = ui->lastVertices();
 
-        g.inWorld = world && player && !ui->atMainMenu;
+        g.inWorld = session_->world && player && !ui->atMainMenu;
         if (!g.inWorld) return;
         const glm::vec3 p = player->controller.state().position;
         g.posX = p.x; g.posY = p.y; g.posZ = p.z;
@@ -4996,33 +5020,33 @@ struct Engine final : platform::App, game::WorldSession {
             return b >= 0 ? b / world::CHUNK_SIZE : -((-b - 1) / world::CHUNK_SIZE) - 1;
         };
         g.chunkX = chunkOf(p.x); g.chunkY = chunkOf(p.y); g.chunkZ = chunkOf(p.z);
-        g.seed = worldSeed;
-        const world::BiomeId b = world->generator().biomeAt((i32)std::floor(p.x), (i32)std::floor(p.z));
-        g.biome = world->generator().field().def(b).name;
-        g.timeOfDay = dayCycle.timeOfDay();
-        g.day = dayCycle.day();
-        g.sky = world::skyName(weather.sky());
-        g.precip = weather.precip();
+        g.seed = session_->worldSeed;
+        const world::BiomeId b = session_->world->generator().biomeAt((i32)std::floor(p.x), (i32)std::floor(p.z));
+        g.biome = session_->world->generator().field().def(b).name;
+        g.timeOfDay = session_->dayCycle.timeOfDay();
+        g.day = session_->dayCycle.day();
+        g.sky = world::skyName(session_->weather.sky());
+        g.precip = session_->weather.precip();
         g.tickHz = simClock_.step() > 0.f ? 1.f / simClock_.step() : 0.f;
-        g.worldSeconds = dayCycle.worldSeconds();
-        const world::VoxelWorld::QueueStats q = world->queueStats();
+        g.worldSeconds = session_->dayCycle.worldSeconds();
+        const world::VoxelWorld::QueueStats q = session_->world->queueStats();
         g.loadedChunks = q.loaded;
         g.generatedChunks = q.generated;
         g.queueGenerating = q.generating;
         g.queueMeshing = q.meshing;
         g.readyMeshes = q.readyMeshes;
-        g.worldBytes = (i64)world->residentBytes();
-        g.worldBudget = (i64)world->memoryBudget();
+        g.worldBytes = (i64)session_->world->residentBytes();
+        g.worldBudget = (i64)session_->world->memoryBudget();
 
-        g.entities = (u32)registry.aliveCount();
-        g.mobs = (u32)registry.pool<mobs::MobTag>().size();
-        g.npcs = (u32)registry.pool<npc::NpcTag>().size();
-        g.items = (u32)registry.pool<items::ItemPickup>().size();
-        g.projectiles = (u32)registry.pool<combat::Projectile>().size();
+        g.entities = (u32)session_->registry.aliveCount();
+        g.mobs = (u32)session_->registry.pool<mobs::MobTag>().size();
+        g.npcs = (u32)session_->registry.pool<npc::NpcTag>().size();
+        g.items = (u32)session_->registry.pool<items::ItemPickup>().size();
+        g.projectiles = (u32)session_->registry.pool<combat::Projectile>().size();
 
         const ecs::Entity self = player->entity();
-        if (const auto* pr = registry.get<progression::Progression>(self)) g.level = (i32)pr->level;
-        const ui::HudResources hr = ui::readHudResources(registry, self);
+        if (const auto* pr = session_->registry.get<progression::Progression>(self)) g.level = (i32)pr->level;
+        const ui::HudResources hr = ui::readHudResources(session_->registry, self);
         g.hp = hr.hpCurrent; g.hpMax = hr.hpMax;
         g.stamina = hr.spCurrent; g.staminaMax = hr.spMax;
         g.mana = hr.mpCurrent; g.manaMax = hr.mpMax;
@@ -5036,7 +5060,7 @@ struct Engine final : platform::App, game::WorldSession {
             g.weapon = "none";
         }
         if (ui && ui->target.name && *ui->target.name && ui->target.alpha > 0.f) g.target = ui->target.name;
-        if (const auto* st = registry.get<combat::StatusEffects>(self)) {
+        if (const auto* st = session_->registry.get<combat::StatusEffects>(self)) {
             g.statusEffects = (st->burnTime > 0.f) + (st->slowTime > 0.f) +
                               (st->stunTime > 0.f) + (st->poisonTime > 0.f);
         }
@@ -5124,7 +5148,7 @@ struct Engine final : platform::App, game::WorldSession {
                  vk.lastPresentName(),
                  (unsigned long long)vk.swapchainRebuilds(),
                  (double)cam.x, (double)cam.y, (double)cam.z,
-                 world ? world->loadedChunks() : (usize)0,
+                 session_->world ? session_->world->loadedChunks() : (usize)0,
                  render ? render->drawnChunks() : 0u,
                  render ? render->drawnIndices() : 0u,
                  render ? render->emptyChunks() : 0u,

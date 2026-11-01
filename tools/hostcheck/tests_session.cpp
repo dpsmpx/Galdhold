@@ -264,3 +264,51 @@ void testBodiesWaitForGround() {
     }
     jobs::gJobs.stop();
 }
+
+// ------------------------------------------------------------
+// Два сеанса в одном процессе не видят друг друга (аудит AA-готовности,
+// ARCH-004).
+//
+// Игра держит мир одним сеансом (Engine::session_), ролик и проверки —
+// своими. Общий огонь процесса гасил мир игрока при запуске ролика, а
+// поштучный сброс мира при смене забывал то, что появлялось позже
+// списка. Теперь у каждого сеанса — свои реестр, огонь и правки, новый
+// сеанс — чистый мир.
+// ------------------------------------------------------------
+void testTwoSessionsApart() {
+    group("сеанс мира: два сеанса в одном процессе не видят друг друга");
+    if (!jobs::gJobs.running()) jobs::gJobs.start(2);
+
+    SessionRig a;
+    check(a.build(), "сеанс A — на арене");
+    if (!a.ok) { jobs::gJobs.stop(); return; }
+    game::WorldSession b;
+
+    // Огонь — у сеанса и его реестра.
+    const glm::ivec3 floor{ 2, Arena::FLOOR, 2 };
+    check(a.ws.fire.ignite(*a.ws.world, floor, floor + glm::ivec3(0, 1, 0), 0, 0),
+          "в A загорелось");
+    check(a.ws.fire.liveCount() > 0 && b.fire.liveCount() == 0, "у B огня нет");
+    check(a.ws.registry.service<world::FireField>() == &a.ws.fire &&
+              b.registry.service<world::FireField>() == &b.fire,
+          "огонь сервисом — свой у каждого реестра");
+
+    // Сущности и правки — тоже свои.
+    const ecs::Entity e = a.ws.registry.create();
+    a.ws.registry.add(e, ecs::Transform{});
+    a.ws.worldDelta.recordBlock(5, 41, 5, world::STONE, world::AIR);
+    u16 got = 0;
+    check(a.ws.registry.alive(e) && b.registry.pool<ecs::Transform>().size() == 0,
+          "сущность A в реестре B не видна");
+    check(a.ws.worldDelta.blockModAt(5, 41, 5, got) && !b.worldDelta.blockModAt(5, 41, 5, got),
+          "правка мира A в B не видна");
+
+    // Новый сеанс — чистый мир: то, что игра раньше сбрасывала поштучно.
+    check(b.fresh && !b.firstStepsDone_ && b.playtime.seconds() == 0 && b.registry.pool<ecs::Transform>().size() == 0,
+          "новый сеанс свежий: без такта, первой цели, времени и сущностей");
+    std::vector<game::TickParticipant> nobody;
+    game::TickReport rep;
+    a.run(nobody, 1, rep);
+    check(!a.ws.fresh, "такт снимает «свежий»");
+    jobs::gJobs.stop();
+}

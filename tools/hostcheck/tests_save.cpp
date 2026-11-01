@@ -995,6 +995,114 @@ void testWorldCatalogRegions() {
 }
 
 // ------------------------------------------------------------
+// Прошлое поколение каталога (аудит AA-готовности, SAVE-004): часть
+// последнего сохранения испорчена на диске — мир не пропал: загрузка
+// открывает прошлое поколение и говорит об этом, а открыв, делает его
+// текущим.
+// ------------------------------------------------------------
+void testSaveOpensPreviousGeneration() {
+    group("сохранения: последнее повреждено — открывается прошлое поколение (SAVE-004)");
+    items::items();
+    world::blocks();
+    npc::npcRegistry();
+
+    save::SaveManager mgr;
+    mgr.init("build/hostcheck");
+    const save::SaveSlot slot = mgr.slots().slot(1, 1);
+    slot.removeFiles();
+
+    constexpr u64 SEED = 0x71A6E;
+    world::ChunkManager wd(SEED, 2);
+    world::DayCycle day;
+    save::WorldDeltaStore deltas;
+    ecs::Registry reg;
+    const ecs::Entity player = reg.create();
+    reg.add(player, ecs::Transform{});
+    reg.add(player, items::Wallet{});
+    npc::NpcSpawner spawner;
+    hazards::TreasureKeeper treasures;
+    auto save = [&](u64 gold) {
+        reg.get<items::Wallet>(player)->gold = gold;
+        return mgr.save(slot, wd, reg, player, deltas, SEED, 3, day, spawner, treasures, "Поколения") ==
+               save::SaveStatus::Ok;
+    };
+    check(save(10) && save(20), "мир записан дважды: 10 золота, затем 20");
+
+    // Часть участника текущего поколения испорчена на диске.
+    std::string part;
+    for (const auto& f : save::catalogFiles(slot.path()))
+        if (f.rfind("participant_0.", 0) == 0) part = slot.path() + "/" + f;
+    if (std::FILE* f = std::fopen(part.c_str(), "r+b")) {
+        std::fseek(f, -2, SEEK_END);
+        const int c = std::fgetc(f);
+        std::fseek(f, -2, SEEK_END);
+        std::fputc(c ^ 0x5A, f);
+        std::fclose(f);
+    }
+
+    save::LoadedSave loaded;
+    check(!part.empty() && mgr.read(slot, loaded) == save::SaveStatus::Ok && loaded.previous,
+          "текущее не читается — открыто прошлое поколение, с пометкой для игрока");
+    ecs::Registry reg2;
+    const ecs::Entity p2 = reg2.create();
+    reg2.add(p2, ecs::Transform{});
+    reg2.add(p2, items::Wallet{});
+    world::ChunkManager wd2(SEED, 2);
+    save::WorldDeltaStore d2;
+    npc::NpcSpawner sp2;
+    hazards::TreasureKeeper tr2;
+    world::DayCycle day2;
+    u64 outSeed = 0;
+    u32 outPlay = 0;
+    check(mgr.apply(loaded, wd2, reg2, p2, d2, &outSeed, &outPlay, &day2, sp2, tr2) == save::SaveStatus::Ok &&
+              reg2.get<items::Wallet>(p2)->gold == 10,
+          "и в нём — мир прошлой записи: 10 золота");
+    check(mgr.promotePrevious(slot) && mgr.read(slot, loaded) == save::SaveStatus::Ok && !loaded.previous,
+          "открыв, загрузка делает прошлое текущим — дальше слот читается как обычно");
+
+    // Запись, которая себя не прочитает, на диск не ложится: писатель
+    // пишет полку книг как есть, читатель отвергает неизвестный бит.
+    const std::vector<std::string> before = save::catalogFiles(slot.path());
+    reg.add(player, books::Library{});
+    reg.get<books::Library>(player)->shelf = 1u;   // бит BOOK_NONE: книги «нет книги» не бывает
+    reg.get<items::Wallet>(player)->gold = 30;
+    const save::SaveStatus bad =
+        mgr.save(slot, wd, reg, player, deltas, SEED, 3, day, spawner, treasures, "Поколения");
+    check(bad == save::SaveStatus::CorruptedData && save::catalogFiles(slot.path()) == before,
+          "неразборная запись не пишется: слот на диске тот же");
+    ecs::Registry reg3;
+    const ecs::Entity p3 = reg3.create();
+    reg3.add(p3, ecs::Transform{});
+    reg3.add(p3, items::Wallet{});
+    world::ChunkManager wd3(SEED, 2);
+    save::WorldDeltaStore d3;
+    npc::NpcSpawner sp3;
+    hazards::TreasureKeeper tr3;
+    world::DayCycle day3;
+    check(mgr.read(slot, loaded) == save::SaveStatus::Ok && !loaded.previous &&
+              mgr.apply(loaded, wd3, reg3, p3, d3, &outSeed, &outPlay, &day3, sp3, tr3) == save::SaveStatus::Ok &&
+              reg3.get<items::Wallet>(p3)->gold == 10,
+          "и открывается прежней записью: 10 золота, не 30");
+    check(save::problemText(save::SaveStatus::CorruptedData, true) == config::StrKey::Save_WriteUnreadable,
+          "игроку — своё слово: записанное не прочиталось бы");
+
+    // Испорчен сам манифест текущего поколения, а прошлое целиком на
+    // месте: в списке мир открываемый, и загрузка доходит до прошлого.
+    reg.get<books::Library>(player)->shelf = 0;
+    check(save(40), "ещё запись: 40 золота, прошлое — 10");
+    if (std::FILE* f = std::fopen((slot.path() + "/" + save::CATALOG_MANIFEST).c_str(), "r+b")) {
+        std::fseek(f, 20, SEEK_SET);
+        std::fputc(0x7F, f);
+        std::fclose(f);
+    }
+    const save::SlotMeta listed = mgr.slots().scan(1, 1);
+    check(listed.openable() && listed.seed == SEED, "манифест испорчен — в списке мир открываемый, по прошлому");
+    check(mgr.read(slot, loaded) == save::SaveStatus::Ok && loaded.previous,
+          "и загрузка открывает прошлое поколение");
+    slot.removeFiles();
+}
+
+// ------------------------------------------------------------
 void testWorldsMenuCreateAndTransfer() {
     group("миры: создание с клавиатуры, список, выгрузка и загрузка");
 
@@ -1434,7 +1542,12 @@ void testWorldsMenuCreateAndTransfer() {
 
         // Забираем в ДРУГОЙ слот — тот, где ничего не было.
         check(!to.occupied(), "целевой слот пуст");
-        check(save::importSlot(outPath, to) == save::TransferStatus::Ok,
+        // Игра другой версии тел этот мир не откроет — и не берёт его,
+        // а говорит почему (SAVE-007): «загружено» было бы неправдой.
+        check(save::importSlot(outPath, to, save::SAVE_VERSION + 1) == save::TransferStatus::OtherVersion &&
+                  !to.occupied(),
+              "мир другой версии тел не загружается, слот пуст");
+        check(save::importSlot(outPath, to, save::SAVE_VERSION) == save::TransferStatus::Ok,
               "файл загружен обратно");
         check(to.exists() && save::catalogFiles(to.path()) == save::catalogFiles(from.path()),
               "и в слоте — тот же каталог: манифест и все части");
@@ -1511,6 +1624,29 @@ void testWorldsMenuCreateAndTransfer() {
         check(!mgr.slots().slot(2, 1).occupied(),
               "слот по-прежнему пуст");
         std::remove(alien.c_str());
+
+        // Наш файл, но контейнер другой версии игры (SAVE-007): не «это
+        // не мир», а своя причина; слот пуст.
+        const std::string newer = dir + "/newer" + save::EXPORT_EXT;
+        {
+            std::FILE* nf = std::fopen(newer.c_str(), "wb");
+            check(nf != nullptr, "файл другой версии создан");
+            if (nf) {
+                const u8 head[12] = {
+                    'W','V','O','X',            // наша метка ("VWOX" младшим байтом вперёд)
+                    99, 0, 0, 0,                // версия контейнера — чужая
+                    1, 0, 0, 0,
+                };
+                std::fwrite(head, 1, sizeof(head), nf);
+                std::fclose(nf);
+            }
+        }
+        const save::TransferStatus nst = save::importSlot(newer, mgr.slots().slot(2, 1));
+        check(nst == save::TransferStatus::OtherVersion &&
+                  save::transferText(nst) == config::StrKey::Transfer_OtherVersion &&
+                  !mgr.slots().slot(2, 1).occupied(),
+              "контейнер другой версии — «мир из другой версии игры», слот пуст");
+        std::remove(newer.c_str());
 
         // Файл больше предела не читается в память целиком: чужой файл
         // в гигабайты на телефоне кончился бы вылетом (аудит ИБ, 3.7).
@@ -1668,7 +1804,7 @@ void testWorldKeepsItsSlot() {
     check(bad == std::string::npos, "ни одно сохранение не пишет мимо слота мира в автосохранение");
     for (const char* at : { "void exitToMenu()", "void leaveWindow()",
                             "void onFocus(bool gained) override {",
-                            "autosaveTimer = 0.f;" }) {
+                            "if (autosaveTimer >= s.autosaveInterval) {" }) {
         const usize from = m.find(at);
         char msg[160];
         std::snprintf(msg, sizeof(msg), "«%s» сохраняет мир в его слот", at);
@@ -1777,13 +1913,57 @@ void testFailedLoadKeepsOpenWorld() {
     check(mgr.slots().scan(1, 0).state == save::SlotState::Damaged,
           "мир с испорченным манифестом — тоже повреждённый");
 
+    // Манифест другого формата (аудит AA-готовности, SAVE-007): подпись
+    // своя, номер раскладки чужой — мир другой версии игры, а не
+    // повреждённый: «повреждён» подтолкнул бы удалить то, что другая
+    // сборка откроет.
+    // Номер раскладки — в начале, контрольная сумма — в хвосте у
+    // манифеста любой версии: другая версия пишет свою сумму, порча
+    // байта номера — нет.
+    auto bumpFormat = [&](const save::SaveSlot& sl, bool resum) {
+        const std::string path = sl.path() + "/" + save::CATALOG_MANIFEST;
+        std::vector<u8> bytes;
+        if (std::FILE* f = std::fopen(path.c_str(), "rb")) {
+            u8 tmp[4096];
+            for (usize n; (n = std::fread(tmp, 1, sizeof(tmp), f)) > 0;) bytes.insert(bytes.end(), tmp, tmp + n);
+            std::fclose(f);
+        }
+        if (bytes.size() < 12) return false;
+        ++bytes[4];
+        if (resum) {
+            const u32 crc = save::crc32_compute(bytes.data(), bytes.size() - 4);
+            for (u32 k = 0; k < 4; ++k) bytes[bytes.size() - 4 + k] = (u8)(crc >> (8 * k));
+        }
+        std::FILE* f = std::fopen(path.c_str(), "wb");
+        if (!f) return false;
+        const bool ok = std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
+        std::fclose(f);
+        return ok;
+    };
+    check(saveTo(1, 2) && bumpFormat(mgr.slots().slot(1, 2), true),
+          "мир с манифестом другого формата (со своей суммой) записан");
+    check(saveTo(2, 2) && bumpFormat(mgr.slots().slot(2, 2), false) &&
+              mgr.slots().scan(2, 2).state == save::SlotState::Damaged,
+          "порча байта номера при чужой сумме — повреждение, а не другая версия");
+    mgr.slots().slot(2, 2).removeFiles();
+    const save::SlotMeta otherFormat = mgr.slots().scan(1, 2);
+    save::LoadedSave otherLoad;
+    check(otherFormat.state == save::SlotState::OtherVersion && !otherFormat.exists &&
+              !otherFormat.empty() && !otherFormat.openable(),
+          "манифест другого формата — «другая версия игры», не пустой и не повреждённый");
+    check(mgr.read(mgr.slots().slot(1, 2), otherLoad) == save::SaveStatus::UnsupportedVersion &&
+              save::problemText(save::SaveStatus::UnsupportedVersion, false) ==
+                  config::StrKey::Save_LoadOtherVersion,
+          "и открытие говорит о версии, а не о повреждении");
+
     save::SlotMeta all[save::SaveSlotManager::NUM_PROFILES][save::SaveSlotManager::NUM_SLOTS];
     mgr.slots().scanAll(all);
     check(all[0][0].state == save::SlotState::Ready &&
               all[0][1].state == save::SlotState::OtherVersion &&
               all[0][2].state == save::SlotState::Damaged &&
               all[1][0].state == save::SlotState::Damaged &&
-              all[1][1].state == save::SlotState::Empty,
+              all[1][1].state == save::SlotState::Empty &&
+              all[1][2].state == save::SlotState::OtherVersion,
           "список слотов — те же состояния");
 
     // ---- 2. Такой мир не продолжают при запуске ----
@@ -1885,13 +2065,14 @@ void testFailedLoadKeepsOpenWorld() {
                                                save::TransferStatus::ReadError,
                                                save::TransferStatus::WriteError,
                                                save::TransferStatus::BadFile,
-                                               save::TransferStatus::TooLarge }) {
+                                               save::TransferStatus::TooLarge,
+                                               save::TransferStatus::OtherVersion }) {
             const char* text = config::T(save::transferText(st));
             if (text && *text && (lang != config::Language::English ||
                                   std::strcmp(text, save::transferStatusString(st)) != 0))
                 reasons.insert(text);
         }
-        check(reasons.size() == 6, lang == config::Language::Russian
+        check(reasons.size() == 7, lang == config::Language::Russian
                                        ? "отказ выгрузки и загрузки файлом — своей фразой (RU)"
                                        : "отказ выгрузки и загрузки файлом — своей фразой (EN)");
     }
@@ -1916,6 +2097,26 @@ void testFailedLoadKeepsOpenWorld() {
           "doLoad читает сохранение до того, как перестроить мир");
     check(body.find("return;", readAt) < makeAt,
           "и при отказе выходит, не трогая открытый мир");
+    // Тот же мир — заново (SAVE-001): свежим он остаётся только до
+    // первого наложения, иначе второе открытие из главного меню (там
+    // тактов нет) легло бы поверх первого.
+    const usize freshAt = body.find("|| !session_->fresh) makeWorld(meta.seed);");
+    const usize staleAt = body.find("session_->fresh = false;");
+    const usize applyAt = body.find("saveMgr.apply(");
+    check(freshAt != std::string::npos && staleAt != std::string::npos && freshAt < staleAt &&
+              staleAt < applyAt,
+          "doLoad строит заново и тот же мир, если он не свежий, и снимает «свежий» до наложения");
+    // Открыто прошлое поколение (SAVE-004) — оно становится текущим, и
+    // игрок слышит, что потерял минуты.
+    const usize prevAt = body.find("if (loaded.previous) {");
+    check(prevAt != std::string::npos && body.find("saveMgr.promotePrevious(sl)", prevAt) != std::string::npos &&
+              body.find("Save_LoadPrevious", prevAt) != std::string::npos,
+          "открытое прошлое поколение становится текущим, и игроку сказано");
+    // Пауза смерти (SAVE-006) снимается до погоды: возвращение двигает героя.
+    const usize deathAt = body.find("player->clearDeathState(*session_->world);");
+    const usize snapAt  = body.find("weather.snap(", applyAt);
+    check(deathAt != std::string::npos && applyAt < deathAt && deathAt < snapAt,
+          "смерть прошлой жизни снимается после наложения и до погоды по месту героя");
     check(m.find("transferStatusString") == std::string::npos,
           "причина отказа выгрузки и загрузки — из таблиц строк, а не строкой движка");
     check(m.find("ui->setStatus(save::statusString") == std::string::npos &&
@@ -2476,6 +2677,139 @@ void testWorldDeltaOnlyChanges() {
     jobs::gJobs.stop();
 }
 
+
+// ------------------------------------------------------------
+// Сохранение в паузе смерти (аудит AA-готовности, SAVE-006): цена смерти
+// берётся в миг гибели, возвращение — через DEATH_DELAY. Запись в этом
+// окне несла здоровье не выше нуля, и загрузка убивала героя второй раз:
+// первый узелок сгорал, с остатка снималась ещё половина. Теперь запись
+// несёт «пал, цена взята» (ecs::DeathCount::fallen), и загрузка — то
+// самое возвращение (Player::clearDeathState → respawn). Здоровье ≤ 0
+// без метки — смерть, которую ещё не сочли (урон в такте, гибель в
+// следующем, запись между ними): её цена берётся после загрузки один раз.
+// ------------------------------------------------------------
+void testSaveDuringDeathPause() {
+    group("сохранение в паузе смерти: загрузка не убивает второй раз (SAVE-006)");
+    world::blocks();
+    items::items();
+    jobs::gJobs.start(2);
+    world::ChunkManager wd(0xB0D1Eull, 1);
+    constexpr f32 DT = 1.f / 60.f;
+
+    ecs::Registry reg;
+    player::Player pl;
+    pl.init(reg, glm::vec3(0.5f, 80.f, 0.5f));
+    const ecs::Entity me = pl.entity();
+    const glm::vec3 home{ 20.5f, 80.f, 20.5f };
+    if (!reg.get<ecs::Respawn>(me)) reg.add(me, ecs::Respawn{});
+    reg.get<ecs::Respawn>(me)->point = home;
+    reg.get<ecs::Respawn>(me)->set = true;
+    auto* hp = reg.get<ecs::Health>(me);
+    auto* wal = pl.wallet();
+    check(hp && wal, "у героя есть здоровье и кошелёк");
+    if (!hp || !wal) { jobs::gJobs.stop(); return; }
+    wal->receive(200);
+
+    auto bundles = [](ecs::Registry& r) {
+        u32 n = 0;
+        u64 gold = 0;
+        auto& pool = r.pool<items::ItemPickup>();
+        for (usize i = 0; i < pool.size(); ++i)
+            if (const auto* p = pool.get(pool.entityAt((u32)i)); p && p->deathOf != 0) {
+                ++n;
+                gold += p->currencyAmount;
+            }
+        return std::pair<u32, u64>{ n, gold };
+    };
+    auto deathsOf = [](ecs::Registry& r, ecs::Entity e) {
+        const auto* dc = r.get<ecs::DeathCount>(e);
+        return dc ? dc->value : 0u;
+    };
+    auto xpOf = [](ecs::Registry& r, ecs::Entity e) {
+        const auto* p = r.get<progression::Progression>(e);
+        return p ? p->xp : 0ull;
+    };
+
+    // Гибель: цена взята, возвращение ждёт.
+    hp->current = 0.f;
+    pl.update(wd, player::PlayerInput{}, DT, 0.f, 0.f);
+    check(pl.dead && pl.justDied, "герой пал, возвращение ждёт");
+    const u64 gold0 = wal->gold, xp0 = xpOf(reg, me);
+    const u32 deaths0 = deathsOf(reg, me);
+    const auto [n0, inBundle0] = bundles(reg);
+    check(n0 == 1 && inBundle0 > 0 && deaths0 == 1, "узелок с половиной золота лежит, смерть сочтена");
+
+    // Запись в паузе смерти — и загрузка в свежий процесс.
+    save::ByteWriter wPick, wPlayer;
+    save::serializePickups(wPick, reg);
+    save::serializePlayer(wPlayer, reg, me);
+    ecs::Registry reg2;
+    player::Player p2;
+    p2.init(reg2, glm::vec3(0.5f, 80.f, 0.5f));
+    const ecs::Entity me2 = p2.entity();
+    save::ByteReader rPick(wPick.data()), rPlayer(wPlayer.data());
+    check(save::deserializePickups(rPick, reg2) && save::deserializePlayer(rPlayer, reg2, me2),
+          "сохранение из паузы смерти читается");
+    if (auto* tf = reg2.get<ecs::Transform>(me2)) p2.controller.setPosition(tf->position);
+    p2.clearDeathState(wd);   // как doLoad
+    // Сущность — сразу у точки возвращения, до первого обновления тела:
+    // запись сразу после загрузки не унесёт места гибели.
+    if (const auto* tf2 = reg2.get<ecs::Transform>(me2))
+        check(glm::length(glm::vec2(tf2->position.x - home.x, tf2->position.z - home.z)) < 1.5f,
+              "сущность вернувшегося — у точки возвращения сразу, до первого такта");
+    bool diedAgain = false;
+    for (int i = 0; i < 60 * 4; ++i) {
+        p2.update(wd, player::PlayerInput{}, DT, 0.f, 0.f);
+        diedAgain = diedAgain || p2.justDied;
+    }
+    const auto* hp2 = reg2.get<ecs::Health>(me2);
+    const auto [n1, inBundle1] = bundles(reg2);
+    char m[220];
+    std::snprintf(m, sizeof(m), "после загрузки: золото %llu → %llu, опыт %llu → %llu, смертей %u → %u, "
+                  "узелков %u → %u (в них %llu → %llu)",
+                  (unsigned long long)gold0, (unsigned long long)(p2.wallet() ? p2.wallet()->gold : 0),
+                  (unsigned long long)xp0, (unsigned long long)xpOf(reg2, me2), deaths0, deathsOf(reg2, me2),
+                  n0, n1, (unsigned long long)inBundle0, (unsigned long long)inBundle1);
+    check(!diedAgain && p2.wallet() && p2.wallet()->gold == gold0 && xpOf(reg2, me2) == xp0 &&
+              deathsOf(reg2, me2) == deaths0 && n1 == n0 && inBundle1 == inBundle0,
+          m);
+    const glm::vec3 at = p2.controller.state().position;
+    check(hp2 && hp2->current == hp2->max && glm::length(glm::vec2(at.x - home.x, at.z - home.z)) < 1.5f,
+          "загруженный — вернувшийся: у точки возвращения, полосы полны");
+    const auto* dc2 = reg2.get<ecs::DeathCount>(me2);
+    check(dc2 && !dc2->fallen && !p2.dead, "метка «пал» снята возвращением");
+
+    // Урон пришёл, гибель ещё не сочтена — запись между тактами. Цены
+    // ещё не брали: загрузка берёт её один раз, а не дарит возвращение.
+    {
+        ecs::Registry reg3;
+        player::Player p3;
+        p3.init(reg3, glm::vec3(0.5f, 80.f, 0.5f));
+        const ecs::Entity me3 = p3.entity();
+        auto* hp3 = reg3.get<ecs::Health>(me3);
+        if (p3.wallet()) p3.wallet()->receive(200);
+        if (hp3) hp3->current = 0.f;
+        save::ByteWriter w3;
+        save::serializePlayer(w3, reg3, me3);
+        ecs::Registry reg4;
+        player::Player p4;
+        p4.init(reg4, glm::vec3(0.5f, 80.f, 0.5f));
+        const ecs::Entity me4 = p4.entity();
+        save::ByteReader r3(w3.data());
+        check(save::deserializePlayer(r3, reg4, me4), "запись «урон есть, гибели нет» читается");
+        p4.clearDeathState(wd);
+        u32 died = 0;
+        for (int i = 0; i < 60 * 4; ++i) {
+            p4.update(wd, player::PlayerInput{}, DT, 0.f, 0.f);
+            died += p4.justDied ? 1u : 0u;
+        }
+        const auto [n4, inBundle4] = bundles(reg4);
+        check(died == 1 && deathsOf(reg4, me4) == 1 && n4 == 1 && inBundle4 == 100 &&
+                  p4.wallet() && p4.wallet()->gold == 100,
+              "не сочтённая до записи смерть после загрузки стоит своё — один раз");
+    }
+    jobs::gJobs.stop();
+}
 
 // ------------------------------------------------------------
 // Сохранение игрока: прогресс, навыки, квесты, репутация.

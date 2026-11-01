@@ -533,12 +533,12 @@ void testGuideBook() {
     // целиком — у сохранённого мира они свои.
     {
         const std::string src = readSource("app/src/main/cpp/src/main.cpp");
-        const std::string init = "player->init(registry, playerSpawn);";
+        const std::string init = "player->init(session_->registry, session_->playerSpawn);";
         u32 inits = 0, given = 0;
         for (usize at = src.find(init); at != std::string::npos; at = src.find(init, at + 1)) {
             ++inits;
             const usize next = src.find(init, at + 1);
-            const usize g = src.find("books::giveGuide(registry, player->entity());", at);
+            const usize g = src.find("books::giveGuide(session_->registry, player->entity());", at);
             if (g != std::string::npos && (next == std::string::npos || g < next) && g - at < 600) ++given;
         }
         char m[160];

@@ -185,10 +185,15 @@ void UiSystem::drawSaveLoadScreen(player::Player& player) {
                 }
 
                 drawDelete();
-            } else if (meta.state == save::SlotState::Damaged) {
+            } else if (meta.state == save::SlotState::Damaged ||
+                       meta.state == save::SlotState::OtherVersion) {
                 // Повреждённый мир убирается только явным удалением —
-                // тем же, что и целый.
-                ui_.text(T(StrKey::World_Damaged), tx, y, theme::TEXT_BODY,
+                // тем же, что и целый. Мир с манифестом другой версии
+                // (SAVE-007) — без имени: его метаданных не разобрать.
+                const char* why = T(meta.state == save::SlotState::OtherVersion
+                                        ? StrKey::World_OtherVersion : StrKey::World_Damaged);
+                ui_.text(why, tx, y, ui_.fitScale(why, cell.w - pad * 3.f - layout_.dp(theme::TOUCH_PRIMARY_DP),
+                                                  theme::TEXT_BODY),
                          pressed ? theme::Ink : theme::Danger);
                 drawDelete();
             } else {
@@ -652,12 +657,15 @@ void UiSystem::drawWorldsScreen() {
                              btnH - lineGap * 2.f));
 
             f32 ty = cell.y + pad;
-            if (meta.state == save::SlotState::Damaged) {
-                // В слоте лежит мир, которого не собрать. Пустым его не
+            if (meta.state == save::SlotState::Damaged ||
+                (!meta.exists && meta.state == save::SlotState::OtherVersion)) {
+                // В слоте лежит мир, которого не собрать, или мир с
+                // манифестом другой версии игры (SAVE-007). Пустым его не
                 // показать: запись или загрузка файла туда стёрли бы его
                 // без вопроса. Убрать — только явным удалением.
-                ui_.text(fitText(T(StrKey::World_Damaged), tw, theme::TEXT_LABEL), tx, ty,
-                         theme::TEXT_LABEL, theme::Danger);
+                const char* why = T(meta.state == save::SlotState::OtherVersion
+                                        ? StrKey::World_OtherVersion : StrKey::World_Damaged);
+                ui_.text(fitText(why, tw, theme::TEXT_LABEL), tx, ty, theme::TEXT_LABEL, theme::Danger);
                 textButton(bRight, T(StrKey::Delete), BTN_DANGER, btnText,
                            [this, p, s]() {
                                askConfirm(T(StrKey::World_DeleteAsk),

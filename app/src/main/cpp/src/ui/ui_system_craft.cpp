@@ -423,9 +423,26 @@ void UiSystem::drawTradeScreen(player::Player& player) {
         }
     }
 
-    // Золото здесь не печатается: оно уже стоит в столбце HUD, а тот
-    // виден и из меню. Две одинаковые цифры в разных углах — не
-    // забота, а лишний вопрос «почему их две».
+    // Кошелёк — в строке заголовка, слева от кнопки закрытия, как в
+    // сумке (VIS-003): золото HUD под меню не рисуется, и торговля без
+    // этой строки не говорила, на что хватает. Не влезает между
+    // заголовком и кнопкой — мельче; совсем тесно — не рисуется, но
+    // карточка без денег всё равно скажет «не хватает золота».
+    {
+        char gold[32];
+        wal->format(gold, sizeof(gold));
+        const Rect t = layout_.menuTitle();
+        const Rect c = layout_.closeButton();
+        const f32 gap = layout_.dp(theme::SPACE_M_DP);
+        const f32 x0 = (titleTextRight_ >= 0.f ? titleTextRight_ : t.x) + gap;
+        const f32 room = c.x - gap - x0;
+        const f32 gs = ui_.fitScale(gold, room, theme::TEXT_BODY);
+        const f32 tw = ui_.textWidth(gold, gs);
+        if (room > 0.f && tw <= room) {
+            ui_.text(gold, c.x - gap - tw, t.y + (t.h - ui_.textHeight(gs)) * 0.5f, gs, theme::Accent);
+            takeTitleRow({ c.x - gap - tw, t.y, tw, t.h });
+        }
+    }
 
     const Rect listArea = layout_.menuBelowTabs();
 
@@ -472,20 +489,28 @@ void UiSystem::drawTradeScreen(player::Player& player) {
                      ok ? theme::TextPrimary : theme::TextDisabled);
 
         const f32 textW = rr.w - pad * 3.f - icon;
+        const UiColor nameTone = pressed ? theme::Ink : (ok ? theme::TextPrimary : theme::TextDisabled);
 
-        char lbl[96];
-        std::snprintf(lbl, sizeof(lbl), "%s x%u",
-                      cfg::tr(items::items().name(itemId)), (unsigned)count);
-        ui_.text(fitText(lbl, textW, theme::TEXT_LABEL),
-                 rr.x + pad, rr.y + pad, theme::TEXT_LABEL,
-                 pressed ? theme::Ink
-                         : (ok ? theme::TextPrimary : theme::TextDisabled));
+        // Число — своим полем у правого края, имя — в остаток (VIS-004):
+        // «ЖЕЛЕЗНЫЙ СЛИТОК xN» обрезалось целиком, и многоточие съедало
+        // число, а у покупки это запас склада.
+        char cnt[16];
+        std::snprintf(cnt, sizeof(cnt), "x%u", (unsigned)count);
+        const f32 cw = ui_.textWidth(cnt, theme::TEXT_LABEL);
+        const f32 nameW = textW - cw - pad;
+        ui_.text(cnt, rr.x + pad + textW - cw, rr.y + pad, theme::TEXT_LABEL, nameTone);
+        if (nameW > 0.f)
+            ui_.text(fitText(cfg::tr(items::items().name(itemId)), nameW, theme::TEXT_LABEL),
+                     rr.x + pad, rr.y + pad, theme::TEXT_LABEL, nameTone);
 
         // Вторая строка: цена, если сделка возможна, иначе причина
-        // отказа. Цена без сделки — обещание, которого не будет.
+        // отказа. Цена без сделки — обещание, которого не будет. Кроме
+        // покупки, на которую не хватает: цена — тоном «нельзя» (VIS-003),
+        // кошелёк — в шапке, и видно, сколько недостаёт.
         const f32 line2 = rr.y + rr.h - pad
                         - ui_.textHeight(theme::TEXT_LABEL);
-        const std::string line = ok
+        const bool shortOfGold = tradeCtx.tab == 0 && q.result == trade::TradeResult::NotEnoughGold;
+        const std::string line = ok || shortOfGold
             ? std::string(cfg::trf("%u gold", (unsigned)q.unitPrice))
             : std::string(trade::statusString(q.result));
         ui_.text(fitText(line, textW, theme::TEXT_LABEL),
@@ -695,24 +720,36 @@ void UiSystem::drawEnchantScreen(player::Player& player) {
 
         char cost[64];
         std::snprintf(cost, sizeof(cost), cfg::tr("%u gold"), r.goldCost);
-        // Цена и состав — не мельче Label (И10), в ширину строки.
+        // Цена и состав — не мельче Label (И10), в ширину строки. На что
+        // не хватает — тоном «нельзя», как у торговли и ремесла (VIS-006):
+        // при пустом кошельке все цены стояли одним цветом.
         const f32 rowTextW = rr.x + rr.w - tx - layout_.dp(theme::SPACE_S_DP);
+        const bool goldOk = wal && wal->gold >= r.goldCost;
         ui_.text(cost, tx, ty, ui_.fitScale(cost, rowTextW, theme::TEXT_LABEL),
-                 pressed ? theme::Ink : theme::Accent);
+                 pressed ? theme::Ink : (goldOk ? theme::Accent : theme::TextDisabled));
         ty += ui_.textHeight(theme::TEXT_LABEL)
             + layout_.dp(theme::SPACE_XS_DP);
 
         // Состав — как у торговли и ремесла: «имя x2», через запятую.
         // Склеенное «СЛИТОКx2 ДЕРЕВОx3» читалось одной фразой (VIS-005).
+        // Каждое — своим тоном: недостающее гаснет (VIS-006).
         char mats[192] = {};
-        for (usize k = 0; k < r.materials.size(); ++k) {
+        char pieces[8][64] = {};
+        bool have[8] = {};
+        const usize np = std::min<usize>(r.materials.size(), 8);
+        for (usize k = 0; k < np; ++k) {
             const auto& m = r.materials[k];
-            char piece[64];
-            std::snprintf(piece, sizeof(piece), "%s%s x%u", k ? ", " : "",
+            std::snprintf(pieces[k], sizeof(pieces[k]), "%s%s x%u", k ? ", " : "",
                           items::items().name(m.itemId), (unsigned)m.count);
-            std::strncat(mats, piece, sizeof(mats) - std::strlen(mats) - 1);
+            std::strncat(mats, pieces[k], sizeof(mats) - std::strlen(mats) - 1);
+            have[k] = inv->countOf(m.itemId) >= m.count;
         }
-        ui_.text(mats, tx, ty, ui_.fitScale(mats, rowTextW, theme::TEXT_LABEL), sub);
+        const f32 ms = ui_.fitScale(mats, rowTextW, theme::TEXT_LABEL);
+        f32 mx = tx;
+        for (usize k = 0; k < np; ++k) {
+            ui_.text(pieces[k], mx, ty, ms, pressed || have[k] ? sub : theme::TextDisabled);
+            mx += ui_.textWidth(pieces[k], ms);
+        }
     }
     ui_.clearClip();
 

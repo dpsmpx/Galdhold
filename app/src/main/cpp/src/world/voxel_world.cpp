@@ -1053,6 +1053,19 @@ bool VoxelWorld::isReadyAt(i32 wx, i32 wz) const {
     return it->second->generated.load(std::memory_order_acquire);
 }
 
+bool VoxelWorld::isReadyAround(f32 x, f32 z, f32 r) const {
+    const i32 x0 = (i32)std::floor(x - r) >> 5, x1 = (i32)std::floor(x + r) >> 5;
+    const i32 z0 = (i32)std::floor(z - r) >> 5, z1 = (i32)std::floor(z + r) >> 5;
+    auto lk = mapShared();
+    for (i32 cz = z0; cz <= z1; ++cz)
+        for (i32 cx = x0; cx <= x1; ++cx) {
+            auto it = chunks_.find(ChunkCoord{ cx, cz });
+            if (it == chunks_.end() || !it->second->generated.load(std::memory_order_acquire))
+                return false;
+        }
+    return true;
+}
+
 VoxelWorld::QueueStats VoxelWorld::queueStats() const {
     QueueStats q;
     q.generating = host_->genInFlight.load(std::memory_order_relaxed);

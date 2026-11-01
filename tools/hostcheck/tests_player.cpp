@@ -126,7 +126,7 @@ void testSlainStaysDeadAndActsNot() {
               items::UseResult::NoEffect, "и не ест и не пьёт из сумки");
 
     // Загрузка мира — новая жизнь: ни метки, ни лежания.
-    pl.clearDeathState();
+    pl.clearDeathState(wd);
     check(!pl.dead && !reg.has<combat::Slain>(pl.entity()),
           "загрузка снимает смерть прошлой жизни");
 
@@ -1585,15 +1585,20 @@ void testNewWorldNewParticipant() {
     const std::string body = (mw != std::string::npos && end != std::string::npos)
                                  ? mc.substr(mw, end - mw) : std::string();
     check(!body.empty(), "makeWorld найден");
-    check(body.find("registry.clear()") != std::string::npos &&
+    // Прежний мир уходит целиком — новым сеансом (ARCH-004): участник
+    // держит реестр прежнего сеанса и уходит раньше него.
+    const size_t gone    = body.find("player.reset();");
+    const size_t session = body.find("session_ = std::make_unique<game::WorldSession>();");
+    check(gone != std::string::npos && session != std::string::npos && gone < session &&
           body.find("destroyAllExcept") == std::string::npos,
-          "makeWorld уносит из прошлого мира все сущности, героя тоже");
+          "makeWorld уносит прошлый мир целиком — новым сеансом, героя тоже");
     const size_t made = body.find("player = std::make_unique<player::Player>()");
-    const size_t init = body.find("player->init(registry, playerSpawn)");
-    check(made != std::string::npos && init != std::string::npos && made < init,
-          "и заводит нового участника в точке появления");
-    check(body.find("firstStepsDone_ = false") != std::string::npos,
-          "первая цель выдаётся заново");
+    const size_t init = body.find("player->init(session_->registry, session_->playerSpawn)");
+    check(made != std::string::npos && init != std::string::npos && session < made && made < init,
+          "и заводит нового участника в точке появления нового сеанса");
+    const std::string wsh = readSource("app/src/main/cpp/src/game/world_session.h");
+    check(wsh.find("bool                                   firstStepsDone_ = false;") != std::string::npos,
+          "первая цель выдаётся заново: у нового сеанса признак — с нуля");
 }
 
 // ------------------------------------------------------------
@@ -6041,7 +6046,7 @@ void testThirdPersonCrosshairRaised() {
     const std::string mc = readSource("app/src/main/cpp/src/main.cpp");
     check(hud.find("player.crosshairRaiseNow()") != std::string::npos &&
           mc.find("crosshairRaiseAngle(cam.fov())") != std::string::npos &&
-          mc.find("followTarget(*world, cam.forward(), dt)") != std::string::npos &&
+          mc.find("followTarget(*session_->world, cam.forward(), dt)") != std::string::npos &&
           mc.find("c.cameraBoom = render ? render->camera().thirdPersonBoom() : -1.f;") != std::string::npos,
           "прицел рисуется поднятым; камера смотрит взглядом кадра, а не прицелом и не тактом; "
           "стрела камеры — в команде участника");
