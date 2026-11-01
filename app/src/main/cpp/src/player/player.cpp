@@ -140,7 +140,7 @@ void Player::init(ecs::Registry& reg, const glm::vec3& spawnPos, u32 participant
     rp.point = spawnPos;
     rp.set   = true;
     reg.add(entity_, rp);
-    reg.add(entity_, ecs::DeathCount{});
+    reg.add(entity_, player::DeathCount{});
 
     items::Inventory inv{};
     reg.add(entity_, inv);
@@ -1732,7 +1732,7 @@ void Player::tickDeath(world::ChunkManager& world, f32 dt) {
         dead       = true;
         deathTimer = DEATH_DELAY;
         justDied   = true;
-        if (auto* dc = reg_->get<ecs::DeathCount>(entity_)) {
+        if (auto* dc = reg_->get<player::DeathCount>(entity_)) {
             ++dc->value;
             dc->fallen = true;
             dc->fallenFor = 0.f;
@@ -1800,7 +1800,7 @@ void Player::tickDeath(world::ChunkManager& world, f32 dt) {
     }
 
     deathTimer -= dt;
-    if (auto* dc = reg_->get<ecs::DeathCount>(entity_)) dc->fallenFor = DEATH_DELAY - deathTimer;
+    if (auto* dc = reg_->get<player::DeathCount>(entity_)) dc->fallenFor = DEATH_DELAY - deathTimer;
     if (deathTimer > 0.f) return;
     respawn(world);
 }
@@ -1845,7 +1845,7 @@ void Player::respawn(world::ChunkManager& world) {
     if (auto* se = reg_->get<combat::StatusEffects>(entity_)) *se = {};
     // Вернувшийся — снова цель (combat::Slain, INTEG-004).
     reg_->remove<combat::Slain>(entity_);
-    if (auto* dc = reg_->get<ecs::DeathCount>(entity_)) {
+    if (auto* dc = reg_->get<player::DeathCount>(entity_)) {
         dc->fallen = false;
         dc->fallenFor = 0.f;
     }
@@ -1874,7 +1874,7 @@ void Player::clearDeathState(world::ChunkManager& world) {
     // возвращение, тем же путём, что у живой игры (SAVE-006). Здоровье
     // ≤ 0 без метки остаётся как есть: смерть ещё не сочтена, и её
     // сочтёт ближайший такт — один раз.
-    const auto* dc = reg_ ? reg_->get<ecs::DeathCount>(entity_) : nullptr;
+    const auto* dc = reg_ ? reg_->get<player::DeathCount>(entity_) : nullptr;
     if (dc && dc->fallen) {
         respawn(world);
         justRespawned = false;   // это загрузка, а не возвращение в игре

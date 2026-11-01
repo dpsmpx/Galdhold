@@ -2694,7 +2694,7 @@ void testWorldDeltaOnlyChanges() {
 // берётся в миг гибели, возвращение — через DEATH_DELAY. Запись в этом
 // окне несла здоровье не выше нуля, и загрузка убивала героя второй раз:
 // первый узелок сгорал, с остатка снималась ещё половина. Теперь запись
-// несёт «пал, цена взята» (ecs::DeathCount::fallen), и загрузка — то
+// несёт «пал, цена взята» (player::DeathCount::fallen), и загрузка — то
 // самое возвращение (Player::clearDeathState → respawn). Здоровье ≤ 0
 // без метки — смерть, которую ещё не сочли (урон в такте, гибель в
 // следующем, запись между ними): её цена берётся после загрузки один раз.
@@ -2733,7 +2733,7 @@ void testSaveDuringDeathPause() {
         return std::pair<u32, u64>{ n, gold };
     };
     auto deathsOf = [](ecs::Registry& r, ecs::Entity e) {
-        const auto* dc = r.get<ecs::DeathCount>(e);
+        const auto* dc = r.get<player::DeathCount>(e);
         return dc ? dc->value : 0u;
     };
     auto xpOf = [](ecs::Registry& r, ecs::Entity e) {
@@ -2787,7 +2787,7 @@ void testSaveDuringDeathPause() {
     const glm::vec3 at = p2.controller.state().position;
     check(hp2 && hp2->current == hp2->max && glm::length(glm::vec2(at.x - home.x, at.z - home.z)) < 1.5f,
           "загруженный — вернувшийся: у точки возвращения, полосы полны");
-    const auto* dc2 = reg2.get<ecs::DeathCount>(me2);
+    const auto* dc2 = reg2.get<player::DeathCount>(me2);
     check(dc2 && !dc2->fallen && !p2.dead, "метка «пал» снята возвращением");
 
     // Урон пришёл, гибель ещё не сочтена — запись между тактами. Цены

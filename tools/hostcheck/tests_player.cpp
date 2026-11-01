@@ -1527,7 +1527,7 @@ void testNewWorldNewParticipant() {
         // Прожитое в первом мире: колодец, две смерти, добыча, монеты,
         // уровень, задание в журнале — и тварь рядом.
         auto* rp  = reg.get<ecs::Respawn>(old.entity());
-        auto* dc  = reg.get<ecs::DeathCount>(old.entity());
+        auto* dc  = reg.get<player::DeathCount>(old.entity());
         auto* inv = old.inventory();
         auto* wal = old.wallet();
         auto* prog = old.progression();
@@ -1565,7 +1565,7 @@ void testNewWorldNewParticipant() {
     check(reg.byStableId(reg.stableId(pl.entity())) == pl.entity(),
           "устойчивый номер участника — снова его");
     const auto* rp  = reg.get<ecs::Respawn>(pl.entity());
-    const auto* dc  = reg.get<ecs::DeathCount>(pl.entity());
+    const auto* dc  = reg.get<player::DeathCount>(pl.entity());
     const auto* log = reg.get<quests::QuestLog>(pl.entity());
     check(glm::length(pl.controller.state().position - spawn) < 1e-4f,
           "стоит в точке появления нового мира");

@@ -4873,7 +4873,7 @@ void testDeathPoseLiesDown() {
     const usize pose = r.find("anim::poseFor(rg, pose, st);", at);
     const usize death = r.find("st.death  = std::max(dc->fallenFor, 1e-3f);", at);
     check(at != std::string::npos && death != std::string::npos && death < pose,
-          "павший участник — в позе смерти по секундам с гибели (ecs::DeathCount)");
+          "павший участник — в позе смерти по секундам с гибели (player::DeathCount)");
     const std::string pc = readSource("app/src/main/cpp/src/player/player.cpp");
     check(pc.find("dc->fallenFor = DEATH_DELAY - deathTimer;") != std::string::npos,
           "секунды с гибели считает пауза смерти участника");

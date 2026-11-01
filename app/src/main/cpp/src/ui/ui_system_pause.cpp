@@ -313,7 +313,7 @@ void UiSystem::drawPauseMenu(player::Player& player) {
     ui_.cutRectOutline(panel.x, panel.y, panel.w, panel.h, layout_.dp(theme::CHAMFER_PANEL_DP),
                     layout_.dp(theme::STROKE_DP), theme::Stroke);
 
-    const auto* dc = reg ? reg->get<ecs::DeathCount>(player.entity()) : nullptr;
+    const auto* dc = reg ? reg->get<player::DeathCount>(player.entity()) : nullptr;
     const auto* sp = reg ? reg->get<quests::StoryProgress>(player.entity()) : nullptr;
     const u32 storyPct = pauseStoryPercent(sp ? sp->chapter : 0);
 
