@@ -204,6 +204,8 @@ private:
     void tickAround(f32 dt, std::vector<TickParticipant>& who, TickReport& out);
 
     std::vector<save::FloraRegrowth>    regrown_;
+    /// Участники с телом — для того, что делают руки (клады).
+    std::vector<sim::ParticipantView>   bodies_;
     std::vector<hazards::TreasureFind>  treasureFinds_;
     std::vector<items::PickedUp>        pickedUp_;
     std::vector<hazards::WebTear>       webTears_;

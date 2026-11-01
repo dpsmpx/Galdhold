@@ -34,8 +34,11 @@
 #include "../world/start_marker.h"
 #include "../world/spawn.h"
 #include "../settlement/situation.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <memory>
+#include <utility>
 #include <vector>
 
 namespace game {
@@ -423,8 +426,14 @@ void WorldSession::tickAround(f32 dt, std::vector<TickParticipant>& who, TickRep
 
         // Тайник: докопавшемуся высыпается всё разом. Весть — тому, кто
         // дошёл.
+        // Клады открывают тела: место без тела (ролик: место кадра) рук
+        // не имеет — ни клада не откроет, ни раскладок вокруг себя не
+        // потребует.
         treasureFinds_.clear();
-        if (treasures.update(*world, registry, participants_, worldSeed, &treasureFinds_) > 0)
+        bodies_.clear();
+        for (const sim::ParticipantView& p : participants_)
+            if (p.entity.valid()) bodies_.push_back(p);
+        if (treasures.update(*world, registry, bodies_, worldSeed, &treasureFinds_) > 0)
             for (const hazards::TreasureFind& f : treasureFinds_)
                 if (ParticipantReport* r = reportOf(f.by)) r->treasure = true;
     }

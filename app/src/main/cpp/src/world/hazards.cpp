@@ -299,9 +299,6 @@ u32 TreasureKeeper::update(world::ChunkManager& world, ecs::Registry& reg,
     // и те же клады, и раскладку подземелья считать дважды незачем.
     std::vector<glm::ivec2> cells;
     for (const sim::ParticipantView& p : who) {
-        // Место без тела (ролик) клада не откроет — и раскладки вокруг
-        // него считать незачем.
-        if (!p.entity.valid()) continue;
         const i32 sx = (i32)std::floor(p.position.x / (f32)SUPER_BLOCKS);
         const i32 sz = (i32)std::floor(p.position.z / (f32)SUPER_BLOCKS);
         for (i32 dz = -1; dz <= 1; ++dz)
@@ -315,9 +312,6 @@ u32 TreasureKeeper::update(world::ChunkManager& world, ecs::Registry& reg,
         const sim::ParticipantView* best = nullptr;
         f32 bestD = reach;
         for (const sim::ParticipantView& p : who) {
-            // Место без тела (ролик: место кадра) рук не имеет и клада
-            // не откроет.
-            if (!p.entity.valid()) continue;
             const f32 d = glm::distance(at, p.position);
             if (d <= bestD) { best = &p; bestD = d; }
         }
