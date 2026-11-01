@@ -310,10 +310,12 @@ void serializePlayer(ByteWriter& w, ecs::Registry& reg, ecs::Entity player) {
         w.varU32(sp->activeId);
     } else w.writeU8(0);
 
-    // Счёт смертей — статистика мира в паузе.
+    // Счёт смертей — статистика мира в паузе — и «пал, цена взята,
+    // возвращения ещё не было» (SAVE-006, ecs::DeathCount::fallen).
     {
         const auto* dc = reg.get<ecs::DeathCount>(player);
         w.varU32(dc ? dc->value : 0u);
+        w.writeU8(dc && dc->fallen ? 1u : 0u);
     }
 
     // Полученные способности и первое проявление Резонанса. Без них
@@ -626,13 +628,14 @@ bool deserializePlayer(ByteReader& r, ecs::Registry& reg, ecs::Entity player) {
 
     {
         u32 deaths = 0;
-        if (!r.varU32v(deaths)) return false;
+        u8 fallen = 0;
+        if (!r.varU32v(deaths) || !r.u8v(fallen) || fallen > 1) return false;
         auto* dc = reg.get<ecs::DeathCount>(player);
         if (!dc) {
             reg.add(player, ecs::DeathCount{});
             dc = reg.get<ecs::DeathCount>(player);
         }
-        if (dc) dc->value = deaths;
+        if (dc) { dc->value = deaths; dc->fallen = fallen != 0; }
     }
 
     {
@@ -687,30 +690,6 @@ bool deserializePlayer(ByteReader& r, ecs::Registry& reg, ecs::Entity player) {
     if (auto* ws = reg.get<combat::WeaponState>(player)) *ws = {};
     if (auto* se = reg.get<combat::StatusEffects>(player)) *se = {};
     if (auto* g  = reg.get<combat::GuardState>(player))  *g  = {};
-
-    // ---- Записан в паузе смерти — возвращение ждёт (SAVE-006) ----
-    //
-    // Цена смерти берётся в миг гибели (Player::tickDeath): узелок с
-    // половиной золота, опыт, счёт смертей — всё это уже в сохранении.
-    // Возвращение к колодцу — через DEATH_DELAY, и запись в этом окне
-    // (автосохранение, сворачивание, выход) несла здоровье не выше нуля:
-    // загрузка убивала героя второй раз — сгорал первый узелок, с
-    // остатка снималась ещё половина. Теперь такое сохранение читается
-    // как вернувшийся: у точки возвращения, полосы полны, второй цены
-    // нет. Живую игру запись не трогает — экран смерти идёт как шёл.
-    if (auto* h = reg.get<Health>(player); h && h->current <= 0.f) {
-        h->current = h->max;
-        if (auto* m = reg.get<Mana>(player))    m->current = m->max;
-        if (auto* st = reg.get<Stamina>(player)) st->current = st->max;
-        if (auto* fg = reg.get<ecs::Fatigue>(player)) *fg = ecs::Fatigue{};
-        if (auto* br = reg.get<ecs::Breath>(player)) {
-            br->current = br->max;
-            br->chokeTimer = 0.f;
-        }
-        reg.remove<combat::Slain>(player);
-        const auto* rp = reg.get<ecs::Respawn>(player);
-        if (auto* tf = reg.get<Transform>(player); tf && rp && rp->set) tf->position = rp->point;
-    }
 
     return r.ok();
 }

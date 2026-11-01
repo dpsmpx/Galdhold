@@ -319,9 +319,12 @@ SaveStatus SaveManager::read(const SaveSlot& slot, LoadedSave& out) const {
     LOGW("Save: %s не открывается — %s", slot.path().c_str(), statusString(st));
 
     // Повреждено — открыть прошлое поколение, если оно цело (SAVE-004).
-    // Другая версия и пустой слот — не повреждение: прошлое у них то же.
+    // Пропавшая часть или манифест при живом прошлом — тоже повреждение;
+    // у пустого слота прошлого нет. Другая версия — не повреждение:
+    // прошлое у неё того же формата.
     const bool damaged = st == SaveStatus::CorruptedData || st == SaveStatus::ChecksumMismatch ||
-                         st == SaveStatus::BadMagic || st == SaveStatus::ReadError;
+                         st == SaveStatus::BadMagic || st == SaveStatus::ReadError ||
+                         st == SaveStatus::FileNotFound;
     if (!damaged || !catalogHasPrevious(slot.path())) return st;
     if (readGen(true) != SaveStatus::Ok) {
         LOGW("Save: %s — и прошлое поколение не открывается", slot.path().c_str());

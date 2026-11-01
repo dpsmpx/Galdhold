@@ -126,7 +126,7 @@ void testSlainStaysDeadAndActsNot() {
               items::UseResult::NoEffect, "и не ест и не пьёт из сумки");
 
     // Загрузка мира — новая жизнь: ни метки, ни лежания.
-    pl.clearDeathState();
+    pl.clearDeathState(wd);
     check(!pl.dead && !reg.has<combat::Slain>(pl.entity()),
           "загрузка снимает смерть прошлой жизни");
 

@@ -1712,9 +1712,13 @@ struct Engine final : platform::App, game::WorldSession {
         // заново. Участник заводится ниже, в точке появления этого мира;
         // загрузка сейва с другим зерном идёт этой же дорогой, и
         // участник из сейва ложится уже на нового (saveMgr.apply).
-        // Дальность камеры — привычка руки, а не мира: она остаётся.
+        // Дальность и вид камеры (от первого или третьего лица) —
+        // привычка руки, а не мира: они остаются, в том числе при
+        // откате «к последнему сохранению».
         const bool hadPlayer = player != nullptr;
         const f32  camDist   = hadPlayer ? player->thirdPersonDistance : 0.f;
+        const player::CameraMode camMode =
+            hadPlayer ? player->cameraMode : player::CameraMode::ThirdPerson;
         registry.clear();
         spatialHash.invalidate();   // держал дескрипторы только что убитых
         firstStepsDone_ = false;
@@ -1777,6 +1781,7 @@ struct Engine final : platform::App, game::WorldSession {
             // С Записками путника, как при первом запуске (ROADMAP 3.3.5).
             books::giveGuide(registry, player->entity());
             player->thirdPersonDistance = camDist;
+            player->cameraMode = camMode;
         }
 
         // Погода у нового мира своя, и догоняется она сразу: плавный
@@ -1880,8 +1885,9 @@ struct Engine final : platform::App, game::WorldSession {
     }
     /// Игроку уже сказано, что этому миру некуда сохраниться.
     bool noFreeSlotTold_ = false;
-    /// Мир только что построен makeWorld и ещё не прожил ни такта: загрузка
-    /// того же зерна не строит его второй раз (doLoad, SAVE-001).
+    /// Мир только что построен makeWorld: ни такта, ни наложенного
+    /// сохранения. Загрузка того же зерна не строит его второй раз
+    /// (doLoad, SAVE-001).
     bool worldFresh_ = false;
 
     /// Запомнить, в каком мире играли: с него начнётся следующий
@@ -2020,6 +2026,10 @@ struct Engine final : platform::App, game::WorldSession {
         // как в свежем процессе. Мир, где не прошло ни такта (только что
         // построенный при запуске), второй раз не строится.
         if (meta.seed != worldSeed || !worldFresh_) makeWorld(meta.seed);
+        // Наложенное сохранение — уже не свежий мир, даже без единого
+        // такта: из главного меню (там тактов нет) тот же мир открывают
+        // второй раз, и второе наложение легло бы поверх первого.
+        worldFresh_ = false;
 
         u64 loadedSeed = worldSeed;
         u32 loadedPlaytime = 0;
@@ -2055,6 +2065,11 @@ struct Engine final : platform::App, game::WorldSession {
             if (auto* tf = registry.get<ecs::Transform>(player->entity())) {
                 player->controller.setPosition(tf->position);
             }
+            // Смерть прошлой жизни не переживает загрузку: павший в
+            // последнем такте перед ней встаёт тем, что в сохранении, а
+            // записанный в паузе смерти — вернувшимся, у точки
+            // возвращения (SAVE-006). До погоды: она — по месту героя.
+            player->clearDeathState(*world);
             // Время в загруженном мире другое, а погода считается от
             // него: без этого первые полминуты в мире стояла бы погода
             // того момента, когда сейв открывали.
@@ -2068,9 +2083,6 @@ struct Engine final : platform::App, game::WorldSession {
             // Здоровье из сейва — тоже не событие: трясти камеру за
             // урон прошлой жизни незачем.
             player->resyncImpactBaseline();
-            // И смерть прошлой жизни не переживает загрузку: павший в
-            // последнем такте перед ней встаёт тем, что в сохранении.
-            player->clearDeathState();
             if (ui) {
                 char buf[96];
                 std::snprintf(buf, sizeof(buf), "%s: %s",

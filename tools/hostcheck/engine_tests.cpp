@@ -4849,6 +4849,27 @@ void testWorldCatalog() {
                   save::readCatalog(pd, 5, back, got, save::CATALOG_MAX_BYTES, true) == save::SaveStatus::Ok &&
                   got[0].body == a[0].body,
               "следующая запись: прошлое — то, что было текущим; испорченная часть убрана");
+
+        // Другой мир поверх («Заменить мир?»): чужой мир прошлым поколением
+        // не становится, а части с тем же телом пишутся заново — со своим
+        // зерном в заголовке, иначе чтение отвергло бы их как чужие.
+        save::SlotMeta otherWorld = meta;
+        otherWorld.seed = meta.seed + 1;
+        check(save::writeCatalog(pd, otherWorld, c, &st) == save::SaveStatus::Ok && st.kept == 0 &&
+                  !save::catalogHasPrevious(pd) && save::readCatalog(pd, 5, back, got) == save::SaveStatus::Ok,
+              "другой мир поверх: все части заново, прошлого поколения нет, мир читается");
+        // Испорченный манифест: следующая запись начинает заново и
+        // висячего манифеста прошлого не оставляет.
+        check(save::writeCatalog(pd, otherWorld, c) == save::SaveStatus::Ok && save::catalogHasPrevious(pd),
+              "та же запись ещё раз — прошлое поколение есть");
+        if (std::FILE* f = std::fopen((pd + "/" + save::CATALOG_MANIFEST).c_str(), "r+b")) {
+            std::fseek(f, 20, SEEK_SET);
+            std::fputc(0x7F, f);
+            std::fclose(f);
+        }
+        check(save::writeCatalog(pd, otherWorld, c) == save::SaveStatus::Ok && !save::catalogHasPrevious(pd) &&
+                  save::catalogComplete(pd),
+              "поверх испорченного манифеста — заново, без прошлого поколения");
         save::removeCatalog(pd);
     }
 

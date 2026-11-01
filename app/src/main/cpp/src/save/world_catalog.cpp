@@ -201,6 +201,12 @@ SaveStatus writeCatalog(const std::string& dir, const SlotMeta& meta,
     }
     Manifest old;
     const bool hasOld = readManifest(dir, old);
+    // Прежнее — того же мира той же версии: только тогда его файлы годятся
+    // в новое поколение и оно само — в прошлое (SAVE-004). Часть чужого
+    // мира с тем же телом несёт в заголовке чужое зерно, и чтение её
+    // отвергло бы («часть не та») — запись поверх слота другого мира
+    // («Заменить мир?») пишет все части заново.
+    const bool keepPrev = hasOld && old.meta.seed == meta.seed && old.meta.version == meta.version;
 
     Manifest m;
     m.meta = meta;
@@ -225,7 +231,7 @@ SaveStatus writeCatalog(const std::string& dir, const SlotMeta& meta,
         // прочитался бы. Версия — в записи манифеста: заголовки частей
         // при записи не открываются.
         const Entry* was = nullptr;
-        if (hasOld)
+        if (keepPrev)
             for (const Entry& o : old.entries) if (o.name == p.name) { was = &o; break; }
         if (was && was->hash == e.hash && was->size == e.size && was->version == meta.version) {
             e.gen     = was->gen;
@@ -257,9 +263,19 @@ SaveStatus writeCatalog(const std::string& dir, const SlotMeta& meta,
     // его файлы ниже не убираются, и испорченная на диске часть нового
     // поколения не уносит мир целиком. Потом — новый манифест, атомарно:
     // до переименования действует прежний, после — новый, и оба целы.
+    //
+    // Прошлое — только того же мира (keepPrev): запись поверх слота
+    // другого мира не делает прошлым чужой мир — загрузка открыла бы его
+    // вместо испорченного своего. Прежнего манифеста нет или он чужой —
+    // прошлого поколения нет совсем, и висячий манифест прошлого (его
+    // части уберёт уборка) снимается до нового.
     syncDir(dir);
-    if (hasOld && !writeManifestFile(dir, CATALOG_MANIFEST_PREV, encodeManifest(old)))
-        return SaveStatus::WriteError;
+    if (keepPrev) {
+        if (!writeManifestFile(dir, CATALOG_MANIFEST_PREV, encodeManifest(old))) return SaveStatus::WriteError;
+    } else {
+        const std::string prev = dir + "/" + CATALOG_MANIFEST_PREV;
+        if (sys::isFile(prev.c_str()) && !sys::removeFile(prev.c_str())) return SaveStatus::WriteError;
+    }
     if (!writeManifestFile(dir, CATALOG_MANIFEST, encodeManifest(m))) return SaveStatus::WriteError;
 
     // Уборка: файлы частей, на которые не ссылается ни новый манифест,
@@ -276,7 +292,7 @@ SaveStatus writeCatalog(const std::string& dir, const SlotMeta& meta,
             if (!ends(".vxp") && !ends(".tmp")) continue;
             bool live = false;
             for (const Entry& e : m.entries) if (partFile(e.name, e.gen) == n) { live = true; break; }
-            if (hasOld)
+            if (keepPrev)
                 for (const Entry& e : old.entries)
                     if (!live && partFile(e.name, e.gen) == n) live = true;
             if (!live) drop.push_back(n);
@@ -291,9 +307,9 @@ SaveStatus writeCatalog(const std::string& dir, const SlotMeta& meta,
     return SaveStatus::Ok;
 }
 
-bool readCatalogMeta(const std::string& dir, SlotMeta& out) {
+bool readCatalogMeta(const std::string& dir, SlotMeta& out, bool previous) {
     Manifest m;
-    if (!readManifest(dir, m)) return false;
+    if (!readManifest(dir, m, nullptr, previous ? CATALOG_MANIFEST_PREV : CATALOG_MANIFEST)) return false;
     out = m.meta;
     return true;
 }
@@ -349,14 +365,12 @@ bool catalogHasPrevious(const std::string& dir) {
 bool promotePreviousCatalog(const std::string& dir) {
     Manifest m;
     if (!readManifest(dir, m, nullptr, CATALOG_MANIFEST_PREV)) return false;
-    const bool ok = writeManifestFile(dir, CATALOG_MANIFEST, encodeManifest(m));
-    if (ok) syncDir(dir);
-    return ok;
+    return writeManifestFile(dir, CATALOG_MANIFEST, encodeManifest(m));   // сам синхронизирует каталог
 }
 
-bool catalogComplete(const std::string& dir) {
+bool catalogComplete(const std::string& dir, bool previous) {
     Manifest m;
-    if (!readManifest(dir, m)) return false;
+    if (!readManifest(dir, m, nullptr, previous ? CATALOG_MANIFEST_PREV : CATALOG_MANIFEST)) return false;
     for (const Entry& e : m.entries)
         if (!fileExists(dir + "/" + partFile(e.name, e.gen))) return false;
     return true;

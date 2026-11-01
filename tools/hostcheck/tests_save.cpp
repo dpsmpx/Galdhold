@@ -1059,6 +1059,46 @@ void testSaveOpensPreviousGeneration() {
           "и в нём — мир прошлой записи: 10 золота");
     check(mgr.promotePrevious(slot) && mgr.read(slot, loaded) == save::SaveStatus::Ok && !loaded.previous,
           "открыв, загрузка делает прошлое текущим — дальше слот читается как обычно");
+
+    // Запись, которая себя не прочитает, на диск не ложится: писатель
+    // пишет полку книг как есть, читатель отвергает неизвестный бит.
+    const std::vector<std::string> before = save::catalogFiles(slot.path());
+    reg.add(player, books::Library{});
+    reg.get<books::Library>(player)->shelf = 1u;   // бит BOOK_NONE: книги «нет книги» не бывает
+    reg.get<items::Wallet>(player)->gold = 30;
+    const save::SaveStatus bad =
+        mgr.save(slot, wd, reg, player, deltas, SEED, 3, day, spawner, treasures, "Поколения");
+    check(bad == save::SaveStatus::CorruptedData && save::catalogFiles(slot.path()) == before,
+          "неразборная запись не пишется: слот на диске тот же");
+    ecs::Registry reg3;
+    const ecs::Entity p3 = reg3.create();
+    reg3.add(p3, ecs::Transform{});
+    reg3.add(p3, items::Wallet{});
+    world::ChunkManager wd3(SEED, 2);
+    save::WorldDeltaStore d3;
+    npc::NpcSpawner sp3;
+    hazards::TreasureKeeper tr3;
+    world::DayCycle day3;
+    check(mgr.read(slot, loaded) == save::SaveStatus::Ok && !loaded.previous &&
+              mgr.apply(loaded, wd3, reg3, p3, d3, &outSeed, &outPlay, &day3, sp3, tr3) == save::SaveStatus::Ok &&
+              reg3.get<items::Wallet>(p3)->gold == 10,
+          "и открывается прежней записью: 10 золота, не 30");
+    check(save::problemText(save::SaveStatus::CorruptedData, true) == config::StrKey::Save_WriteUnreadable,
+          "игроку — своё слово: записанное не прочиталось бы");
+
+    // Испорчен сам манифест текущего поколения, а прошлое целиком на
+    // месте: в списке мир открываемый, и загрузка доходит до прошлого.
+    reg.get<books::Library>(player)->shelf = 0;
+    check(save(40), "ещё запись: 40 золота, прошлое — 10");
+    if (std::FILE* f = std::fopen((slot.path() + "/" + save::CATALOG_MANIFEST).c_str(), "r+b")) {
+        std::fseek(f, 20, SEEK_SET);
+        std::fputc(0x7F, f);
+        std::fclose(f);
+    }
+    const save::SlotMeta listed = mgr.slots().scan(1, 1);
+    check(listed.openable() && listed.seed == SEED, "манифест испорчен — в списке мир открываемый, по прошлому");
+    check(mgr.read(slot, loaded) == save::SaveStatus::Ok && loaded.previous,
+          "и загрузка открывает прошлое поколение");
     slot.removeFiles();
 }
 
@@ -1984,6 +2024,26 @@ void testFailedLoadKeepsOpenWorld() {
           "doLoad читает сохранение до того, как перестроить мир");
     check(body.find("return;", readAt) < makeAt,
           "и при отказе выходит, не трогая открытый мир");
+    // Тот же мир — заново (SAVE-001): свежим он остаётся только до
+    // первого наложения, иначе второе открытие из главного меню (там
+    // тактов нет) легло бы поверх первого.
+    const usize freshAt = body.find("|| !worldFresh_) makeWorld(meta.seed);");
+    const usize staleAt = body.find("worldFresh_ = false;");
+    const usize applyAt = body.find("saveMgr.apply(");
+    check(freshAt != std::string::npos && staleAt != std::string::npos && freshAt < staleAt &&
+              staleAt < applyAt,
+          "doLoad строит заново и тот же мир, если он не свежий, и снимает «свежий» до наложения");
+    // Открыто прошлое поколение (SAVE-004) — оно становится текущим, и
+    // игрок слышит, что потерял минуты.
+    const usize prevAt = body.find("if (loaded.previous) {");
+    check(prevAt != std::string::npos && body.find("saveMgr.promotePrevious(sl)", prevAt) != std::string::npos &&
+              body.find("Save_LoadPrevious", prevAt) != std::string::npos,
+          "открытое прошлое поколение становится текущим, и игроку сказано");
+    // Пауза смерти (SAVE-006) снимается до погоды: возвращение двигает героя.
+    const usize deathAt = body.find("player->clearDeathState(*world);");
+    const usize snapAt  = body.find("weather.snap(", applyAt);
+    check(deathAt != std::string::npos && applyAt < deathAt && deathAt < snapAt,
+          "смерть прошлой жизни снимается после наложения и до погоды по месту героя");
     check(m.find("transferStatusString") == std::string::npos,
           "причина отказа выгрузки и загрузки — из таблиц строк, а не строкой движка");
     check(m.find("ui->setStatus(save::statusString") == std::string::npos &&
@@ -2546,22 +2606,14 @@ void testWorldDeltaOnlyChanges() {
 
 
 // ------------------------------------------------------------
-// Сохранение игрока: прогресс, навыки, квесты, репутация.
-//
-// Отдельно — инвариант формата: сколько записей объявлено, столько и
-// должно быть записано. Оба места, где число бралось из размера
-// списка, а цикл под ним умел пропускать записи, разъезжали поток:
-// читатель верит числу и уходит вычитывать чужие данные. Это не
-// «часть сейва потерялась», это сейв, испорченный целиком начиная с
-// середины.
-// ------------------------------------------------------------
-// ------------------------------------------------------------
 // Сохранение в паузе смерти (аудит AA-готовности, SAVE-006): цена смерти
 // берётся в миг гибели, возвращение — через DEATH_DELAY. Запись в этом
 // окне несла здоровье не выше нуля, и загрузка убивала героя второй раз:
-// первый узелок сгорал, с остатка снималась ещё половина. Теперь такая
-// запись читается как вернувшийся — у точки возвращения, второй цены
-// нет.
+// первый узелок сгорал, с остатка снималась ещё половина. Теперь запись
+// несёт «пал, цена взята» (ecs::DeathCount::fallen), и загрузка — то
+// самое возвращение (Player::clearDeathState → respawn). Здоровье ≤ 0
+// без метки — смерть, которую ещё не сочли (урон в такте, гибель в
+// следующем, запись между ними): её цена берётся после загрузки один раз.
 // ------------------------------------------------------------
 void testSaveDuringDeathPause() {
     group("сохранение в паузе смерти: загрузка не убивает второй раз (SAVE-006)");
@@ -2626,6 +2678,7 @@ void testSaveDuringDeathPause() {
     check(save::deserializePickups(rPick, reg2) && save::deserializePlayer(rPlayer, reg2, me2),
           "сохранение из паузы смерти читается");
     if (auto* tf = reg2.get<ecs::Transform>(me2)) p2.controller.setPosition(tf->position);
+    p2.clearDeathState(wd);   // как doLoad
     bool diedAgain = false;
     for (int i = 0; i < 60 * 4; ++i) {
         p2.update(wd, player::PlayerInput{}, DT, 0.f, 0.f);
@@ -2645,9 +2698,51 @@ void testSaveDuringDeathPause() {
     const glm::vec3 at = p2.controller.state().position;
     check(hp2 && hp2->current == hp2->max && glm::length(glm::vec2(at.x - home.x, at.z - home.z)) < 1.5f,
           "загруженный — вернувшийся: у точки возвращения, полосы полны");
+    const auto* dc2 = reg2.get<ecs::DeathCount>(me2);
+    check(dc2 && !dc2->fallen && !p2.dead, "метка «пал» снята возвращением");
+
+    // Урон пришёл, гибель ещё не сочтена — запись между тактами. Цены
+    // ещё не брали: загрузка берёт её один раз, а не дарит возвращение.
+    {
+        ecs::Registry reg3;
+        player::Player p3;
+        p3.init(reg3, glm::vec3(0.5f, 80.f, 0.5f));
+        const ecs::Entity me3 = p3.entity();
+        auto* hp3 = reg3.get<ecs::Health>(me3);
+        if (p3.wallet()) p3.wallet()->receive(200);
+        if (hp3) hp3->current = 0.f;
+        save::ByteWriter w3;
+        save::serializePlayer(w3, reg3, me3);
+        ecs::Registry reg4;
+        player::Player p4;
+        p4.init(reg4, glm::vec3(0.5f, 80.f, 0.5f));
+        const ecs::Entity me4 = p4.entity();
+        save::ByteReader r3(w3.data());
+        check(save::deserializePlayer(r3, reg4, me4), "запись «урон есть, гибели нет» читается");
+        p4.clearDeathState(wd);
+        u32 died = 0;
+        for (int i = 0; i < 60 * 4; ++i) {
+            p4.update(wd, player::PlayerInput{}, DT, 0.f, 0.f);
+            died += p4.justDied ? 1u : 0u;
+        }
+        const auto [n4, inBundle4] = bundles(reg4);
+        check(died == 1 && deathsOf(reg4, me4) == 1 && n4 == 1 && inBundle4 == 100 &&
+                  p4.wallet() && p4.wallet()->gold == 100,
+              "не сочтённая до записи смерть после загрузки стоит своё — один раз");
+    }
     jobs::gJobs.stop();
 }
 
+// ------------------------------------------------------------
+// Сохранение игрока: прогресс, навыки, квесты, репутация.
+//
+// Отдельно — инвариант формата: сколько записей объявлено, столько и
+// должно быть записано. Оба места, где число бралось из размера
+// списка, а цикл под ним умел пропускать записи, разъезжали поток:
+// читатель верит числу и уходит вычитывать чужие данные. Это не
+// «часть сейва потерялась», это сейв, испорченный целиком начиная с
+// середины.
+// ------------------------------------------------------------
 void testPlayerSaveRoundTrip() {
     group("save: прогресс игрока туда-обратно");
 

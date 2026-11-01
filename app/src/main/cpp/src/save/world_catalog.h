@@ -82,8 +82,9 @@ SaveStatus writeCatalog(const std::string& dir, const SlotMeta& meta,
                         CatalogWriteStats* stats = nullptr, bool commit = true,
                         u64 maxBytes = CATALOG_MAX_BYTES);
 
-/// Прочитать только манифест — для списка слотов.
-bool readCatalogMeta(const std::string& dir, SlotMeta& out);
+/// Прочитать только манифест — для списка слотов. `previous` — манифест
+/// прошлого поколения.
+bool readCatalogMeta(const std::string& dir, SlotMeta& out, bool previous = false);
 
 /// Прочитать каталог: манифест и все части, каждая сверена с ним.
 /// Версия тел — ровно expectedVersion. Сумма тел по манифесту больше
@@ -104,7 +105,8 @@ bool catalogHasPrevious(const std::string& dir);
 bool promotePreviousCatalog(const std::string& dir);
 
 /// Мир в каталоге целиком: манифест читается и все его части на месте.
-bool catalogComplete(const std::string& dir);
+/// `previous` — то же о прошлом поколении.
+bool catalogComplete(const std::string& dir, bool previous = false);
 
 /// В каталоге хоть что-то лежит — пусть и повреждённый мир.
 bool catalogPresent(const std::string& dir);

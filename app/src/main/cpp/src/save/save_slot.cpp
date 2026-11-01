@@ -65,8 +65,20 @@ SlotMeta SaveSlotManager::scan(u32 profile, u32 s) const {
                                                           : SlotState::OtherVersion;
         return m;
     }
-    // Манифест испорчен или части нет, но файлы лежат: это чей-то мир,
-    // и пустым его не показать — запись туда стёрла бы его без вопроса.
+    // Текущее поколение не собрать — манифест испорчен или части нет, —
+    // а прошлое целиком на месте (SAVE-004): мир открывается, загрузка
+    // возьмёт прошлое и скажет игроку, что последние минуты потеряны.
+    // Без этого список показывал бы мир повреждённым, и до прошлого
+    // поколения игрок не дошёл бы — только до «Удалить».
+    m = SlotMeta{};
+    if (sl.occupied() && catalogComplete(sl.path(), true) && readCatalogMeta(sl.path(), m, true)) {
+        m.exists = true;
+        m.state = (version_ == 0 || m.version == version_) ? SlotState::Ready
+                                                          : SlotState::OtherVersion;
+        return m;
+    }
+    // Ни того, ни другого, но файлы лежат: это чей-то мир, и пустым его
+    // не показать — запись туда стёрла бы его без вопроса.
     m = SlotMeta{};
     if (sl.occupied()) m.state = SlotState::Damaged;
     return m;

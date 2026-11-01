@@ -1732,7 +1732,10 @@ void Player::tickDeath(world::ChunkManager& world, f32 dt) {
         dead       = true;
         deathTimer = DEATH_DELAY;
         justDied   = true;
-        if (auto* dc = reg_->get<ecs::DeathCount>(entity_)) ++dc->value;
+        if (auto* dc = reg_->get<ecs::DeathCount>(entity_)) {
+            ++dc->value;
+            dc->fallen = true;
+        }
 
         // ---- Цена поражения ----
         //
@@ -1797,7 +1800,12 @@ void Player::tickDeath(world::ChunkManager& world, f32 dt) {
 
     deathTimer -= dt;
     if (deathTimer > 0.f) return;
+    respawn(world);
+}
 
+void Player::respawn(world::ChunkManager& world) {
+    auto* hp = reg_ ? reg_->get<ecs::Health>(entity_) : nullptr;
+    if (!hp) return;
     // ---- Возвращение ----
     const auto* rp = reg_->get<ecs::Respawn>(entity_);
     glm::vec3 to = rp && rp->set ? rp->point : controller.state().position;
@@ -1829,6 +1837,7 @@ void Player::tickDeath(world::ChunkManager& world, f32 dt) {
     if (auto* se = reg_->get<combat::StatusEffects>(entity_)) *se = {};
     // Вернувшийся — снова цель (combat::Slain, INTEG-004).
     reg_->remove<combat::Slain>(entity_);
+    if (auto* dc = reg_->get<ecs::DeathCount>(entity_)) dc->fallen = false;
 
     dead          = false;
     deathTimer    = 0.f;
@@ -1846,10 +1855,19 @@ DeathCost deathCostFor(u64 carriedGold, u64 xpIntoLevel) {
     return c;
 }
 
-void Player::clearDeathState() {
+void Player::clearDeathState(world::ChunkManager& world) {
     if (reg_) reg_->remove<combat::Slain>(entity_);
     dead = justDied = justRespawned = false;
     deathTimer = 0.f;
+    // Записанный в паузе смерти: цена взята, и загрузка — то самое
+    // возвращение, тем же путём, что у живой игры (SAVE-006). Здоровье
+    // ≤ 0 без метки остаётся как есть: смерть ещё не сочтена, и её
+    // сочтёт ближайший такт — один раз.
+    const auto* dc = reg_ ? reg_->get<ecs::DeathCount>(entity_) : nullptr;
+    if (dc && dc->fallen) {
+        respawn(world);
+        justRespawned = false;   // это загрузка, а не возвращение в игре
+    }
 }
 
 void Player::resyncImpactBaseline() {
