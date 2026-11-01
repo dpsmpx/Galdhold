@@ -21,6 +21,9 @@ void UiSystem::drawHud(player::Player& player,
 {
     const auto& st = player.controller.state();
 
+    // Первым: всё прочее HUD ложится поверх затемнения краёв.
+    drawLowHealthEdges();
+
     navPressed_[0] = navPressed_[1] = false;
     auto drawMenuButton = [&](Rect r, ControlIcon icon, u32 nav,
                               std::function<void()> onClick)
@@ -712,10 +715,31 @@ void UiSystem::drawTargetBar() {
     }
 }
 
+void UiSystem::drawLowHealthEdges() {
+    const f32 level = lowHealthLevel(cachedHpPct);
+    if (level <= 0.f) return;
+    // Три полосы к центру, каждая прозрачнее: ступенчатое затемнение
+    // краёв без нового вызова отрисовки — те же прямоугольники интерфейса.
+    // Не шире восьмой части меньшей стороны: центр, где идёт бой, свободен.
+    // Прозрачность HUD (настройка) его не гасит: это предупреждение.
+    const f32 W = (f32)screenW_, H = (f32)screenH_;
+    const f32 band = std::min(W, H) * 0.125f;
+    const f32 step = band / 3.f;
+    static constexpr u8 ALPHA[3] = { 165, 105, 50 };
+    for (u32 k = 0; k < 3; ++k) {
+        const UiColor c = rgba(0x2A, 0x04, 0x04, (u8)((f32)ALPHA[k] * level + 0.5f));
+        const f32 o = step * (f32)k;
+        ui_.rect(0.f, o, W, step, c);                       // верх
+        ui_.rect(0.f, H - o - step, W, step, c);            // низ
+        ui_.rect(o, o + step, step, H - 2.f * (o + step), c);           // лево
+        ui_.rect(W - o - step, o + step, step, H - 2.f * (o + step), c); // право
+    }
+}
+
 void UiSystem::drawHudResources(player::Player& player) {
     struct Bar { f32 pct; UiColor fill; UiColor bed; StrKey label; };
     const Bar bars[3] = {
-        { cachedHpPct, cachedHpPct < 0.3f ? theme::Danger : theme::Hp,
+        { cachedHpPct, cachedHpPct < LOW_HP ? theme::Danger : theme::Hp,
           theme::HpBed, StrKey::Hud_Health },
         { cachedMpPct, theme::Mp, theme::MpBed, StrKey::Hud_Mana },
         { cachedSpPct, theme::Sp, theme::SpBed, StrKey::Hud_Stamina },
@@ -729,8 +753,12 @@ void UiSystem::drawHudResources(player::Player& player) {
     for (u32 i = 0; i < 3; ++i) {
         const Rect r = layout_.resourceBar(i);
         const f32 o = layout_.dp(2.f);
+        // Рамка полосы здоровья при малом здоровье — светлая (UXF-003):
+        // «опасный» цвет заливки отличался от обычного одним оттенком
+        // красного; светлая рамка на тёмном ложе читается и без него.
+        const bool lowHp = i == 0 && lowHealthLevel(cachedHpPct) > 0.f;
         ui_.rect(r.x - o, r.y - o, r.w + o * 2.f, r.h + o * 2.f,
-                 hudTint(theme::Ink));
+                 lowHp ? theme::TextPrimary : hudTint(theme::Ink));
         ui_.rect(r.x, r.y, r.w, r.h, hudTint(bars[i].bed));
         ui_.rect(r.x, r.y, r.w * bars[i].pct, r.h, hudTint(bars[i].fill));
         // Утомление: отрезанный хвост полоски выносливости. Без него

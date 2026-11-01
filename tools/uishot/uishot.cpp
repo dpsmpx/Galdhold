@@ -244,6 +244,9 @@ struct Opts {
     /// Удар по блоку: набитая доля, 0 — не бьют. Показывает полосу
     /// под прицелом.
     f32  mining = 0.f;
+    /// Доля здоровья героя, 0..1; отрицательная — полное (малое здоровье,
+    /// UXF-003).
+    f32  hp = -1.f;
     /// Строки подобранного под столбцом ресурсов.
     bool pickups = false;
     /// Книга рецептов на полке: значок в паузе и в заголовке ремесла.
@@ -518,6 +521,7 @@ int main(int argc, char** argv) {
         else if (k == "--select") o.select = std::atoi(next());
         else if (k == "--quest")  o.quest = std::atoi(next());
         else if (k == "--mining") o.mining = (f32)std::atof(next());
+        else if (k == "--hp")     o.hp = (f32)std::atof(next());
         else if (k == "--pickups") o.pickups = true;
         else if (k == "--shelf")  o.shelf = true;
         else if (k == "--map")    o.knownMap = true;
@@ -573,6 +577,8 @@ int main(int argc, char** argv) {
     ecs::Registry reg;
     player::Player pl;
     pl.init(reg, { 0.f, 40.f, 0.f });
+    if (o.hp >= 0.f)
+        if (auto* h = reg.get<ecs::Health>(pl.entity())) h->current = h->max * std::min(o.hp, 1.f);
     constexpr u64 WORLD_SEED = 0x5150Bull;
     world::ChunkManager wd(WORLD_SEED, 1);
 

@@ -64,6 +64,7 @@ void testWaterSortedByWaterCenter();
 void testLiveWaterFarAndLong();
 void testSettingsTogglesActuallyToggle();
 void testMenusDoNotSitOnHud();
+void testLowHealthIsSeen();
 void testCompactHudUnderMenus();
 void testInventoryScrolls();
 void testQuestAndTradeListsScroll();
@@ -547,6 +548,7 @@ int main(int argc, char** argv) {
     RUN(testLiveWaterFarAndLong);
     RUN(testSettingsTogglesActuallyToggle);
     RUN(testMenusDoNotSitOnHud);
+    RUN(testLowHealthIsSeen);
     RUN(testCompactHudUnderMenus);
     RUN(testInventoryScrolls);
     RUN(testQuestAndTradeListsScroll);

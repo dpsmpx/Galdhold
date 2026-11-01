@@ -14109,3 +14109,36 @@ void testQuestTrackerWidensForLine() {
         (bad.empty() ? " везде" : bad);
     check(bad.empty(), m.c_str());
 }
+
+// ------------------------------------------------------------
+// Малое здоровье видно (аудит AA-готовности, UXF-003).
+//
+// «Опасный» цвет полосы отличался от обычного одним оттенком красного
+// (21/4/3 из 255), других признаков не было. Теперь ниже LOW_HP — два
+// признака, не зависящих от различения красных: светлая рамка полосы и
+// затемнённые края экрана. Без движения: непрерывного движения на HUD
+// нет (UI_DESIGN_SYSTEM.md §10).
+// ------------------------------------------------------------
+void testLowHealthIsSeen() {
+    group("HUD: малое здоровье видно не только цветом");
+    check(ui::UiSystem::lowHealthLevel(0.8f) == 0.f && ui::UiSystem::lowHealthLevel(ui::UiSystem::LOW_HP) == 0.f,
+          "здоровья достаточно — признака нет");
+    const f32 at = ui::UiSystem::lowHealthLevel(0.29f), low = ui::UiSystem::lowHealthLevel(0.05f),
+              zero = ui::UiSystem::lowHealthLevel(0.f);
+    check(at >= 0.4f && low > at && zero >= low && zero <= 1.f,
+          "ниже порога — заметно сразу и сильнее к нулю");
+
+    const std::string hud = readSource("app/src/main/cpp/src/ui/ui_system_hud.cpp");
+    const usize draw  = hud.find("void UiSystem::drawHud(");
+    const usize edges = hud.find("drawLowHealthEdges();", draw);
+    const usize first = hud.find("drawMenuButton(layout_.navButton(0)", draw);
+    check(draw != std::string::npos && edges != std::string::npos && edges < first,
+          "края темнеют первыми — всё прочее HUD поверх");
+    const usize res = hud.find("void UiSystem::drawHudResources(");
+    check(res != std::string::npos &&
+              hud.find("lowHp ? theme::TextPrimary : hudTint(theme::Ink)", res) != std::string::npos,
+          "рамка полосы здоровья при малом здоровье — светлая");
+    const usize fn = hud.find("void UiSystem::drawLowHealthEdges() {");
+    check(fn != std::string::npos && hud.find("std::min(W, H) * 0.125f", fn) != std::string::npos,
+          "затемнение — не шире восьмой части меньшей стороны: центр свободен");
+}
