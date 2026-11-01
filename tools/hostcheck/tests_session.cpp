@@ -23,6 +23,7 @@
 #include "books/book.h"
 #include "save/save_manager.h"
 #include "quests/quest.h"
+#include "quests/story.h"
 #include "settlement/settlement.h"
 #include "world/features.h"
 #include <chrono>
@@ -894,6 +895,78 @@ void testDeathPauseReloadOnSession() {
         check(!diedAgain && back.wallet() && back.wallet()->gold == gold0 && dc && dc->value == deaths0 &&
                   bundle1 == bundle0, m);
         check(hp && hp->current > 0.f && !back.dead, "вернувшийся жив и не гибнет второй раз");
+    }
+    slot.removeFiles();
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+// Первая цель — один раз за мир, и после перезапуска (аудит
+// AA-готовности, INTEG-008; шов 10 из 04-SYSTEM-DEPENDENCIES.md §3).
+//
+// Признак «выдана» жил в процессе: сданная первая цель после каждого
+// запуска игры выдавалась снова — «найди людей» тому, кто давно среди
+// них, и награда из казны деревни раз за разом. Теперь признак — у
+// участника (quests::StoryProgress::firstSteps) и едет в сохранении.
+// Сценарий — дорогой сеанса: выдана тактом, сдана, мир записан и открыт
+// в новом сеансе; такты нового сеанса её не выдают.
+// ------------------------------------------------------------
+void testFirstStepsOncePerWorld() {
+    group("сеанс мира: первая цель — один раз за мир, и после перезапуска (INTEG-008)");
+    if (!jobs::gJobs.running()) jobs::gJobs.start(2);
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+    npc::npcRegistry();
+    char m[200];
+
+    ::mkdir("build", 0777);
+    ::mkdir("build/hostcheck", 0777);
+    ::mkdir("build/hostcheck/slots_first", 0777);
+    save::SaveManager mgr;
+    mgr.init("build/hostcheck/slots_first");
+    const save::SaveSlot slot = mgr.slots().slot(0, 0);
+    slot.removeFiles();
+
+    auto journal = [](game::WorldSession& ws, player::Player& who) {
+        const auto* log = ws.registry.get<quests::QuestLog>(who.entity());
+        return log ? log->activeQuests.size() : (usize)0;
+    };
+
+    constexpr u64 SEED = 0xF1257577E95ull;
+    {
+        game::WorldSession a;
+        player::Player hero;
+        a.build(SEED, 2);
+        a.enter(hero);
+        check(settleAround(*a.world, a.playerSpawn), "мир A достроен");
+        // Первая цель выдаётся тактом, когда мир вокруг построен.
+        u64 tick = 1;
+        for (int i = 0; i < 600 && journal(a, hero) == 0; ++i) runTicks(a, hero, tick, 1);
+        check(journal(a, hero) == 1 && a.firstStepsDone_ && quests::firstStepsGiven(a.registry, hero.entity()),
+              "первая цель выдана тактом и отмечена у участника");
+        // Сдана: из журнала — в историю.
+        if (auto* log = a.registry.get<quests::QuestLog>(hero.entity()); log && !log->activeQuests.empty()) {
+            const ecs::Entity qe = log->activeQuests.front();
+            if (const auto* q = a.registry.get<quests::Quest>(qe)) log->addHistory(*q);
+            log->removeActive(qe);
+            a.registry.destroy(qe);
+        }
+        runTicks(a, hero, tick, 120);
+        check(journal(a, hero) == 0, "сданная в этом процессе не выдаётся снова");
+        check(a.saveTo(mgr, slot, hero) == save::SaveStatus::Ok, "мир со сданной первой целью записан");
+    }
+
+    {
+        game::WorldSession b;
+        player::Player back;
+        check(openInto(mgr, slot, b, back), "мир открыт в новом сеансе — как после перезапуска");
+        check(!b.firstStepsDone_ && quests::firstStepsGiven(b.registry, back.entity()),
+              "признак «выдана» приехал с сохранением, а не из процесса");
+        u64 tick = 1;
+        runTicks(b, back, tick, 120);
+        std::snprintf(m, sizeof(m), "после перезапуска за 2 с тактов в журнале %zu заданий", journal(b, back));
+        check(journal(b, back) == 0, m);
     }
     slot.removeFiles();
     jobs::gJobs.stop();

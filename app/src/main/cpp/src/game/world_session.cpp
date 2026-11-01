@@ -510,8 +510,11 @@ void WorldSession::tickAround(f32 dt, std::vector<TickParticipant>& who, TickRep
         if (!firstStepsDone_ && !who.empty() && who[0].body) {
             const glm::vec3 p = who[0].body->controller.state().position;
             const glm::ivec3 ip{ (i32)p.x, (i32)p.y, (i32)p.z };
-            firstStepsDone_ =
-                quests::offerFirstSteps(registry, *world, who[0].body->entity(), ip).valid();
+            // Выдана этому участнику раньше — в этом процессе или до
+            // перезапуска (признак в сохранении, INTEG-008) — второй раз
+            // не выдаётся.
+            firstStepsDone_ = quests::firstStepsGiven(registry, who[0].body->entity()) ||
+                              quests::offerFirstSteps(registry, *world, who[0].body->entity(), ip).valid();
         }
     }
 
