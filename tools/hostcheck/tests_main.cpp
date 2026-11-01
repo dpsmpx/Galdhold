@@ -363,6 +363,7 @@ void testWorldCatalogRegions();
 void testWorldDeltaRoundTrip();
 void testWorldDeltaOnlyChanges();
 void testPlayerSaveRoundTrip();
+void testSaveDuringDeathPause();
 void testQuestProgress();
 void testStoryChainRealPath();
 void testQuestHasAnOutcome();
@@ -839,6 +840,7 @@ int main(int argc, char** argv) {
     RUN(testWorldDeltaRoundTrip);
     RUN(testWorldDeltaOnlyChanges);
     RUN(testPlayerSaveRoundTrip);
+    RUN(testSaveDuringDeathPause);
     RUN(testQuestProgress);
     RUN(testStoryChainRealPath);
     RUN(testQuestHasAnOutcome);

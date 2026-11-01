@@ -688,6 +688,30 @@ bool deserializePlayer(ByteReader& r, ecs::Registry& reg, ecs::Entity player) {
     if (auto* se = reg.get<combat::StatusEffects>(player)) *se = {};
     if (auto* g  = reg.get<combat::GuardState>(player))  *g  = {};
 
+    // ---- Записан в паузе смерти — возвращение ждёт (SAVE-006) ----
+    //
+    // Цена смерти берётся в миг гибели (Player::tickDeath): узелок с
+    // половиной золота, опыт, счёт смертей — всё это уже в сохранении.
+    // Возвращение к колодцу — через DEATH_DELAY, и запись в этом окне
+    // (автосохранение, сворачивание, выход) несла здоровье не выше нуля:
+    // загрузка убивала героя второй раз — сгорал первый узелок, с
+    // остатка снималась ещё половина. Теперь такое сохранение читается
+    // как вернувшийся: у точки возвращения, полосы полны, второй цены
+    // нет. Живую игру запись не трогает — экран смерти идёт как шёл.
+    if (auto* h = reg.get<Health>(player); h && h->current <= 0.f) {
+        h->current = h->max;
+        if (auto* m = reg.get<Mana>(player))    m->current = m->max;
+        if (auto* st = reg.get<Stamina>(player)) st->current = st->max;
+        if (auto* fg = reg.get<ecs::Fatigue>(player)) *fg = ecs::Fatigue{};
+        if (auto* br = reg.get<ecs::Breath>(player)) {
+            br->current = br->max;
+            br->chokeTimer = 0.f;
+        }
+        reg.remove<combat::Slain>(player);
+        const auto* rp = reg.get<ecs::Respawn>(player);
+        if (auto* tf = reg.get<Transform>(player); tf && rp && rp->set) tf->position = rp->point;
+    }
+
     return r.ok();
 }
 

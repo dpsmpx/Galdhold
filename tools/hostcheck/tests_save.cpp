@@ -2487,6 +2487,99 @@ void testWorldDeltaOnlyChanges() {
 // «часть сейва потерялась», это сейв, испорченный целиком начиная с
 // середины.
 // ------------------------------------------------------------
+// ------------------------------------------------------------
+// Сохранение в паузе смерти (аудит AA-готовности, SAVE-006): цена смерти
+// берётся в миг гибели, возвращение — через DEATH_DELAY. Запись в этом
+// окне несла здоровье не выше нуля, и загрузка убивала героя второй раз:
+// первый узелок сгорал, с остатка снималась ещё половина. Теперь такая
+// запись читается как вернувшийся — у точки возвращения, второй цены
+// нет.
+// ------------------------------------------------------------
+void testSaveDuringDeathPause() {
+    group("сохранение в паузе смерти: загрузка не убивает второй раз (SAVE-006)");
+    world::blocks();
+    items::items();
+    jobs::gJobs.start(2);
+    world::ChunkManager wd(0xB0D1Eull, 1);
+    constexpr f32 DT = 1.f / 60.f;
+
+    ecs::Registry reg;
+    player::Player pl;
+    pl.init(reg, glm::vec3(0.5f, 80.f, 0.5f));
+    const ecs::Entity me = pl.entity();
+    const glm::vec3 home{ 20.5f, 80.f, 20.5f };
+    if (!reg.get<ecs::Respawn>(me)) reg.add(me, ecs::Respawn{});
+    reg.get<ecs::Respawn>(me)->point = home;
+    reg.get<ecs::Respawn>(me)->set = true;
+    auto* hp = reg.get<ecs::Health>(me);
+    auto* wal = pl.wallet();
+    check(hp && wal, "у героя есть здоровье и кошелёк");
+    if (!hp || !wal) { jobs::gJobs.stop(); return; }
+    wal->receive(200);
+
+    auto bundles = [](ecs::Registry& r) {
+        u32 n = 0;
+        u64 gold = 0;
+        auto& pool = r.pool<items::ItemPickup>();
+        for (usize i = 0; i < pool.size(); ++i)
+            if (const auto* p = pool.get(pool.entityAt((u32)i)); p && p->deathOf != 0) {
+                ++n;
+                gold += p->currencyAmount;
+            }
+        return std::pair<u32, u64>{ n, gold };
+    };
+    auto deathsOf = [](ecs::Registry& r, ecs::Entity e) {
+        const auto* dc = r.get<ecs::DeathCount>(e);
+        return dc ? dc->value : 0u;
+    };
+    auto xpOf = [](ecs::Registry& r, ecs::Entity e) {
+        const auto* p = r.get<progression::Progression>(e);
+        return p ? p->xp : 0ull;
+    };
+
+    // Гибель: цена взята, возвращение ждёт.
+    hp->current = 0.f;
+    pl.update(wd, player::PlayerInput{}, DT, 0.f, 0.f);
+    check(pl.dead && pl.justDied, "герой пал, возвращение ждёт");
+    const u64 gold0 = wal->gold, xp0 = xpOf(reg, me);
+    const u32 deaths0 = deathsOf(reg, me);
+    const auto [n0, inBundle0] = bundles(reg);
+    check(n0 == 1 && inBundle0 > 0 && deaths0 == 1, "узелок с половиной золота лежит, смерть сочтена");
+
+    // Запись в паузе смерти — и загрузка в свежий процесс.
+    save::ByteWriter wPick, wPlayer;
+    save::serializePickups(wPick, reg);
+    save::serializePlayer(wPlayer, reg, me);
+    ecs::Registry reg2;
+    player::Player p2;
+    p2.init(reg2, glm::vec3(0.5f, 80.f, 0.5f));
+    const ecs::Entity me2 = p2.entity();
+    save::ByteReader rPick(wPick.data()), rPlayer(wPlayer.data());
+    check(save::deserializePickups(rPick, reg2) && save::deserializePlayer(rPlayer, reg2, me2),
+          "сохранение из паузы смерти читается");
+    if (auto* tf = reg2.get<ecs::Transform>(me2)) p2.controller.setPosition(tf->position);
+    bool diedAgain = false;
+    for (int i = 0; i < 60 * 4; ++i) {
+        p2.update(wd, player::PlayerInput{}, DT, 0.f, 0.f);
+        diedAgain = diedAgain || p2.justDied;
+    }
+    const auto* hp2 = reg2.get<ecs::Health>(me2);
+    const auto [n1, inBundle1] = bundles(reg2);
+    char m[220];
+    std::snprintf(m, sizeof(m), "после загрузки: золото %llu → %llu, опыт %llu → %llu, смертей %u → %u, "
+                  "узелков %u → %u (в них %llu → %llu)",
+                  (unsigned long long)gold0, (unsigned long long)(p2.wallet() ? p2.wallet()->gold : 0),
+                  (unsigned long long)xp0, (unsigned long long)xpOf(reg2, me2), deaths0, deathsOf(reg2, me2),
+                  n0, n1, (unsigned long long)inBundle0, (unsigned long long)inBundle1);
+    check(!diedAgain && p2.wallet() && p2.wallet()->gold == gold0 && xpOf(reg2, me2) == xp0 &&
+              deathsOf(reg2, me2) == deaths0 && n1 == n0 && inBundle1 == inBundle0,
+          m);
+    const glm::vec3 at = p2.controller.state().position;
+    check(hp2 && hp2->current == hp2->max && glm::length(glm::vec2(at.x - home.x, at.z - home.z)) < 1.5f,
+          "загруженный — вернувшийся: у точки возвращения, полосы полны");
+    jobs::gJobs.stop();
+}
+
 void testPlayerSaveRoundTrip() {
     group("save: прогресс игрока туда-обратно");
 
