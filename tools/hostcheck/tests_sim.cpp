@@ -1173,9 +1173,13 @@ void testWindowLifecycle() {
           "возвращение — новая поверхность, размеры и звук; мир не строится заново");
 
     const std::string all = body("void shutdownAll() {");
-    check(all.find("vk.shutdown()") != std::string::npos &&
-          all.find("world.reset()") != std::string::npos &&
-          all.find("audio::engine().shutdown()") != std::string::npos,
+    // Мир уходит новым сеансом (ARCH-004), участник — раньше него: он
+    // держит реестр сеанса.
+    const usize allGone = all.find("player.reset();");
+    const usize allNew  = all.find("session_ = std::make_unique<game::WorldSession>()");
+    check(all.find("vk.shutdown()") != std::string::npos && allNew != std::string::npos &&
+              allGone != std::string::npos && allGone < allNew &&
+              all.find("audio::engine().shutdown()") != std::string::npos,
           "полная разборка — только при выходе");
     // Выход из меню и закрытие активности идут через App::shutdown:
     // полная разборка и мир, а не сворачивание.
@@ -1327,7 +1331,7 @@ void testTickAndFrameInGame() {
                 "combat::updateProjectiles", "combat::tickStatuses",
                 "items::updatePickups", "fire.update(", "dayCycle.tick",
                 "weather.update(", "spawner->update", ".mine(",
-                "ecs::rememberPositions(registry)",
+                "ecs::rememberPositions(",
             };
             for (const char* s : SIM) {
                 std::snprintf(m, sizeof(m), "%s — в такте, а не в кадре", s);

@@ -1804,7 +1804,7 @@ void testWorldKeepsItsSlot() {
     check(bad == std::string::npos, "ни одно сохранение не пишет мимо слота мира в автосохранение");
     for (const char* at : { "void exitToMenu()", "void leaveWindow()",
                             "void onFocus(bool gained) override {",
-                            "autosaveTimer = 0.f;" }) {
+                            "if (autosaveTimer >= s.autosaveInterval) {" }) {
         const usize from = m.find(at);
         char msg[160];
         std::snprintf(msg, sizeof(msg), "«%s» сохраняет мир в его слот", at);

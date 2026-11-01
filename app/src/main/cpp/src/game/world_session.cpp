@@ -36,9 +36,13 @@ namespace game {
 
 WorldSession::WorldSession() { registry.setService<world::FireField>(&fire); }
 WorldSession::~WorldSession() {
-    // Кто кладёт службу, тот и снимает (ecs::Registry::setService): огонь
-    // уходит раньше реестра.
+    // Кто кладёт службу, тот и снимает (ecs::Registry::setService): огонь,
+    // знак начала пути, спавнеры и поселения — члены сеанса и уходят
+    // раньше реестра.
     registry.setService<world::FireField>(nullptr);
+    registry.setService<world::StartMarker>(nullptr);
+    registry.setService<mobs::Spawner>(nullptr);
+    registry.setService<settlement::Settlements>(nullptr);
 }
 
 void WorldSession::refreshParticipants(const std::vector<TickParticipant>& who) {

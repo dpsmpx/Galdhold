@@ -281,7 +281,7 @@ void testTwoSessionsApart() {
 
     SessionRig a;
     check(a.build(), "сеанс A — на арене");
-    if (!a.ok) return;
+    if (!a.ok) { jobs::gJobs.stop(); return; }
     game::WorldSession b;
 
     // Огонь — у сеанса и его реестра.
@@ -310,4 +310,5 @@ void testTwoSessionsApart() {
     game::TickReport rep;
     a.run(nobody, 1, rep);
     check(!a.ws.fresh, "такт снимает «свежий»");
+    jobs::gJobs.stop();
 }

@@ -256,8 +256,10 @@ struct Engine final : platform::App {
 
     /// Сеанс мира — единственное поле мира у игры (аудит AA-готовности,
     /// ARCH-004): реестр, чанки, спавнеры, правки, сутки, погода, огонь.
-    /// Новый мир и загрузка — новый сеанс (makeWorld); прежний уходит
-    /// целиком, и сбрасывать его поштучно незачем.
+    /// Новый мир и загрузка — новый сеанс (makeWorld), полная разборка
+    /// (shutdownAll) — тоже; прежний уходит целиком, и сбрасывать его
+    /// поштучно незачем. Дескрипторы и номера сущностей сеанса за его
+    /// пределами не хранить: новый реестр выдаёт их с нуля.
     std::unique_ptr<game::WorldSession>    session_ = std::make_unique<game::WorldSession>();
 
     vk::Context                            vk;
@@ -1715,10 +1717,15 @@ struct Engine final : platform::App {
         overlayWorld_  = nullptr;
         player.reset();
         session_ = std::make_unique<game::WorldSession>();
-        commands_.clear();
-        screenActions_.clear();
-        pendingActions_.clear();
+        // Такты прежнего мира — тоже: часы такта, очереди команд и
+        // прошлые положения сбросит первый кадр нового (simSettled_), а
+        // камера не смешает место прежнего героя с новым.
+        simSettled_ = false;
         autosaveTimer = 0.f;
+        // Номера сущностей прежнего сеанса за его пределами не живут:
+        // новый реестр выдаёт их с нуля, и прежний номер торговца указал
+        // бы на чужую сущность.
+        if (ui) ui->tradeCtx.traderEntity = 0;
 
         session_->worldSeed = seed;
         session_->world = std::make_unique<world::ChunkManager>(
