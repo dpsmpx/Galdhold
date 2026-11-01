@@ -8,15 +8,15 @@
 README полностью обновлён 25 октября 2026: каждый раздел сверен с
 кодом, `docs/direction/DECISIONS.md`, `docs/`, ROADMAP и `TODO.md`.
 
-![Lines](https://img.shields.io/badge/lines-238k-blue)
-![Checks](https://img.shields.io/badge/checks-7848-green)
+![Lines](https://img.shields.io/badge/lines-245k-blue)
+![Checks](https://img.shields.io/badge/checks-8081-green)
 ![Android](https://img.shields.io/badge/Android-7.0%2B-orange)
 ![Windows](https://img.shields.io/badge/Windows-x64-blue)
 ![Vulkan](https://img.shields.io/badge/Vulkan-1.1-red)
 
 **Технологии:** C++20, Vulkan 1.1, EnTT, toml++; на Android — NDK 30 и
-AAudio, на компьютере — SDL3. Около 238 тысяч строк собственного кода
-вместе с инструментами и проверками (212 тысяч — C++). Сторонних
+AAudio, на компьютере — SDL3. Около 245 тысяч строк собственного кода
+вместе с инструментами и проверками (217 тысяч — C++). Сторонних
 ассетов нет — вся графика, звук и музыка генерируются процедурно при
 запуске.
 
@@ -42,8 +42,8 @@ AAudio, на компьютере — SDL3. Около 238 тысяч строк
 > полной игры ([Версия 1](ROADMAP/Версия%201.md),
 > [ROADMAP](ROADMAP/ROADMAP.md)).
 > Код собирается и линкуется без ошибок и предупреждений, логика
-> покрыта **7848 автоматическими проверками** (`tools/hostcheck/run.sh`:
-> 835 — движка, 6826 — игры, 187 — полигона); кадры рисуются настоящим Vulkan на хосте со слоем
+> покрыта **8081 автоматической проверкой** (`tools/hostcheck/run.sh`:
+> 848 — движка, 7046 — игры, 187 — полигона); кадры рисуются настоящим Vulkan на хосте со слоем
 > проверки.
 >
 > APK проверялся на **Redmi Note 13** и **Poco X7 Pro 5G**: запуск,
