@@ -58,7 +58,32 @@ u32 WorldSession::build(u64 seed, i32 viewDistance, usize memoryBudget) {
     // строящийся чанк: ушедший из памяти и построенный заново чанк
     // обязан вернуться с ними, а не таким, каким его сделал мир.
     worldDelta.attach(*world);
+    populate();
 
+    // Где появиться — не «в точке (4,4)»: там с равным успехом море,
+    // обрыв или чужая стена. Воксели спрашиваются по-настоящему: перебор
+    // по рельефу не знает про деревья. Знак начала пути — после точки и
+    // вокруг неё, правкой мира: чанков ещё нет, правки лягут на них при
+    // постройке.
+    world::SpawnVoxelProbe probe(world->generator(), seed);
+    {
+        world::StartPoint sp = world::startPointOf(world->generator(), seed, probe);
+        playerSpawn = sp.spawn;
+        startMarker = std::move(sp.marker);
+    }
+    for (const world::MarkerBlock& b : startMarker.blocks)
+        worldDelta.recordBlock(b.x, b.y, b.z, b.block, b.was);
+    registry.setService<world::StartMarker>(&startMarker);
+
+    // Погода у мира своя и догоняется сразу.
+    weather.init(seed);
+    weather.snap(world->generator(), playerSpawn, dayCycle.worldSeconds());
+    // Имя по умолчанию — чтобы мир было чем назвать в списке.
+    world::defaultWorldName(worldName, sizeof(worldName), seed);
+    return probe.chunksBuilt();
+}
+
+void WorldSession::populate() {
     spawner = std::make_unique<mobs::Spawner>();
     // Спавнер помнит побеждённых боссов — сюжет спрашивает его, жив ли
     // ещё босс подземелья, куда он посылает (quests/story.cpp).
@@ -83,28 +108,6 @@ u32 WorldSession::build(u64 seed, i32 viewDistance, usize memoryBudget) {
     });
     trapSpawner = std::make_unique<hazards::TrapSpawner>();
     npcSpawner  = std::make_unique<npc::NpcSpawner>();
-
-    // Где появиться — не «в точке (4,4)»: там с равным успехом море,
-    // обрыв или чужая стена. Воксели спрашиваются по-настоящему: перебор
-    // по рельефу не знает про деревья. Знак начала пути — после точки и
-    // вокруг неё, правкой мира: чанков ещё нет, правки лягут на них при
-    // постройке.
-    world::SpawnVoxelProbe probe(world->generator(), seed);
-    {
-        world::StartPoint sp = world::startPointOf(world->generator(), seed, probe);
-        playerSpawn = sp.spawn;
-        startMarker = std::move(sp.marker);
-    }
-    for (const world::MarkerBlock& b : startMarker.blocks)
-        worldDelta.recordBlock(b.x, b.y, b.z, b.block, b.was);
-    registry.setService<world::StartMarker>(&startMarker);
-
-    // Погода у мира своя и догоняется сразу.
-    weather.init(seed);
-    weather.snap(world->generator(), playerSpawn, dayCycle.worldSeconds());
-    // Имя по умолчанию — чтобы мир было чем назвать в списке.
-    world::defaultWorldName(worldName, sizeof(worldName), seed);
-    return probe.chunksBuilt();
 }
 
 save::SaveStatus WorldSession::saveTo(save::SaveManager& mgr, const save::SaveSlot& slot,
@@ -159,10 +162,14 @@ save::SaveStatus WorldSession::applyLoaded(const save::SaveManager& mgr,
 
 void WorldSession::refreshParticipants(const std::vector<TickParticipant>& who) {
     participants_.clear();
-    for (const TickParticipant& t : who)
+    for (const TickParticipant& t : who) {
         if (t.body)
             participants_.push_back({ t.body->entity(), t.body->controller.state().position,
                                       t.body->lookDir() });
+        // Место без тела: мир вокруг живёт, а сущности нет.
+        else if (t.place)
+            participants_.push_back({ ecs::Entity{}, t.at });
+    }
 }
 
 void WorldSession::tick(u64 tick, f32 dt, std::vector<TickParticipant>& who, TickReport& out) {
@@ -299,6 +306,7 @@ void WorldSession::stepBody(player::Player& p, const player::PlayerCommand& c, f
     if (c.presses(player::PRESS_PLACE)) {
         const u16 blockId = p.selectedBlock();
         if (blockId != 0 && p.tryPlaceBlock(*world, blockId)) {
+            rep.placed = blockId;
             const glm::vec3 d = p.aimDir();
             const glm::vec3 target = p.controller.state().position +
                                      glm::vec3(0.f, 1.3f, 0.f) + d * 2.f;
@@ -454,6 +462,8 @@ void WorldSession::tickAround(f32 dt, std::vector<TickParticipant>& who, TickRep
     // Своё у каждого участника: отметки «откуда ударили» и цели «принеси
     // N таких-то». Срока у заданий нет (решение автора 18 октября 2026).
     for (const sim::ParticipantView& p : participants_) {
+        // Место без тела (ролик): своего у него нет.
+        if (!p.entity.valid()) continue;
         // Отметки гаснут сами: у них своё время жизни, не привязанное ни
         // к бою, ни к здоровью.
         if (auto* hm = registry.get<combat::HurtMarks>(p.entity))
@@ -471,6 +481,7 @@ void WorldSession::tickAround(f32 dt, std::vector<TickParticipant>& who, TickRep
     if (locCheckTimer_ >= 0.5f) {
         locCheckTimer_ = 0.f;
         for (const sim::ParticipantView& p : participants_) {
+            if (!p.entity.valid()) continue;   // место без тела: ни заданий, ни карты
             const glm::ivec3 ip{ (i32)p.position.x, (i32)p.position.y, (i32)p.position.z };
             quests::notifyLocationReached(registry, (u32)p.entity, ip);
             // У задания есть исход: погиб раздатчик — поручение уходит,

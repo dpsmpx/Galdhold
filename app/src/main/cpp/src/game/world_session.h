@@ -55,6 +55,13 @@ struct TickParticipant {
     player::Player*                   body = nullptr;
     player::PlayerCommand             command{};
     std::vector<player::ScreenAction> actions;
+    /// Участник без тела — место, где мир живёт, хотя телу там быть не
+    /// нужно (ролик: место кадра сценария, present::Presentation). Твари
+    /// и жители появляются и живут вокруг него, как вокруг участника; ни
+    /// команды, ни действий, ни своего — заданий, карты, ловушек, кладов —
+    /// у места нет. Только при body == nullptr.
+    bool                              place = false;
+    glm::vec3                         at{ 0.f };
 };
 
 /// Что такт сказал участнику: показывает игра, мир не ждёт.
@@ -65,6 +72,8 @@ struct ParticipantReport {
     /// нечего.
     bool                                bodyUpdated = false;
     player::MineEvents                  mine{};
+    /// Поставленный в этом такте блок; 0 — не ставил.
+    u16                                 placed = 0;
     std::vector<player::ScreenOutcome>  outcomes;
     /// Урон ловушки за такт; 0 — не наступил.
     f32                                 trapHurt = 0.f;
@@ -108,6 +117,11 @@ public:
     /// зовущий — в playerSpawn. Ответ — сколько чанков построила проба
     /// места появления (журнал).
     u32 build(u64 seed, i32 viewDistance, usize memoryBudget = 0);
+
+    /// Жизнь мира — общая часть build и мира ролика (present::Presentation):
+    /// спавнеры тварей, ловушек и жителей, их службы в реестре и злость
+    /// босса по деревням. Мир (`world`) и зерно (`worldSeed`) уже стоят.
+    void populate();
 
     /// Записать мир сеанса с участником `who` в слот — одна дорога для
     /// игры (Engine::doSave) и проверок (RC-01).

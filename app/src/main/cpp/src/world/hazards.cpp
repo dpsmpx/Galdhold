@@ -312,6 +312,9 @@ u32 TreasureKeeper::update(world::ChunkManager& world, ecs::Registry& reg,
         const sim::ParticipantView* best = nullptr;
         f32 bestD = reach;
         for (const sim::ParticipantView& p : who) {
+            // Место без тела (ролик: место кадра) рук не имеет и клада
+            // не откроет.
+            if (!p.entity.valid()) continue;
             const f32 d = glm::distance(at, p.position);
             if (d <= bestD) { best = &p; bestD = d; }
         }
