@@ -8,6 +8,7 @@
 #include "../core/file_io.h"
 #include "../core/log.h"
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <utility>
@@ -114,10 +115,10 @@ enum class ManifestRead : u8 {
     Ok,
     Missing,       ///< файла нет
     Damaged,       ///< файл есть, но это не манифест или он испорчен
-    /// Подпись своя, номер раскладки — чужой (MANIFEST_FORMAT): мир
-    /// другой версии игры, а не повреждённый (аудит AA-готовности,
-    /// SAVE-007). Раскладка чужая — ни метаданные, ни контрольную сумму
-    /// не разобрать, поэтому номер сверяется до них.
+    /// Подпись своя, контрольная сумма сошлась, номер раскладки — чужой
+    /// (MANIFEST_FORMAT): мир другой версии игры, а не повреждённый
+    /// (аудит AA-готовности, SAVE-007). Метаданных чужой раскладки не
+    /// разобрать.
     OtherFormat,
 };
 
@@ -146,17 +147,20 @@ bool readManifest(const std::string& dir, Manifest& m, ManifestRead* how = nullp
                ((u32)buf[at + 3] << 24);
     };
     if (le32(0) != MANIFEST_MAGIC) return false;
+    // Контрольная сумма — до номера раскладки: она в хвосте у манифеста
+    // любой версии (подпись, номер — в начале, CRC32 всего прочего — в
+    // конце; это правило раскладки не меняется). Иначе порча байта номера
+    // читалась бы «другой версией», и загрузка не дошла бы до целого
+    // прошлого поколения (проверяющий, 1 ноября 2026).
+    const u32 crc = le32(buf.size() - 4);
+    if (crc32_compute(buf.data(), buf.size() - 4) != crc) {
+        LOGE("Каталог %s: манифест испорчен", dir.c_str());
+        return false;
+    }
     if (le32(4) != MANIFEST_FORMAT) {
         LOGW("Каталог %s: манифест формата %u, игра читает %u — мир другой версии игры",
              dir.c_str(), le32(4), MANIFEST_FORMAT);
         out = ManifestRead::OtherFormat;
-        return false;
-    }
-    const u8* tail = buf.data() + buf.size() - 4;
-    const u32 crc = (u32)tail[0] | ((u32)tail[1] << 8) | ((u32)tail[2] << 16) |
-                    ((u32)tail[3] << 24);
-    if (crc32_compute(buf.data(), buf.size() - 4) != crc) {
-        LOGE("Каталог %s: манифест испорчен", dir.c_str());
         return false;
     }
     ByteReader r(buf.data(), buf.size() - 4);
@@ -226,7 +230,13 @@ SaveStatus writeCatalog(const std::string& dir, const SlotMeta& meta,
         return SaveStatus::WriteError;
     }
     Manifest old;
-    const bool hasOld = readManifest(dir, old);
+    bool hasOld = readManifest(dir, old);
+    // Текущий манифест не читается, а прошлое поколение цело (загрузка
+    // открыла его, а сделать текущим не смогла): прежнее — оно. Иначе
+    // новое поколение начиналось бы с первого номера и затирало файлы,
+    // на которые ссылается единственный целый мир слота (проверяющий,
+    // 1 ноября 2026).
+    if (!hasOld) hasOld = readManifest(dir, old, nullptr, CATALOG_MANIFEST_PREV);
     // Прежнее — того же мира той же версии: только тогда его файлы годятся
     // в новое поколение и оно само — в прошлое (SAVE-004). Часть чужого
     // мира с тем же телом несёт в заголовке чужое зерно, и чтение её
@@ -237,6 +247,21 @@ SaveStatus writeCatalog(const std::string& dir, const SlotMeta& meta,
     Manifest m;
     m.meta = meta;
     m.gen  = hasOld ? old.gen + 1 : 1;
+    // Номер нового поколения — выше всех файлов частей в каталоге: файл
+    // нового поколения не ложится поверх файла, который ещё может
+    // понадобиться (прежний манифест не прочитан — номера не знаем).
+    {
+        std::vector<std::string> names;
+        if (sys::listDir(dir.c_str(), names))
+            for (const std::string& n : names) {
+                const usize dot = n.rfind('.');
+                if (dot == std::string::npos || n.compare(dot, std::string::npos, ".vxp") != 0) continue;
+                const usize gdot = n.rfind('.', dot - 1);
+                if (gdot == std::string::npos || dot - gdot - 1 != 16) continue;
+                const u64 g = std::strtoull(n.substr(gdot + 1, 16).c_str(), nullptr, 16);
+                if (g >= m.gen) m.gen = g + 1;
+            }
+    }
     for (const CatalogPart& p : parts) {
         if (!validPartName(p.name)) {
             LOGE("Каталог: недопустимое имя части «%s»", p.name.c_str());
@@ -296,13 +321,15 @@ SaveStatus writeCatalog(const std::string& dir, const SlotMeta& meta,
     // прошлого поколения нет совсем, и висячий манифест прошлого (его
     // части уберёт уборка) снимается до нового.
     syncDir(dir);
-    if (keepPrev) {
-        if (!writeManifestFile(dir, CATALOG_MANIFEST_PREV, encodeManifest(old))) return SaveStatus::WriteError;
-    } else {
+    if (keepPrev && !writeManifestFile(dir, CATALOG_MANIFEST_PREV, encodeManifest(old)))
+        return SaveStatus::WriteError;
+    if (!writeManifestFile(dir, CATALOG_MANIFEST, encodeManifest(m))) return SaveStatus::WriteError;
+    // Манифест прошлого другого мира — только после записи нового: не
+    // записался новый — прежнее цело.
+    if (!keepPrev) {
         const std::string prev = dir + "/" + CATALOG_MANIFEST_PREV;
         if (sys::isFile(prev.c_str()) && !sys::removeFile(prev.c_str())) return SaveStatus::WriteError;
     }
-    if (!writeManifestFile(dir, CATALOG_MANIFEST, encodeManifest(m))) return SaveStatus::WriteError;
 
     // Уборка: файлы частей, на которые не ссылается ни новый манифест,
     // ни прошлого поколения, и брошенные временные. Чужие файлы в

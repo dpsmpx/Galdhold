@@ -2391,7 +2391,6 @@ void testFallsTrapsAndAmbushes() {
 }
 
 // ------------------------------------------------------------
-// ------------------------------------------------------------
 // Тело у границы непостроенного чанка (аудит AA-готовности, WRT-004,
 // хвост проверяющего: «чанк по ходу движения»). Центр твари — на
 // построенном чанке, а коробка задевает соседний, которого ещё нет:
@@ -2441,8 +2440,8 @@ void testBodyWaitsForNeighbourChunk() {
     std::snprintf(m, sizeof(m), "волк у границы (x = %.2f): высота %.1f, наибольшая за 3 с — %.1f",
                   (double)((f32)border - 0.15f), (double)y0, (double)yMax);
     check(yMax <= y0 + 0.5f, m);
-    check(!world.isReadyAround((f32)border - 0.15f, 16.5f, world::VoxelWorld::BODY_READY_MARGIN) &&
-              world.isReadyAround(16.f, 16.f, world::VoxelWorld::BODY_READY_MARGIN),
+    check(!world.isReadyAround((f32)border - 0.15f, 16.5f, world::ChunkManager::BODY_READY_MARGIN) &&
+              world.isReadyAround(16.f, 16.f, world::ChunkManager::BODY_READY_MARGIN),
           "готово вокруг — только там, где построены все чанки, которых коснётся тело");
     jobs::gJobs.stop();
 }

@@ -1922,7 +1922,7 @@ struct Engine final : platform::App {
 
     /// Положить выбранный файл в слот и сказать об этом игроку.
     void applyImport(const std::string& file, u32 p, u32 s) {
-        const auto st = save::importSlot(file, saveMgr.slots().slot(p, s));
+        const auto st = save::importSlot(file, saveMgr.slots().slot(p, s), save::SAVE_VERSION);
         // Загруженный файл лёг в слот открытого мира — слот теперь
         // чужой, и следующее сохранение не должно его затереть.
         if (st == save::TransferStatus::Ok && home_.valid &&

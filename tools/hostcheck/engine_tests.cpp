@@ -4858,8 +4858,10 @@ void testWorldCatalog() {
         check(save::writeCatalog(pd, otherWorld, c, &st) == save::SaveStatus::Ok && st.kept == 0 &&
                   !save::catalogHasPrevious(pd) && save::readCatalog(pd, 5, back, got) == save::SaveStatus::Ok,
               "другой мир поверх: все части заново, прошлого поколения нет, мир читается");
-        // Испорченный манифест: следующая запись начинает заново и
-        // висячего манифеста прошлого не оставляет.
+        // Испорченный текущий манифест при целом прошлом поколении
+        // (загрузка открыла прошлое, а сделать текущим не смогла):
+        // прежнее — прошлое поколение, его файлы новая запись не затирает,
+        // и оно остаётся прошлым (проверяющий, 1 ноября 2026).
         check(save::writeCatalog(pd, otherWorld, c) == save::SaveStatus::Ok && save::catalogHasPrevious(pd),
               "та же запись ещё раз — прошлое поколение есть");
         if (std::FILE* f = std::fopen((pd + "/" + save::CATALOG_MANIFEST).c_str(), "r+b")) {
@@ -4867,9 +4869,24 @@ void testWorldCatalog() {
             std::fputc(0x7F, f);
             std::fclose(f);
         }
-        check(save::writeCatalog(pd, otherWorld, c) == save::SaveStatus::Ok && !save::catalogHasPrevious(pd) &&
-                  save::catalogComplete(pd),
-              "поверх испорченного манифеста — заново, без прошлого поколения");
+        std::vector<save::CatalogPart> d = c;
+        d[1].body = bytes(62, 5);
+        check(save::writeCatalog(pd, otherWorld, d, &st) == save::SaveStatus::Ok && save::catalogComplete(pd) &&
+                  save::catalogHasPrevious(pd) &&
+                  save::readCatalog(pd, 5, back, got, save::CATALOG_MAX_BYTES, true) == save::SaveStatus::Ok &&
+                  got.size() == 2 && got[1].body == c[1].body,
+              "поверх испорченного манифеста — прежнее из прошлого поколения, и оно цело");
+        // Ни текущего, ни прошлого не прочесть: новое поколение — с номером
+        // выше всех файлов на диске, чужие файлы не затираются, мир целый.
+        for (const char* mf : { save::CATALOG_MANIFEST, save::CATALOG_MANIFEST_PREV })
+            if (std::FILE* f = std::fopen((pd + "/" + mf).c_str(), "r+b")) {
+                std::fseek(f, 20, SEEK_SET);
+                std::fputc(0x7F, f);
+                std::fclose(f);
+            }
+        check(save::writeCatalog(pd, otherWorld, c, &st) == save::SaveStatus::Ok && st.written == c.size() &&
+                  save::readCatalog(pd, 5, back, got) == save::SaveStatus::Ok && got.size() == 2,
+              "оба манифеста испорчены — мир пишется заново целиком и читается");
         save::removeCatalog(pd);
     }
 

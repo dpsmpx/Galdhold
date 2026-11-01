@@ -35,7 +35,11 @@
 namespace game {
 
 WorldSession::WorldSession() { registry.setService<world::FireField>(&fire); }
-WorldSession::~WorldSession() = default;
+WorldSession::~WorldSession() {
+    // Кто кладёт службу, тот и снимает (ecs::Registry::setService): огонь
+    // уходит раньше реестра.
+    registry.setService<world::FireField>(nullptr);
+}
 
 void WorldSession::refreshParticipants(const std::vector<TickParticipant>& who) {
     participants_.clear();
@@ -126,7 +130,7 @@ void WorldSession::stepBody(player::Player& p, const player::PlayerCommand& c, f
     // непостроенный — «камень до потолка» — выталкивал бы вверх.
     const glm::vec3 prePos = p.controller.state().position;
     const bool groundKnown = world->isReadyAround(prePos.x, prePos.z,
-                                                  world::VoxelWorld::BODY_READY_MARGIN);
+                                                  world::ChunkManager::BODY_READY_MARGIN);
     if (!groundKnown) {
         if (!p.waitingForGround) {
             p.waitingForGround = true;

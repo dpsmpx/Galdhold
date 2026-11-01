@@ -2230,6 +2230,9 @@ void Settlements::clear() {
     regions_.clear();
     pending_.clear();
     now_ = 0.0;
+    // И память штрафов за удары этих суток: она — о прежнем своде.
+    assaultPenalized_.clear();
+    assaultDay_ = ~0ull;
 }
 
 namespace {
@@ -2393,6 +2396,8 @@ bool Settlements::read(save::ByteReader& r) {
     built_.clear();
     regions_.clear();
     pending_.clear();
+    assaultPenalized_.clear();
+    assaultDay_ = ~0ull;
     return readMore(r);
 }
 

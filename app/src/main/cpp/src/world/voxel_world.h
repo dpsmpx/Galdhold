@@ -500,9 +500,6 @@ public:
     /// по ходу движения»). Ждать тело должно, пока готово всё, чего оно
     /// может коснуться за такт.
     bool isReadyAround(f32 x, f32 z, f32 r) const;
-    /// Запас вокруг тела для isReadyAround: полширины самой широкой
-    /// твари с шагом такта — с запасом.
-    static constexpr f32 BODY_READY_MARGIN = 2.f;
     usize pendingJobs() const { return host_->inFlight.load(std::memory_order_relaxed); }
 
     /// Очереди потоковой загрузки — для окна отладки.

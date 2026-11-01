@@ -14,6 +14,8 @@
 #include "../factions/faction.h"
 #include "../world/block_types.h"
 #include "../world/features.h"
+#include "../world/village_deeds.h"
+#include "../world/building_plan.h"
 #include "../sim/keyed_random.h"
 #include "../world/ai/pathfinding.h"
 #include "../physics/creature_motion.h"
@@ -436,13 +438,11 @@ void answerAssault(world::ChunkManager& world, ecs::Registry& reg, ecs::Entity v
 /// столько от его середины по сторонам и столько по высоте.
 constexpr i32 WELL_HALF = 2;
 constexpr i32 WELL_BELOW = 3, WELL_ABOVE = 5;
-/// Дом — участок со стенами (VillagePlot) и свесом кровли в блок; по
-/// высоте — от фундамента под улицей до конька.
-constexpr i32 HOUSE_EAVES = 1;
+/// Дом — участок со стенами (VillagePlot) и свесом кровли в блок, а с
+/// фасада — крыльцо, навес и горн на два блока от стены; по высоте — от
+/// фундамента под полом (world::houseFloorY) до конька.
+constexpr i32 HOUSE_EAVES = 1, HOUSE_FRONT = 2;
 constexpr i32 HOUSE_BELOW = 2, HOUSE_ABOVE = 16;
-/// Деревня, чью постройку разобрали, — колодцем не дальше этого:
-/// застройка кончается на тридцати пяти блоках (Player::noticeVillage).
-constexpr f32 VANDAL_VILLAGE_R = 48.f;
 /// Видевший — житель той же деревни не дальше этого, с видом на
 /// клетку или на разбиравшего; вплотную — слышно и так.
 constexpr f32 VANDAL_SEEN_R = 18.f;
@@ -456,22 +456,13 @@ bool answerVandalism(world::ChunkManager& world, ecs::Registry& reg, ecs::Entity
     const auto* byHp = reg.get<ecs::Health>(by);
     if (!byTf || !byHp || byHp->current <= 0.f || reg.has<combat::Slain>(by)) return false;
 
-    // Чья деревня: колодец ближе VANDAL_VILLAGE_R.
-    const i32 sx = (i32)std::floor((f32)cell.x / (f32)world::SUPER_CHUNK_BLOCKS);
-    const i32 sz = (i32)std::floor((f32)cell.z / (f32)world::SUPER_CHUNK_BLOCKS);
-    world::VillageSite site;
-    i32 vsx = 0, vsz = 0;
-    for (i32 dz = -1; dz <= 1 && !site.exists; ++dz)
-        for (i32 dx = -1; dx <= 1 && !site.exists; ++dx) {
-            const world::VillageSite v = world::villageAt(sx + dx, sz + dz, world.seed(), &world.generator());
-            if (!v.exists) continue;
-            const f32 ddx = (f32)(v.center.x - cell.x), ddz = (f32)(v.center.z - cell.z);
-            if (ddx * ddx + ddz * ddz > VANDAL_VILLAGE_R * VANDAL_VILLAGE_R) continue;
-            site = v;
-            vsx = sx + dx;
-            vsz = sz + dz;
-        }
+    // Чья деревня: ближайшая, той же меркой, что у дел мира
+    // (world::villageAtPoint). Колодец — в её участке сетки, и номер
+    // поселения — по нему.
+    const world::VillageSite site = world::villageAtPoint(world, cell);
     if (!site.exists) return false;
+    const i32 vsx = (i32)std::floor((f32)site.center.x / (f32)world::SUPER_CHUNK_BLOCKS);
+    const i32 vsz = (i32)std::floor((f32)site.center.z / (f32)world::SUPER_CHUNK_BLOCKS);
 
     // Какая постройка: колодец (0) или дом участка i (1 + i). Земля
     // между домами, улица и огород — не постройка.
@@ -482,13 +473,23 @@ bool answerVandalism(world::ChunkManager& world, ecs::Registry& reg, ecs::Entity
     } else {
         world::VillagePlot plots[world::VILLAGE_PLOTS_MAX];
         const u32 n = world::villagePlots(site, world.generator(), world.seed(), plots);
+        const world::FeatureContext fctx{ &world.generator(), world.seed() };
         for (u32 i = 0; i < n && building < 0; ++i) {
             const world::VillagePlot& p = plots[i];
             if (!p.built) continue;
-            if (cell.x >= p.x - HOUSE_EAVES && cell.x < p.x + p.w + HOUSE_EAVES &&
-                cell.z >= p.z - HOUSE_EAVES && cell.z < p.z + p.d + HOUSE_EAVES &&
-                cell.y >= p.streetY - HOUSE_BELOW && cell.y <= p.streetY + HOUSE_ABOVE)
-                building = 1 + (i32)i;
+            i32 x0 = p.x - HOUSE_EAVES, x1 = p.x + p.w - 1 + HOUSE_EAVES;
+            i32 z0 = p.z - HOUSE_EAVES, z1 = p.z + p.d - 1 + HOUSE_EAVES;
+            switch (p.face) {
+                case world::Facing::NegZ: z0 = p.z - HOUSE_FRONT;           break;
+                case world::Facing::PosZ: z1 = p.z + p.d - 1 + HOUSE_FRONT; break;
+                case world::Facing::NegX: x0 = p.x - HOUSE_FRONT;           break;
+                default:                  x1 = p.x + p.w - 1 + HOUSE_FRONT; break;
+            }
+            if (cell.x < x0 || cell.x > x1 || cell.z < z0 || cell.z > z1) continue;
+            // Пол дома, а не улицы у дорожки: на склоне они расходятся на
+            // несколько блоков (проверяющий, 1 ноября 2026).
+            const i32 floorY = world::houseFloorY(fctx, p.x, p.z, p.w, p.d);
+            if (cell.y >= floorY - HOUSE_BELOW && cell.y <= floorY + HOUSE_ABOVE) building = 1 + (i32)i;
         }
     }
     if (building < 0) return false;
@@ -497,7 +498,18 @@ bool answerVandalism(world::ChunkManager& world, ecs::Registry& reg, ecs::Entity
     const settlement::SettlementId home = settlement::settlementId(vsx, vsz);
     const glm::vec3 at = glm::vec3(cell) + glm::vec3(0.5f);
     const glm::vec3 byBody = byTf->position + glm::vec3(0.f, 0.9f, 0.f);
+    // Чья постройка — того и фракция штрафа: хозяина дома (жилец
+    // участка), у колодца и у дома без хозяина — фракция жителей деревни
+    // (проверяющий, 1 ноября 2026: прежде — фракция первого в пуле).
     factions::FactionId faction = factions::FactionId::None;
+    settlement::Settlements* settlements = reg.service<settlement::Settlements>();
+    if (const settlement::Settlement* st = settlements ? settlements->find(home) : nullptr; st && building > 0)
+        for (const settlement::Resident& r : st->residents)
+            if (r.alive && r.house == (u8)(building - 1)) {
+                faction = npcRegistry().get(r.npcType).faction;
+                break;
+            }
+    if (faction == factions::FactionId::None) faction = factions::FactionId::Villagers;
     bool seen = false;
     auto& pool = reg.pool<NpcAI>();
     for (usize i = 0; i < pool.size(); ++i) {
@@ -508,23 +520,21 @@ bool answerVandalism(world::ChunkManager& world, ecs::Registry& reg, ecs::Entity
         const auto* hp  = reg.get<ecs::Health>(e);
         if (!ai || !tag || !tf || !hp || hp->current <= 0.f || ai->state == NpcAI::Dead) continue;
         if (tag->home != home) continue;
-        glm::vec3 d = at - tf->position;
-        d.y = 0.f;
-        const f32 dist = glm::length(d);
-        if (dist > VANDAL_SEEN_R) continue;
+        // По прямой, а не по горизонтали: житель этажом ниже за
+        // перекрытием «вплотную» не слышит (проверяющий, 1 ноября 2026).
         const glm::vec3 eye = tf->position + glm::vec3(0.f, 1.5f, 0.f);
+        const f32 dist = glm::length(at - eye);
+        if (dist > VANDAL_SEEN_R) continue;
         if (dist >= 4.f && !hasLOS(world, eye, at) && !hasLOS(world, eye, byBody)) continue;
         const NpcDef& def = npcRegistry().get(tag->id);
         if (def.defender) grudgeOn(*ai, by);
         else              fleeFromParticipant(*ai, by);
-        if (faction == factions::FactionId::None) faction = def.faction;
         seen = true;
     }
     if (!seen) return false;
 
     // Отметка «напал» и малый штраф — раз на постройку, участника и
     // сутки, как за жителя: ключ постройки — от зерна деревни.
-    settlement::Settlements* settlements = reg.service<settlement::Settlements>();
     const u64 buildingKey = sim::mix64(((u64)site.seed << 8) ^ 0xB11D000000000000ull ^ (u64)building);
     if (settlements && settlements->markAssault(home, buildingKey, reg.stableId(by)))
         assaultPenalty(reg, by, faction);
@@ -706,7 +716,7 @@ void updateNpcs(world::ChunkManager& world,
         // потолка», и шаг по нему поднимал тело над крышами (NPC-007).
         // Житель ждёт, как тело игрока.
         // И чанки вокруг: коробка у границы задевает соседний.
-        if (!world.isReadyAround(tf->position.x, tf->position.z, world::VoxelWorld::BODY_READY_MARGIN)) {
+        if (!world.isReadyAround(tf->position.x, tf->position.z, world::ChunkManager::BODY_READY_MARGIN)) {
             vel->linear = glm::vec3(0.f);
             continue;
         }

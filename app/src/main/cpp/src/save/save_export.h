@@ -72,8 +72,10 @@ TransferStatus exportSlot(const SaveSlot& slot, const std::string& dir,
 ///
 /// Слот перезаписывается целиком — каталог мира. Спрашивать
 /// подтверждение — дело вызывающего: здесь про то, что было в слоте,
-/// знать уже поздно.
-TransferStatus importSlot(const std::string& file, const SaveSlot& slot);
+/// знать уже поздно. `version` — версия тел, которую читает игра
+/// (SAVE_VERSION): мир другой версии в слот не ложится, ответ —
+/// OtherVersion (SAVE-007); 0 — не сверять.
+TransferStatus importSlot(const std::string& file, const SaveSlot& slot, u32 version = 0);
 
 /// Список выгруженных миров в каталоге, отсортированный по имени.
 std::vector<std::string> listExports(const std::string& dir);

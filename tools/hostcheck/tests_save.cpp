@@ -1542,7 +1542,12 @@ void testWorldsMenuCreateAndTransfer() {
 
         // Забираем в ДРУГОЙ слот — тот, где ничего не было.
         check(!to.occupied(), "целевой слот пуст");
-        check(save::importSlot(outPath, to) == save::TransferStatus::Ok,
+        // Игра другой версии тел этот мир не откроет — и не берёт его,
+        // а говорит почему (SAVE-007): «загружено» было бы неправдой.
+        check(save::importSlot(outPath, to, save::SAVE_VERSION + 1) == save::TransferStatus::OtherVersion &&
+                  !to.occupied(),
+              "мир другой версии тел не загружается, слот пуст");
+        check(save::importSlot(outPath, to, save::SAVE_VERSION) == save::TransferStatus::Ok,
               "файл загружен обратно");
         check(to.exists() && save::catalogFiles(to.path()) == save::catalogFiles(from.path()),
               "и в слоте — тот же каталог: манифест и все части");
@@ -1912,16 +1917,35 @@ void testFailedLoadKeepsOpenWorld() {
     // своя, номер раскладки чужой — мир другой версии игры, а не
     // повреждённый: «повреждён» подтолкнул бы удалить то, что другая
     // сборка откроет.
-    {
-        check(saveTo(1, 2), "мир для манифеста другого формата сохранён");
-        const std::string path = mgr.slots().slot(1, 2).path() + "/" + save::CATALOG_MANIFEST;
-        std::fstream f(path, std::ios::in | std::ios::out | std::ios::binary);
-        char fmt = 0;
-        f.seekg(4);
-        f.get(fmt);
-        f.seekp(4);
-        f.put((char)(fmt + 1));
-    }
+    // Номер раскладки — в начале, контрольная сумма — в хвосте у
+    // манифеста любой версии: другая версия пишет свою сумму, порча
+    // байта номера — нет.
+    auto bumpFormat = [&](const save::SaveSlot& sl, bool resum) {
+        const std::string path = sl.path() + "/" + save::CATALOG_MANIFEST;
+        std::vector<u8> bytes;
+        if (std::FILE* f = std::fopen(path.c_str(), "rb")) {
+            u8 tmp[4096];
+            for (usize n; (n = std::fread(tmp, 1, sizeof(tmp), f)) > 0;) bytes.insert(bytes.end(), tmp, tmp + n);
+            std::fclose(f);
+        }
+        if (bytes.size() < 12) return false;
+        ++bytes[4];
+        if (resum) {
+            const u32 crc = save::crc32_compute(bytes.data(), bytes.size() - 4);
+            for (u32 k = 0; k < 4; ++k) bytes[bytes.size() - 4 + k] = (u8)(crc >> (8 * k));
+        }
+        std::FILE* f = std::fopen(path.c_str(), "wb");
+        if (!f) return false;
+        const bool ok = std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
+        std::fclose(f);
+        return ok;
+    };
+    check(saveTo(1, 2) && bumpFormat(mgr.slots().slot(1, 2), true),
+          "мир с манифестом другого формата (со своей суммой) записан");
+    check(saveTo(2, 2) && bumpFormat(mgr.slots().slot(2, 2), false) &&
+              mgr.slots().scan(2, 2).state == save::SlotState::Damaged,
+          "порча байта номера при чужой сумме — повреждение, а не другая версия");
+    mgr.slots().slot(2, 2).removeFiles();
     const save::SlotMeta otherFormat = mgr.slots().scan(1, 2);
     save::LoadedSave otherLoad;
     check(otherFormat.state == save::SlotState::OtherVersion && !otherFormat.exists &&

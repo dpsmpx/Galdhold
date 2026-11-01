@@ -563,6 +563,7 @@ void testVillageAnswersVandalism() {
     world::blocks();
     items::items();
     npc::npcRegistry();
+    if (!jobs::gJobs.running()) jobs::gJobs.start(2);
 
     constexpr u64 SEED = 0xA55A17u;
     world::ChunkManager world(SEED, 2);
@@ -572,20 +573,47 @@ void testVillageAnswersVandalism() {
     settlement::Settlement* v = all.at(world.generator(), 0, 0, SEED);
     world::VillagePlot plots[world::VILLAGE_PLOTS_MAX];
     const u32 n = v ? world::villagePlots(v->site, world.generator(), SEED, plots) : 0;
-    const world::VillagePlot* house = nullptr;
-    for (u32 i = 0; i < n && !house; ++i)
-        if (plots[i].built) house = &plots[i];
-    check(v != nullptr && v->residents.size() >= 3 && house != nullptr,
+    u32 houseIdx = n;
+    for (u32 i = 0; i < n && houseIdx == n; ++i)
+        if (plots[i].built) houseIdx = i;
+    check(v != nullptr && v->residents.size() >= 3 && houseIdx < n,
           "стартовая деревня с жителями и построенным домом");
-    if (!v || v->residents.size() < 3 || !house) {
+    if (!v || v->residents.size() < 3 || houseIdx >= n) {
         reg.setService<settlement::Settlements>(nullptr);
         return;
     }
+    const world::VillagePlot& house = plots[houseIdx];
 
-    // Угол стены дома и улица напротив его двери.
-    const glm::ivec3 wall{ house->x, house->streetY + 1, house->z };
-    const glm::ivec3 street{ house->streetX, house->streetY, house->streetZ };
-    const glm::vec3 w = glm::vec3(wall) + glm::vec3(0.5f, 0.f, 0.5f);
+    // Угол стены дома — над полом (world::houseFloorY), как его ставит
+    // генератор; мир вокруг построен по-настоящему.
+    const world::FeatureContext fctx{ &world.generator(), SEED };
+    const i32 floorY = world::houseFloorY(fctx, house.x, house.z, house.w, house.d);
+    const glm::ivec3 wall{ house.x, floorY + 1, house.z };
+    bool ready = false;
+    for (int i = 0; i < 1500 && !ready; ++i) {
+        world.update(glm::vec3(wall));
+        ready = world.isReadyAround((f32)wall.x, (f32)wall.z, 2.f) && world.pendingJobs() == 0;
+        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    check(ready, "мир вокруг дома построен");
+    if (!ready) { reg.setService<settlement::Settlements>(nullptr); return; }
+    check(world::blocks().isSolid(world.getVoxel(wall.x, wall.y, wall.z)),
+          "в углу над полом — стена дома, а не воздух");
+
+    // Своё поставленное и блок мира различает правка в клетке после
+    // разбора (WorldSession::stepBody) — поведением хранилища правок.
+    save::WorldDeltaStore deltas;
+    deltas.attach(world);
+    u16 now = 0;
+    const glm::ivec3 above{ house.streetX, house.streetY + 20, house.streetZ };
+    world.setVoxel(above.x, above.y, above.z, world::PLANK);
+    world.setVoxel(above.x, above.y, above.z, world::AIR);
+    check(!deltas.blockModAt(above.x, above.y, above.z, now), "свой поставленный и разобранный — правки нет");
+    world.setVoxel(wall.x, wall.y, wall.z, world::AIR);   // разбор, как в игре: до ответа
+    check(deltas.blockModAt(wall.x, wall.y, wall.z, now), "разобранная стена дома — правка осталась");
+
+    const glm::ivec3 street{ house.streetX, house.streetY, house.streetZ };
+    const glm::vec3 w = glm::vec3(wall) + glm::vec3(0.5f, -1.f, 0.5f);   // ноги — на полу
     auto villager = [&](u16 id, glm::vec3 at, usize k) {
         const ecs::Entity e = npc::spawnNpc(world, reg, id, at, v->residents[k].key);
         if (auto* t = reg.get<npc::NpcTag>(e)) t->home = v->id;
@@ -600,14 +628,25 @@ void testVillageAnswersVandalism() {
     player::Player pl;
     pl.init(reg, w + glm::vec3(1.f, 0.f, 1.f));
     const u64 who = reg.stableId(pl.entity());
-    const factions::FactionId gfac = npc::npcRegistry().get(npc::NPC_GUARD).faction;
-    const factions::FactionId fac = gfac != factions::FactionId::None
-                                        ? gfac : npc::npcRegistry().get(npc::NPC_VILLAGER).faction;
+    // Штраф — фракции хозяина дома; у колодца и дома без хозяина — жителей.
+    factions::FactionId houseFac = factions::FactionId::Villagers;
+    for (const settlement::Resident& r : v->residents)
+        if (r.alive && r.house == (u8)houseIdx) { houseFac = npc::npcRegistry().get(r.npcType).faction; break; }
+    if (houseFac == factions::FactionId::None) houseFac = factions::FactionId::Villagers;
+    const factions::FactionId wellFac = factions::FactionId::Villagers;
     auto* rep = reg.get<factions::Reputation>(pl.entity());
-    const i32 before = rep ? rep->get(fac) : 0;
+    const i32 houseBefore = rep ? rep->get(houseFac) : 0;
+    const i32 wellBefore  = rep ? rep->get(wellFac) : 0;
+    const i32 P = factions::REP_ASSAULT_PENALTY;
 
+    // Улица — не постройка: селянин стоит вплотную, а ответа нет.
+    if (auto* ftf = reg.get<ecs::Transform>(farmer))
+        ftf->position = glm::vec3(street) + glm::vec3(1.5f, 0.f, 0.5f);
     check(!npc::answerVandalism(world, reg, pl.entity(), street) && !all.assaultedBy(v->id, who),
-          "улица — не постройка: ответа нет");
+          "улица — не постройка: и вплотную видевший ответа не даёт");
+    if (auto* ftf = reg.get<ecs::Transform>(farmer)) ftf->position = w + glm::vec3(0.f, 0.f, 2.f);
+    if (auto* fai = reg.get<npc::NpcAI>(farmer))
+        check(fai->state != npc::NpcAI::Flee, "и селянин не бежит");
 
     check(npc::answerVandalism(world, reg, pl.entity(), wall), "стена дома разобрана на глазах — ответ есть");
     const auto* gai = reg.get<npc::NpcAI>(guard);
@@ -620,22 +659,28 @@ void testVillageAnswersVandalism() {
     check(eai && eai->state != npc::NpcAI::Flee && eai->state != npc::NpcAI::Combat,
           "староста далеко — не видел");
     check(all.assaultedBy(v->id, who), "у деревни — отметка «напал»");
-    check(fac == factions::FactionId::None ||
-              (rep && rep->get(fac) == before - factions::REP_ASSAULT_PENALTY),
-          "малый штраф у фракции видевших");
+    check(rep && rep->get(houseFac) == houseBefore - P, "малый штраф — у фракции хозяина дома");
 
-    // Тот же дом в те же сутки — без нового штрафа; колодец — своя постройка.
-    const glm::ivec3 wallUp = wall + glm::ivec3(0, 1, 0);
-    check(npc::answerVandalism(world, reg, pl.entity(), wallUp) &&
-              (fac == factions::FactionId::None ||
-               (rep && rep->get(fac) == before - factions::REP_ASSAULT_PENALTY)),
-          "ещё блок того же дома в те же сутки — без нового штрафа");
+    // Тот же дом в те же сутки — без нового штрафа, и крыльцо перед
+    // фасадом — тоже дом.
+    glm::ivec3 porch = wall;
+    switch (house.face) {
+        case world::Facing::NegZ: porch = { house.x + house.w / 2, floorY + 1, house.z - 2 };              break;
+        case world::Facing::PosZ: porch = { house.x + house.w / 2, floorY + 1, house.z + house.d + 1 };    break;
+        case world::Facing::NegX: porch = { house.x - 2, floorY + 1, house.z + house.d / 2 };              break;
+        default:                  porch = { house.x + house.w + 1, floorY + 1, house.z + house.d / 2 };    break;
+    }
+    if (auto* gtf = reg.get<ecs::Transform>(guard)) gtf->position = glm::vec3(porch) + glm::vec3(1.5f, -1.f, 0.5f);
+    check(npc::answerVandalism(world, reg, pl.entity(), porch) && rep && rep->get(houseFac) == houseBefore - P,
+          "крыльцо того же дома в те же сутки — ответ, но без нового штрафа");
+
+    // Колодец — своя постройка: свой штраф, у фракции жителей.
     const glm::ivec3 well = v->site.center + glm::ivec3(2, 1, 0);
-    if (auto* gtf = reg.get<ecs::Transform>(guard)) gtf->position = glm::vec3(well) + glm::vec3(0.5f, 0.f, 2.5f);
-    check(npc::answerVandalism(world, reg, pl.entity(), well) &&
-              (fac == factions::FactionId::None ||
-               (rep && rep->get(fac) == before - 2 * factions::REP_ASSAULT_PENALTY)),
-          "колодец — своя постройка: свой штраф");
+    if (auto* gtf = reg.get<ecs::Transform>(guard)) gtf->position = glm::vec3(well) + glm::vec3(0.5f, -1.f, 2.5f);
+    const i32 wellNow = rep ? rep->get(wellFac) : 0;
+    check(npc::answerVandalism(world, reg, pl.entity(), well) && rep &&
+              rep->get(wellFac) == wellNow - P && (houseFac == wellFac || wellNow == wellBefore),
+          "колодец — своя постройка: свой штраф у фракции жителей");
 
     // Никого рядом — никто не видел.
     for (const ecs::Entity e : { guard, farmer, elder })
@@ -650,7 +695,8 @@ void testVillageAnswersVandalism() {
     const usize mod   = src.find("worldDelta.blockModAt(me.block.x, me.block.y, me.block.z", broke);
     const usize call  = src.find("npc::answerVandalism(*world, registry, p.entity(), me.block)", broke);
     check(broke != std::string::npos && mod != std::string::npos && call != std::string::npos &&
-              mod < call && src.find("} else if (me.hit) {", broke) > call,
+              mod < call && src.find("} else if (me.hit) {", broke) > call &&
+              src.compare(mod - 3, 3, "&& ") == 0,
           "сеанс отвечает на разбор блока мира, а не своего поставленного");
 
     reg.setService<settlement::Settlements>(nullptr);

@@ -531,7 +531,7 @@ void updateMobs(world::ChunkManager& world,
         // И чанки вокруг: коробка у границы задевает соседний, и
         // непостроенный выталкивал тварь вверх спасением из блока.
         if (agent->state != AIAgent::Dead &&
-            !world.isReadyAround(tf->position.x, tf->position.z, world::VoxelWorld::BODY_READY_MARGIN)) {
+            !world.isReadyAround(tf->position.x, tf->position.z, world::ChunkManager::BODY_READY_MARGIN)) {
             vel->linear = glm::vec3(0.f);
             continue;
         }

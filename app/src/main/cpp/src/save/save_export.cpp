@@ -181,7 +181,7 @@ TransferStatus exportSlot(const SaveSlot& slot, const std::string& dir,
     return TransferStatus::Ok;
 }
 
-TransferStatus importSlot(const std::string& file, const SaveSlot& slot) {
+TransferStatus importSlot(const std::string& file, const SaveSlot& slot, u32 version) {
     // Только в пустой слот: в занятый загрузка стёрла бы мир без
     // вопроса (SAVE-014) — выбор слота мог устареть, пока шёл выбор
     // файла, а ответ системного диалога — прийти в другой запуск.
@@ -240,7 +240,10 @@ TransferStatus importSlot(const std::string& file, const SaveSlot& slot) {
         }
     // Манифест другой версии игры: мир не откроется — слот остаётся
     // пустым, и игрок слышит причину (SAVE-007).
-    if (catalogOtherFormat(to)) {
+    // Манифест той же раскладки, а тела — другой версии: «загружено»
+    // было бы неправдой — слот показал бы «другая версия» и не открылся.
+    SlotMeta got;
+    if (catalogOtherFormat(to) || (version != 0 && readCatalogMeta(to, got) && got.version != version)) {
         slot.removeFiles();
         return TransferStatus::OtherVersion;
     }
