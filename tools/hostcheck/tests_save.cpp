@@ -2100,12 +2100,22 @@ void testFailedLoadKeepsOpenWorld() {
     // Тот же мир — заново (SAVE-001): свежим он остаётся только до
     // первого наложения, иначе второе открытие из главного меню (там
     // тактов нет) легло бы поверх первого.
+    // Наложение — дорогой сеанса (WorldSession::applyLoaded), той же,
+    // что у сценарной проверки (tests_session.cpp).
     const usize freshAt = body.find("|| !session_->fresh) makeWorld(meta.seed);");
-    const usize staleAt = body.find("session_->fresh = false;");
-    const usize applyAt = body.find("saveMgr.apply(");
-    check(freshAt != std::string::npos && staleAt != std::string::npos && freshAt < staleAt &&
-              staleAt < applyAt,
-          "doLoad строит заново и тот же мир, если он не свежий, и снимает «свежий» до наложения");
+    const usize sessAt  = body.find("session_->applyLoaded(saveMgr, loaded, *player);");
+    check(freshAt != std::string::npos && sessAt != std::string::npos && freshAt < sessAt &&
+              body.find("saveMgr.apply(") == std::string::npos,
+          "doLoad строит заново и тот же мир, если он не свежий, и кладёт сохранение дорогой сеанса");
+    const std::string ws = readSource("app/src/main/cpp/src/game/world_session.cpp");
+    const usize wsAt  = ws.find("save::SaveStatus WorldSession::applyLoaded(");
+    const usize wsEnd = wsAt == std::string::npos ? std::string::npos : ws.find("\n}\n", wsAt);
+    const std::string ab = wsAt == std::string::npos || wsEnd == std::string::npos
+                               ? std::string() : ws.substr(wsAt, wsEnd - wsAt);
+    const usize staleAt = ab.find("fresh = false;");
+    const usize applyAt = ab.find("mgr.apply(");
+    check(staleAt != std::string::npos && applyAt != std::string::npos && staleAt < applyAt,
+          "сеанс снимает «свежий» до наложения");
     // Открыто прошлое поколение (SAVE-004) — оно становится текущим, и
     // игрок слышит, что потерял минуты.
     const usize prevAt = body.find("if (loaded.previous) {");
@@ -2113,9 +2123,10 @@ void testFailedLoadKeepsOpenWorld() {
               body.find("Save_LoadPrevious", prevAt) != std::string::npos,
           "открытое прошлое поколение становится текущим, и игроку сказано");
     // Пауза смерти (SAVE-006) снимается до погоды: возвращение двигает героя.
-    const usize deathAt = body.find("player->clearDeathState(*session_->world);");
-    const usize snapAt  = body.find("weather.snap(", applyAt);
-    check(deathAt != std::string::npos && applyAt < deathAt && deathAt < snapAt,
+    const usize deathAt = ab.find("who.clearDeathState(*world);");
+    const usize snapAt  = ab.find("weather.snap(", applyAt == std::string::npos ? 0 : applyAt);
+    check(deathAt != std::string::npos && applyAt < deathAt && deathAt < snapAt &&
+              snapAt != std::string::npos,
           "смерть прошлой жизни снимается после наложения и до погоды по месту героя");
     check(m.find("transferStatusString") == std::string::npos,
           "причина отказа выгрузки и загрузки — из таблиц строк, а не строкой движка");

@@ -379,6 +379,7 @@ void testTrade();
 void testBooks();
 void testWorldSessionTick();
 void testTwoSessionsApart();
+void testSameSlotReloadIsFresh();
 void testBodiesWaitForGround();
 void testBookScreens();
 void testGuideBook();
@@ -862,6 +863,7 @@ int main(int argc, char** argv) {
     RUN(testTrade);
     RUN(testWorldSessionTick);
     RUN(testTwoSessionsApart);
+    RUN(testSameSlotReloadIsFresh);
     RUN(testBodiesWaitForGround);
     RUN(testBooks);
     RUN(testBookScreens);

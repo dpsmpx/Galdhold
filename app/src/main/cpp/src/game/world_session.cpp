@@ -29,7 +29,12 @@
 #include "../world/features.h"
 #include "../world/fire.h"
 #include "../world/particles.h"
+#include "../world/world_spec.h"
+#include "../world/start_marker.h"
+#include "../world/spawn.h"
+#include "../settlement/situation.h"
 #include <cmath>
+#include <cstdio>
 #include <vector>
 
 namespace game {
@@ -43,6 +48,113 @@ WorldSession::~WorldSession() {
     registry.setService<world::StartMarker>(nullptr);
     registry.setService<mobs::Spawner>(nullptr);
     registry.setService<settlement::Settlements>(nullptr);
+}
+
+u32 WorldSession::build(u64 seed, i32 viewDistance, usize memoryBudget) {
+    worldSeed = seed;
+    world = std::make_unique<world::ChunkManager>(seed, viewDistance);
+    if (memoryBudget > 0) world->setMemoryBudget(memoryBudget);
+    // Правки игрока — и записываются, и накладываются на каждый
+    // строящийся чанк: ушедший из памяти и построенный заново чанк
+    // обязан вернуться с ними, а не таким, каким его сделал мир.
+    worldDelta.attach(*world);
+
+    spawner = std::make_unique<mobs::Spawner>();
+    // Спавнер помнит побеждённых боссов — сюжет спрашивает его, жив ли
+    // ещё босс подземелья, куда он посылает (quests/story.cpp).
+    registry.setService<mobs::Spawner>(spawner.get());
+    // Злость босса — по беде деревень вокруг его зала: деревни строятся
+    // по требованию, а не берутся из уже построенных.
+    spawner->setBossWrath([this](glm::ivec2 hall) -> u8 {
+        auto* all = registry.service<settlement::Settlements>();
+        if (!all || !world) return 0;
+        const i32 sx = (i32)std::floor((f32)hall.x / (f32)world::SUPER_CHUNK_BLOCKS);
+        const i32 sz = (i32)std::floor((f32)hall.y / (f32)world::SUPER_CHUNK_BLOCKS);
+        u8 worst = 0;
+        for (i32 dz = -1; dz <= 1; ++dz)
+            for (i32 dx = -1; dx <= 1; ++dx) {
+                const settlement::Settlement* st = all->at(world->generator(), sx + dx, sz + dz, worldSeed);
+                if (!st) continue;
+                const settlement::Situation sit = settlement::situationOf(*st, &world->generator());
+                if (sit.threat == settlement::Threat::Violence || sit.threat == settlement::Threat::Roads)
+                    worst = std::max(worst, sit.threatLevel);
+            }
+        return worst;
+    });
+    trapSpawner = std::make_unique<hazards::TrapSpawner>();
+    npcSpawner  = std::make_unique<npc::NpcSpawner>();
+
+    // Где появиться — не «в точке (4,4)»: там с равным успехом море,
+    // обрыв или чужая стена. Воксели спрашиваются по-настоящему: перебор
+    // по рельефу не знает про деревья. Знак начала пути — после точки и
+    // вокруг неё, правкой мира: чанков ещё нет, правки лягут на них при
+    // постройке.
+    world::SpawnVoxelProbe probe(world->generator(), seed);
+    {
+        world::StartPoint sp = world::startPointOf(world->generator(), seed, probe);
+        playerSpawn = sp.spawn;
+        startMarker = std::move(sp.marker);
+    }
+    for (const world::MarkerBlock& b : startMarker.blocks)
+        worldDelta.recordBlock(b.x, b.y, b.z, b.block, b.was);
+    registry.setService<world::StartMarker>(&startMarker);
+
+    // Погода у мира своя и догоняется сразу.
+    weather.init(seed);
+    weather.snap(world->generator(), playerSpawn, dayCycle.worldSeconds());
+    // Имя по умолчанию — чтобы мир было чем назвать в списке.
+    world::defaultWorldName(worldName, sizeof(worldName), seed);
+    return probe.chunksBuilt();
+}
+
+save::SaveStatus WorldSession::saveTo(save::SaveManager& mgr, const save::SaveSlot& slot,
+                                      const player::Player& who) {
+    if (!world || !npcSpawner) return save::SaveStatus::WriteError;
+    return mgr.save(slot, *world, registry, who.entity(), worldDelta, worldSeed,
+                    playtime.seconds(), dayCycle, *npcSpawner, treasures, worldName,
+                    spawner.get());
+}
+
+save::SaveStatus WorldSession::applyLoaded(const save::SaveManager& mgr,
+                                           const save::LoadedSave& loaded, player::Player& who) {
+    if (!world || !npcSpawner) return save::SaveStatus::CorruptedData;
+    // Наложенное сохранение — уже не свежий мир, даже без единого такта:
+    // из главного меню (там тактов нет) тот же мир открывают второй раз,
+    // и второе наложение легло бы поверх первого.
+    fresh = false;
+
+    u64 loadedSeed = worldSeed;
+    u32 loadedPlaytime = 0;
+    const save::SaveStatus st = mgr.apply(loaded, *world, registry, who.entity(), worldDelta,
+                                          &loadedSeed, &loadedPlaytime, &dayCycle, *npcSpawner,
+                                          treasures, spawner.get());
+    if (st != save::SaveStatus::Ok) return st;
+
+    worldSeed = loadedSeed;
+    playtime.set(loadedPlaytime);
+    // Имя мира живёт в метаданных слота: мир, открытый из списка, обязан
+    // и называться так же, как в списке.
+    if (loaded.meta.worldName[0] != '\0')
+        std::snprintf(worldName, sizeof(worldName), "%s", loaded.meta.worldName);
+
+    if (const auto* tf = registry.get<ecs::Transform>(who.entity()))
+        who.controller.setPosition(tf->position);
+    // Смерть прошлой жизни не переживает загрузку: павший в последнем
+    // такте перед ней встаёт тем, что в сохранении, а записанный в паузе
+    // смерти — вернувшимся, у точки возвращения (SAVE-006). До погоды: она
+    // — по месту героя.
+    who.clearDeathState(*world);
+    // Время в загруженном мире другое, а погода считается от него: без
+    // этого первые полминуты в мире стояла бы погода того момента, когда
+    // сохранение открывали.
+    weather.snap(world->generator(), who.controller.state().position, dayCycle.worldSeconds());
+
+    // Загруженная репутация — не событие: объявлять смену тира за прошлую
+    // жизнь незачем. Здоровье из сохранения — тоже: трясти камеру за урон
+    // прошлой жизни незачем.
+    who.resyncReputationBaseline();
+    who.resyncImpactBaseline();
+    return st;
 }
 
 void WorldSession::refreshParticipants(const std::vector<TickParticipant>& who) {

@@ -29,6 +29,7 @@
 #include "../player/player_command.h"
 #include "../player/screen_action.h"
 #include "../quests/quest.h"
+#include "../save/save_manager.h"
 #include "../save/world_delta.h"
 #include "../sim/participants.h"
 #include "../world/chunk_manager.h"
@@ -97,6 +98,33 @@ public:
 
     /// Участники глазами систем мира — из тел (sim/participants.h).
     void refreshParticipants(const std::vector<TickParticipant>& who);
+
+    /// Построить мир этого сеанса с зерном `seed` — одна дорога для игры
+    /// (Engine::makeWorld) и проверок (аудит AA-готовности, RC-01): чанки
+    /// с дальностью `viewDistance` и потолком памяти `memoryBudget` (0 —
+    /// без потолка), правки, спавнеры и их службы, злость босса по
+    /// деревням, точка появления и знак начала пути, погода, имя мира по
+    /// умолчанию. Зовётся один раз на свежем сеансе; участника заводит
+    /// зовущий — в playerSpawn. Ответ — сколько чанков построила проба
+    /// места появления (журнал).
+    u32 build(u64 seed, i32 viewDistance, usize memoryBudget = 0);
+
+    /// Записать мир сеанса с участником `who` в слот — одна дорога для
+    /// игры (Engine::doSave) и проверок (RC-01).
+    save::SaveStatus saveTo(save::SaveManager& mgr, const save::SaveSlot& slot,
+                            const player::Player& who);
+
+    /// Положить прочитанное сохранение на этот сеанс и участника `who` —
+    /// одна дорога для игры (Engine::doLoad) и проверок (RC-01): правки,
+    /// сущности, сутки, жители и тайники, затем зерно, время игры, имя из
+    /// слота, место героя, снятая пауза смерти (SAVE-006), погода по
+    /// месту героя и сброс того, что прошлой жизни не событие (боль,
+    /// смена тира репутации). Сеанс — построенный с зерном сохранения
+    /// (build); наложенное — уже не свежий мир, даже без такта: второе
+    /// наложение на тот же сеанс не ложится поверх первого — его ведёт
+    /// новый сеанс.
+    save::SaveStatus applyLoaded(const save::SaveManager& mgr, const save::LoadedSave& loaded,
+                                 player::Player& who);
 
     // ---- состояние одного мира ----
     //

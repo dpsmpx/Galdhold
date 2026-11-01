@@ -656,8 +656,8 @@ int main(int argc, char** argv) {
     // ---- мир: тот же генератор и тот же мешер ----
     world::blocks();
     world::TerrainGenerator gen(seed);
-    // Знак — тем же путём, что при создании мира в игре (main.cpp,
-    // makeWorld): точка появления по настоящим вокселям, потом план.
+    // Знак — тем же путём, что при создании мира в игре
+    // (game::WorldSession::build): точка появления по настоящим вокселям, потом план.
     world::StartMarker marker;
     if (startMarker) {
         world::SpawnVoxelProbe probe(gen, seed);

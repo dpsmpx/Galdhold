@@ -20,8 +20,13 @@
 #include "npc/npc_def.h"
 #include "player/player.h"
 #include "player/player_command.h"
+#include "books/book.h"
+#include "save/save_manager.h"
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -310,5 +315,205 @@ void testTwoSessionsApart() {
     game::TickReport rep;
     a.run(nobody, 1, rep);
     check(!a.ws.fresh, "такт снимает «свежий»");
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+// Загрузка того же слота — как в свежем процессе (аудит AA-готовности,
+// RC-01: сценарная проверка; SAVE-001, WRT-001).
+//
+// Загрузка в игре — новый сеанс (Engine::makeWorld → WorldSession::
+// build) и наложение на него (WorldSession::applyLoaded); проверка
+// идёт той же дорогой. Мир A живёт и сохраняется; его сохранение
+// кладётся в сеанс B, потом A играет дальше — горит, ранит героя,
+// ломает и ставит блоки, — и то же сохранение кладётся в сеанс C. Всё,
+// что сеанс уносил бы из прошлого мира процесса (общие таблицы,
+// счётчики, сервисы), развело бы B и C. Перезапись из B и C — байт в
+// байт, и сразу, и после одних и тех же тактов; перезапись из B —
+// то же, что записал A.
+// ------------------------------------------------------------
+namespace {
+
+/// Части сохранения слота и его метаданные — то, что сравнивается.
+struct SavedWorld {
+    bool ok = false;
+    save::SlotMeta meta{};
+    std::vector<save::CatalogPart> parts;
+};
+
+SavedWorld readBack(const save::SaveManager& mgr, const save::SaveSlot& sl) {
+    SavedWorld out;
+    save::LoadedSave loaded;
+    if (mgr.read(sl, loaded) != save::SaveStatus::Ok) return out;
+    out.ok = true;
+    out.meta = loaded.meta;
+    out.parts = std::move(loaded.parts);
+    return out;
+}
+
+/// Чем расходятся два сохранения: пусто — ничем.
+std::string differ(const SavedWorld& a, const SavedWorld& b) {
+    char m[160];
+    if (!a.ok || !b.ok) return "не прочитано";
+    if (a.meta.seed != b.meta.seed || a.meta.playtimeSec != b.meta.playtimeSec ||
+        a.meta.playerLevel != b.meta.playerLevel ||
+        std::string(a.meta.worldName) != std::string(b.meta.worldName))
+        return "метаданные слота";
+    if (a.parts.size() != b.parts.size()) {
+        std::snprintf(m, sizeof(m), "частей %zu и %zu", a.parts.size(), b.parts.size());
+        return m;
+    }
+    for (usize i = 0; i < a.parts.size(); ++i) {
+        const save::CatalogPart& x = a.parts[i];
+        const save::CatalogPart& y = b.parts[i];
+        if (x.name != y.name) return "часть " + x.name + " против " + y.name;
+        if (x.body == y.body) continue;
+        usize at = 0;
+        while (at < x.body.size() && at < y.body.size() && x.body[at] == y.body[at]) ++at;
+        std::snprintf(m, sizeof(m), "часть %s: %zu и %zu байт, первое расхождение — байт %zu",
+                      x.name.c_str(), x.body.size(), y.body.size(), at);
+        return m;
+    }
+    return {};
+}
+
+/// Мир вокруг точки достроен: игра достраивает его кадр за кадром
+/// (ChunkManager::update), проверка — ждёт, пока круг дальности готов и
+/// задач больше нет.
+bool settleAround(world::ChunkManager& w, const glm::vec3& at) {
+    u32 calm = 0;
+    for (int spin = 0; spin < 60000 && calm < 40; ++spin) {
+        w.update(at);
+        (void)w.pollMeshesReady();
+        const bool ready = w.isReadyAround(at.x, at.z, 24.f) && w.pendingJobs() == 0;
+        calm = ready ? calm + 1 : 0;
+        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return calm >= 40;
+}
+
+/// Участник мира — как заводит его игра (Engine::makeWorld): в точке
+/// появления сеанса, с Записками путника.
+void enter(game::WorldSession& ws, player::Player& who) {
+    who.init(ws.registry, ws.playerSpawn);
+    books::giveGuide(ws.registry, who.entity());
+}
+
+/// Открыть сохранение слота в новом сеансе — как Engine::doLoad: прочитать,
+/// построить мир с зерном сохранения, наложить.
+bool openInto(const save::SaveManager& mgr, const save::SaveSlot& sl, game::WorldSession& ws,
+              player::Player& who) {
+    save::LoadedSave loaded;
+    if (mgr.read(sl, loaded) != save::SaveStatus::Ok) return false;
+    ws.build(loaded.meta.seed, 2);
+    enter(ws, who);
+    if (ws.applyLoaded(mgr, loaded, who) != save::SaveStatus::Ok) return false;
+    return settleAround(*ws.world, who.controller.state().position);
+}
+
+void runTicks(game::WorldSession& ws, player::Player& who, u64& tick, u32 n) {
+    std::vector<game::TickParticipant> one(1);
+    one[0].body = &who;
+    game::TickReport rep;
+    for (u32 i = 0; i < n; ++i) ws.tick(tick++, TICK, one, rep);
+}
+
+} // namespace
+
+void testSameSlotReloadIsFresh() {
+    group("сеанс мира: загрузка того же слота — как в свежем процессе");
+    if (!jobs::gJobs.running()) jobs::gJobs.start(2);
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+    npc::npcRegistry();
+    char m[224];
+
+    ::mkdir("build", 0777);
+    ::mkdir("build/hostcheck", 0777);
+    ::mkdir("build/hostcheck/slots_session", 0777);
+    save::SaveManager mgr;
+    mgr.init("build/hostcheck/slots_session");
+    for (u32 p = 0; p < save::SaveSlotManager::NUM_PROFILES; ++p)
+        for (u32 q = 0; q < save::SaveSlotManager::NUM_SLOTS; ++q)
+            mgr.slots().slot(p, q).removeFiles();
+    const save::SaveSlot slotA  = mgr.slots().slot(0, 0);
+    const save::SaveSlot slotB  = mgr.slots().slot(0, 1);
+    const save::SaveSlot slotC  = mgr.slots().slot(0, 2);
+    const save::SaveSlot slotB2 = mgr.slots().slot(1, 0);
+    const save::SaveSlot slotC2 = mgr.slots().slot(1, 1);
+
+    constexpr u64 SEED = 0x5E55105EEDull;
+
+    // ---- Мир A: живёт и сохраняется ----
+    auto a = std::make_unique<game::WorldSession>();
+    player::Player heroA;
+    a->build(SEED, 2);
+    enter(*a, heroA);
+    check(settleAround(*a->world, a->playerSpawn), "мир A достроен вокруг точки появления");
+    u64 tickA = 1;
+    runTicks(*a, heroA, tickA, 240);
+    // След героя в мире: правка рядом и находка в сумке.
+    const glm::ivec3 at = glm::ivec3(glm::floor(heroA.controller.state().position)) + glm::ivec3(2, 0, 2);
+    const u16 was = a->world->getVoxel(at.x, at.y, at.z);
+    a->world->setVoxel(at.x, at.y, at.z, world::PLANK);
+    a->worldDelta.recordBlock(at.x, at.y, at.z, world::PLANK, was);
+    if (auto* inv = a->registry.get<items::Inventory>(heroA.entity()))
+        inv->addItem(items::ITEM_STICK, 7);
+    runTicks(*a, heroA, tickA, 60);
+    check(a->saveTo(mgr, slotA, heroA) == save::SaveStatus::Ok, "мир A сохранён");
+    const SavedWorld savedA = readBack(mgr, slotA);
+
+    // ---- Сеанс B: то же сохранение, пока A свеж в памяти ----
+    auto b = std::make_unique<game::WorldSession>();
+    player::Player heroB;
+    check(openInto(mgr, slotA, *b, heroB), "сохранение A легло в новый сеанс B");
+    check(!b->fresh, "наложенный сеанс — уже не свежий");
+    check(b->saveTo(mgr, slotB, heroB) == save::SaveStatus::Ok, "B перезаписан");
+    const SavedWorld savedB = readBack(mgr, slotB);
+    std::string d = differ(savedA, savedB);
+    std::snprintf(m, sizeof(m), "перезапись из B — то же, что записал A%s%s",
+                  d.empty() ? "" : ": ", d.c_str());
+    check(d.empty(), m);
+
+    // ---- A играет дальше: огонь, рана, правки ----
+    {
+        const glm::ivec3 floor = at + glm::ivec3(0, -1, 0);
+        a->fire.ignite(*a->world, floor, floor + glm::ivec3(0, 1, 0), 0, 0);
+        if (auto* hp = a->registry.get<ecs::Health>(heroA.entity())) hp->current *= 0.5f;
+        a->world->setVoxel(at.x, at.y, at.z, world::AIR);
+        a->worldDelta.recordBlock(at.x, at.y, at.z, world::AIR, world::PLANK);
+        runTicks(*a, heroA, tickA, 600);
+    }
+
+    // ---- Сеанс C: то же сохранение после игры в A ----
+    auto c = std::make_unique<game::WorldSession>();
+    player::Player heroC;
+    check(openInto(mgr, slotA, *c, heroC), "сохранение A легло в новый сеанс C");
+    check(c->saveTo(mgr, slotC, heroC) == save::SaveStatus::Ok, "C перезаписан");
+    const SavedWorld savedC = readBack(mgr, slotC);
+    d = differ(savedB, savedC);
+    std::snprintf(m, sizeof(m), "B и C из одного слота — байт в байт%s%s", d.empty() ? "" : ": ",
+                  d.c_str());
+    check(d.empty(), m);
+
+    // Мир A уходит, как уходит прежний мир игры: новым сеансом.
+    a.reset();
+
+    // ---- Одни и те же такты в B и C — один и тот же мир ----
+    u64 tickB = 1, tickC = 1;
+    runTicks(*b, heroB, tickB, 300);
+    runTicks(*c, heroC, tickC, 300);
+    check(b->saveTo(mgr, slotB2, heroB) == save::SaveStatus::Ok &&
+              c->saveTo(mgr, slotC2, heroC) == save::SaveStatus::Ok,
+          "B и C после тактов перезаписаны");
+    d = differ(readBack(mgr, slotB2), readBack(mgr, slotC2));
+    std::snprintf(m, sizeof(m), "после 300 одинаковых тактов B и C — одно и то же%s%s",
+                  d.empty() ? "" : ": ", d.c_str());
+    check(d.empty(), m);
+
+    for (u32 p = 0; p < save::SaveSlotManager::NUM_PROFILES; ++p)
+        for (u32 q = 0; q < save::SaveSlotManager::NUM_SLOTS; ++q)
+            mgr.slots().slot(p, q).removeFiles();
     jobs::gJobs.stop();
 }

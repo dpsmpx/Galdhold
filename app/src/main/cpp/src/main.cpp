@@ -1727,46 +1727,14 @@ struct Engine final : platform::App {
         // бы на чужую сущность.
         if (ui) ui->tradeCtx.traderEntity = 0;
 
-        session_->worldSeed = seed;
-        session_->world = std::make_unique<world::ChunkManager>(
-            seed, cfg::settingsConst().graphics.viewDistance);
-        // Потолок памяти мира — по мини-замеру первого запуска: ровно
-        // под предел ползунка дальности этого устройства (при «Дальше
+        // Мир сеанса — той же дорогой, что у проверок (WorldSession::build):
+        // чанки, правки, спавнеры, точка появления и знак, погода, имя.
+        // Потолок памяти мира — по мини-замеру первого запуска: ровно под
+        // предел ползунка дальности этого устройства (при «Дальше
         // предела» — под предел по памяти; дальше следит update).
-        if (const i32 mb = cfg::settingsConst().graphics.worldMemoryMbNow(); mb > 0)
-            session_->world->setMemoryBudget((usize)mb << 20);
-        // Правки игрока — и записываются, и накладываются на каждый
-        // строящийся чанк: ушедший из памяти и построенный заново чанк
-        // обязан вернуться с ними, а не таким, каким его сделал мир.
-        session_->worldDelta.attach(*session_->world);
-
-        session_->spawner        = std::make_unique<mobs::Spawner>();
-        // Спавнер помнит побеждённых боссов — сюжет спрашивает его,
-        // жив ли ещё босс подземелья, куда он посылает (quests/story.cpp).
-        session_->registry.setService<mobs::Spawner>(session_->spawner.get());
-        wireBossWrath();
-        session_->trapSpawner    = std::make_unique<hazards::TrapSpawner>();
-        session_->npcSpawner     = std::make_unique<npc::NpcSpawner>();
-
-        // Где появиться — не «в точке (4,4)»: там с равным успехом
-        // море, обрыв или чужая стена. Перебор области сто на сто
-        // блоков вокруг начала координат отвечает на этот вопрос
-        // один раз и за всех, кто спрашивает.
-        // Воксели спрашиваются по-настоящему: перебор по рельефу не
-        // знает про деревья, и игрок просыпался внутри кроны.
-        //
-        // Знак начала пути — после точки и вокруг неё, правкой мира:
-        // проверка точки его не видит, и она та же, что без знака.
-        // Чанков мира ещё нет, правки лягут на них при постройке.
-        world::SpawnVoxelProbe probe(session_->world->generator(), seed);
-        {
-            world::StartPoint sp = world::startPointOf(session_->world->generator(), seed, probe);
-            session_->playerSpawn = sp.spawn;
-            session_->startMarker = std::move(sp.marker);
-        }
-        for (const world::MarkerBlock& b : session_->startMarker.blocks)
-            session_->worldDelta.recordBlock(b.x, b.y, b.z, b.block, b.was);
-        session_->registry.setService<world::StartMarker>(&session_->startMarker);
+        const i32 mb = cfg::settingsConst().graphics.worldMemoryMbNow();
+        const u32 probed = session_->build(seed, cfg::settingsConst().graphics.viewDistance,
+                                           mb > 0 ? (usize)mb << 20 : 0);
         // Новый участник — тем же путём, что при первом запуске: точка
         // возвращения, счёт смертей, сумка и всё остальное — с нуля.
         if (hadPlayer) {
@@ -1778,16 +1746,12 @@ struct Engine final : platform::App {
             player->cameraMode = camMode;
         }
 
-        // Погода у нового мира своя, и догоняется она сразу: плавный
-        // переход от погоды ПРОШЛОГО мира не имел бы смысла.
-        session_->weather.init(seed);
-        session_->weather.snap(session_->world->generator(), session_->playerSpawn, session_->dayCycle.worldSeconds());
+        // Осадки и частицы — кадра, а не мира: прежние к новому не идут.
         precip.reset();
         world::particles().reset();
 
-        // Имя по умолчанию — чтобы мир было чем назвать в списке.
-        // Игрок переименует его на экране создания, если захочет.
-        world::defaultWorldName(session_->worldName, sizeof(session_->worldName), seed);
+        // Имя по умолчанию дал сеанс; игрок переименует мир на экране
+        // создания, если захочет.
         if (ui) {
             ui->currentWorldSeed = seed;
             ui->currentWorldName = session_->worldName;
@@ -1797,7 +1761,7 @@ struct Engine final : platform::App {
              "построено чанков для проверки места: %u",
              (unsigned long long)seed, (double)session_->playerSpawn.x,
              (double)session_->playerSpawn.y, (double)session_->playerSpawn.z,
-             probe.chunksBuilt());
+             probed);
         LOGI("знак начала пути: %s — (%d, %d, %d), блоков %u",
              world::startMarkerKindName(session_->startMarker.kind), session_->startMarker.at.x,
              session_->startMarker.at.y, session_->startMarker.at.z, (u32)session_->startMarker.blocks.size());
@@ -1952,10 +1916,8 @@ struct Engine final : platform::App {
         dbg::Scope saveScope(dbg::SaveMs);
         auto sl = saveMgr.slots().slot(profile, slot);
 
-        auto st = saveMgr.save(sl, *session_->world, session_->registry,
-                               player->entity(), session_->worldDelta,
-                               session_->worldSeed, session_->playtime.seconds(), session_->dayCycle,
-                               *session_->npcSpawner, session_->treasures, session_->worldName, session_->spawner.get());
+        // Запись — той же дорогой, что у проверок (WorldSession::saveTo).
+        auto st = session_->saveTo(saveMgr, sl, *player);
 
         if (st == save::SaveStatus::Ok) {
             lastSaveProfile = profile;
@@ -2016,25 +1978,14 @@ struct Engine final : platform::App {
         // такта и без наложенного (только что построенный при запуске) —
         // второй раз не строится.
         if (meta.seed != session_->worldSeed || !session_->fresh) makeWorld(meta.seed);
-        // Наложенное сохранение — уже не свежий мир, даже без единого
-        // такта: из главного меню (там тактов нет) тот же мир открывают
-        // второй раз, и второе наложение легло бы поверх первого.
-        session_->fresh = false;
 
-        u64 loadedSeed = session_->worldSeed;
-        u32 loadedPlaytime = 0;
-
-        auto st = saveMgr.apply(loaded, *session_->world, session_->registry, player->entity(),
-                                session_->worldDelta, &loadedSeed, &loadedPlaytime,
-                                &session_->dayCycle, *session_->npcSpawner, session_->treasures, session_->spawner.get());
+        // Наложение — той же дорогой, что у проверок (WorldSession::
+        // applyLoaded): мир, зерно, время, имя из слота, место героя,
+        // снятая пауза смерти, погода по месту, сброс боли и тира
+        // репутации. Наложенный сеанс — уже не свежий.
+        auto st = session_->applyLoaded(saveMgr, loaded, *player);
 
         if (st == save::SaveStatus::Ok) {
-            session_->worldSeed = loadedSeed;
-            session_->playtime.set(loadedPlaytime);
-            // Имя мира живёт в метаданных слота: мир, открытый из
-            // списка, обязан и называться так же, как в списке.
-            if (meta.worldName[0] != '\0')
-                std::snprintf(session_->worldName, sizeof(session_->worldName), "%s", meta.worldName);
             if (ui) {
                 ui->currentWorldSeed = session_->worldSeed;
                 ui->currentWorldName = session_->worldName;
@@ -2052,27 +2003,6 @@ struct Engine final : platform::App {
                 if (ui) ui->notify(cfg::T(cfg::StrKey::Save_LoadPrevious), ui::theme::NoticeKind::Danger);
             }
 
-            if (auto* tf = session_->registry.get<ecs::Transform>(player->entity())) {
-                player->controller.setPosition(tf->position);
-            }
-            // Смерть прошлой жизни не переживает загрузку: павший в
-            // последнем такте перед ней встаёт тем, что в сохранении, а
-            // записанный в паузе смерти — вернувшимся, у точки
-            // возвращения (SAVE-006). До погоды: она — по месту героя.
-            player->clearDeathState(*session_->world);
-            // Время в загруженном мире другое, а погода считается от
-            // него: без этого первые полминуты в мире стояла бы погода
-            // того момента, когда сейв открывали.
-            session_->weather.snap(session_->world->generator(),
-                         player->controller.state().position,
-                         session_->dayCycle.worldSeconds());
-
-            // Загруженная репутация — не событие: объявлять смену тира
-            // за прошлую жизнь незачем.
-            player->resyncReputationBaseline();
-            // Здоровье из сейва — тоже не событие: трясти камеру за
-            // урон прошлой жизни незачем.
-            player->resyncImpactBaseline();
             if (ui) {
                 char buf[96];
                 std::snprintf(buf, sizeof(buf), "%s: %s",
@@ -3247,24 +3177,6 @@ struct Engine final : platform::App {
     /// (проверяющий #186). `at` строит регион с сохранённым поверх и
     /// догоняет время — то же состояние, что увидел бы пришедший в
     /// деревню.
-    void wireBossWrath() {
-        session_->spawner->setBossWrath([this](glm::ivec2 hall) -> u8 {
-            auto* all = session_->registry.service<settlement::Settlements>();
-            if (!all || !session_->world) return 0;
-            const i32 sx = (i32)std::floor((f32)hall.x / (f32)world::SUPER_CHUNK_BLOCKS);
-            const i32 sz = (i32)std::floor((f32)hall.y / (f32)world::SUPER_CHUNK_BLOCKS);
-            u8 worst = 0;
-            for (i32 dz = -1; dz <= 1; ++dz)
-                for (i32 dx = -1; dx <= 1; ++dx) {
-                    const settlement::Settlement* st = all->at(session_->world->generator(), sx + dx, sz + dz, session_->worldSeed);
-                    if (!st) continue;
-                    const settlement::Situation sit = settlement::situationOf(*st, &session_->world->generator());
-                    if (sit.threat == settlement::Threat::Violence || sit.threat == settlement::Threat::Roads)
-                        worst = std::max(worst, sit.threatLevel);
-                }
-            return worst;
-        });
-    }
 
     /// Где участники сейчас — для подгрузки мира. Список — тот же, что
     /// у такта (tickWho_), и собирается тем же правилом сеанса

@@ -9242,7 +9242,7 @@ void testStartMarker() {
             [&probe](i32 x, i32 y, i32 z) { return probe.standable(x, y, z); });
         if (!found.found) continue;
         ++worlds;
-        // Точка и знак — тем же путём, что в игре (main.cpp, makeWorld).
+        // Точка и знак — тем же путём, что в игре (game::WorldSession::build).
         const world::StartPoint start = world::startPointOf(gen, seed, probe);
         const glm::vec3 spawn = start.spawn;
         check(spawn == glm::vec3((f32)found.point.x + 0.5f, (f32)found.point.y, (f32)found.point.z + 0.5f),

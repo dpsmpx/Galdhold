@@ -963,13 +963,14 @@ void testBossProfiles() {
     // не только построенные (find), — иначе босс, вставший раньше
     // деревень, был бы спокоен при той же беде.
     {
-        const std::string mn = readSource("app/src/main/cpp/src/main.cpp");
-        const usize at = mn.find("void wireBossWrath()");
-        // Тело — до конца функции: окно с запасом захватило бы соседнюю.
-        const usize end = at == std::string::npos ? std::string::npos : mn.find("\n    }\n", at);
+        // Злость заводит сам сеанс, когда строит мир (WorldSession::build).
+        const std::string mn = readSource("app/src/main/cpp/src/game/world_session.cpp");
+        const usize at = mn.find("spawner->setBossWrath(");
+        // Тело — до конца лямбды: окно с запасом захватило бы соседний код.
+        const usize end = at == std::string::npos ? std::string::npos : mn.find("\n    });\n", at);
         const std::string body = at == std::string::npos || end == std::string::npos
                                      ? std::string() : mn.substr(at, end - at);
-        check(body.find("all->at(session_->world->generator(), sx + dx, sz + dz, session_->worldSeed)") != std::string::npos &&
+        check(body.find("all->at(world->generator(), sx + dx, sz + dz, worldSeed)") != std::string::npos &&
                   body.find("all->find(") == std::string::npos,
               "злость считается по деревням, построенным по требованию, а не по уже построенным");
     }
@@ -3043,7 +3044,9 @@ void testHitsHaveWeight() {
         check(mn.find("cam.addShake(player->takeCameraShake());")
                   != std::string::npos,
               "накопленное доходит до камеры");
-        check(mn.find("player->resyncImpactBaseline();") != std::string::npos,
+        // Загрузку на сеанс кладёт WorldSession::applyLoaded.
+        check(readSource("app/src/main/cpp/src/game/world_session.cpp")
+                      .find("who.resyncImpactBaseline();") != std::string::npos,
               "а здоровье из сейва за урон не считается");
     }
 
