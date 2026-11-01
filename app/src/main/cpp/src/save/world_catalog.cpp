@@ -109,10 +109,12 @@ std::vector<u8> encodeManifest(const Manifest& m) {
     return w.data();
 }
 
-/// false — манифеста нет (exists = false) или он битый.
-bool readManifest(const std::string& dir, Manifest& m, bool* exists = nullptr) {
+/// false — манифеста нет (exists = false) или он битый. `file` —
+/// текущий манифест или прошлого поколения.
+bool readManifest(const std::string& dir, Manifest& m, bool* exists = nullptr,
+                  const char* file = CATALOG_MANIFEST) {
     if (exists) *exists = false;
-    const std::string path = dir + "/" + CATALOG_MANIFEST;
+    const std::string path = dir + "/" + file;
     FILE* f = sys::openFile(path.c_str(), "rb");
     if (!f) return false;
     if (exists) *exists = true;
@@ -148,6 +150,24 @@ bool readManifest(const std::string& dir, Manifest& m, bool* exists = nullptr) {
     }
     m.meta.slotChecksum = crc;
     m.meta.exists = true;
+    return true;
+}
+
+/// Записать манифест `file` атомарно: временный файл, сброс на диск,
+/// замена. Неудача оставляет прежний файл целым.
+bool writeManifestFile(const std::string& dir, const char* file, const std::vector<u8>& bytes) {
+    const std::string path = dir + "/" + file;
+    const std::string tmp  = path + ".tmp";
+    FILE* f = sys::openFile(tmp.c_str(), "wb");
+    if (!f) return false;
+    bool ok = std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
+    ok = ok && sys::flushToDisk(f);
+    std::fclose(f);
+    if (!ok || !sys::replaceFile(tmp.c_str(), path.c_str())) {
+        sys::removeFile(tmp.c_str());
+        return false;
+    }
+    syncDir(dir);
     return true;
 }
 
@@ -233,25 +253,18 @@ SaveStatus writeCatalog(const std::string& dir, const SlotMeta& meta,
         if (stats) *stats = st;
         return SaveStatus::Ok;
     }
-    // Части на диске — теперь манифест, атомарно: до переименования
-    // действует прежний, после — новый, и оба целы.
+    // Части на диске. Прежний манифест — прошлым поколением (SAVE-004):
+    // его файлы ниже не убираются, и испорченная на диске часть нового
+    // поколения не уносит мир целиком. Потом — новый манифест, атомарно:
+    // до переименования действует прежний, после — новый, и оба целы.
     syncDir(dir);
-    const std::vector<u8> bytes = encodeManifest(m);
-    const std::string path = dir + "/" + CATALOG_MANIFEST;
-    const std::string tmp  = path + ".tmp";
-    FILE* f = sys::openFile(tmp.c_str(), "wb");
-    if (!f) return SaveStatus::WriteError;
-    bool ok = std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
-    ok = ok && sys::flushToDisk(f);
-    std::fclose(f);
-    if (!ok || !sys::replaceFile(tmp.c_str(), path.c_str())) {
-        sys::removeFile(tmp.c_str());
+    if (hasOld && !writeManifestFile(dir, CATALOG_MANIFEST_PREV, encodeManifest(old)))
         return SaveStatus::WriteError;
-    }
-    syncDir(dir);
+    if (!writeManifestFile(dir, CATALOG_MANIFEST, encodeManifest(m))) return SaveStatus::WriteError;
 
-    // Уборка: файлы частей, на которые новый манифест не ссылается, и
-    // брошенные временные. Чужие файлы в каталоге не трогаем.
+    // Уборка: файлы частей, на которые не ссылается ни новый манифест,
+    // ни прошлого поколения, и брошенные временные. Чужие файлы в
+    // каталоге не трогаем.
     std::vector<std::string> names;
     if (sys::listDir(dir.c_str(), names)) {
         std::vector<std::string> drop;
@@ -263,6 +276,9 @@ SaveStatus writeCatalog(const std::string& dir, const SlotMeta& meta,
             if (!ends(".vxp") && !ends(".tmp")) continue;
             bool live = false;
             for (const Entry& e : m.entries) if (partFile(e.name, e.gen) == n) { live = true; break; }
+            if (hasOld)
+                for (const Entry& e : old.entries)
+                    if (!live && partFile(e.name, e.gen) == n) live = true;
             if (!live) drop.push_back(n);
         }
         std::string path;
@@ -283,12 +299,13 @@ bool readCatalogMeta(const std::string& dir, SlotMeta& out) {
 }
 
 SaveStatus readCatalog(const std::string& dir, u32 expectedVersion,
-                       SlotMeta& meta, std::vector<CatalogPart>& parts, u64 maxBytes)
+                       SlotMeta& meta, std::vector<CatalogPart>& parts, u64 maxBytes,
+                       bool previous)
 {
     parts.clear();
     Manifest m;
     bool exists = false;
-    if (!readManifest(dir, m, &exists))
+    if (!readManifest(dir, m, &exists, previous ? CATALOG_MANIFEST_PREV : CATALOG_MANIFEST))
         return exists ? SaveStatus::CorruptedData : SaveStatus::FileNotFound;
     meta = m.meta;
     if (meta.version != expectedVersion) return SaveStatus::UnsupportedVersion;
@@ -322,6 +339,19 @@ SaveStatus readCatalog(const std::string& dir, u32 expectedVersion,
         parts.push_back(std::move(p));
     }
     return SaveStatus::Ok;
+}
+
+bool catalogHasPrevious(const std::string& dir) {
+    Manifest m;
+    return readManifest(dir, m, nullptr, CATALOG_MANIFEST_PREV);
+}
+
+bool promotePreviousCatalog(const std::string& dir) {
+    Manifest m;
+    if (!readManifest(dir, m, nullptr, CATALOG_MANIFEST_PREV)) return false;
+    const bool ok = writeManifestFile(dir, CATALOG_MANIFEST, encodeManifest(m));
+    if (ok) syncDir(dir);
+    return ok;
 }
 
 bool catalogComplete(const std::string& dir) {

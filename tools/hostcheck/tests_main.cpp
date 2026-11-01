@@ -360,6 +360,7 @@ void testAudioMixer();
 void testSaveRoundTrip();
 void testSaveFileRoundTrip();
 void testWorldCatalogRegions();
+void testSaveOpensPreviousGeneration();
 void testWorldDeltaRoundTrip();
 void testWorldDeltaOnlyChanges();
 void testPlayerSaveRoundTrip();
@@ -837,6 +838,7 @@ int main(int argc, char** argv) {
     RUN(testSaveRoundTrip);
     RUN(testSaveFileRoundTrip);
     RUN(testWorldCatalogRegions);
+    RUN(testSaveOpensPreviousGeneration);
     RUN(testWorldDeltaRoundTrip);
     RUN(testWorldDeltaOnlyChanges);
     RUN(testPlayerSaveRoundTrip);

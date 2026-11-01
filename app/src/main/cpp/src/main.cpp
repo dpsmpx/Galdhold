@@ -2028,6 +2028,14 @@ struct Engine final : platform::App, game::WorldSession {
             lastSaveSlot    = slot;
             setHome({ true, profile, slot });
             rememberWorld(profile, slot);
+            // Открыто прошлое поколение: последнее сохранение повреждено
+            // (SAVE-004). Оно становится текущим — следующая запись ляжет
+            // поверх целого мира, — и игрок знает, что потерял минуты.
+            if (loaded.previous) {
+                if (!saveMgr.promotePrevious(sl))
+                    LOGW("мир П%u С%u: прошлое поколение не стало текущим", profile + 1, slot + 1);
+                if (ui) ui->notify(cfg::T(cfg::StrKey::Save_LoadPrevious), ui::theme::NoticeKind::Danger);
+            }
 
             if (auto* tf = registry.get<ecs::Transform>(player->entity())) {
                 player->controller.setPosition(tf->position);

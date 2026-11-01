@@ -995,6 +995,74 @@ void testWorldCatalogRegions() {
 }
 
 // ------------------------------------------------------------
+// Прошлое поколение каталога (аудит AA-готовности, SAVE-004): часть
+// последнего сохранения испорчена на диске — мир не пропал: загрузка
+// открывает прошлое поколение и говорит об этом, а открыв, делает его
+// текущим.
+// ------------------------------------------------------------
+void testSaveOpensPreviousGeneration() {
+    group("сохранения: последнее повреждено — открывается прошлое поколение (SAVE-004)");
+    items::items();
+    world::blocks();
+    npc::npcRegistry();
+
+    save::SaveManager mgr;
+    mgr.init("build/hostcheck");
+    const save::SaveSlot slot = mgr.slots().slot(1, 1);
+    slot.removeFiles();
+
+    constexpr u64 SEED = 0x71A6E;
+    world::ChunkManager wd(SEED, 2);
+    world::DayCycle day;
+    save::WorldDeltaStore deltas;
+    ecs::Registry reg;
+    const ecs::Entity player = reg.create();
+    reg.add(player, ecs::Transform{});
+    reg.add(player, items::Wallet{});
+    npc::NpcSpawner spawner;
+    hazards::TreasureKeeper treasures;
+    auto save = [&](u64 gold) {
+        reg.get<items::Wallet>(player)->gold = gold;
+        return mgr.save(slot, wd, reg, player, deltas, SEED, 3, day, spawner, treasures, "Поколения") ==
+               save::SaveStatus::Ok;
+    };
+    check(save(10) && save(20), "мир записан дважды: 10 золота, затем 20");
+
+    // Часть участника текущего поколения испорчена на диске.
+    std::string part;
+    for (const auto& f : save::catalogFiles(slot.path()))
+        if (f.rfind("participant_0.", 0) == 0) part = slot.path() + "/" + f;
+    if (std::FILE* f = std::fopen(part.c_str(), "r+b")) {
+        std::fseek(f, -2, SEEK_END);
+        const int c = std::fgetc(f);
+        std::fseek(f, -2, SEEK_END);
+        std::fputc(c ^ 0x5A, f);
+        std::fclose(f);
+    }
+
+    save::LoadedSave loaded;
+    check(!part.empty() && mgr.read(slot, loaded) == save::SaveStatus::Ok && loaded.previous,
+          "текущее не читается — открыто прошлое поколение, с пометкой для игрока");
+    ecs::Registry reg2;
+    const ecs::Entity p2 = reg2.create();
+    reg2.add(p2, ecs::Transform{});
+    reg2.add(p2, items::Wallet{});
+    world::ChunkManager wd2(SEED, 2);
+    save::WorldDeltaStore d2;
+    npc::NpcSpawner sp2;
+    hazards::TreasureKeeper tr2;
+    world::DayCycle day2;
+    u64 outSeed = 0;
+    u32 outPlay = 0;
+    check(mgr.apply(loaded, wd2, reg2, p2, d2, &outSeed, &outPlay, &day2, sp2, tr2) == save::SaveStatus::Ok &&
+              reg2.get<items::Wallet>(p2)->gold == 10,
+          "и в нём — мир прошлой записи: 10 золота");
+    check(mgr.promotePrevious(slot) && mgr.read(slot, loaded) == save::SaveStatus::Ok && !loaded.previous,
+          "открыв, загрузка делает прошлое текущим — дальше слот читается как обычно");
+    slot.removeFiles();
+}
+
+// ------------------------------------------------------------
 void testWorldsMenuCreateAndTransfer() {
     group("миры: создание с клавиатуры, список, выгрузка и загрузка");
 

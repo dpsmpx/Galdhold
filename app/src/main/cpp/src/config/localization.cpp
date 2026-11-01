@@ -390,6 +390,10 @@ static const char* EN[STR_KEY_COUNT] = {
     /* Save_NoFreeSlot */     "The world was not saved: all slots are taken. "
                               "Delete a world you do not need on the Worlds screen: "
                               "the game never writes over a taken slot by itself.",
+    /* Save_WriteUnreadable */ "The world was not saved: the save would not read back. "
+                              "The previous save is intact.",
+    /* Save_LoadPrevious */   "The last save of this world was damaged: the save "
+                              "before it was opened.",
     /* World_Damaged */       "Damaged world",
     /* World_OtherVersion */  "Another game version",
     /* Save_LastOtherVersion */ "The last world did not open: it was saved by another "
@@ -818,6 +822,10 @@ static const char* RU[STR_KEY_COUNT] = {
     /* Save_NoFreeSlot */     "Мир не сохранён: свободных слотов нет. Удали "
                               "ненужный мир на экране миров — занятый слот игра "
                               "сама не переписывает.",
+    /* Save_WriteUnreadable */ "Мир не сохранился: записанное не прочиталось бы. "
+                              "Прежнее сохранение цело.",
+    /* Save_LoadPrevious */   "Последнее сохранение мира повреждено — открыто "
+                              "предыдущее.",
     /* World_Damaged */       "Повреждённый мир",
     /* World_OtherVersion */  "Другая версия игры",
     /* Save_LastOtherVersion */ "Прошлый мир не открылся: он сохранён другой версией "

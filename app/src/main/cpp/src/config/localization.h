@@ -245,6 +245,7 @@ enum class StrKey : u16 {
     // docs/direction/SAVE_COMPATIBILITY.md, 1.1).
     Save_LoadNotFound, Save_LoadOtherVersion, Save_LoadDamaged,
     Save_LoadReadError, Save_WriteFailed, Save_NoFreeSlot,
+    Save_WriteUnreadable, Save_LoadPrevious,
     World_Damaged, World_OtherVersion,
     Save_LastOtherVersion, Save_LastDamaged,
     // Почему мир не выгрузился в файл или не загрузился из него.
