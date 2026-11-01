@@ -109,11 +109,6 @@ void chimneySmoke(ChunkManager& world, const glm::vec3& eye, f32 dt) {
         }
 }
 
-FireField& fires() {
-    static FireField f;
-    return f;
-}
-
 bool FireField::flammable(u16 block) {
     switch (block) {
         case GRASS: case DRY_GRASS: case WOOD: case LEAVES: case PLANK: case THATCH:

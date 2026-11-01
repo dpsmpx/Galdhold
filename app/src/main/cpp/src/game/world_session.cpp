@@ -34,7 +34,7 @@
 
 namespace game {
 
-WorldSession::WorldSession() = default;
+WorldSession::WorldSession() { registry.setService<world::FireField>(&fire); }
 WorldSession::~WorldSession() = default;
 
 void WorldSession::refreshParticipants(const std::vector<TickParticipant>& who) {
@@ -317,7 +317,7 @@ void WorldSession::tickAround(f32 dt, std::vector<TickParticipant>& who, TickRep
         mobs::raiseAlarm(registry, t.by, t.at, hazards::webRules().alarm);
     // Огонь — после статусов: погасший в этот кадр не должен пылать ещё
     // кадр. Дождь гасит открытое пламя, снег — нет.
-    world::fires().update(*world, registry, weather.precip() * (1.f - weather.snowMix()), dt);
+    fire.update(*world, registry, weather.precip() * (1.f - weather.snowMix()), dt);
     lap(dbg::SimCombatMs);
     progression::tickProgression(registry, dt);
 

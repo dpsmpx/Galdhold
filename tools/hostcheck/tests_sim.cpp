@@ -1324,7 +1324,7 @@ void testTickAndFrameInGame() {
             static const char* SIM[] = {
                 "updateWithHash", "mobs::updateMobs", "npc::updateNpcs",
                 "combat::updateProjectiles", "combat::tickStatuses",
-                "items::updatePickups", "world::fires().update", "dayCycle.tick",
+                "items::updatePickups", "fire.update(", "dayCycle.tick",
                 "weather.update(", "spawner->update", ".mine(",
                 "ecs::rememberPositions(registry)",
             };

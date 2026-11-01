@@ -33,6 +33,7 @@
 #include "../sim/participants.h"
 #include "../world/chunk_manager.h"
 #include "../world/day_cycle.h"
+#include "../world/fire.h"
 #include "../world/hazards.h"
 #include "../world/weather.h"
 #include <memory>
@@ -112,6 +113,10 @@ public:
     world::DayCycle                        dayCycle;
     /// Погода у мира своя; кадр её показывает (осадки, свет).
     world::Weather                         weather;
+    /// Огонь мира — у сеанса, а не общий на процесс (RC-01): два сеанса
+    /// (игра, ролик, проверки) не делят одно пламя. Системы берут его
+    /// сервисом реестра (ecs::Registry::service<world::FireField>).
+    world::FireField                       fire;
     config::PlaytimeTracker                playtime;
     combat::SpatialHash                    spatialHash;
     /// Участники глазами систем мира: чья сущность и где.

@@ -1785,7 +1785,7 @@ struct Engine final : platform::App, game::WorldSession {
         weather.snap(world->generator(), playerSpawn, dayCycle.worldSeconds());
         precip.reset();
         world::particles().reset();
-        world::fires().reset();
+        fire.reset();
 
         // Имя по умолчанию — чтобы мир было чем назвать в списке.
         // Игрок переименует его на экране создания, если захочет.
@@ -2795,7 +2795,7 @@ struct Engine final : platform::App, game::WorldSession {
             world->removeChunks(coords);
         }
         world::particles().reset();
-        world::fires().reset();
+        fire.reset();
         precip.reset();
         render->invalidateLights();
         presentation_ = std::make_unique<present::Presentation>(
@@ -2816,7 +2816,7 @@ struct Engine final : platform::App, game::WorldSession {
         });
         presentation_.reset();
         world::particles().reset();
-        world::fires().reset();
+        fire.reset();
         precip.reset();
         render->invalidateLights();
         render->camera().setCinematic(false);

@@ -687,7 +687,6 @@ void testStoryItems() {
         ecs::Registry reg;
         player::Player pl;
         pl.init(reg, glm::vec3(0.5f, 64.f, 0.5f));
-        world::fires().reset();
         std::vector<render::PointLight> lights;
         const sim::ParticipantView one{ pl.entity(), pl.controller.state().position };
         render::gameLights(reg, sim::one(one), lights);
@@ -1917,6 +1916,9 @@ void testTreeSpells() {
     const f32 air = (f32)world.generator().surfaceHeight(8, 8) + 20.f;
 
     ecs::Registry reg;
+    // Огонь мира — у сеанса, сервисом реестра (RC-01): здесь свой.
+    world::FireField fire;
+    reg.setService<world::FireField>(&fire);
     player::Player pl;
     pl.init(reg, glm::vec3(8.5f, air, 8.5f));
     const ecs::Entity me = pl.entity();
@@ -2028,7 +2030,7 @@ void testTreeSpells() {
         eq->weaponId = combat::WEAPON_FLAME;
         mana->current = mana->max;
         mana->regen = 0.f;
-        world::fires().reset();
+        fire.reset();
 
         const ecs::Entity t = spellTarget(reg, origin + glm::vec3(0.f, -0.9f, -3.f));
         const f32 m0 = mana->current;
@@ -2056,14 +2058,14 @@ void testTreeSpells() {
 
         // Горящий пылает: частицы огня на теле.
         world::particles().reset();
-        world::fires().update(world, reg, 0.f, 0.2f);
+        fire.update(world, reg, 0.f, 0.2f);
         check(world::particles().liveCount() > 0, "горящая цель пылает");
         reg.destroy(t);
     }
 
     // ---- 5. Огонь на поверхности ----
     {
-        world::fires().reset();
+        fire.reset();
         const i32 gx = 8, gz = 8;
         const i32 gy = world.generator().surfaceHeight(gx, gz);
         // Верхний твёрдый блок колонки: на нём и разведём.
@@ -2085,39 +2087,39 @@ void testTreeSpells() {
                 combat::updateCombat(world, reg, nullptr, me, low, down, in,
                                      1.f / 60.f, act);
             }
-            check(world::fires().liveCount() > 0, "струя в землю — земля горит");
-            world::fires().reset();
+            check(fire.liveCount() > 0, "струя в землю — земля горит");
+            fire.reset();
         }
 
-        check(!world::fires().ignite(world, base, base + glm::ivec3(0, 2, 0),
+        check(!fire.ignite(world, base, base + glm::ivec3(0, 2, 0),
                                      (u32)me, combat::Faction::Player),
               "гореть можно только на грани блока");
-        check(!world::fires().ignite(world, base + glm::ivec3(0, -1, 0), base,
+        check(!fire.ignite(world, base + glm::ivec3(0, -1, 0), base,
                                      (u32)me, combat::Faction::Player),
               "и не внутри твёрдого");
         if (dry) {
-            check(world::fires().ignite(world, base, cell, (u32)me, combat::Faction::Player),
+            check(fire.ignite(world, base, cell, (u32)me, combat::Faction::Player),
                   "грань под открытым небом загорается");
-            check(world::fires().liveCount() == 1, "одно пятно");
-            world::fires().ignite(world, base, cell, (u32)me, combat::Faction::Player);
-            check(world::fires().liveCount() == 1, "повторный поджог его подпитывает, не множит");
+            check(fire.liveCount() == 1, "одно пятно");
+            fire.ignite(world, base, cell, (u32)me, combat::Faction::Player);
+            check(fire.liveCount() == 1, "повторный поджог его подпитывает, не множит");
 
             // Кто стоит в огне — горит. Житель — нет: убийство деревни
             // из-за перекинувшегося огня игрок бы себе не выбрал.
             const glm::vec3 feet{ (f32)cell.x + 0.5f, (f32)cell.y, (f32)cell.z + 0.5f };
             const ecs::Entity foe = spellTarget(reg, feet);
             const ecs::Entity folk = spellTarget(reg, feet, true);
-            for (int i = 0; i < 20; ++i) world::fires().update(world, reg, 0.f, 1.f / 30.f);
+            for (int i = 0; i < 20; ++i) fire.update(world, reg, 0.f, 1.f / 30.f);
             const auto* fh = reg.get<ecs::Health>(foe);
             const auto* vh = reg.get<ecs::Health>(folk);
             check(fh && fh->current < fh->max, "враг, стоящий в пламени, обожжён");
             check(vh && vh->current == vh->max, "житель — нет");
-            check(!world::fires().glows().empty(), "огонь светит");
+            check(!fire.glows().empty(), "огонь светит");
             // Свет пятна — в сетке чанка (ROADMAP 3.5.10): террейну он
             // светит оттуда, точечным — только моделям.
             {
                 bool fixedGlow = false;
-                for (const world::FireGlow& g : world::fires().glows()) fixedGlow |= g.fixed;
+                for (const world::FireGlow& g : fire.glows()) fixedGlow |= g.fixed;
                 check(fixedGlow, "свет пятна помечен как стоящий на месте");
                 std::vector<world::LightSeed> seeds;
                 world.lightSourcesNear({ cell.x >> 5, cell.z >> 5 }, seeds);
@@ -2132,17 +2134,17 @@ void testTreeSpells() {
             reg.destroy(folk);
 
             // Дождь гасит открытое пламя вчетверо быстрее.
-            if (world::fires().spots()[0].open) {
-                for (int i = 0; i < 90; ++i) world::fires().update(world, reg, 1.f, 1.f / 30.f);
-                check(world::fires().liveCount() == 0, "ливень гасит огонь под открытым небом");
+            if (fire.spots()[0].open) {
+                for (int i = 0; i < 90; ++i) fire.update(world, reg, 1.f, 1.f / 30.f);
+                check(fire.liveCount() == 0, "ливень гасит огонь под открытым небом");
             }
         }
 
         // Погасший огонь уходит из сетки: список пуст не позже чем
         // через LIGHT_EVERY.
-        world::fires().reset();
+        fire.reset();
         for (f32 t = 0.f; t <= world::FireField::LIGHT_EVERY + 0.1f; t += 1.f / 30.f)
-            world::fires().update(world, reg, 0.f, 1.f / 30.f);
+            fire.update(world, reg, 0.f, 1.f / 30.f);
         {
             std::vector<world::LightSeed> seeds;
             world.lightSourcesNear({ base.x >> 5, base.z >> 5 }, seeds);
@@ -2151,18 +2153,18 @@ void testTreeSpells() {
 
         // Места под пятна ограничены: сорок первое вытесняет самое
         // догоревшее, а не растит список.
-        world::fires().reset();
+        fire.reset();
         u32 lit = 0;
         for (i32 dx = -8; dx <= 8 && lit < world::FireField::MAX + 8; ++dx)
             for (i32 dz = -8; dz <= 8 && lit < world::FireField::MAX + 8; ++dz) {
                 const i32 x = gx + dx, z = gz + dz;
                 i32 y = gy + 8;
                 while (y > 0 && !world::blocks().get(world.getVoxel(x, y, z)).isSolid) --y;
-                if (world::fires().ignite(world, { x, y, z }, { x, y + 1, z },
+                if (fire.ignite(world, { x, y, z }, { x, y + 1, z },
                                           (u32)me, combat::Faction::Player)) ++lit;
             }
-        std::snprintf(m, sizeof(m), "поджогов %u, горит %u", lit, world::fires().liveCount());
-        check(lit > world::FireField::MAX && world::fires().liveCount() == world::FireField::MAX, m);
+        std::snprintf(m, sizeof(m), "поджогов %u, горит %u", lit, fire.liveCount());
+        check(lit > world::FireField::MAX && fire.liveCount() == world::FireField::MAX, m);
     }
 
     // ---- 6. Горящий гаснет в воде ----
@@ -2175,13 +2177,13 @@ void testTreeSpells() {
         const glm::ivec3 mid{ (i32)std::floor(feet.x), (i32)std::floor(feet.y + 0.9f),
                               (i32)std::floor(feet.z) };
         world.setVoxel(mid.x, mid.y, mid.z, world::WATER);
-        world::fires().update(world, reg, 0.f, 1.f / 30.f);
+        fire.update(world, reg, 0.f, 1.f / 30.f);
         check(se->burnTime == 0.f, "нырнувший гаснет");
         world.setVoxel(mid.x, mid.y, mid.z, world::AIR);
         reg.destroy(t);
     }
 
-    world::fires().reset();
+    fire.reset();
     world::particles().reset();
     jobs::gJobs.stop();
 }
