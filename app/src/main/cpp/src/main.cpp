@@ -1718,6 +1718,9 @@ struct Engine final : platform::App, game::WorldSession {
         registry.clear();
         spatialHash.invalidate();   // держал дескрипторы только что убитых
         firstStepsDone_ = false;
+        // Мир свежий, пока не прошёл ни один такт: загрузка в него того же
+        // зерна не строит его второй раз (doLoad, SAVE-001).
+        worldFresh_ = true;
 
         worldSeed = seed;
         world = std::make_unique<world::ChunkManager>(
@@ -1877,6 +1880,9 @@ struct Engine final : platform::App, game::WorldSession {
     }
     /// Игроку уже сказано, что этому миру некуда сохраниться.
     bool noFreeSlotTold_ = false;
+    /// Мир только что построен makeWorld и ещё не прожил ни такта: загрузка
+    /// того же зерна не строит его второй раз (doLoad, SAVE-001).
+    bool worldFresh_ = false;
 
     /// Запомнить, в каком мире играли: с него начнётся следующий
     /// запуск. Пишется в настройки сразу — приложение на Android
@@ -2004,7 +2010,16 @@ struct Engine final : platform::App, game::WorldSession {
         // константой, этого не случалось никогда; со случайным зерном
         // при запуске не грузился бы ни один сейв. Поэтому мир
         // перестраивается под сейв — уже прочитанный и проверенный.
-        if (meta.seed != worldSeed) makeWorld(meta.seed);
+        //
+        // И того же зерна — тоже (аудит AA-готовности, SAVE-001, WRT-001):
+        // откат «к последнему сохранению» и открытие текущего мира из
+        // списка ложились на живое состояние — задания-сироты, смерть
+        // умирающего жителя в загруженных записях, твари, огонь и
+        // снаряды, флаги смерти героя, чанки с правками брошенной ветки.
+        // Одна дорога: мир строится заново, и сохранение ложится на него,
+        // как в свежем процессе. Мир, где не прошло ни такта (только что
+        // построенный при запуске), второй раз не строится.
+        if (meta.seed != worldSeed || !worldFresh_) makeWorld(meta.seed);
 
         u64 loadedSeed = worldSeed;
         u32 loadedPlaytime = 0;
@@ -3209,6 +3224,7 @@ struct Engine final : platform::App, game::WorldSession {
         });
 
         // Мир — одним конвейером с проверками (game::WorldSession).
+        worldFresh_ = false;
         WorldSession::tick(tick, dt, tickWho_, tickReport_);
         reportTick(tickReport_);
 
