@@ -7868,6 +7868,121 @@ void testErrandFollowsMovedResident() {
 }
 
 // ------------------------------------------------------------
+// Шов 8: беда открыта, пока поручение о ней живо (RC-01; INTEG-001)
+// ------------------------------------------------------------
+//
+// Одна причина — одно поручение (ROADMAP 3.2.1, шаг 9): пока поручение о
+// беде взято, второго о ней нет. Поручение не живёт вечно — погиб
+// раздатчик, и оно ушло из журнала (INTEG-001), — и тогда беда снова
+// открыта: деревня просит о ней снова. Прежде задание погибшего висело
+// в журнале навсегда и запирало беду с ним.
+void testTroubleStaysOpenWhileQuestLives() {
+    group("шов 8: беда открыта, пока поручение о ней живо; ушло со смертью раздатчика — просят снова");
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+    mobs::mobRegistry();
+    char m[240];
+
+    u64 SEED = 0;
+    glm::ivec2 cell{ 0 };
+    for (u64 k = 0; k < 40 && SEED == 0; ++k) {
+        const u64 s = 0x8B4Eull + k * 104729ull;
+        const world::SliceSite& v = world::slicePlan(s).at(world::SliceRole::StartVillage);
+        if (v.exists) { SEED = s; cell = v.cell; }
+    }
+    check(SEED != 0, "мир со стартовой деревней нашёлся");
+    if (SEED == 0) return;
+    world::ChunkManager wd(SEED, 1);
+    settlement::Settlements store;
+    store.setTime(3.5 * (f64)world::DayCycle::DAY_LENGTH_SEC);
+    settlement::Settlement* live = store.at(wd.generator(), cell.x, cell.y, SEED);
+    check(live != nullptr, "деревня построена");
+    if (!live) return;
+    ecs::Registry reg;
+    reg.setService(&store);
+    player::Player pl;
+    pl.init(reg, glm::vec3(live->site.center) + glm::vec3(0.5f, 1.f, 0.5f));
+    const ecs::Entity p = pl.entity();
+    auto* log = reg.get<quests::QuestLog>(p);
+    check(log != nullptr, "у участника журнал");
+    if (!log) return;
+
+    // Староста — раздатчик; жертва — другой житель.
+    u64 elder = 0, victim = 0, other = 0;
+    for (const settlement::Resident& r : live->residents) {
+        if (!r.alive) continue;
+        if (r.job == settlement::Profession::Elder && elder == 0) elder = r.key;
+        else if (victim == 0) victim = r.key;
+        else if (other == 0) other = r.key;
+    }
+    check(elder && victim && other, "староста и двое жителей есть");
+    if (!elder || !victim || !other) return;
+    // Склад полон: нужда не перебивает беду в выборе поручения.
+    for (const settlement::Stock& c : live->capacity) {
+        const u32 want = std::max(live->reserveOf(c.itemId), 4u) * 2;
+        if (live->stockOf(c.itemId) < want) live->put(c.itemId, want - live->stockOf(c.itemId));
+    }
+    const u64 day = settlement::dayOf(store.time());
+    store.markDead(live->id, victim, 0x77);
+    const settlement::EventId trouble =
+        settlement::eventId(SEED, live->id, settlement::EventType::ResidentKilled, day, victim);
+
+    auto opts = [&](u64 giverKey, u64 seed) {
+        quests::QuestGenOptions o;
+        o.giverId     = ecs::keyedStableId(content::STABLE_NPC, giverKey);
+        o.ownerId     = reg.stableId(p);
+        o.giverPos    = live->site.center;
+        o.village     = live;
+        o.giverKey    = giverKey;
+        o.allowDefend = true;
+        o.seed        = seed;
+        return o;
+    };
+    // Заговорит ли раздатчик о беде `key` хоть на одном из сорока зёрен.
+    auto asksAbout = [&](u64 giverKey, settlement::EventId key, quests::Quest* out = nullptr) {
+        for (u64 seed = 1; seed <= 40; ++seed) {
+            quests::Quest q{};
+            if (quests::causeErrand(reg, wd, opts(giverKey, seed), q) &&
+                q.cause == quests::QuestCause::Violence && q.causeKey == key) {
+                if (out) *out = q;
+                return true;
+            }
+        }
+        return false;
+    };
+
+    quests::Quest q1{};
+    check(asksAbout(elder, trouble, &q1), "убит житель — староста просит о беде");
+    // Взял.
+    q1.id      = quests::nextQuestId();
+    q1.state   = quests::QuestState::Active;
+    q1.giverId = ecs::keyedStableId(content::STABLE_NPC, elder);
+    q1.ownerId = reg.stableId(p);
+    q1.villageId = live->id;
+    const ecs::Entity qe = reg.create();
+    reg.add(qe, q1);
+    log->addActive(qe);
+    check(!asksAbout(other, trouble), "пока поручение о беде взято, второго о ней нет");
+
+    // Староста погиб — его поручение ушло из журнала с причиной.
+    store.markDead(live->id, elder, 0x77);
+    std::vector<quests::LostQuest> lost;
+    quests::resolveGiverFate(reg, p, &lost);
+    bool inLog = false;
+    for (const ecs::Entity e : log->activeQuests) inLog = inLog || e == qe;
+    std::snprintf(m, sizeof(m), "староста погиб — поручение ушло (в журнале: %s, сказано: %zu)",
+                  inLog ? "да" : "нет", lost.size());
+    check(!inLog && !reg.alive(qe) && lost.size() == 1 && lost[0].why == quests::LostWhy::GiverDied, m);
+
+    // Гибель старосты — тоже беда; на неё ответили, и видна первая:
+    // поручения о ней больше нет — деревня просит снова.
+    store.answer(live->id, 0x99,
+                 settlement::eventId(SEED, live->id, settlement::EventType::ResidentKilled, day, elder), 0);
+    check(asksAbout(other, trouble), "поручение ушло — беда снова открыта, и о ней просят снова");
+}
+
+// ------------------------------------------------------------
 // Угрозы в сутках деревни (INTEG-009)
 // ------------------------------------------------------------
 //
