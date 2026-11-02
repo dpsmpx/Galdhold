@@ -18,11 +18,13 @@
 #include "combat/status_effects.h"
 #include "factions/faction.h"
 #include "npc/npc_def.h"
+#include "npc/dialogue.h"
 #include "player/player.h"
 #include "player/player_command.h"
 #include "books/book.h"
 #include "save/save_manager.h"
 #include "quests/quest.h"
+#include "quests/quest_generator.h"
 #include "quests/story.h"
 #include "settlement/settlement.h"
 #include "world/features.h"
@@ -602,8 +604,12 @@ void testSameSlotReloadIsFresh() {
 // журнал заданий — в пределе записи и без ссылок на исчезнувшие
 // задания; память деревни о помощи растёт только сдачей (шов 11). В
 // сценарии — ещё сделка у прилавка (шов 5: монеты и вещи не возникают и
-// не пропадают) и скачок времени при участнике у колодца (шов 12: угрозы
-// суток — те же, что у деревни без участника).
+// не пропадают), скачок времени при участнике у колодца (шов 12: угрозы
+// суток — те же, что у деревни без участника) и дефекты реестра,
+// сделанные красным прогоном: житель после разговора не застывает
+// (NPC-001), поручение погибшего старосты уходит из журнала с причиной
+// (INTEG-001), гибель героя не сжигает добычу босса и чужой узелок
+// (INTEG-005).
 // ------------------------------------------------------------
 namespace {
 
@@ -765,11 +771,13 @@ void testSeamsHoldInLiveWorld() {
         who[0].body = &hero;
         game::TickReport rep;
         u64 tick = 1;
+        std::vector<quests::LostQuest> lostQuests;   // ушедшие из журнала за сценарий
         auto run = [&](u32 n, const player::PlayerCommand& c) {
             for (u32 i = 0; i < n; ++i) {
                 who[0].command = c;
                 ws.tick(tick, TICK, who, rep);
                 watch.after(ws, tick);
+                for (const quests::LostQuest& l : rep.participants[0].questsLost) lostQuests.push_back(l);
                 ++tick;
                 // Мир достраивается вокруг героя, как кадром в игре.
                 if (tick % 6 == 0) {
@@ -859,6 +867,36 @@ void testSeamsHoldInLiveWorld() {
                 if (auto* tf = ws.registry.get<ecs::Transform>(hero.entity())) tf->position = at;
             };
 
+            // ---- NPC-001: житель, с которым поговорили, не застывает ----
+            // «В разговоре» держал флаг жителя, который не снимался нигде:
+            // житель стоял до ухода из мира. Разговор — у участника.
+            {
+                const ecs::Entity talker = anyResident(0);
+                const npc::NpcTag* t = talker.valid() ? ws.registry.get<npc::NpcTag>(talker) : nullptr;
+                check(t != nullptr, "есть с кем поговорить");
+                if (t) {
+                    if (const auto* tf = ws.registry.get<ecs::Transform>(talker))
+                        placeHero(tf->position + glm::vec3(1.5f, 0.f, 0.f));
+                    const u32 me = (u32)hero.entity();
+                    const char* root = npc::npcRegistry().get(t->id).dialogueRoot;
+                    const bool opened = npc::startDialogue(ws.registry, *ws.world, me, (u32)talker, root);
+                    // Как у участника, начавшего разговор (Player::tryInteract).
+                    if (auto* ai0 = ws.registry.get<npc::NpcAI>(talker); opened && ai0) {
+                        ai0->state = npc::NpcAI::Talk;
+                        ai0->stateTime = 0.f;
+                    }
+                    run(30, player::PlayerCommand{});
+                    const auto* ai = ws.registry.get<npc::NpcAI>(talker);
+                    const bool stood = ai && ai->state == npc::NpcAI::Talk;
+                    npc::endDialogue(ws.registry, me);
+                    placeHero(well);
+                    run(240, player::PlayerCommand{});
+                    ai = ws.registry.alive(talker) ? ws.registry.get<npc::NpcAI>(talker) : nullptr;
+                    check(opened && stood && (!ai || ai->state != npc::NpcAI::Talk),
+                          "житель стоит в разговоре, пока он открыт, а закрыт — живёт дальше (NPC-001)");
+                }
+            }
+
             // ---- Шов 11: факел у колодца памяти не даёт ----
             // Прежде деревня «помнила помощь» по факелам у колодца —
             // поставить их мог кто угодно (INTEG-003).
@@ -942,6 +980,86 @@ void testSeamsHoldInLiveWorld() {
                 check(a && l && ta == tl && !tl.empty() && a->alive() == l->alive(), m);
             }
 
+            // ---- INTEG-001: поручение погибшего раздатчика уходит из журнала ----
+            // Прежде задание мёртвого старосты висело в журнале навсегда:
+            // сдать его было некому.
+            if (towns) {
+                ecs::Entity elder{};
+                auto& pool = ws.registry.pool<npc::NpcTag>();
+                for (usize i = 0; i < pool.size() && !elder.valid(); ++i) {
+                    const ecs::Entity e = pool.entityAt((u32)i);
+                    const npc::NpcTag* t = ws.registry.get<npc::NpcTag>(e);
+                    const settlement::Settlement* v = t ? towns->find(t->home) : nullptr;
+                    const settlement::Resident* r = v ? v->resident(t->persistKey) : nullptr;
+                    if (r && r->alive && r->job == settlement::Profession::Elder &&
+                        !ws.registry.has<combat::Slain>(e))
+                        elder = e;
+                }
+                check(elder.valid(), "староста в деревне есть");
+                auto* log = ws.registry.get<quests::QuestLog>(hero.entity());
+                if (elder.valid() && log) {
+                    const npc::NpcTag tag = *ws.registry.get<npc::NpcTag>(elder);
+                    if (const auto* tf = ws.registry.get<ecs::Transform>(elder))
+                        placeHero(tf->position + glm::vec3(1.5f, 0.f, 0.f));
+                    // Поручение (не глава сюжета: главу сдают любому
+                    // старейшине) — тем, что выдаёт разговор: генератор,
+                    // деревня раздатчика, в журнал взятым.
+                    quests::QuestGenOptions o{};
+                    o.giverId  = ws.registry.stableId(elder);
+                    o.ownerId  = heroId;
+                    o.giverPos = glm::ivec3(glm::floor(ws.registry.get<ecs::Transform>(elder)->position));
+                    o.village  = towns->find(tag.home);
+                    o.giverKey = tag.persistKey;
+                    o.seed     = 0x1A7E6001u;
+                    const ecs::Entity qe = quests::generateQuest(ws.registry, *ws.world, o);
+                    quests::Quest* q = qe.valid() ? ws.registry.get<quests::Quest>(qe) : nullptr;
+                    bool took = false;
+                    if (q && !q->isStory()) {
+                        q->villageId = tag.home;
+                        q->state = quests::QuestState::Active;
+                        took = log->addActive(qe);
+                    }
+                    const u32 qid = took ? q->id : 0;
+                    lostQuests.clear();
+                    towns->markDead(tag.home, tag.persistKey, 0);
+                    placeHero(well);
+                    run(120, player::PlayerCommand{});
+                    bool gone = true;
+                    for (const ecs::Entity q : log->activeQuests)
+                        if (const auto* qq = ws.registry.get<quests::Quest>(q); qq && qq->id == qid) gone = false;
+                    bool told = false;
+                    for (const quests::LostQuest& l : lostQuests)
+                        told = told || (l.why == quests::LostWhy::GiverDied || l.why == quests::LostWhy::DoneForTheDead);
+                    std::snprintf(m, sizeof(m), "поручение старосты взято (%u), староста погиб — оно ушло из журнала "
+                                  "и игроку сказано почему (INTEG-001)", qid);
+                    check(took && gone && told, m);
+                }
+            }
+
+            // ---- INTEG-005: смерть сжигает только свой узелок ----
+            // Флаг «ждёт» держал четыре смысла: гибель героя сжигала и
+            // добычу босса, и клад, и чужой узелок.
+            ecs::Entity bossLoot{}, othersBundle{};
+            {
+                const i32 lx = site.center.x - 14, lz = site.center.z - 14;
+                const glm::vec3 at{ (f32)lx + 0.5f, (f32)ws.world->generator().surfaceHeight(lx, lz) + 1.2f,
+                                    (f32)lz + 0.5f };
+                items::ItemStack loot{};
+                loot.itemId = items::ITEM_IRON_INGOT;
+                loot.count = 1;
+                bossLoot = items::spawnPickup(ws.registry, at, loot);
+                if (auto* pk = ws.registry.get<items::ItemPickup>(bossLoot)) pk->waits = true;
+                items::ItemStack coin{};
+                coin.itemId = items::ITEM_GOLD_COIN;
+                coin.count = 10;
+                othersBundle = items::spawnPickup(ws.registry, at + glm::vec3(2.f, 0.f, 0.f), coin);
+                if (auto* pk = ws.registry.get<items::ItemPickup>(othersBundle)) {
+                    pk->waits = true;
+                    pk->deathOf = 0x5EA1u;   // узелок другого участника
+                    pk->currencyAmount = 10;
+                }
+            }
+
             // ---- Герой гибнет дважды: узелок — только последний ----
             // До убийства жителя: стража потом бьёт героя (NPC-008), и
             // гибели было бы не сосчитать.
@@ -959,6 +1077,9 @@ void testSeamsHoldInLiveWorld() {
                 run(60 * 4 - 1, player::PlayerCommand{});   // пауза смерти — 2,5 с
                 check(!hero.dead, "и вернулся");
             }
+
+            check(ws.registry.alive(bossLoot) && ws.registry.alive(othersBundle),
+                  "гибель героя не сожгла ни добычу босса, ни чужой узелок (INTEG-005)");
 
             // ---- Герой убивает жителя ----
             const ecs::Entity victim = anyResident(0);
