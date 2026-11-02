@@ -464,6 +464,28 @@ inline bool hasLatin(const char* s) {
     return false;
 }
 
+// Во сколько раз эта сборка проверок медленнее обычной — на столько же
+// растут окна, которыми проверки ждут фоновые задачи мира. Под TSan
+// тесты игры идут примерно в восемь раз дольше (прогон 2 ноября 2026,
+// TEST-004): одна задача генерации там дольше десяти секунд. Под ASan
+// и счётчиками покрытия (quick.sh --coverage, HOSTCHECK_COVERAGE) — в
+// разы. Обычная сборка ждёт как прежде.
+#if defined(__has_feature)
+#  if __has_feature(thread_sanitizer)
+#    define HOSTCHECK_SLOW 10
+#  elif __has_feature(address_sanitizer)
+#    define HOSTCHECK_SLOW 3
+#  endif
+#endif
+#ifndef HOSTCHECK_SLOW
+#  ifdef HOSTCHECK_COVERAGE
+#    define HOSTCHECK_SLOW 4
+#  else
+#    define HOSTCHECK_SLOW 1
+#  endif
+#endif
+inline constexpr int SLOW_BUILD = HOSTCHECK_SLOW;
+
 // Довести мир до готовности в точке (x, z): ждать, пока подгрузка
 // идёт, а не сколько-то по часам. Под санитайзерами и счётчиками
 // покрытия (run.sh --coverage) сборка в разы медленнее, и окно «1200 ×
@@ -471,7 +493,8 @@ inline bool hasLatin(const char* s) {
 // Отказ — когда подгрузка встала: две тысячи шагов подряд (10 с) не
 // выполнено ни одной задачи и не сменилось число задач в пути. И общий
 // потолок — 24 000 шагов (2 мин): мир, который крутит задачи и всё не
-// готов, — тоже провал с именем, а не тайм-аут всего прогона.
+// готов, — тоже провал с именем, а не тайм-аут всего прогона. Оба окна
+// — в обычной сборке; медленная ждёт в SLOW_BUILD раз дольше.
 //
 // `around` > 0 — готов не столбец (x, z), а весь квадрат со стороной
 // 2·around вокруг `at` (VoxelWorld::isReadyAround): так ждут мир, по
@@ -480,7 +503,7 @@ inline bool loadUntilReady(world::ChunkManager& w, const glm::vec3& at, i32 x, i
                            f32 around = 0.f) {
     u64 done = jobs::gJobs.jobsDone();
     usize inFlight = w.pendingJobs();
-    for (int still = 0, total = 0; still < 2000 && total < 24000; ++total) {
+    for (int still = 0, total = 0; still < 2000 * SLOW_BUILD && total < 24000 * SLOW_BUILD; ++total) {
         w.update(at);
         const bool here = around > 0.f ? w.isReadyAround(at.x, at.z, around) : w.isReadyAt(x, z);
         if (here && w.pendingJobs() == 0) return true;

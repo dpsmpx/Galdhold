@@ -132,7 +132,9 @@ fi
 # обычными их не смешать.
 if [ "$COVERAGE" -eq 1 ]; then
     OUT="$PROJ/build/quick-cov"
-    FLAGS+=(-fprofile-instr-generate -fcoverage-mapping)
+    # HOSTCHECK_COVERAGE — проверкам: сборка медленная, ждать дольше
+    # (SLOW_BUILD, tests_common.h).
+    FLAGS+=(-fprofile-instr-generate -fcoverage-mapping -DHOSTCHECK_COVERAGE=1)
     LINK_FLAGS=(-fprofile-instr-generate)
 fi
 # Фаззинг: те же санитайзеры и покрытие для libFuzzer во всех объектах —

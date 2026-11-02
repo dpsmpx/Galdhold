@@ -1504,10 +1504,10 @@ void testMeshQueueLosesNothing() {
     // Пока не приехало ничего, ждём дольше: первый чанк у точки
     // появления сперва ждёт плитку гидросети — водосборы на две
     // тысячи блоков вокруг, — и первые десятки миллисекунд очередь
-    // законно пуста.
+    // законно пуста. Медленная сборка (SLOW_BUILD) ждёт дольше.
     std::vector<world::MeshReady> first;
     int idle = 0;
-    for (int spin = 0; spin < 4000 && idle < (first.empty() ? 3000 : 50); ++spin) {
+    for (int spin = 0; spin < 4000 * SLOW_BUILD && idle < (first.empty() ? 3000 : 50) * SLOW_BUILD; ++spin) {
         mgr.update({ 0.f, 70.f, 0.f });
         auto batch = mgr.pollMeshesReady();
         if (batch.empty()) {
