@@ -121,10 +121,12 @@ namespace save {
 ///       ещё не было» (player::DeathCount::fallen, SAVE-006).
 ///   39 — у сюжета участника — «первая цель уже выдана»
 ///       (quests::StoryProgress::firstSteps, INTEG-008).
+///   40 — у поселения — кто помогал деревне (Settlement::helpers,
+///       INTEG-003), в журнале — событие Helped.
 ///
 /// Загрузчик отвергает файлы другой версии: лучше честно сказать
 /// «не поддерживается», чем прочитать данные со сдвигом.
-constexpr u32 SAVE_VERSION = 39;
+constexpr u32 SAVE_VERSION = 40;
 
 /// Что сказать игроку, если мир не открылся (`writing` = false) или
 /// не записался (true): строка из таблиц (config::T) с тем, что

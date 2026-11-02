@@ -456,6 +456,7 @@ const char* eventName(EventType type) {
         case EventType::Assaulted:      return "житель ранен";
         case EventType::Atoned:         return "вину загладили";
         case EventType::Inherited:      return "житель принял дело погибшего";
+        case EventType::Helped:         return "деревне помогли";
         case EventType::Count:          break;
     }
     return "?";
@@ -1581,6 +1582,7 @@ void restore(Settlement& s, const Deviation& d) {
             }
     s.outgoing = d.outgoing;
     s.freed = d.freed;
+    s.helpers = d.helpers;
     s.errandDay = d.errandDay;
     s.gatherDay = d.gatherDay;
     s.gathered = d.gathered;
@@ -1620,6 +1622,7 @@ Deviation deviationOf(const Settlement& s) {
         }
     d.leaving = s.leaving;
     d.freed = s.freed;
+    d.helpers = s.helpers;
     d.errandDay = s.errandDay;
     // Сорванное у всех на глазах ещё не закрытых суток: иначе после
     // загрузки полночь взяла бы его в норму второй раз.
@@ -1957,6 +1960,24 @@ bool Settlements::answer(SettlementId where, u64 source, u64 causeKey, EventId c
     return true;
 }
 
+bool Settlements::helped(SettlementId where, u64 source, u64 questId) {
+    auto it = built_.find(where);
+    if (it == built_.end() || source == 0) return false;
+    Settlement& s = it->second;
+    std::vector<Event> events;
+    record(s, EventType::Helped, dayOf(now_), source, questId, 0, events);
+    const auto at = std::lower_bound(s.helpers.begin(), s.helpers.end(), source);
+    if (at == s.helpers.end() || *at != source) s.helpers.insert(at, source);
+    s.touched = true;
+    return true;
+}
+
+bool Settlements::remembersHelp(SettlementId where, u64 source) const {
+    auto it = built_.find(where);
+    if (it == built_.end() || source == 0) return false;
+    return std::binary_search(it->second.helpers.begin(), it->second.helpers.end(), source);
+}
+
 bool Settlements::markFreed(SettlementId where) {
     auto it = built_.find(where);
     if (it == built_.end()) return false;
@@ -2246,6 +2267,8 @@ constexpr u32 MAX_JOURNAL     = (u32)JOURNAL_MAX;
 constexpr u32 MAX_WORKED      = 4096;
 constexpr u32 MAX_CARAVANS    = 64;
 constexpr u32 MAX_MIGRANTS    = 4096;
+/// Помогавших деревне — участников, а не жителей: десятка с запасом.
+constexpr u32 MAX_HELPERS     = 4096;
 } // namespace
 
 std::vector<SettlementId> Settlements::saved() const {
@@ -2389,6 +2412,9 @@ void Settlements::write(save::ByteWriter& w, const std::vector<SettlementId>& id
         // Принявшие дело погибшего (SETL-004).
         w.varU32((u32)d.heirs.size());
         for (const auto& [key, job] : d.heirs) { w.writeU64(key); w.writeU8((u8)job); }
+        // Кто помогал деревне (INTEG-003).
+        w.varU32((u32)d.helpers.size());
+        for (u64 h : d.helpers) w.writeU64(h);
     }
 }
 
@@ -2488,6 +2514,11 @@ bool Settlements::readMore(save::ByteReader& r) {
             if (!r.u64v(key) || !r.u8v(j) || j >= (u8)Profession::Count) return false;
             job = (Profession)j;
         }
+        if (!r.varU32v(m) || m > MAX_HELPERS) return false;
+        d.helpers.resize(m);
+        for (u64& h : d.helpers) if (!r.u64v(h)) return false;
+        std::sort(d.helpers.begin(), d.helpers.end());
+        d.helpers.erase(std::unique(d.helpers.begin(), d.helpers.end()), d.helpers.end());
         pending_[id] = std::move(d);
     }
     return true;

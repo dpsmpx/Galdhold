@@ -35,10 +35,11 @@ void testTurnInLightsTheVillage() {
     world::ChunkManager wd(SEED, 2);
 
     world::VillageSite site{};
+    i32 siteSx = 0, siteSz = 0;
     for (i32 sz = -3; sz <= 3 && !site.exists; ++sz)
         for (i32 sx = -3; sx <= 3 && !site.exists; ++sx) {
             const auto v = world::villageAt(sx, sz, SEED, &wd.generator());
-            if (v.exists) site = v;
+            if (v.exists) { site = v; siteSx = sx; siteSz = sz; }
         }
     check(site.exists, "деревня в мире нашлась");
     if (!site.exists) { jobs::gJobs.stop(); return; }
@@ -47,6 +48,12 @@ void testTurnInLightsTheVillage() {
     check(world::villageDeeds(wd, site) == 0, "до сдачи факелов нет");
 
     ecs::Registry reg;
+    // Поселение этой деревни: помощь помнит оно (INTEG-003).
+    settlement::Settlements towns;
+    reg.setService(&towns);
+    settlement::Settlement* town = towns.at(wd.generator(), siteSx, siteSz, SEED);
+    check(town != nullptr, "поселение деревни построено");
+    if (!town) { reg.setService<settlement::Settlements>(nullptr); jobs::gJobs.stop(); return; }
 
     const ecs::Entity player = reg.create();
     reg.add(player, ecs::Transform{ glm::vec3((f32)site.center.x,
@@ -58,11 +65,18 @@ void testTurnInLightsTheVillage() {
     reg.add(player, factions::Reputation{});
     reg.add(player, quests::QuestLog{});
 
-    // Раздатчик стоит у колодца — то есть в этой деревне.
+    // Раздатчик стоит у колодца — то есть в этой деревне, и он её житель.
     const ecs::Entity giver = reg.create();
     reg.add(giver, ecs::Transform{ glm::vec3((f32)site.center.x + 1.f,
                                              (f32)site.center.y,
                                              (f32)site.center.z + 1.f) });
+    {
+        npc::NpcTag gt;
+        gt.id = npc::NPC_QUEST_GIVER;
+        gt.home = town->id;
+        gt.persistKey = town->residents.empty() ? 1 : town->residents.front().key;
+        reg.add(giver, gt);
+    }
 
     quests::Quest q{};
     q.id = quests::nextQuestId();
@@ -93,47 +107,72 @@ void testTurnInLightsTheVillage() {
           "задание сдано");
     check(after == 1, "и деревня отметила это факелом");
 
-    // ---- Житель здоровается иначе ----
+    // ---- Помощь помнит поселение, а не факелы (INTEG-003) ----
     //
-    // Факелы видно глазами, но последствие должно ещё и называться
-    // словами. Сравниваются две деревни: эта — с факелом, и любая
-    // другая — нетронутая. Сравнение с самим собой «до и после» не
-    // годится: реестр диалогов один, и если бы приветствие не
-    // зависело от деревни вовсе, такая проверка этого не заметила
-    // бы.
+    // Решение автора 2 ноября 2026: сдача пишет событие Helped в журнал
+    // деревни и запоминает участника в помогавших; факелы у колодца —
+    // вид следа, памятью они не служат.
+    const u64 me = reg.stableId(player);
+    check(towns.remembersHelp(town->id, me), "деревня помнит помощь сдавшего");
+    {
+        bool logged = false;
+        for (const settlement::Event& e : town->journal)
+            logged = logged || (e.type == settlement::EventType::Helped && e.source == me);
+        check(logged, "и в её журнале — событие «деревне помогли»");
+    }
+
+    // ---- Житель здоровается иначе — тому, кто помогал (Р3) ----
+    //
+    // Сравниваются два участника у одного и того же жителя: помогавший и
+    // чужой. Сравнение с самим собой «до и после» не годится: реестр
+    // диалогов один, и если бы приветствие не зависело от помощи вовсе,
+    // такая проверка этого не заметила бы.
     {
         const ecs::Entity villager = reg.create();
         reg.add(villager, ecs::Transform{ glm::vec3((f32)site.center.x + 2.f,
                                                     (f32)site.center.y,
                                                     (f32)site.center.z) });
-        npc::NpcTag tag; tag.id = npc::NPC_VILLAGER; tag.persistKey = 7;
+        npc::NpcTag tag; tag.id = npc::NPC_VILLAGER; tag.persistKey = 7; tag.home = town->id;
         reg.add(villager, tag);
         reg.add(villager, npc::NpcAI{});
         reg.add(player, npc::ActiveDialogue{});
+        // Чужой: такой же участник, деревне не помогал.
+        const ecs::Entity other = reg.create();
+        reg.add(other, ecs::Transform{ glm::vec3((f32)site.center.x, (f32)site.center.y,
+                                                 (f32)site.center.z) });
+        reg.add(other, items::Inventory{});
+        reg.add(other, factions::Reputation{});
+        reg.add(other, quests::QuestLog{});
+        reg.add(other, npc::ActiveDialogue{});
 
         const char* root = npc::npcRegistry().get(npc::NPC_VILLAGER).dialogueRoot;
-
-        auto greeting = [&](const glm::vec3& where) {
-            reg.get<ecs::Transform>(villager)->position = where;
-            npc::startDialogue(reg, wd, (u32)player, (u32)villager, root);
-            auto* d = reg.get<npc::ActiveDialogue>(player);
+        auto greeting = [&](ecs::Entity who) {
+            npc::startDialogue(reg, wd, (u32)who, (u32)villager, root);
+            auto* d = reg.get<npc::ActiveDialogue>(who);
             if (!d) return std::string();
             auto* n = d->findNode(d->currentNodeId);
             return n ? n->text : std::string();
         };
 
-        const std::string helped = greeting(
-            glm::vec3((f32)site.center.x + 2.f, (f32)site.center.y,
-                      (f32)site.center.z));
-        const std::string stranger = greeting(
-            glm::vec3((f32)site.center.x + 4000.f, (f32)site.center.y,
-                      (f32)site.center.z + 4000.f));
-
-        std::snprintf(m, sizeof(m), "в своей деревне: «%s»", helped.c_str());
+        const std::string helped = greeting(player);
+        const std::string stranger = greeting(other);
+        std::snprintf(m, sizeof(m), "помогавшему: «%s», чужому: «%s»", helped.c_str(), stranger.c_str());
         check(true, m);
         check(!helped.empty() && !stranger.empty(), "оба приветствия не пусты");
-        check(helped != stranger,
-              "житель деревни, которой помогали, здоровается иначе");
+        check(helped != stranger, "житель деревни здоровается иначе с тем, кто ей помогал");
+
+        // Факел у колодца, поставленный не сдачей, памяти не даёт...
+        for (u32 i = 0; i < world::VILLAGE_DEED_SPOTS; ++i) world::lightVillageDeed(wd, site);
+        check(greeting(other) == stranger, "факелы у колодца чужому памяти не дают");
+        // ...а снятые факелы её не стирают.
+        for (u32 i = 0; i < world::VILLAGE_DEED_SPOTS; ++i) {
+            const glm::ivec3 col = world::villageDeedSpot(site, i);
+            for (i32 dy = -4; dy <= 4; ++dy)
+                if (wd.getVoxel(col.x, site.center.y + dy, col.z) == world::TORCH)
+                    wd.setVoxel(col.x, site.center.y + dy, col.z, world::AIR);
+        }
+        check(world::villageDeeds(wd, site) == 0 && greeting(player) == helped,
+              "снятые факелы память о помощи не стирают");
     }
 
     // А сдача задания раздатчику, стоящему в чистом поле, деревню
@@ -157,10 +196,11 @@ void testTurnInLightsTheVillage() {
         dlg.active = true;
         npc::applyChoice(reg, wd, dlg, done);
 
-        check(world::villageDeeds(wd, site) == after,
+        check(world::villageDeeds(wd, site) == 0,
               "сдача вдали от деревни её факелов не прибавляет");
     }
 
+    reg.setService<settlement::Settlements>(nullptr);
     jobs::gJobs.stop();
 }
 

@@ -467,7 +467,8 @@ bool startDialogue(ecs::Registry& reg,
     // ---- Чем житель здоровается (greetingOf) ----
     //
     // Деревня узнаёт того, кто ей помогал: факелы у колодца видно
-    // глазами, но последствие должно ещё и называться словами — иначе
+    // глазами (вид следа), но последствие должно ещё и называться словами,
+    // и помнит его поселение, а не факелы, — иначе
     // игрок решит, что деревня всегда так и стояла. Здоровается иначе
     // всякий её житель, а не только раздатчик заданий: помогали
     // деревне, а не ему лично.
@@ -478,12 +479,14 @@ bool startDialogue(ecs::Registry& reg,
     // рост или упадок (settlement::situationOf); торговец при нужде —
     // о пустом прилавке. Урок стража — не приветствие: его не заменяют.
     if (!teaching) {
-        glm::ivec3 at{ 0 };
-        if (auto* tf = reg.get<ecs::Transform>(npcEntity))
-            at = { (i32)tf->position.x, (i32)tf->position.y,
-                   (i32)tf->position.z };
-        const world::VillageSite v = world::villageAtPoint(world, at);
-        const bool deeds = v.exists && world::villageDeeds(world, v) > 0;
+        // Помогал ли этот участник деревне — помнит поселение (журнал,
+        // Settlement::helpers; INTEG-003, решение автора 2 ноября 2026), а
+        // не факелы у колодца: факел игрока памяти не даёт, снятый её не
+        // стирает. Помнит — того, кто помогал (Р3), а не всякого.
+        bool deeds = false;
+        if (auto* tag = reg.get<NpcTag>(npcEntity); tag && hasHome(*tag))
+            if (const auto* all = reg.service<settlement::Settlements>())
+                deeds = all->remembersHelp(tag->home, reg.stableId(reg.fromId(playerEntity)));
 
         u32 memoryLine = 0, situationLine = 0, victoryLine = 0;
         if (auto* tag = reg.get<NpcTag>(npcEntity); tag && hasHome(*tag) && tag->persistKey)

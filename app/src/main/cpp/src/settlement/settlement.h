@@ -272,6 +272,11 @@ struct Settlement {
     /// логова по соседству больше не страшны (situationOf) — стража
     /// уходит с околицы; жители говорят о победе.
     u64 freed = 0;
+    /// Кто помогал деревне — сдал её поручение (событие Helped; INTEG-003):
+    /// устойчивые номера участников, по возрастанию. Журнал помнит только
+    /// JOURNAL_MAX последних событий, а помощь деревня помнит всегда; она
+    /// и говорит «Деревня помнит твою помощь» — тому, кто помогал.
+    std::vector<u64> helpers;
     /// Сутки (номер, который закроет полночь), в которые деревня уже
     /// отдала вещь по «доставь» (3.2.8): одно в сутки — иначе дело без
     /// труда, взятое раз в пять секунд, кормило бы наградой из казны.
@@ -493,6 +498,8 @@ struct Deviation {
     std::vector<std::pair<u64, Profession>> heirs;
     /// Settlement::freed.
     u64                   freed = 0;
+    /// Settlement::helpers.
+    std::vector<u64>      helpers;
     /// Settlement::errandDay.
     u64                   errandDay = 0;
     /// Settlement::gatherDay, gathered.
@@ -665,6 +672,14 @@ public:
     /// Отвеченное угрозой больше не считается (situationOf). Отвечают
     /// один раз: повтор — false; false и когда поселение не построено.
     bool answer(SettlementId where, u64 source, u64 causeKey, EventId cause);
+
+    /// Участник `source` сделал дело для деревни `where` — сдал её
+    /// поручение номер `questId` (INTEG-003): событие Helped в журнале, и
+    /// деревня запоминает его в помогавших. false — поселение не
+    /// построено или помощи нет (source ноль).
+    bool helped(SettlementId where, u64 source, u64 questId);
+    /// Помнит ли деревня помощь участника `source` (Settlement::helpers).
+    bool remembersHelp(SettlementId where, u64 source) const;
 
     /// Деревню освободили (С3): сдана глава цепочки, что её освобождает
     /// (quests::StoryChapter::freesVillage). С этих суток угроз у неё
