@@ -1391,14 +1391,24 @@ void testTrade() {
         fresh.count = 1;
         items::ItemStack worn = fresh;
         worn.wear = (u16)(maxD * 3 / 4);   // четверть прочности
-        const u32 belt = items::INV_HOTBAR_OFFSET + 3, bag = items::INV_MAIN_OFFSET + 5;
-        pinv->putStack(belt, fresh);
-        pinv->putStack(bag, worn);
+        // Пустые ячейки пояса и сумки: в начальных стоит снаряжение героя.
+        u32 belt = trade::ANY_SLOT, bag = trade::ANY_SLOT;
+        for (u32 i = 0; i < items::INV_HOTBAR_SLOTS && belt == trade::ANY_SLOT; ++i)
+            if (pinv->at(items::INV_HOTBAR_OFFSET + i).empty()) belt = items::INV_HOTBAR_OFFSET + i;
+        for (u32 i = 0; i < items::INV_MAIN_SLOTS && bag == trade::ANY_SLOT; ++i)
+            if (pinv->at(items::INV_MAIN_OFFSET + i).empty()) bag = items::INV_MAIN_OFFSET + i;
+        check(belt != trade::ANY_SLOT && bag != trade::ANY_SLOT &&
+                  pinv->putStack(belt, fresh).added == 1 && pinv->putStack(bag, worn).added == 1,
+              "новая кирка — на поясе, изношенная — в сумке");
+        if (belt == trade::ANY_SLOT || bag == trade::ANY_SLOT) return;
         const trade::Quote qNew  = trade::quoteSell(reg, player, trader, PICK, 1, belt);
         const trade::Quote qWorn = trade::quoteSell(reg, player, trader, PICK, 1, bag);
         char pm[200];
-        std::snprintf(pm, sizeof(pm), "цена новой кирки %u, изношенной на три четверти %u",
-                      qNew.unitPrice, qWorn.unitPrice);
+        std::snprintf(pm, sizeof(pm), "цена новой кирки %u, изношенной на три четверти %u "
+                      "(доля прочности %.3f, по износу %u; ответ %d/%d)",
+                      qNew.unitPrice, qWorn.unitPrice, worn.durabilityFrac(),
+                      trade::wornPrice(qNew.unitPrice, worn.durabilityFrac()), (int)qNew.result,
+                      (int)qWorn.result);
         check(qNew.result == trade::TradeResult::Ok && qWorn.result == trade::TradeResult::Ok &&
                   qWorn.unitPrice < qNew.unitPrice && qWorn.unitPrice >= 1 &&
                   qWorn.unitPrice == trade::wornPrice(qNew.unitPrice, worn.durabilityFrac()), pm);

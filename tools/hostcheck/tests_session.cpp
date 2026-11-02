@@ -405,12 +405,18 @@ bool openInto(const save::SaveManager& mgr, const save::SaveSlot& sl, game::Worl
 }
 
 void runTicks(game::WorldSession& ws, player::Player& who, u64& tick, u32 n,
-              const player::PlayerCommand& c = {}) {
+              const player::PlayerCommand& c = {}, u32* edits = nullptr) {
     std::vector<game::TickParticipant> one(1);
     one[0].body = &who;
     one[0].command = c;
     game::TickReport rep;
-    for (u32 i = 0; i < n; ++i) ws.tick(tick++, TICK, one, rep);
+    for (u32 i = 0; i < n; ++i) {
+        ws.tick(tick++, TICK, one, rep);
+        // Правки мира — по отчёту такта: разлом и установка блока.
+        if (edits)
+            for (const game::Cue& q : rep.cues)
+                *edits += (q.kind == game::Cue::Kind::BlockBreak || q.kind == game::Cue::Kind::BlockPlace) ? 1u : 0u;
+    }
 }
 
 /// Живое, что в сохранение не идёт, — огонь и тела по видам: утечка в
@@ -525,13 +531,15 @@ void testSameSlotReloadIsFresh() {
     player::PlayerCommand place{};
     place.pitch = -1.3f;
     place.pressed = player::PRESS_PLACE;
+    u32 editsB = 0, editsC = 0;
     for (game::WorldSession* ws : { b.get(), c.get() }) {
         player::Player& h = ws == b.get() ? heroB : heroC;
         u64& t = ws == b.get() ? tickB : tickC;
-        runTicks(*ws, h, t, 150, dig);
-        runTicks(*ws, h, t, 140, walk);
-        runTicks(*ws, h, t, 1, place);
-        runTicks(*ws, h, t, 9);
+        u32* e = ws == b.get() ? &editsB : &editsC;
+        runTicks(*ws, h, t, 150, dig, e);
+        runTicks(*ws, h, t, 140, walk, e);
+        runTicks(*ws, h, t, 1, place, e);
+        runTicks(*ws, h, t, 9, {}, e);
     }
     {
         const std::string lb = liveCensus(*b), lc = liveCensus(*c);
@@ -542,21 +550,25 @@ void testSameSlotReloadIsFresh() {
               c->saveTo(mgr, slotC2, heroC) == save::SaveStatus::Ok,
           "B и C после тактов перезаписаны");
     const SavedWorld savedB2 = readBack(mgr, slotB2);
-    // Правки мира — в частях регионов: время игры (метаданные) и часы
-    // мира (часть world) меняет любой такт, а регионы — только добыча и
-    // установка.
+    // Такты B что-то сделали — и это легло в сохранение: время игры
+    // (метаданные) и часы мира (часть world) меняет любой такт, а
+    // участника и регионы — только поступки героя (шаги, сорванное,
+    // правки блоков). Голыми руками у ног он обламывает ветки с куста:
+    // разлом в отчёте такта, ветки — в сумке.
     {
-        auto regions = [](const SavedWorld& w) {
+        auto acted = [](const SavedWorld& w) {
             std::vector<save::CatalogPart> out;
             for (const save::CatalogPart& p : w.parts)
-                if (p.name.rfind("region_", 0) == 0) out.push_back(p);
+                if (p.name.rfind("region_", 0) == 0 || p.name.rfind("participant_", 0) == 0) out.push_back(p);
             return out;
         };
-        const std::vector<save::CatalogPart> r0 = regions(savedB), r1 = regions(savedB2);
+        const std::vector<save::CatalogPart> r0 = acted(savedB), r1 = acted(savedB2);
         bool same = r0.size() == r1.size();
         for (usize i = 0; same && i < r0.size(); ++i)
             same = r0[i].name == r1[i].name && r0[i].body == r1[i].body;
-        check(!same, "такты B правили мир: добыча и установка легли в регионы сохранения");
+        std::snprintf(m, sizeof(m), "такты B сделали дело: разломов и установок в B %u, в C %u, "
+                      "участник и регионы в сохранении — другие", editsB, editsC);
+        check(editsB > 0 && editsB == editsC && !same, m);
     }
     d = differ(savedB2, readBack(mgr, slotC2));
     std::snprintf(m, sizeof(m), "после 300 одинаковых тактов B и C — одно и то же%s%s",
@@ -1188,8 +1200,14 @@ void testTickCuesAreReported() {
             char m[160];
             std::snprintf(m, sizeof(m), "удары и разлом — в отчёте такта: ударов %u, разломов %u", hits, breaks);
             check(hits > 0 && breaks == 1, m);
-            // Осколки разлома высыпает тот, у кого окно, — по отчёту.
+            // Осколки разлома высыпает тот, у кого окно, — по отчёту. Пул
+            // — с чистого листа: без кадров осколки прежних проверок не
+            // гаснут, и полный пул затирал бы живых, не прибавляя счёта.
+            // Сам такт осколков не пускает: за такты их не прибавилось.
+            world::particles().reset();
+            rig.run(who, 1, rep);
             const usize before = world::particles().liveCount();
+            check(before == 0, "сам такт осколков не высыпает");
             game::playCues(all);
             check(world::particles().liveCount() > before, "проигранный отчёт высыпает осколки");
         }
