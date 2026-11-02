@@ -7,7 +7,6 @@
 #include "../content/random_streams.h"
 #include "../items/item_def.h"
 #include "../sim/keyed_random.h"
-#include "../world/features.h"
 #include <algorithm>
 
 namespace settlement {
@@ -154,14 +153,19 @@ Situation situationOf(const Settlement& s, const world::TerrainGenerator* terrai
     // соседству: стража уходит с околицы. Новое — снова угроза. Так же
     // не грозит беда, на которую ответили поручением (3.2.1, шаг 9;
     // EventType::Answered): убитого не вернуть, но за него ответили.
-    u64 killed = 0, lost = 0, left = 0, arrived = 0, starved = 0;
+    // Унесённые зверями логова (INTEG-009; решение автора 2 ноября 2026)
+    // — беда зверей: на неё отвечают, проредив логово (ключ ответа — его
+    // ячейка), и от их числа угроза «звери» сильнее.
+    u64 killed = 0, lost = 0, left = 0, arrived = 0, starved = 0, taken = 0;
     for (const Event& e : s.journal) {
         if (e.day < since) continue;
         const bool done = (s.freed != 0 && e.day < s.freed) ||
                           ((e.type == EventType::ResidentKilled || e.type == EventType::CaravanLost) &&
-                           answered(s, e.id));
+                           answered(s, e.id)) ||
+                          (e.type == EventType::TakenByBeasts && answered(s, e.source, e.day));
         switch (e.type) {
             case EventType::ResidentKilled: if (!done) ++killed; break;
+            case EventType::TakenByBeasts:  if (!done) ++taken;  break;
             case EventType::CaravanLost:    if (!done) ++lost;   break;
             case EventType::Left:           ++left;    break;
             case EventType::Arrived:        ++arrived; break;
@@ -171,14 +175,13 @@ Situation situationOf(const Settlement& s, const world::TerrainGenerator* terrai
     }
     // Звери логова, которых проредили по поручению, притихли на
     // SITUATION_RECENT_DAYS — ключ ответа — ячейка логова.
+    // Логова по соседству — из базы (Settlement::lairs): те же, что
+    // уносят жителей в сутках (threatToll).
     u8 beasts = 0;
-    if (terrain && s.freed == 0) {
-        for (i32 dz = -1; dz <= 1 && !beasts; ++dz)
-            for (i32 dx = -1; dx <= 1 && !beasts; ++dx)
-                if ((dx || dz) && world::lairAt(s.sx + dx, s.sz + dz, s.worldSeed, terrain).exists &&
-                    !answered(s, settlementId(s.sx + dx, s.sz + dz), since))
-                    beasts = 1;
-    }
+    if (terrain && s.freed == 0)
+        for (const SettlementId l : s.lairs)
+            if (!answered(s, l, since)) { beasts = 1; break; }
+    if (taken > 0) beasts = std::max<u8>(beasts, levelOf(taken));
     // По силе; при равной — насилие, потом дороги, потом звери: то, что
     // уже случилось, весомее того, что может случиться.
     if (killed > 0)                        { out.threat = Threat::Violence; out.threatLevel = levelOf(killed); }
@@ -186,7 +189,7 @@ Situation situationOf(const Settlement& s, const world::TerrainGenerator* terrai
     if (beasts > out.threatLevel)          { out.threat = Threat::Beasts; out.threatLevel = beasts; }
 
     // ---- Движение: кто пришёл против тех, кого не стало ----
-    const u64 gone = left + starved + killed;
+    const u64 gone = left + starved + killed + taken;
     if (arrived > gone)      out.trend = Trend::Growing;
     else if (gone > arrived) out.trend = Trend::Declining;
     return out;

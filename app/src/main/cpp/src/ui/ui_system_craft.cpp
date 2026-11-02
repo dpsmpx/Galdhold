@@ -602,17 +602,22 @@ void UiSystem::drawTradeScreen(player::Player& player) {
 
             const u16 itemId = s.itemId;
             const u32 have   = s.count;
+            // Цена и сделка — этой ячейки (INTEG-006): изношенная вещь в
+            // сумке дешевле новой на поясе, и уходит именно она.
             const auto q = reg
                 ? trade::quoteSell(*reg, player.entity(),
                                    reg->fromId(tradeCtx.traderEntity),
-                                   itemId, 1)
+                                   itemId, 1, slotIdx)
                 : trade::Quote{};
 
             const bool ok = (q.result == trade::TradeResult::Ok);
-            const int ri = ui_.pushInteractiveRect(rr, [this, itemId, ok]() {
+            const int ri = ui_.pushInteractiveRect(rr, [this, itemId, slotIdx, ok]() {
                 tradeCtx.selectedIdx = (i32)itemId;
                 tradeCtx.selCount = 1;
-                if (ok) act(tradeAction(player::ScreenActionKind::TradeSell, itemId, 1));
+                if (!ok) return;
+                player::ScreenAction a = tradeAction(player::ScreenActionKind::TradeSell, itemId, 1);
+                a.dst = (i32)slotIdx;
+                act(a);
             });
             drawCard(rr, itemId, have, q, ui_.isInteractivePressed(ri));
         }

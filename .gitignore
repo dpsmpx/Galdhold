@@ -25,7 +25,7 @@ app/src/main/assets/shaders/*.spv
 *.keystore
 *.jks
 *.p12
-third_party/
+/third_party
 .idea/
 *.iml
 .vscode/

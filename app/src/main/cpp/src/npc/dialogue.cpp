@@ -467,7 +467,8 @@ bool startDialogue(ecs::Registry& reg,
     // ---- Чем житель здоровается (greetingOf) ----
     //
     // Деревня узнаёт того, кто ей помогал: факелы у колодца видно
-    // глазами, но последствие должно ещё и называться словами — иначе
+    // глазами (вид следа), но последствие должно ещё и называться словами,
+    // и помнит его поселение, а не факелы, — иначе
     // игрок решит, что деревня всегда так и стояла. Здоровается иначе
     // всякий её житель, а не только раздатчик заданий: помогали
     // деревне, а не ему лично.
@@ -478,12 +479,14 @@ bool startDialogue(ecs::Registry& reg,
     // рост или упадок (settlement::situationOf); торговец при нужде —
     // о пустом прилавке. Урок стража — не приветствие: его не заменяют.
     if (!teaching) {
-        glm::ivec3 at{ 0 };
-        if (auto* tf = reg.get<ecs::Transform>(npcEntity))
-            at = { (i32)tf->position.x, (i32)tf->position.y,
-                   (i32)tf->position.z };
-        const world::VillageSite v = world::villageAtPoint(world, at);
-        const bool deeds = v.exists && world::villageDeeds(world, v) > 0;
+        // Помогал ли этот участник деревне — помнит поселение (журнал,
+        // Settlement::helpers; INTEG-003, решение автора 2 ноября 2026), а
+        // не факелы у колодца: факел игрока памяти не даёт, снятый её не
+        // стирает. Помнит — того, кто помогал (Р3), а не всякого.
+        bool deeds = false;
+        if (auto* tag = reg.get<NpcTag>(npcEntity); tag && hasHome(*tag))
+            if (const auto* all = reg.service<settlement::Settlements>())
+                deeds = all->remembersHelp(tag->home, reg.stableId(reg.fromId(playerEntity)));
 
         u32 memoryLine = 0, situationLine = 0, victoryLine = 0;
         if (auto* tag = reg.get<NpcTag>(npcEntity); tag && hasHome(*tag) && tag->persistKey)
@@ -920,7 +923,15 @@ bool applyChoice(ecs::Registry& reg,
             // Награда — золото из казны деревни раздатчика, сколько в ней
             // есть, и ответ на беду, о которой поручение (quests::
             // payReward — то же правило, что у «дела погибшего»).
-            settlement::Settlement* home = npcHome(reg, dlg.npcEntity);
+            // «Доставь» сдают получателю, а он мог уйти к соседям
+            // (INTEG-002, б): деревня задания — раздатчика (villageId),
+            // её казна платит и её память помнит, а получатель — там, где
+            // живёт теперь.
+            const bool deliver = q->tmpl.type == quests::QuestType::Deliver;
+            settlement::Settlement* speakerHome = npcHome(reg, dlg.npcEntity);
+            settlement::Settlement* home = speakerHome;
+            if (deliver)
+                if (auto* all = reg.service<settlement::Settlements>()) home = all->find(q->villageId);
             const quests::GrantedRewards got = quests::payReward(reg, dlg.playerEntity, *q, home);
             dlg.lastRewards = got;
 
@@ -930,8 +941,8 @@ bool applyChoice(ecs::Registry& reg,
             if (home) {
                 // Доставленное — получателю в руки, в его личный запас:
                 // склад отдал его при взятии задания.
-                settlement::Resident* to = q->tmpl.type == quests::QuestType::Deliver
-                                         ? home->resident(q->partnerKey) : nullptr;
+                settlement::Resident* to = deliver && speakerHome ? speakerHome->resident(q->partnerKey)
+                                                                  : nullptr;
                 if (to && carried != items::ITEM_NONE && q->tmpl.requiredCount > 0)
                     settlement::addStock(to->own, carried, (u32)q->tmpl.requiredCount);
                 else if (carried != items::ITEM_NONE && q->tmpl.requiredCount > 0)

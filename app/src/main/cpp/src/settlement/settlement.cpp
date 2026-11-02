@@ -418,6 +418,15 @@ bool baseline(const world::TerrainGenerator& terrain, i32 sx, i32 sz, u64 worldS
     }
     std::sort(out.links.begin(), out.links.end(),
               [](const Link& a, const Link& b) { return a.to < b.to; });
+
+    // Логова по соседству (INTEG-009): угроза «звери» и звери, что
+    // уносят жителей в сутках, — по одному списку; ячейки по порядку.
+    for (i32 dz = -1; dz <= 1; ++dz)
+        for (i32 dx = -1; dx <= 1; ++dx)
+            if ((dx || dz) && world::lairAt(sx + dx, sz + dz, worldSeed, &terrain).exists)
+                out.lairs.push_back(settlementId(sx + dx, sz + dz));
+    std::sort(out.lairs.begin(), out.lairs.end());
+    out.founders = (u32)out.residents.size();
     return true;
 }
 
@@ -456,6 +465,8 @@ const char* eventName(EventType type) {
         case EventType::Assaulted:      return "житель ранен";
         case EventType::Atoned:         return "вину загладили";
         case EventType::Inherited:      return "житель принял дело погибшего";
+        case EventType::Helped:         return "деревне помогли";
+        case EventType::TakenByBeasts:  return "жителя унесли звери";
         case EventType::Count:          break;
     }
     return "?";
@@ -730,7 +741,8 @@ bool alarmedOn(const std::vector<Event>& journal, u64 days, u64 day) {
     if (days == 0) return false;
     u64 last = 0;
     for (const Event& e : journal)
-        if ((e.type == EventType::ResidentKilled || e.type == EventType::Starved) && e.day > last)
+        if ((e.type == EventType::ResidentKilled || e.type == EventType::Starved ||
+             e.type == EventType::TakenByBeasts) && e.day > last)
             last = e.day;
     return last != 0 && last + days >= day;
 }
@@ -975,6 +987,22 @@ void liveDay(Settlement& s, u64 day, DayLog& log, std::vector<Event>& events, Ga
         const u32 add = std::min(site.regrow, site.max - std::min(site.amount, site.max));
         site.amount += add;
         log.regrown[(u32)site.kind] += add;
+    }
+
+    // ---- Ночь: угроза уносит жителя (INTEG-009) ----
+    //
+    // Одинаково, рядом участник или нет: у участника на глазах сверх
+    // этого бьют твари мира (Settlements::markDead). Житель, стоящий в
+    // мире, уходит из него, как умерший с голоду (npc::NpcSpawner).
+    // Звери логова — бедой зверей, набег — насилием (решение автора
+    // 2 ноября 2026): по событию деревня понимает, кто унёс.
+    const ThreatToll toll = threatToll(s, day);
+    if (Resident* r = toll.victim ? s.resident(toll.victim) : nullptr) {
+        r->alive = false;
+        const bool beasts = toll.lair != NO_SETTLEMENT;
+        const EventId e = record(s, beasts ? EventType::TakenByBeasts : EventType::ResidentKilled, day,
+                                 beasts ? toll.lair : 0, r->key, 0, events);
+        if (feeds(r->job) > 0) s.lastLoss = e;
     }
 }
 
@@ -1307,7 +1335,8 @@ bool canInherit(const Resident& r) {
 /// записи уже нет (журнал короче жизни поселения).
 EventId deathOf(const Settlement& s, u64 key) {
     for (auto it = s.journal.rbegin(); it != s.journal.rend(); ++it)
-        if ((it->type == EventType::ResidentKilled || it->type == EventType::Starved) &&
+        if ((it->type == EventType::ResidentKilled || it->type == EventType::Starved ||
+             it->type == EventType::TakenByBeasts) &&
             it->target == key)
             return it->id;
     return 0;
@@ -1357,8 +1386,12 @@ bool inheritDay(const std::vector<Settlement*>& group, u64 day, std::vector<DayL
                     r.job     = role;
                     r.npcType = roleNpcType(role);
                     r.heir    = true;
+                    // Ход жизни из базы и времени, а не вмешательство:
+                    // «тронуто» не ставится — забытое и построенное заново
+                    // проживёт то же (как уход и приход, migrateDay). Иначе
+                    // смерть от угрозы суток (INTEG-009) уводила бы в
+                    // сохранение регионы, где игрока не было.
                     record(s, EventType::Inherited, day, 0, r.key, why, rep[i].events);
-                    s.touched = true;
                     any = true;
                     break;
                 }
@@ -1404,7 +1437,6 @@ bool inheritDay(const std::vector<Settlement*>& group, u64 day, std::vector<DayL
                 m.arrives = day + l.days;
                 m.why = left;
                 from.leaving.push_back(std::move(m));
-                from.touched = true;
                 ++logs[j].emigrated;
                 any = true;
                 break;
@@ -1415,6 +1447,77 @@ bool inheritDay(const std::vector<Settlement*>& group, u64 day, std::vector<DayL
 }
 
 } // namespace
+
+namespace {
+
+/// Кого угроза может унести (решения автора 2 ноября 2026): живого, если
+/// живых больше половины начального числа, — но не того, за кем голод.
+/// Кормильца — никогда: сколько еды даст его место, видно только по
+/// суткам (поле, угодья, отрастание), и на бумаге лишний кормилец
+/// оказывался тем, без кого через сотни суток начинался голод. Носителя
+/// роли (староста, торговец, кузнец, лекарь) — только если его дело
+/// примет работник, который еды не добывает (inheritDay берёт такого
+/// первым): иначе с поля ушёл бы кормилец, а пришлый от соседа мог бы
+/// оказаться кормильцем там. Возвращает, сколько таких; в out — они, по
+/// порядку жителей.
+u32 threatPrey(const Settlement& s, std::vector<const Resident*>* out) {
+    const u32 alive = s.alive();
+    if (alive == 0 || alive * 2 <= s.founders) return 0;
+    bool spare = false;
+    for (const Resident& r : s.residents) spare = spare || (canInherit(r) && feeds(r.job) == 0);
+    auto isRole = [](Profession p) {
+        for (const Profession role : INHERITED_ROLES) if (role == p) return true;
+        return false;
+    };
+    u32 n = 0;
+    for (const Resident& r : s.residents) {
+        if (!r.alive || feeds(r.job) > 0) continue;
+        if (isRole(r.job) && s.count(r.job) == 1 && !spare) continue;
+        ++n;
+        if (out) out->push_back(&r);
+    }
+    return n;
+}
+
+} // namespace
+
+bool threatPossible(const Settlement& s) { return threatPrey(s, nullptr) > 0; }
+
+ThreatToll threatToll(const Settlement& s, u64 day) {
+    ThreatToll t;
+    std::vector<const Resident*> prey;
+    if (threatPrey(s, &prey) == 0) return t;
+    auto roll = [&](u64 what, u32 n) {
+        return sim::belowOf(sim::randomKey(s.worldSeed, content::RAND_THREAT, s.id, day, what), n) == 0;
+    };
+    // Звери соседнего логова — пока на них не ответили поручением и
+    // деревню не освободили (как угроза «звери» в situationOf).
+    SettlementId lair = NO_SETTLEMENT;
+    if (s.freed == 0) {
+        const u64 since = day > SITUATION_RECENT_DAYS ? day - SITUATION_RECENT_DAYS : 0;
+        for (const SettlementId l : s.lairs)
+            if (!answered(s, l, since)) { lair = l; break; }
+    }
+    bool hit = lair != NO_SETTLEMENT && roll(1, BEAST_DAYS);
+    if (!hit) {
+        lair = NO_SETTLEMENT;
+        // Ночной набег — в любой деревне; каждый страж отбивает его со
+        // своей долей.
+        if (roll(2, RAID_DAYS)) {
+            hit = true;
+            u64 guard = 0;
+            for (const Resident& r : s.residents)
+                if (r.alive && r.job == Profession::Guard && roll(0x100 + guard++, GUARD_REPEL)) hit = false;
+        }
+    }
+    if (!hit) return t;
+    // Кого — по ключу поселения и суток, из тех, кого можно, по порядку
+    // жителей.
+    t.victim = prey[sim::belowOf(sim::randomKey(s.worldSeed, content::RAND_THREAT, s.id, day, 3),
+                                 (u32)prey.size())]->key;
+    t.lair = lair;
+    return t;
+}
 
 Report advance(Settlement& s, f64 now, GatherWorld* gather) {
     return settlement::advance(std::vector<Settlement*>{ &s }, now, gather).front();
@@ -1476,10 +1579,13 @@ std::vector<Report> advance(const std::vector<Settlement*>& group, f64 now, Gath
         // ждут того, кто стоит. Уход и приход — события: такие сутки в
         // повтор не берутся.
         if (day > hi) {
+            // Наследование — до отправки: дело погибшего в эту ночь (угроза
+            // суток, INTEG-009) свой работник принимает раньше, чем
+            // караван увёз бы его нормы как избыток. И после прихода:
+            // пришлый принимает дело в ту же полночь (SETL-004).
+            if (inheritDay(group, day, today.logs, rep)) today.quiet = false;
             exchangeDay(group, day, today.logs);
             if (migrateDay(group, day, today.logs, rep)) today.quiet = false;
-            // Наследование — после прихода: пришлый принимает дело в ту
-            // же полночь (SETL-004).
             if (inheritDay(group, day, today.logs, rep)) today.quiet = false;
         }
         for (usize i = 0; i < n; ++i) merge(rep[i], today.logs[i], 1);
@@ -1500,7 +1606,23 @@ std::vector<Report> advance(const std::vector<Settlement*>& group, f64 now, Gath
             bool quiet = today.quiet;
             for (usize k = j + 1; k < past.size(); ++k) quiet = quiet && past[k].quiet;
             const u64 period = past.size() - j;
-            const u64 cycles = quiet ? (to - day) / period : 0;
+            u64 cycles = quiet ? (to - day) / period : 0;
+            // Угроза — по ключу суток (INTEG-009): цикл не перешагивает
+            // сутки, в которые она кого-то унесёт. В тихом цикле живые и
+            // журнал те же, и ответ на каждые сутки — тот же, что прожить их.
+            // Унести некого — смотреть сутки незачем; есть кого — набег
+            // выпадет в среднем за RAID_DAYS, деленные на долю, которую
+            // не отбивает стража: просмотр короткий.
+            bool threatened = false;
+            for (usize i = 0; i < n && !threatened; ++i) threatened = threatPossible(*group[i]);
+            if (cycles > 0 && threatened) {
+                const u64 limit = day + cycles * period;
+                for (u64 d = day + 1; d <= limit; ++d) {
+                    bool toll = false;
+                    for (usize i = 0; i < n && !toll; ++i) toll = threatToll(*group[i], d).victim != 0;
+                    if (toll) { cycles = (d - 1 - day) / period; break; }
+                }
+            }
             if (cycles > 0) {
                 for (usize i = 0; i < n; ++i) {
                     for (usize k = j + 1; k < past.size(); ++k) merge(rep[i], past[k].logs[i], cycles);
@@ -1581,6 +1703,7 @@ void restore(Settlement& s, const Deviation& d) {
             }
     s.outgoing = d.outgoing;
     s.freed = d.freed;
+    s.helpers = d.helpers;
     s.errandDay = d.errandDay;
     s.gatherDay = d.gatherDay;
     s.gathered = d.gathered;
@@ -1620,6 +1743,7 @@ Deviation deviationOf(const Settlement& s) {
         }
     d.leaving = s.leaving;
     d.freed = s.freed;
+    d.helpers = s.helpers;
     d.errandDay = s.errandDay;
     // Сорванное у всех на глазах ещё не закрытых суток: иначе после
     // загрузки полночь взяла бы его в норму второй раз.
@@ -1957,6 +2081,56 @@ bool Settlements::answer(SettlementId where, u64 source, u64 causeKey, EventId c
     return true;
 }
 
+bool Settlements::helped(SettlementId where, u64 source, u64 questId) {
+    auto it = built_.find(where);
+    if (it == built_.end() || source == 0) return false;
+    Settlement& s = it->second;
+    std::vector<Event> events;
+    record(s, EventType::Helped, dayOf(now_), source, questId, 0, events);
+    const auto at = std::lower_bound(s.helpers.begin(), s.helpers.end(), source);
+    if (at == s.helpers.end() || *at != source) s.helpers.insert(at, source);
+    s.touched = true;
+    return true;
+}
+
+Settlements::Whereabouts Settlements::whereabouts(SettlementId home, u64 key) const {
+    Whereabouts w;
+    if (key == 0) return w;
+    // Дома — прежде всего.
+    if (auto it = built_.find(home); it != built_.end())
+        if (const Resident* r = it->second.resident(key)) {
+            w.resident = r;
+            w.at = home;
+            return w;
+        }
+    // Ушёл: у соседа по региону или на дороге к нему.
+    const RegionId region = regionOf(home);
+    for (const auto& [id, s] : built_) {
+        if (regionOf(id) != region || id == home) continue;
+        if (const Resident* r = s.resident(key)) {
+            w.resident = r;
+            w.at = id;
+            return w;
+        }
+    }
+    for (const auto& [id, s] : built_) {
+        if (regionOf(id) != region) continue;
+        for (const Migrant& m : s.leaving)
+            if (m.who.key == key) {
+                w.onRoad = true;
+                w.at = m.to;
+                return w;
+            }
+    }
+    return w;
+}
+
+bool Settlements::remembersHelp(SettlementId where, u64 source) const {
+    auto it = built_.find(where);
+    if (it == built_.end() || source == 0) return false;
+    return std::binary_search(it->second.helpers.begin(), it->second.helpers.end(), source);
+}
+
 bool Settlements::markFreed(SettlementId where) {
     auto it = built_.find(where);
     if (it == built_.end()) return false;
@@ -2246,6 +2420,8 @@ constexpr u32 MAX_JOURNAL     = (u32)JOURNAL_MAX;
 constexpr u32 MAX_WORKED      = 4096;
 constexpr u32 MAX_CARAVANS    = 64;
 constexpr u32 MAX_MIGRANTS    = 4096;
+/// Помогавших деревне — участников, а не жителей: десятка с запасом.
+constexpr u32 MAX_HELPERS     = 4096;
 } // namespace
 
 std::vector<SettlementId> Settlements::saved() const {
@@ -2389,6 +2565,9 @@ void Settlements::write(save::ByteWriter& w, const std::vector<SettlementId>& id
         // Принявшие дело погибшего (SETL-004).
         w.varU32((u32)d.heirs.size());
         for (const auto& [key, job] : d.heirs) { w.writeU64(key); w.writeU8((u8)job); }
+        // Кто помогал деревне (INTEG-003).
+        w.varU32((u32)d.helpers.size());
+        for (u64 h : d.helpers) w.writeU64(h);
     }
 }
 
@@ -2488,6 +2667,11 @@ bool Settlements::readMore(save::ByteReader& r) {
             if (!r.u64v(key) || !r.u8v(j) || j >= (u8)Profession::Count) return false;
             job = (Profession)j;
         }
+        if (!r.varU32v(m) || m > MAX_HELPERS) return false;
+        d.helpers.resize(m);
+        for (u64& h : d.helpers) if (!r.u64v(h)) return false;
+        std::sort(d.helpers.begin(), d.helpers.end());
+        d.helpers.erase(std::unique(d.helpers.begin(), d.helpers.end()), d.helpers.end());
         pending_[id] = std::move(d);
     }
     return true;

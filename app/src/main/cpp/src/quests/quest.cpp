@@ -172,6 +172,12 @@ GrantedRewards payReward(ecs::Registry& reg, u32 playerEntity, const Quest& q,
         if (got.gold > 0)
             home->take(items::ITEM_GOLD_COIN, (u32)std::min<u64>(got.gold, 0xFFFFFFFFull));
         home->touched = true;
+        // Дело для деревни сделано — она это помнит (INTEG-003; решение
+        // автора 2 ноября 2026): событие в журнале и участник в
+        // помогавших. Память — у поселения, а не факелы у колодца: те
+        // ставит и снимает кто угодно.
+        if (auto* all = reg.service<settlement::Settlements>())
+            all->helped(home->id, q.ownerId, q.id);
     }
     // Поручение о беде — ответ в журнал деревни (3.2.1, шаг 9): за
     // убитого ответили, дорогу очистили, звери притихли — угрозой это

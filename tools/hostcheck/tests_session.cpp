@@ -27,6 +27,7 @@
 #include "settlement/settlement.h"
 #include "world/features.h"
 #include "world/slice.h"
+#include "world/particles.h"
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -404,12 +405,18 @@ bool openInto(const save::SaveManager& mgr, const save::SaveSlot& sl, game::Worl
 }
 
 void runTicks(game::WorldSession& ws, player::Player& who, u64& tick, u32 n,
-              const player::PlayerCommand& c = {}) {
+              const player::PlayerCommand& c = {}, u32* edits = nullptr) {
     std::vector<game::TickParticipant> one(1);
     one[0].body = &who;
     one[0].command = c;
     game::TickReport rep;
-    for (u32 i = 0; i < n; ++i) ws.tick(tick++, TICK, one, rep);
+    for (u32 i = 0; i < n; ++i) {
+        ws.tick(tick++, TICK, one, rep);
+        // Правки мира — по отчёту такта: разлом и установка блока.
+        if (edits)
+            for (const game::Cue& q : rep.cues)
+                *edits += (q.kind == game::Cue::Kind::BlockBreak || q.kind == game::Cue::Kind::BlockPlace) ? 1u : 0u;
+    }
 }
 
 /// Живое, что в сохранение не идёт, — огонь и тела по видам: утечка в
@@ -524,13 +531,15 @@ void testSameSlotReloadIsFresh() {
     player::PlayerCommand place{};
     place.pitch = -1.3f;
     place.pressed = player::PRESS_PLACE;
+    u32 editsB = 0, editsC = 0;
     for (game::WorldSession* ws : { b.get(), c.get() }) {
         player::Player& h = ws == b.get() ? heroB : heroC;
         u64& t = ws == b.get() ? tickB : tickC;
-        runTicks(*ws, h, t, 150, dig);
-        runTicks(*ws, h, t, 140, walk);
-        runTicks(*ws, h, t, 1, place);
-        runTicks(*ws, h, t, 9);
+        u32* e = ws == b.get() ? &editsB : &editsC;
+        runTicks(*ws, h, t, 150, dig, e);
+        runTicks(*ws, h, t, 140, walk, e);
+        runTicks(*ws, h, t, 1, place, e);
+        runTicks(*ws, h, t, 9, {}, e);
     }
     {
         const std::string lb = liveCensus(*b), lc = liveCensus(*c);
@@ -541,7 +550,26 @@ void testSameSlotReloadIsFresh() {
               c->saveTo(mgr, slotC2, heroC) == save::SaveStatus::Ok,
           "B и C после тактов перезаписаны");
     const SavedWorld savedB2 = readBack(mgr, slotB2);
-    check(!differ(savedB, savedB2).empty(), "такты B изменили мир: сравнение не пустое");
+    // Такты B что-то сделали — и это легло в сохранение: время игры
+    // (метаданные) и часы мира (часть world) меняет любой такт, а
+    // участника и регионы — только поступки героя (шаги, сорванное,
+    // правки блоков). Голыми руками у ног он обламывает ветки с куста:
+    // разлом в отчёте такта, ветки — в сумке.
+    {
+        auto acted = [](const SavedWorld& w) {
+            std::vector<save::CatalogPart> out;
+            for (const save::CatalogPart& p : w.parts)
+                if (p.name.rfind("region_", 0) == 0 || p.name.rfind("participant_", 0) == 0) out.push_back(p);
+            return out;
+        };
+        const std::vector<save::CatalogPart> r0 = acted(savedB), r1 = acted(savedB2);
+        bool same = r0.size() == r1.size();
+        for (usize i = 0; same && i < r0.size(); ++i)
+            same = r0[i].name == r1[i].name && r0[i].body == r1[i].body;
+        std::snprintf(m, sizeof(m), "такты B сделали дело: разломов и установок в B %u, в C %u, "
+                      "участник и регионы в сохранении — другие", editsB, editsC);
+        check(editsB > 0 && editsB == editsC && !same, m);
+    }
     d = differ(savedB2, readBack(mgr, slotC2));
     std::snprintf(m, sizeof(m), "после 300 одинаковых тактов B и C — одно и то же%s%s",
                   d.empty() ? "" : ": ", d.c_str());
@@ -1000,7 +1028,7 @@ void testFirstStepsOncePerWorld() {
         // Первая цель выдаётся тактом, когда мир вокруг построен.
         u64 tick = 1;
         for (int i = 0; i < 600 && journal(a, hero) == 0; ++i) runTicks(a, hero, tick, 1);
-        check(journal(a, hero) == 1 && a.firstStepsDone_ && quests::firstStepsGiven(a.registry, hero.entity()),
+        check(journal(a, hero) == 1 && quests::firstStepsGiven(a.registry, hero.entity()),
               "первая цель выдана тактом и отмечена у участника");
         // Сдана: из журнала — в историю.
         if (auto* log = a.registry.get<quests::QuestLog>(hero.entity()); log && !log->activeQuests.empty()) {
@@ -1082,5 +1110,108 @@ void testPlacesDoNotOpenTreasures() {
             check(opened, "тело в кладе — клад открыт, добыча высыпалась ему");
         }
     }
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+// Первая цель — и участнику, вошедшему в мир позже (Р3; проверяющий перед
+// вливанием PR #220). Признак сеанса «всем выдана» ставился, как только
+// цель получили бывшие в такте тела, и второй участник, пришедший потом,
+// её уже не получал. Теперь такт спрашивает признак у каждого тела.
+// ------------------------------------------------------------
+void testFirstStepsForLateParticipant() {
+    group("сеанс мира: первая цель — и участнику, вошедшему позже (Р3)");
+    if (!jobs::gJobs.running()) jobs::gJobs.start(2);
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+    npc::npcRegistry();
+    char m[200];
+    {
+        game::WorldSession ws;
+        ws.build(0x1A7E5EEDull, 2);
+        player::Player host, guest;
+        ws.enter(host, 0);
+        check(settleAround(*ws.world, ws.playerSpawn), "мир достроен");
+        auto journal = [&](player::Player& who) {
+            const auto* log = ws.registry.get<quests::QuestLog>(who.entity());
+            return log ? log->activeQuests.size() : (usize)0;
+        };
+        std::vector<game::TickParticipant> one(1);
+        one[0].body = &host;
+        game::TickReport rep;
+        u64 tick = 1;
+        for (int i = 0; i < 600 && journal(host) == 0; ++i) ws.tick(tick++, TICK, one, rep);
+        check(journal(host) == 1 && quests::firstStepsGiven(ws.registry, host.entity()),
+              "хозяин получил первую цель");
+
+        // Второй участник входит в мир, когда хозяин уже при цели.
+        ws.enter(guest, 1);
+        std::vector<game::TickParticipant> two(2);
+        two[0].body = &host;
+        two[1].body = &guest;
+        for (int i = 0; i < 600 && journal(guest) == 0; ++i) ws.tick(tick++, TICK, two, rep);
+        for (int i = 0; i < 120; ++i) ws.tick(tick++, TICK, two, rep);
+        std::snprintf(m, sizeof(m), "вошедший позже получил первую цель: у хозяина %zu, у гостя %zu",
+                      journal(host), journal(guest));
+        check(journal(host) == 1 && journal(guest) == 1 &&
+                  quests::firstStepsGiven(ws.registry, guest.entity()), m);
+    }
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+// Звук и осколки такта — событиями отчёта (аудит AA-готовности, RC-01).
+//
+// Такт сеанса сам пускал звук и осколки, и мир без окна (проверки, soak)
+// их пускал тоже. Теперь удар, разлом и установка блока, сбор рукой и
+// рвущаяся паутина — события отчёта (game::Cue), а проигрывает их тот, у
+// кого есть окно (game::playCues: игра и ролик).
+// ------------------------------------------------------------
+void testTickCuesAreReported() {
+    group("сеанс мира: звук и осколки такта — событиями отчёта");
+    if (!jobs::gJobs.running()) jobs::gJobs.start(2);
+    {
+        SessionRig rig;
+        check(rig.build(), "арена построена");
+        if (rig.ok) {
+            game::WorldSession& ws = rig.ws;
+            // Под ногами — земля: голыми руками её берут.
+            ws.world->setVoxel(0, Arena::FLOOR, 0, world::DIRT);
+            player::Player hero;
+            hero.init(ws.registry, glm::vec3(0.5f, (f32)Arena::FLOOR + 1.05f, 0.5f));
+            std::vector<game::TickParticipant> who(1);
+            who[0].body = &hero;
+            game::TickReport rep;
+            rig.run(who, 30, rep);   // встал на землю
+
+            who[0].command.pitch = -1.5f;   // в землю у ног
+            who[0].command.held = player::HOLD_BREAK;
+            game::TickReport all;
+            u32 hits = 0, breaks = 0;
+            for (int i = 0; i < 240 && breaks == 0; ++i) {
+                rig.run(who, 1, rep);
+                for (const game::Cue& c : rep.cues) {
+                    all.cues.push_back(c);
+                    hits += c.kind == game::Cue::Kind::BlockHit;
+                    breaks += c.kind == game::Cue::Kind::BlockBreak && c.block == world::DIRT;
+                }
+            }
+            char m[160];
+            std::snprintf(m, sizeof(m), "удары и разлом — в отчёте такта: ударов %u, разломов %u", hits, breaks);
+            check(hits > 0 && breaks == 1, m);
+            // Осколки разлома высыпает тот, у кого окно, — по отчёту. Пул
+            // — с чистого листа: без кадров осколки прежних проверок не
+            // гаснут, и полный пул затирал бы живых, не прибавляя счёта.
+            // Сам такт осколков не пускает: за такты их не прибавилось.
+            world::particles().reset();
+            rig.run(who, 1, rep);
+            const usize before = world::particles().liveCount();
+            check(before == 0, "сам такт осколков не высыпает");
+            game::playCues(all);
+            check(world::particles().liveCount() > before, "проигранный отчёт высыпает осколки");
+        }
+    }
+    world::particles().reset();
     jobs::gJobs.stop();
 }

@@ -69,8 +69,9 @@ struct Situation {
 /// Сколько последних суток считается «недавно» для угрозы и движения.
 constexpr u64 SITUATION_RECENT_DAYS = 10;
 
-/// Ситуация поселения на его время (simulatedTo). terrain — для логова
-/// по соседству; nullptr — логово не учитывается.
+/// Ситуация поселения на его время (simulatedTo). terrain — не nullptr:
+/// учитывать логово по соседству (Settlement::lairs, из базы); nullptr —
+/// логово не учитывается.
 Situation situationOf(const Settlement& s, const world::TerrainGenerator* terrain);
 
 /// Ответили ли на беду с ключом `key` (EventType::Answered, ROADMAP

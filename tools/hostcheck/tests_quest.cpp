@@ -35,10 +35,11 @@ void testTurnInLightsTheVillage() {
     world::ChunkManager wd(SEED, 2);
 
     world::VillageSite site{};
+    i32 siteSx = 0, siteSz = 0;
     for (i32 sz = -3; sz <= 3 && !site.exists; ++sz)
         for (i32 sx = -3; sx <= 3 && !site.exists; ++sx) {
             const auto v = world::villageAt(sx, sz, SEED, &wd.generator());
-            if (v.exists) site = v;
+            if (v.exists) { site = v; siteSx = sx; siteSz = sz; }
         }
     check(site.exists, "деревня в мире нашлась");
     if (!site.exists) { jobs::gJobs.stop(); return; }
@@ -47,6 +48,12 @@ void testTurnInLightsTheVillage() {
     check(world::villageDeeds(wd, site) == 0, "до сдачи факелов нет");
 
     ecs::Registry reg;
+    // Поселение этой деревни: помощь помнит оно (INTEG-003).
+    settlement::Settlements towns;
+    reg.setService(&towns);
+    settlement::Settlement* town = towns.at(wd.generator(), siteSx, siteSz, SEED);
+    check(town != nullptr, "поселение деревни построено");
+    if (!town) { reg.setService<settlement::Settlements>(nullptr); jobs::gJobs.stop(); return; }
 
     const ecs::Entity player = reg.create();
     reg.add(player, ecs::Transform{ glm::vec3((f32)site.center.x,
@@ -58,11 +65,18 @@ void testTurnInLightsTheVillage() {
     reg.add(player, factions::Reputation{});
     reg.add(player, quests::QuestLog{});
 
-    // Раздатчик стоит у колодца — то есть в этой деревне.
+    // Раздатчик стоит у колодца — то есть в этой деревне, и он её житель.
     const ecs::Entity giver = reg.create();
     reg.add(giver, ecs::Transform{ glm::vec3((f32)site.center.x + 1.f,
                                              (f32)site.center.y,
                                              (f32)site.center.z + 1.f) });
+    {
+        npc::NpcTag gt;
+        gt.id = npc::NPC_QUEST_GIVER;
+        gt.home = town->id;
+        gt.persistKey = town->residents.empty() ? 1 : town->residents.front().key;
+        reg.add(giver, gt);
+    }
 
     quests::Quest q{};
     q.id = quests::nextQuestId();
@@ -93,47 +107,72 @@ void testTurnInLightsTheVillage() {
           "задание сдано");
     check(after == 1, "и деревня отметила это факелом");
 
-    // ---- Житель здоровается иначе ----
+    // ---- Помощь помнит поселение, а не факелы (INTEG-003) ----
     //
-    // Факелы видно глазами, но последствие должно ещё и называться
-    // словами. Сравниваются две деревни: эта — с факелом, и любая
-    // другая — нетронутая. Сравнение с самим собой «до и после» не
-    // годится: реестр диалогов один, и если бы приветствие не
-    // зависело от деревни вовсе, такая проверка этого не заметила
-    // бы.
+    // Решение автора 2 ноября 2026: сдача пишет событие Helped в журнал
+    // деревни и запоминает участника в помогавших; факелы у колодца —
+    // вид следа, памятью они не служат.
+    const u64 me = reg.stableId(player);
+    check(towns.remembersHelp(town->id, me), "деревня помнит помощь сдавшего");
+    {
+        bool logged = false;
+        for (const settlement::Event& e : town->journal)
+            logged = logged || (e.type == settlement::EventType::Helped && e.source == me);
+        check(logged, "и в её журнале — событие «деревне помогли»");
+    }
+
+    // ---- Житель здоровается иначе — тому, кто помогал (Р3) ----
+    //
+    // Сравниваются два участника у одного и того же жителя: помогавший и
+    // чужой. Сравнение с самим собой «до и после» не годится: реестр
+    // диалогов один, и если бы приветствие не зависело от помощи вовсе,
+    // такая проверка этого не заметила бы.
     {
         const ecs::Entity villager = reg.create();
         reg.add(villager, ecs::Transform{ glm::vec3((f32)site.center.x + 2.f,
                                                     (f32)site.center.y,
                                                     (f32)site.center.z) });
-        npc::NpcTag tag; tag.id = npc::NPC_VILLAGER; tag.persistKey = 7;
+        npc::NpcTag tag; tag.id = npc::NPC_VILLAGER; tag.persistKey = 7; tag.home = town->id;
         reg.add(villager, tag);
         reg.add(villager, npc::NpcAI{});
         reg.add(player, npc::ActiveDialogue{});
+        // Чужой: такой же участник, деревне не помогал.
+        const ecs::Entity other = reg.create();
+        reg.add(other, ecs::Transform{ glm::vec3((f32)site.center.x, (f32)site.center.y,
+                                                 (f32)site.center.z) });
+        reg.add(other, items::Inventory{});
+        reg.add(other, factions::Reputation{});
+        reg.add(other, quests::QuestLog{});
+        reg.add(other, npc::ActiveDialogue{});
 
         const char* root = npc::npcRegistry().get(npc::NPC_VILLAGER).dialogueRoot;
-
-        auto greeting = [&](const glm::vec3& where) {
-            reg.get<ecs::Transform>(villager)->position = where;
-            npc::startDialogue(reg, wd, (u32)player, (u32)villager, root);
-            auto* d = reg.get<npc::ActiveDialogue>(player);
+        auto greeting = [&](ecs::Entity who) {
+            npc::startDialogue(reg, wd, (u32)who, (u32)villager, root);
+            auto* d = reg.get<npc::ActiveDialogue>(who);
             if (!d) return std::string();
             auto* n = d->findNode(d->currentNodeId);
             return n ? n->text : std::string();
         };
 
-        const std::string helped = greeting(
-            glm::vec3((f32)site.center.x + 2.f, (f32)site.center.y,
-                      (f32)site.center.z));
-        const std::string stranger = greeting(
-            glm::vec3((f32)site.center.x + 4000.f, (f32)site.center.y,
-                      (f32)site.center.z + 4000.f));
-
-        std::snprintf(m, sizeof(m), "в своей деревне: «%s»", helped.c_str());
+        const std::string helped = greeting(player);
+        const std::string stranger = greeting(other);
+        std::snprintf(m, sizeof(m), "помогавшему: «%s», чужому: «%s»", helped.c_str(), stranger.c_str());
         check(true, m);
         check(!helped.empty() && !stranger.empty(), "оба приветствия не пусты");
-        check(helped != stranger,
-              "житель деревни, которой помогали, здоровается иначе");
+        check(helped != stranger, "житель деревни здоровается иначе с тем, кто ей помогал");
+
+        // Факел у колодца, поставленный не сдачей, памяти не даёт...
+        for (u32 i = 0; i < world::VILLAGE_DEED_SPOTS; ++i) world::lightVillageDeed(wd, site);
+        check(greeting(other) == stranger, "факелы у колодца чужому памяти не дают");
+        // ...а снятые факелы её не стирают.
+        for (u32 i = 0; i < world::VILLAGE_DEED_SPOTS; ++i) {
+            const glm::ivec3 col = world::villageDeedSpot(site, i);
+            for (i32 dy = -4; dy <= 4; ++dy)
+                if (wd.getVoxel(col.x, site.center.y + dy, col.z) == world::TORCH)
+                    wd.setVoxel(col.x, site.center.y + dy, col.z, world::AIR);
+        }
+        check(world::villageDeeds(wd, site) == 0 && greeting(player) == helped,
+              "снятые факелы память о помощи не стирают");
     }
 
     // А сдача задания раздатчику, стоящему в чистом поле, деревню
@@ -157,10 +196,11 @@ void testTurnInLightsTheVillage() {
         dlg.active = true;
         npc::applyChoice(reg, wd, dlg, done);
 
-        check(world::villageDeeds(wd, site) == after,
+        check(world::villageDeeds(wd, site) == 0,
               "сдача вдали от деревни её факелов не прибавляет");
     }
 
+    reg.setService<settlement::Settlements>(nullptr);
     jobs::gJobs.stop();
 }
 
@@ -330,29 +370,36 @@ void testFirstStepsGiveAGoal() {
     // на `true`, вызов оставляла — и грубая проверка на имя функции
     // её пропускала.
     //
-    // Сброс признака (`= false`: новый мир — новый участник, makeWorld)
-    // — не выдача, его пропускаем; любое другое присваивание обязано
-    // брать итог выдачи. Выдача — каждому участнику с телом (Р3): признак
-    // сеанса — «всем выдана» (allGiven), а он копится из итогов выдачи.
+    // Выдача — каждому участнику с телом (Р3), и тому, кто вошёл в мир
+    // позже: такт спрашивает признак у каждого тела и зовёт выдачу, а
+    // признак «выдана» ставит сама выдача — после того, как задание легло
+    // в журнал (story.cpp), а не такт. Признак сеанса — выключатель
+    // ролика: такт его не ставит (сброс `= false` — не выдача).
     {
         const std::string src = readSource("app/src/main/cpp/src/game/world_session.cpp");
-        if (!src.empty()) {
-            usize sets = 0, byAll = 0;
+        const std::string st = readSource("app/src/main/cpp/src/quests/story.cpp");
+        if (!src.empty() && !st.empty()) {
+            const usize given = src.find("quests::firstStepsGiven(registry, t.body->entity())");
+            const usize offer = given == std::string::npos ? std::string::npos
+                : src.find("quests::offerFirstSteps(registry, *world, t.body->entity(), ip);", given);
+            check(given != std::string::npos && offer != std::string::npos && offer - given < 400,
+                  "игровой цикл спрашивает о первой цели каждое тело");
+            const usize fn = st.find("ecs::Entity offerFirstSteps(");
+            const usize add = fn == std::string::npos ? std::string::npos
+                : st.find("if (!log->addActive(qe)) { reg.destroy(qe); return {}; }", fn);
+            const usize mark = add == std::string::npos ? std::string::npos
+                : st.find("if (sp) sp->firstSteps = true;", add);
+            const usize next = fn == std::string::npos ? std::string::npos : st.find("\n}\n", fn);
+            check(add != std::string::npos && mark != std::string::npos && mark < next,
+                  "и признак «выдана» ставит ИМЕННО выдача — когда задание легло в журнал");
+            usize sets = 0;
             for (usize at = src.find("firstStepsDone_ ="); at != std::string::npos;
                  at = src.find("firstStepsDone_ =", at + 1)) {
                 const usize rhs = src.find_first_not_of(" \t\n", at + 17);
                 if (rhs != std::string::npos && src.compare(rhs, 6, "false;") == 0) continue;
                 ++sets;
-                byAll += rhs != std::string::npos && src.compare(rhs, 8, "allGiven") == 0;
             }
-            const usize given = src.find("const bool given = quests::offerFirstSteps(");
-            const usize valid = given == std::string::npos ? std::string::npos : src.find(".valid();", given);
-            check(sets > 0, "игровой цикл помнит о первой цели");
-            check(sets > 0 && byAll == sets &&
-                      src.find("allGiven = allGiven && given;") != std::string::npos,
-                  "и признак выставляется ИМЕННО по итогу выдачи");
-            check(given != std::string::npos && valid != std::string::npos && valid - given < 160,
-                  "то есть по тому, выдалось ли задание на самом деле");
+            check(sets == 0, "признак сеанса — выключатель ролика, такт его не ставит");
         }
     }
 
@@ -1323,6 +1370,62 @@ void testTrade() {
         town->put(items::ITEM_GOLD_COIN, coins);
     }
 
+    // Продаётся выбранная ячейка, цена — по износу (аудит AA-готовности,
+    // INTEG-006; решение автора 2 ноября 2026). Прежде уходила первая
+    // такая вещь с пояса — новая, хотя нажали на изношенную в сумке, — и
+    // по цене новой.
+    {
+        const u16 PICK = items::ITEM_STONE_PICKAXE;
+        auto* counter = reg.get<trade::TradeInventory>(trader);
+        if (counter && !counter->find(PICK)) {
+            trade::TradeEntry e;
+            e.itemId = PICK;
+            e.basePrice = 40;
+            e.fromStock = false;   // своя стоимость, не по складу
+            counter->entries.push_back(e);
+        }
+        const u16 maxD = items::items().get(PICK).maxDurability;
+        check(maxD > 0, "кирка изнашивается");
+        items::ItemStack fresh{};
+        fresh.itemId = PICK;
+        fresh.count = 1;
+        items::ItemStack worn = fresh;
+        worn.wear = (u16)(maxD * 3 / 4);   // четверть прочности
+        // Пустые ячейки пояса и сумки: в начальных стоит снаряжение героя.
+        u32 belt = trade::ANY_SLOT, bag = trade::ANY_SLOT;
+        for (u32 i = 0; i < items::INV_HOTBAR_SLOTS && belt == trade::ANY_SLOT; ++i)
+            if (pinv->at(items::INV_HOTBAR_OFFSET + i).empty()) belt = items::INV_HOTBAR_OFFSET + i;
+        for (u32 i = 0; i < items::INV_MAIN_SLOTS && bag == trade::ANY_SLOT; ++i)
+            if (pinv->at(items::INV_MAIN_OFFSET + i).empty()) bag = items::INV_MAIN_OFFSET + i;
+        check(belt != trade::ANY_SLOT && bag != trade::ANY_SLOT &&
+                  pinv->putStack(belt, fresh).added == 1 && pinv->putStack(bag, worn).added == 1,
+              "новая кирка — на поясе, изношенная — в сумке");
+        if (belt == trade::ANY_SLOT || bag == trade::ANY_SLOT) return;
+        const trade::Quote qNew  = trade::quoteSell(reg, player, trader, PICK, 1, belt);
+        const trade::Quote qWorn = trade::quoteSell(reg, player, trader, PICK, 1, bag);
+        char pm[200];
+        std::snprintf(pm, sizeof(pm), "цена новой кирки %u, изношенной на три четверти %u "
+                      "(доля прочности %.3f, по износу %u; ответ %d/%d)",
+                      qNew.unitPrice, qWorn.unitPrice, worn.durabilityFrac(),
+                      trade::wornPrice(qNew.unitPrice, worn.durabilityFrac()), (int)qNew.result,
+                      (int)qWorn.result);
+        check(qNew.result == trade::TradeResult::Ok && qWorn.result == trade::TradeResult::Ok &&
+                  qWorn.unitPrice < qNew.unitPrice && qWorn.unitPrice >= 1 &&
+                  qWorn.unitPrice == trade::wornPrice(qNew.unitPrice, worn.durabilityFrac()), pm);
+        const u64 before = pwal->gold;
+        check(trade::sell(reg, player, trader, PICK, 1, bag) == trade::TradeResult::Ok &&
+                  pinv->at(bag).empty() && pinv->at(belt).itemId == PICK && pinv->at(belt).wear == 0 &&
+                  pwal->gold == before + qWorn.total,
+              "ушла выбранная изношенная из сумки, новая на поясе осталась; заплачено по износу");
+        check(trade::sell(reg, player, trader, PICK, 1, bag) == trade::TradeResult::NotEnoughItems,
+              "пустую ячейку не продать — даже если такая вещь есть на поясе");
+        items::ItemStack broken = fresh;
+        broken.wear = maxD;
+        check(trade::wornPrice(qNew.unitPrice, broken.durabilityFrac()) == 1 && trade::wornPrice(0, 0.f) == 0,
+              "сломанное — почти даром, но не бесплатно");
+        pinv->removeFromSlot(belt, 1);
+    }
+
     // Проданное переживает сохранение: оно — склад тронутого поселения.
     {
         const u32 breadNow = town->stockOf(BREAD);
@@ -2034,7 +2137,8 @@ void testTradeRefusalIsVisibleAndDead() {
     sys.onAction = [&](const player::ScreenAction& a) {
         if (a.kind != player::ScreenActionKind::TradeSell) return;
         ++sellCalls;
-        trade::sell(reg, pl.entity(), trader, a.item, a.count);
+        trade::sell(reg, pl.entity(), trader, a.item, a.count,
+                    a.dst >= 0 ? (u32)a.dst : trade::ANY_SLOT);
     };
 
     const ui::Rect body = sys.layout().menuBelowTabs();

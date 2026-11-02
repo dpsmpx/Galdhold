@@ -194,6 +194,7 @@ void WorldSession::tick(u64 tick, f32 dt, std::vector<TickParticipant>& who, Tic
     ecs::rememberPositions(registry);
 
     out.participants.assign(who.size(), ParticipantReport{});
+    out.cues.clear();
     for (usize i = 0; i < who.size(); ++i)
         if (who[i].body) out.participants[i].who = who[i].body->entity();
 
@@ -237,7 +238,7 @@ void WorldSession::tick(u64 tick, f32 dt, std::vector<TickParticipant>& who, Tic
     // Тело каждого живёт каждый такт — с командой или с пустой
     // (ARCH-001): открытый экран — не остановка физики и смерти.
     for (usize i = 0; i < who.size(); ++i)
-        if (who[i].body) stepBody(*who[i].body, who[i].command, dt, out.participants[i]);
+        if (who[i].body) stepBody(*who[i].body, who[i].command, dt, out.participants[i], out.cues);
 
     // Действия из экранов — тем же тактом, в том числе пока экран
     // открыт: он для того и открыт.
@@ -254,7 +255,7 @@ void WorldSession::tick(u64 tick, f32 dt, std::vector<TickParticipant>& who, Tic
 }
 
 void WorldSession::stepBody(player::Player& p, const player::PlayerCommand& c, f32 dt,
-                            ParticipantReport& rep) {
+                            ParticipantReport& rep, std::vector<Cue>& cues) {
     spatialHash.ensureFresh(registry);
 
     // Пока чанк под участником не сгенерирован, мир о нём ничего не
@@ -321,7 +322,9 @@ void WorldSession::stepBody(player::Player& p, const player::PlayerCommand& c, f
             const glm::vec3 d = p.aimDir();
             const glm::vec3 target = p.controller.state().position +
                                      glm::vec3(0.f, 1.3f, 0.f) + d * 2.f;
-            audio::events().blockPlace(blockId, target);
+            Cue cue{ Cue::Kind::BlockPlace, blockId, false };
+            cue.at = target;
+            cues.push_back(cue);
         }
     }
 
@@ -337,9 +340,8 @@ void WorldSession::stepBody(player::Player& p, const player::PlayerCommand& c, f
     const player::MineEvents& me = rep.mine;
     const glm::vec3 at = glm::vec3(me.block) + glm::vec3(0.5f);
     if (me.broke) {
-        audio::events().blockBreak(me.blockType, at);
-        // Щепки цвета самого блока.
-        world::blockBreakBurst(me.block, me.blockType);
+        // Звук разлома и щепки цвета самого блока — представлению.
+        cues.push_back({ Cue::Kind::BlockBreak, me.blockType, true, me.block, glm::ivec3(0), at });
         // Разобрана постройка деревни на глазах у жителей — ответ, как
         // на удар (NPC-008; решение автора 1 ноября 2026). Только блок,
         // поставленный миром: после разбора правка в клетке осталась —
@@ -349,18 +351,17 @@ void WorldSession::stepBody(player::Player& p, const player::PlayerCommand& c, f
         if (!me.branch && !me.cut && worldDelta.blockModAt(me.block.x, me.block.y, me.block.z, now))
             npc::answerVandalism(*world, registry, p.entity(), me.block, me.blockType);
     } else if (me.hit) {
-        audio::events().hitBlock(me.blockType, at);
-        world::blockChipBurst(me.block, me.blockType, me.face);
+        cues.push_back({ Cue::Kind::BlockHit, me.blockType, true, me.block, me.face, at });
     } else if (me.refused) {
-        // Удар пришёлся, но взять нечем: стук, а слово — у интерфейса.
-        audio::events().hitBlock(me.blockType, at);
+        // Удар пришёлся, но взять нечем: стук без крошки, а слово — у
+        // интерфейса.
+        cues.push_back({ Cue::Kind::BlockHit, me.blockType, false, me.block, me.face, at });
     }
     // Сорвано рукой (Player::tryInteract): шорох листвы с надломом
     // стебля (ROADMAP 3.3.8) и горсть листочков там, где росло (3.4.14).
-    if (const player::Player::Gathered g = p.takeGathered(); g.any) {
-        audio::events().gather(g.at);
-        world::blockBreakBurst(glm::ivec3(glm::floor(g.at)), world::LEAVES);
-    }
+    if (const player::Player::Gathered g = p.takeGathered(); g.any)
+        cues.push_back({ Cue::Kind::Gather, world::LEAVES, true, glm::ivec3(glm::floor(g.at)),
+                         glm::ivec3(0), g.at });
 }
 
 void WorldSession::tickAround(f32 dt, std::vector<TickParticipant>& who, TickReport& out) {
@@ -459,10 +460,9 @@ void WorldSession::tickAround(f32 dt, std::vector<TickParticipant>& who, TickRep
     // сорванная рукой — тот же шум; твари рядом идут на звук.
     webTears_.clear();
     hazards::tearWebs(*world, participants_, webTears_);
-    for (const hazards::WebTear& t : webTears_) {
-        audio::events().blockBreak(world::PROP_COBWEB, t.at);
-        world::blockBreakBurst(glm::ivec3(glm::floor(t.at)), world::PROP_COBWEB);
-    }
+    for (const hazards::WebTear& t : webTears_)
+        out.cues.push_back({ Cue::Kind::BlockBreak, world::PROP_COBWEB, true,
+                             glm::ivec3(glm::floor(t.at)), glm::ivec3(0), t.at });
     for (TickParticipant& t : who)
         if (t.body && t.body->webTorn) {
             webTears_.push_back({ t.body->webTornAt, t.body->entity() });
@@ -511,29 +511,49 @@ void WorldSession::tickAround(f32 dt, std::vector<TickParticipant>& who, TickRep
             map::explore(registry, p.entity, *world, p.position);
         }
 
-        // Первая цель — каждому участнику с телом (Р3). Выдаётся здесь, а
-        // не при рождении: цель ищется В МИРЕ, а мир вокруг участника к
-        // первому кадру ещё не готов. Проверяется на той же полусекундной
-        // доле, что и «дошёл ли» — чаще незачем. Выданная участнику раньше
-        // — в этом процессе или до перезапуска (признак в сохранении,
-        // INTEG-008) — второй раз не выдаётся; firstStepsDone_ — память
-        // сеанса «всем уже выдана».
-        if (!firstStepsDone_) {
-            bool allGiven = true, anyBody = false;
+        // Первая цель — каждому участнику с телом (Р3), и тому, кто вошёл
+        // в мир позже. Выдаётся здесь, а не при рождении: цель ищется В
+        // МИРЕ, а мир вокруг участника к первому кадру ещё не готов.
+        // Проверяется на той же полусекундной доле, что и «дошёл ли» —
+        // чаще незачем. Выданная участнику раньше — в этом процессе или до
+        // перезапуска — второй раз не выдаётся: признак у самого участника
+        // и едет в сохранении (StoryProgress::firstSteps, INTEG-008), его
+        // ставит выдача. firstStepsDone_ — выключатель сеанса: у ролика
+        // первой цели нет.
+        if (!firstStepsDone_)
             for (const TickParticipant& t : who) {
-                if (!t.body) continue;
-                anyBody = true;
-                if (quests::firstStepsGiven(registry, t.body->entity())) continue;
+                if (!t.body || quests::firstStepsGiven(registry, t.body->entity())) continue;
                 const glm::vec3 p = t.body->controller.state().position;
                 const glm::ivec3 ip{ (i32)p.x, (i32)p.y, (i32)p.z };
-                const bool given = quests::offerFirstSteps(registry, *world, t.body->entity(), ip).valid();
-                allGiven = allGiven && given;
+                quests::offerFirstSteps(registry, *world, t.body->entity(), ip);
             }
-            firstStepsDone_ = allGiven && anyBody;
-        }
     }
 
     lap(dbg::SimProgressMs);
+}
+
+void playCues(const TickReport& report) {
+    for (const Cue& c : report.cues) {
+        switch (c.kind) {
+            case Cue::Kind::BlockPlace:
+                audio::events().blockPlace(c.block, c.at);
+                break;
+            case Cue::Kind::BlockBreak:
+                audio::events().blockBreak(c.block, c.at);
+                if (c.burst) world::blockBreakBurst(c.cell, c.block);
+                break;
+            case Cue::Kind::BlockHit:
+                audio::events().hitBlock(c.block, c.at);
+                if (c.burst) world::blockChipBurst(c.cell, c.block, c.face);
+                break;
+            case Cue::Kind::Gather:
+                // Сорвано рукой: шорох листвы с надломом стебля (ROADMAP
+                // 3.3.8) и горсть листочков там, где росло (3.4.14).
+                audio::events().gather(c.at);
+                if (c.burst) world::blockBreakBurst(c.cell, world::LEAVES);
+                break;
+        }
+    }
 }
 
 } // namespace game
