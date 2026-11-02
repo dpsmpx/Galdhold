@@ -27,6 +27,7 @@
 #include "settlement/settlement.h"
 #include "world/features.h"
 #include "world/slice.h"
+#include "world/particles.h"
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -1144,5 +1145,55 @@ void testFirstStepsForLateParticipant() {
         check(journal(host) == 1 && journal(guest) == 1 &&
                   quests::firstStepsGiven(ws.registry, guest.entity()), m);
     }
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+// Звук и осколки такта — событиями отчёта (аудит AA-готовности, RC-01).
+//
+// Такт сеанса сам пускал звук и осколки, и мир без окна (проверки, soak)
+// их пускал тоже. Теперь удар, разлом и установка блока, сбор рукой и
+// рвущаяся паутина — события отчёта (game::Cue), а проигрывает их тот, у
+// кого есть окно (game::playCues: игра и ролик).
+// ------------------------------------------------------------
+void testTickCuesAreReported() {
+    group("сеанс мира: звук и осколки такта — событиями отчёта");
+    if (!jobs::gJobs.running()) jobs::gJobs.start(2);
+    {
+        SessionRig rig;
+        check(rig.build(), "арена построена");
+        if (rig.ok) {
+            game::WorldSession& ws = rig.ws;
+            // Под ногами — земля: голыми руками её берут.
+            ws.world->setVoxel(0, Arena::FLOOR, 0, world::DIRT);
+            player::Player hero;
+            hero.init(ws.registry, glm::vec3(0.5f, (f32)Arena::FLOOR + 1.05f, 0.5f));
+            std::vector<game::TickParticipant> who(1);
+            who[0].body = &hero;
+            game::TickReport rep;
+            rig.run(who, 30, rep);   // встал на землю
+
+            who[0].command.pitch = -1.5f;   // в землю у ног
+            who[0].command.held = player::HOLD_BREAK;
+            game::TickReport all;
+            u32 hits = 0, breaks = 0;
+            for (int i = 0; i < 240 && breaks == 0; ++i) {
+                rig.run(who, 1, rep);
+                for (const game::Cue& c : rep.cues) {
+                    all.cues.push_back(c);
+                    hits += c.kind == game::Cue::Kind::BlockHit;
+                    breaks += c.kind == game::Cue::Kind::BlockBreak && c.block == world::DIRT;
+                }
+            }
+            char m[160];
+            std::snprintf(m, sizeof(m), "удары и разлом — в отчёте такта: ударов %u, разломов %u", hits, breaks);
+            check(hits > 0 && breaks == 1, m);
+            // Осколки разлома высыпает тот, у кого окно, — по отчёту.
+            const usize before = world::particles().liveCount();
+            game::playCues(all);
+            check(world::particles().liveCount() > before, "проигранный отчёт высыпает осколки");
+        }
+    }
+    world::particles().reset();
     jobs::gJobs.stop();
 }

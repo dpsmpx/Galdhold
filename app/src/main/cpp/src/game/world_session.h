@@ -87,11 +87,36 @@ struct ParticipantReport {
     std::vector<quests::LostQuest>      questsLost;
 };
 
+/// Что такт дал услышать и увидеть (аудит AA-готовности, RC-01): звук и
+/// осколки — представлению, а не миру. Такт их не пускает, а пишет в
+/// отчёт; игра (Engine::simTick) и ролик проигрывают их после такта
+/// (game::playCues), а мир без окна — проверки, soak — не пускает вовсе.
+struct Cue {
+    enum class Kind : u8 {
+        BlockPlace,   ///< поставлен блок
+        BlockBreak,   ///< добыт блок (и порвана паутина): звук и щепки
+        BlockHit,     ///< удар по блоку: стук и крошка (без крошки — нечем взять)
+        Gather,       ///< сорвано рукой: шорох и листочки
+    };
+    Kind       kind  = Kind::BlockHit;
+    u16        block = 0;          ///< какой блок — звук и цвет осколков
+    bool       burst = true;       ///< с осколками
+    glm::ivec3 cell{ 0 };          ///< клетка блока
+    glm::ivec3 face{ 0 };          ///< грань удара (BlockHit)
+    glm::vec3  at{ 0.f };          ///< откуда слышно
+};
+
 struct TickReport {
     /// По участнику — в порядке TickParticipant.
     std::vector<ParticipantReport> participants;
     bool                           dayChanged = false;
+    /// Звук и осколки этого такта — по порядку, как случились.
+    std::vector<Cue>               cues;
 };
+
+/// Проиграть звук и осколки отчёта такта: звук — audio::events(), осколки
+/// — world::particles(). Зовут те, у кого есть окно: игра и ролик.
+void playCues(const TickReport& report);
 
 class WorldSession {
 public:
@@ -200,7 +225,7 @@ private:
     /// Тело участника и его команда: движение и бой, предмет из пояса,
     /// установка блока, добыча.
     void stepBody(player::Player& p, const player::PlayerCommand& c, f32 dt,
-                  ParticipantReport& rep);
+                  ParticipantReport& rep, std::vector<Cue>& cues);
     /// Мир вокруг участников: твари, жители, ловушки, тайники,
     /// подбор, бой, огонь, развитие, задания.
     void tickAround(f32 dt, std::vector<TickParticipant>& who, TickReport& out);

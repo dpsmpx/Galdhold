@@ -846,10 +846,14 @@ void testInteractionsSoundTheirOwn() {
     }
 
     // Сорванное растение звучит своим, из места, где росло (сеанс мира:
-    // такт отдаёт сорванное представлению, game/world_session.cpp).
+    // такт отдаёт сорванное отчётом — game::Cue::Kind::Gather, — а
+    // проигрывает его game::playCues, game/world_session.cpp).
     const std::string mainSrc = readSource("app/src/main/cpp/src/game/world_session.cpp");
-    check(mainSrc.find("audio::events().gather(g.at)") != std::string::npos &&
-              mainSrc.find("audio::events().blockBreak(world::LEAVES, g.at)") == std::string::npos,
+    const usize gatherCue = mainSrc.find("case Cue::Kind::Gather:");
+    check(mainSrc.find("cues.push_back({ Cue::Kind::Gather, world::LEAVES") != std::string::npos &&
+              gatherCue != std::string::npos &&
+              mainSrc.find("audio::events().gather(c.at);", gatherCue) != std::string::npos &&
+              mainSrc.find("audio::events().blockBreak(world::LEAVES") == std::string::npos,
           "сорванное растение — шорох и надлом стебля, а не разбитый блок");
 
     audio::events().setEngine(nullptr);

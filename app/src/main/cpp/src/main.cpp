@@ -3157,6 +3157,8 @@ struct Engine final : platform::App {
 
         // Мир — одним конвейером с проверками (game::WorldSession).
         session_->tick(tick, dt, tickWho_, tickReport_);
+        // Звук и осколки такта — у того, у кого есть окно (RC-01).
+        game::playCues(tickReport_);
         reportTick(tickReport_);
 
         // Нажатие достаётся одному такту: на медленном кадре их

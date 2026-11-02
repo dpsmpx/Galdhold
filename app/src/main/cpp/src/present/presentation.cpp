@@ -229,6 +229,8 @@ void Presentation::tick(u64 tick, f32 dt) {
     // Такт мира — тот же, что у мира игрока: тело героя, его добыча и
     // установка, действия экранов, затем мир вокруг участников.
     session_.tick(tick, dt, who_, report_);
+    // Звук и осколки такта — ролику: у него окно (RC-01).
+    game::playCues(report_);
 
     // Факел встал или пропал — рендеру пересобрать светильники.
     const game::ParticipantReport& r = report_.participants[0];
