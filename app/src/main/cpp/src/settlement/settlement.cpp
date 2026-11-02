@@ -1972,6 +1972,38 @@ bool Settlements::helped(SettlementId where, u64 source, u64 questId) {
     return true;
 }
 
+Settlements::Whereabouts Settlements::whereabouts(SettlementId home, u64 key) const {
+    Whereabouts w;
+    if (key == 0) return w;
+    // Дома — прежде всего.
+    if (auto it = built_.find(home); it != built_.end())
+        if (const Resident* r = it->second.resident(key)) {
+            w.resident = r;
+            w.at = home;
+            return w;
+        }
+    // Ушёл: у соседа по региону или на дороге к нему.
+    const RegionId region = regionOf(home);
+    for (const auto& [id, s] : built_) {
+        if (regionOf(id) != region || id == home) continue;
+        if (const Resident* r = s.resident(key)) {
+            w.resident = r;
+            w.at = id;
+            return w;
+        }
+    }
+    for (const auto& [id, s] : built_) {
+        if (regionOf(id) != region) continue;
+        for (const Migrant& m : s.leaving)
+            if (m.who.key == key) {
+                w.onRoad = true;
+                w.at = m.to;
+                return w;
+            }
+    }
+    return w;
+}
+
 bool Settlements::remembersHelp(SettlementId where, u64 source) const {
     auto it = built_.find(where);
     if (it == built_.end() || source == 0) return false;

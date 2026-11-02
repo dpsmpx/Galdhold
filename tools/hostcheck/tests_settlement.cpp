@@ -7598,3 +7598,160 @@ void testErrandsToVillagers() {
     (void)rcv;
     jobs::gJobs.stop();
 }
+
+// ------------------------------------------------------------
+// Поручение идёт за переехавшим жителем (INTEG-002, б)
+// ------------------------------------------------------------
+//
+// Решение автора 2 ноября 2026: получатель «доставь» или работник
+// «защити», ушедший к соседям, не погиб — пока он в пути, задание ждёт,
+// пришёл — цель задания у его нового дома (у «защити» — у места его
+// ремесла там), и сдаётся «доставь» ему и там. Проваливается задание
+// только настоящей смертью.
+void testErrandFollowsMovedResident() {
+    group("поручение идёт за переехавшим жителем: в пути — ждёт, у соседей — цель там (INTEG-002, б)");
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+    mobs::mobRegistry();
+    char m[240];
+
+    constexpr u64 SEED = 0x2A0D;
+    jobs::gJobs.start(2);
+    world::ChunkManager wd(SEED, 2);
+    settlement::Settlements store;
+    store.setTime(10.5 * (f64)world::DayCycle::DAY_LENGTH_SEC);
+    settlement::Settlement* from = nullptr;
+    for (i32 r = 0; r < 8 && !from; ++r)
+        for (i32 a = -r; a <= r && !from; ++a)
+            for (i32 b = -r; b <= r && !from; ++b) {
+                if (std::max(std::abs(a), std::abs(b)) != r) continue;
+                settlement::Settlement* s = store.at(wd.generator(), a, b, SEED);
+                if (s && !s->links.empty() && s->residents.size() > 3) from = s;
+            }
+    settlement::Settlement* to = from ? store.find(from->links.front().to) : nullptr;
+    check(from && to && settlement::regionOf(from->id) == settlement::regionOf(to->id),
+          "поселение с соседом своего региона нашлось");
+    if (!from || !to) { jobs::gJobs.stop(); return; }
+
+    ecs::Registry reg;
+    reg.setService(&store);
+    const glm::vec3 far{ (f32)from->site.center.x + 400.5f, (f32)from->site.center.y + 1.f,
+                         (f32)from->site.center.z + 0.5f };
+    player::Player pl;
+    pl.init(reg, far);
+    const ecs::Entity p = pl.entity();
+    auto* log = reg.get<quests::QuestLog>(p);
+    auto* inv = reg.get<items::Inventory>(p);
+    check(log && inv, "у игрока журнал и сумка");
+    if (!log || !inv) { jobs::gJobs.stop(); return; }
+    const sim::ParticipantView me{ p, far, {} };
+
+    // Житель из `from`: для «защити» — с местом ремесла, для «доставь» —
+    // любой, кроме того.
+    u64 workerKey = 0, recvKey = 0;
+    for (const settlement::Resident& r : from->residents) {
+        if (!r.alive || r.job == settlement::Profession::Elder) continue;
+        const settlement::ProfessionDef& d = settlement::professions().get(r.job);
+        if (workerKey == 0 && d.site != settlement::SiteKind::None && from->siteOf(d.site)) workerKey = r.key;
+        else if (recvKey == 0) recvKey = r.key;
+    }
+    check(workerKey != 0 && recvKey != 0, "получатель и работник с местом ремесла нашлись");
+    if (workerKey == 0 || recvKey == 0) { jobs::gJobs.stop(); return; }
+
+    u16 food = items::ITEM_NONE;
+    for (u16 id = 1; id < items::ITEM_COUNT && food == items::ITEM_NONE; ++id)
+        if (items::items().isFood(id)) food = id;
+    auto errand = [&](quests::QuestType type, u64 key, u32 id) {
+        const settlement::Resident* r = from->resident(key);
+        quests::Quest q;
+        q.id = id;
+        q.state = quests::QuestState::Active;
+        q.tmpl.type = type;
+        q.tmpl.requiredCount = type == quests::QuestType::Deliver ? 1 : 30;
+        q.tmpl.targetItemId = type == quests::QuestType::Deliver ? food : items::ITEM_NONE;
+        q.ownerId = reg.stableId(p);
+        q.villageId = from->id;
+        q.partnerKey = key;
+        q.partnerJob = (u8)r->job;
+        const settlement::Site* site = from->siteOf(settlement::professions().get(r->job).site);
+        q.tmpl.targetLocation = glm::ivec3(glm::floor(type == quests::QuestType::Deliver || !site
+                                                          ? r->home : site->at));
+        const ecs::Entity e = reg.create();
+        reg.add(e, q);
+        log->activeQuests.push_back(e);
+        return e;
+    };
+    const ecs::Entity dq = errand(quests::QuestType::Deliver, recvKey, 0xE4201u);
+    const ecs::Entity fq = errand(quests::QuestType::Defend, workerKey, 0xE4202u);
+    const glm::ivec3 dWas = reg.get<quests::Quest>(dq)->tmpl.targetLocation;
+    const glm::ivec3 fWas = reg.get<quests::Quest>(fq)->tmpl.targetLocation;
+    auto active = [&](ecs::Entity e) {
+        const quests::Quest* q = reg.alive(e) ? reg.get<quests::Quest>(e) : nullptr;
+        return q && q->state == quests::QuestState::Active;
+    };
+
+    // Ушли: из residents — в leaving, как уходит переселенец.
+    auto leave = [&](u64 key) {
+        for (usize k = 0; k < from->residents.size(); ++k)
+            if (from->residents[k].key == key) {
+                settlement::Migrant mg;
+                mg.who = from->residents[k];
+                mg.to = to->id;
+                mg.arrives = 11;
+                from->leaving.push_back(mg);
+                from->departed.insert(std::lower_bound(from->departed.begin(), from->departed.end(), key), key);
+                from->residents.erase(from->residents.begin() + (std::ptrdiff_t)k);
+                return;
+            }
+    };
+    leave(recvKey);
+    leave(workerKey);
+    std::vector<quests::LostQuest> lost;
+    quests::tickErrands(reg, wd, me, sim::one(me), 0.1f, &lost);
+    check(lost.empty() && active(dq) && active(fq) &&
+          reg.get<quests::Quest>(dq)->tmpl.targetLocation == dWas &&
+          reg.get<quests::Quest>(fq)->tmpl.targetLocation == fWas,
+          "в пути к соседям — задания ждут: не провалены, цель прежняя");
+
+    // Пришли: у соседа, дом — у его колодца; там же — место ремесла.
+    auto arrive = [&](u64 key, const glm::vec3& home) {
+        for (usize k = 0; k < from->leaving.size(); ++k)
+            if (from->leaving[k].who.key == key) {
+                settlement::Resident r = from->leaving[k].who;
+                r.home = home;
+                to->residents.push_back(r);
+                from->leaving.erase(from->leaving.begin() + (std::ptrdiff_t)k);
+                return;
+            }
+    };
+    const glm::vec3 newHome = glm::vec3(to->site.center) + glm::vec3(3.5f, 1.f, 2.5f);
+    arrive(recvKey, newHome);
+    arrive(workerKey, newHome + glm::vec3(2.f, 0.f, 0.f));
+    quests::tickErrands(reg, wd, me, sim::one(me), 0.1f, &lost);
+    const settlement::Resident* moved = to->resident(workerKey);
+    const settlement::Site* newSite =
+        moved ? to->siteOf(settlement::professions().get(moved->job).site) : nullptr;
+    const glm::ivec3 fWant = glm::ivec3(glm::floor(newSite ? newSite->at : moved ? moved->home : glm::vec3(0.f)));
+    const quests::Quest* d = active(dq) ? reg.get<quests::Quest>(dq) : nullptr;
+    const quests::Quest* f = active(fq) ? reg.get<quests::Quest>(fq) : nullptr;
+    std::snprintf(m, sizeof(m), "у соседей — цель там: «доставь» (%d,%d) у дома, «защити» (%d,%d) у %s",
+                  d ? d->tmpl.targetLocation.x : 0, d ? d->tmpl.targetLocation.z : 0,
+                  f ? f->tmpl.targetLocation.x : 0, f ? f->tmpl.targetLocation.z : 0,
+                  newSite ? "места ремесла" : "дома");
+    check(lost.empty() && d && f && d->tmpl.targetLocation == glm::ivec3(glm::floor(newHome)) &&
+          f->tmpl.targetLocation == fWant && f->defendStage == quests::DEFEND_WAITING &&
+          d->villageId == from->id, m);
+
+    // Сдаётся получателю и у соседей: он тот же человек, ключ — прежний.
+    inv->addItem(food, 1);
+    check(d && quests::turnsInWith(*d, ecs::keyedStableId(content::STABLE_NPC, recvKey), inv),
+          "«доставь» сдаётся переехавшему получателю");
+
+    // Умер у соседей — вот теперь провал.
+    if (settlement::Resident* r = to->resident(recvKey)) r->alive = false;
+    quests::tickErrands(reg, wd, me, sim::one(me), 0.1f, &lost);
+    check(!active(dq) && active(fq) && lost.size() == 1 && lost[0].why == quests::LostWhy::PartnerDied,
+          "получатель умер у соседей — «доставь» провалено, «защити» — нет");
+    jobs::gJobs.stop();
+}

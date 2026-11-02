@@ -123,9 +123,50 @@ bool tickErrands(ecs::Registry& reg, world::ChunkManager& world,
         if (!deliver && q->tmpl.type != QuestType::Defend) continue;
 
         // Житель умер — дела к нему больше нет. Живость — у поселения:
-        // сущности может не быть, а смерть записана.
+        // сущности может не быть, а смерть записана. Ушёл к соседям — не
+        // умер (INTEG-002, б; решение автора 2 ноября 2026): поручение идёт
+        // за ним — место дела переезжает к его новому дому, а пока он в
+        // пути, задание ждёт.
         const settlement::Settlement* home = settlements ? settlements->find(q->villageId) : nullptr;
-        const settlement::Resident* r = home ? home->resident(q->partnerKey) : nullptr;
+        const settlement::Resident* r = nullptr;
+        if (home) {
+            const settlement::Settlements::Whereabouts w = settlements->whereabouts(q->villageId, q->partnerKey);
+            if (w.onRoad) {
+                // В пути — ждём; бой у прежнего места — не в счёт.
+                if (!deliver && q->defendStage != DEFEND_WAITING) {
+                    q->defendStage = DEFEND_WAITING;
+                    q->defendTimer = 0.f;
+                    q->progress = 0;
+                    releaseWorker(reg, residentEntity(reg, q->partnerKey));
+                    changed = true;
+                }
+                continue;
+            }
+            r = w.resident;
+            if (r && w.at != q->villageId) {
+                // «Доставь» — к его новому дому; «защити» — к месту его
+                // ремесла у новой деревни (своего места там нет — к дому).
+                glm::vec3 place = r->home;
+                const settlement::Settlement* now = settlements->find(w.at);
+                const settlement::SiteKind kind = settlement::professions().get(r->job).site;
+                if (!deliver && now && kind != settlement::SiteKind::None)
+                    if (const settlement::Site* site = now->siteOf(kind)) place = site->at;
+                const glm::ivec3 at{ (i32)std::floor(place.x), (i32)std::floor(place.y),
+                                     (i32)std::floor(place.z) };
+                if (q->tmpl.targetLocation != at) {
+                    q->tmpl.targetLocation = at;
+                    if (!deliver) {
+                        // Бой у прежнего места не досчитывается у нового.
+                        q->defendStage = DEFEND_WAITING;
+                        q->defendTimer = 0.f;
+                        q->progress = 0;
+                        releaseWorker(reg, residentEntity(reg, q->partnerKey));
+                    }
+                    changed = true;
+                    LOGI("Errand: житель задания %u переехал — дело идёт за ним", q->id);
+                }
+            }
+        }
         const ecs::Entity worker = deliver ? ecs::Entity{} : residentEntity(reg, q->partnerKey);
         const ecs::Health* hp = worker.valid() ? reg.get<ecs::Health>(worker) : nullptr;
         if ((home && (!r || !r->alive)) || (hp && hp->current <= 0.f)) {
