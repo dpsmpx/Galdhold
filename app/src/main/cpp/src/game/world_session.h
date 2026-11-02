@@ -105,7 +105,9 @@ struct TickReport {
 
 /// Проиграть звук и осколки отчёта такта: звук — audio::events(), осколки
 /// — world::particles(). Зовут те, у кого есть окно: игра и ролик.
-void playCues(const TickReport& report);
+/// `listener` — устойчивый номер участника у этого окна: чужие личные
+/// звуки (world::Cue::who) он не слышит; 0 — слышно всё (ролик).
+void playCues(const TickReport& report, u64 listener = 0);
 
 class WorldSession {
 public:

@@ -540,8 +540,9 @@ void WorldSession::tickAround(f32 dt, std::vector<TickParticipant>& who, TickRep
     lap(dbg::SimProgressMs);
 }
 
-void playCues(const TickReport& report) {
-    for (const Cue& c : report.cues) world::playCue(c);
+void playCues(const TickReport& report, u64 listener) {
+    for (const Cue& c : report.cues)
+        if (world::heardBy(c, listener)) world::playCue(c);
 }
 
 } // namespace game

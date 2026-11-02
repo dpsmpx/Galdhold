@@ -386,6 +386,42 @@ void testEveryAudioEventIsFired() {
     check(silent == 0, "ни одно не осталось без вызова");
     if (silent) std::printf("       первое без вызова: %s (всего %zu)\n",
                             firstBad.c_str(), silent);
+
+    // Звук систем такта — событием (world/cues.h, RC-01): все события
+    // звука зовёт одно проигрывание (world::playCue), и проверка выше там
+    // их и находит. Поэтому ещё — каждое значение world::Sound кто-то
+    // отдаёт: система, переставшая отдавать свой звук, иначе замолчала бы
+    // незаметно.
+    {
+        const std::string hdr2 = readSource("app/src/main/cpp/src/world/cues.h");
+        std::vector<std::string> sounds;
+        const usize from = hdr2.find("enum class Sound : u8 {");
+        const usize to = from == std::string::npos ? std::string::npos : hdr2.find("};", from);
+        for (usize q = from; from != std::string::npos && q < to;) {
+            const usize nl = hdr2.find('\n', q);
+            std::string line = hdr2.substr(q, (nl == std::string::npos ? to : nl) - q);
+            q = nl == std::string::npos ? to : nl + 1;
+            const usize a = line.find_first_not_of(' ');
+            if (a == std::string::npos || !std::isupper((unsigned char)line[a])) continue;
+            usize b = a;
+            while (b < line.size() && (std::isalnum((unsigned char)line[b]) || line[b] == '_')) ++b;
+            if (b < line.size() && line[b] == ',') sounds.push_back(line.substr(a, b - a));
+        }
+        std::string game;
+        collectSources("app/src/main/cpp/src", { "audio_events.h", "audio_events.cpp", "cues.h", "cues.cpp" }, game);
+        usize mute = 0;
+        std::string firstMute;
+        for (const auto& n : sounds) {
+            if (game.find("Sound::" + n + ")") != std::string::npos ||
+                game.find("Sound::" + n + ",") != std::string::npos) continue;
+            ++mute;
+            if (firstMute.empty()) firstMute = n;
+        }
+        char sm[200];
+        std::snprintf(sm, sizeof(sm), "каждый звук такта (world::Sound, %zu) кто-то отдаёт%s%s", sounds.size(),
+                      mute ? " — молчит: " : "", firstMute.c_str());
+        check(sounds.size() >= 25 && mute == 0, sm);
+    }
 }
 
 // ------------------------------------------------------------

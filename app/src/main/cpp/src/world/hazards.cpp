@@ -446,7 +446,7 @@ f32 tickTraps(ecs::Registry& reg, ecs::Entity victim,
         // дорогой, игрок должен вспомнить, где наступил.
         t->armed = false;
         t->rearm = 6.f;
-        world::sound(reg, world::Sound::PlayerHurt);
+        world::soundFor(reg, reg.stableId(victim), world::Sound::PlayerHurt);
     }
     return dealt;
 }

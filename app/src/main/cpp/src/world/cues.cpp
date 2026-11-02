@@ -54,6 +54,40 @@ void sound(ecs::Registry* reg, Sound s, const glm::vec3& at, f32 value, u32 extr
     cue(reg, soundCue(s, at, value, extra, block));
 }
 
+namespace {
+
+Cue brokeCue(const glm::ivec3& cell, u16 block, const glm::vec3& at) {
+    Cue c;
+    c.kind  = Cue::Kind::BlockBreak;
+    c.block = block;
+    c.burst = true;
+    c.cell  = cell;
+    c.at    = at;
+    return c;
+}
+
+} // namespace
+
+void broke(ecs::Registry& reg, const glm::ivec3& cell, u16 block, const glm::vec3& at) {
+    cue(reg, brokeCue(cell, block, at));
+}
+
+void broke(ecs::Registry* reg, const glm::ivec3& cell, u16 block, const glm::vec3& at) {
+    cue(reg, brokeCue(cell, block, at));
+}
+
+void soundFor(ecs::Registry& reg, u64 who, Sound s) {
+    Cue c = soundCue(s, glm::vec3(0.f), 0.f, 0, 0);
+    c.who = who;
+    cue(reg, c);
+}
+
+void soundFor(ecs::Registry* reg, u64 who, Sound s) {
+    Cue c = soundCue(s, glm::vec3(0.f), 0.f, 0, 0);
+    c.who = who;
+    cue(reg, c);
+}
+
 void burst(ecs::Registry& reg, const Burst& b) {
     if (b.count > 0) cue(reg, burstCue(b));
 }

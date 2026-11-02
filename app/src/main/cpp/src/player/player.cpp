@@ -220,6 +220,8 @@ void Player::setActiveHotbar(u8 idx) {
     inv->activeHotbar = idx;
 }
 
+u64 Player::selfId() const { return reg_ ? reg_->stableId(entity_) : 0; }
+
 items::UseResult Player::useItem(world::ChunkManager& world, u32 slotIndex) {
     if (!reg_) return items::UseResult::Failed;
 
@@ -245,8 +247,8 @@ items::UseResult Player::useItem(world::ChunkManager& world, u32 slotIndex) {
     // с пояса, кнопкой «Предмет» (ROADMAP 3.3.8).
     if (res == items::UseResult::Consumed) {
         const items::ItemCategory c = items::items().get(itemId).category;
-        if (c == items::ItemCategory::Food)        world::sound(reg_, world::Sound::Eat);
-        else if (c == items::ItemCategory::Potion) world::sound(reg_, world::Sound::Drink);
+        if (c == items::ItemCategory::Food)        world::soundFor(reg_, selfId(), world::Sound::Eat);
+        else if (c == items::ItemCategory::Potion) world::soundFor(reg_, selfId(), world::Sound::Drink);
     }
 
     if (auto* eq = reg_->get<combat::EquippedWeapon>(entity_)) equipped = *eq;
@@ -345,10 +347,10 @@ void Player::tryInteract(ecs::Registry& reg, world::ChunkManager& world) {
         const auto st = crafting::stationOfBlock(look_.block.blockType);
         if (st != crafting::StationType::None) {
             pendingUse_ = { UseKind::Craft, (u8)st };
-            world::sound(reg_, world::Sound::UiClick);
+            world::soundFor(reg_, selfId(), world::Sound::UiClick);
         } else if (look_.block.blockType == world::ENCHANT_ALTAR) {
             pendingUse_ = { UseKind::Altar, 0 };
-            world::sound(reg_, world::Sound::UiClick);
+            world::soundFor(reg_, selfId(), world::Sound::UiClick);
         }
     }
     if (with != InteractWith::Being) return;
@@ -366,12 +368,12 @@ void Player::tryInteract(ecs::Registry& reg, world::ChunkManager& world) {
             ai->stateTime = 0.f;
         }
         // Phase 14: звук открытия диалога (используем UI-click).
-        world::sound(reg_, world::Sound::UiClick);
+        world::soundFor(reg_, selfId(), world::Sound::UiClick);
     } else {
         // Отказ тоже надо услышать. Житель, который не станет
         // говорить с врагом деревни, иначе неотличим от промаха
         // пальцем: экран не меняется, звука нет.
-        world::sound(reg_, world::Sound::UiError);
+        world::soundFor(reg_, selfId(), world::Sound::UiError);
     }
 }
 
@@ -659,9 +661,7 @@ void Player::updateImpl(world::ChunkManager& world,
         // приняли удар и ушли из-под ног. Осколки её цвета и звук
         // слома — иначе игрок провалился бы сквозь крону молча.
         if (st.brokeBlock != 0) {
-            world::burst(reg_, world::blockBreakBurstOf(st.brokeCell, st.brokeBlock));
-            world::sound(reg_, world::Sound::BlockBreak, glm::vec3(st.brokeCell) + glm::vec3(0.5f), 0.f, 0,
-                         st.brokeBlock);
+            world::broke(reg_, st.brokeCell, st.brokeBlock, glm::vec3(st.brokeCell) + glm::vec3(0.5f));
         }
     }
 
@@ -1058,9 +1058,9 @@ void Player::updateImpl(world::ChunkManager& world,
             const u8 stack = (u8)std::max(0, rs->stack);
             if (abNow->resonanceAwoken && !woke) {
                 if (full && !finisherFullSeen_ && abNow->has(progression::ABILITY_FINISHER))
-                    world::sound(reg_, world::Sound::ResonanceReady);
+                    world::soundFor(reg_, selfId(), world::Sound::ResonanceReady);
                 else if (stack > resonanceStackSeen_)
-                    world::sound(reg_, world::Sound::ResonanceStep);
+                    world::soundFor(reg_, selfId(), world::Sound::ResonanceStep);
             }
             resonanceStackSeen_ = stack;
             finisherFullSeen_ = full;
@@ -1082,7 +1082,7 @@ void Player::updateImpl(world::ChunkManager& world,
             prog->pendingLevelUps = 0;
 
             // Phase 14: звук level-up.
-            world::sound(reg_, world::Sound::LevelUp);
+            world::soundFor(reg_, selfId(), world::Sound::LevelUp);
         }
     }
 
@@ -1601,7 +1601,7 @@ void Player::noticeWell(world::ChunkManager& world) {
         rp->point = spot;
         rp->set   = true;
         newRespawnPoint = true;
-        world::sound(reg_, world::Sound::UiClick);
+        world::soundFor(reg_, selfId(), world::Sound::UiClick);
     };
 
     // Полевой колодец у точки появления — тем же правилом: подошёл —
@@ -1645,7 +1645,7 @@ void Player::noticeLair(world::ChunkManager& world) {
     if (l.kind == world::LairKind::None) return;
 
     enteredLair = true;
-    world::sound(reg_, world::Sound::UiClick);
+    world::soundFor(reg_, selfId(), world::Sound::UiClick);
 }
 
 void Player::tickBreath(f32 dt) {

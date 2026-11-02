@@ -7977,8 +7977,11 @@ void testTroubleStaysOpenWhileQuestLives() {
 
     // Гибель старосты — тоже беда; на неё ответили, и видна первая:
     // поручения о ней больше нет — деревня просит снова.
-    store.answer(live->id, 0x99,
-                 settlement::eventId(SEED, live->id, settlement::EventType::ResidentKilled, day, elder), 0);
+    {
+        const settlement::EventId elderDeath =
+            settlement::eventId(SEED, live->id, settlement::EventType::ResidentKilled, day, elder);
+        store.answer(live->id, 0x99, elderDeath, elderDeath);   // как сдача (quests::payReward)
+    }
     check(asksAbout(other, trouble), "поручение ушло — беда снова открыта, и о ней просят снова");
 }
 

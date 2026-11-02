@@ -267,8 +267,9 @@ f32 applyDamage(ecs::Registry& reg, ecs::Entity target, const DamageInstance& dm
     if (final > 0.f) {
         const bool isPlayer = reg.has<ecs::PlayerTag>(target);
         if (isPlayer) {
-            if (killed) world::sound(reg, world::Sound::PlayerDeath);
-            else if (!incoming.followUp) world::sound(reg, world::Sound::PlayerHurt);
+            const u64 me = reg.stableId(target);
+            if (killed) world::soundFor(reg, me, world::Sound::PlayerDeath);
+            else if (!incoming.followUp) world::soundFor(reg, me, world::Sound::PlayerHurt);
         } else if (reg.has<mobs::MobTag>(target)) {
             if (auto* tf = reg.get<ecs::Transform>(target)) {
                 if (killed) world::sound(reg, world::Sound::MobDeath, tf->position);

@@ -268,7 +268,7 @@ void updatePickups(world::ChunkManager& world,
                 if (amount == 0) { toRemove.push_back(e); continue; }
                 wal->receive(amount);
                 // Монеты — в кошелёк: звенят монетой, а не предметом.
-                world::sound(reg, world::Sound::PickupCoin);
+                world::soundFor(reg, reg.stableId(playerEntity), world::Sound::PickupCoin);
                 if (picked) picked->push_back({ ITEM_GOLD_COIN, (u32)std::min<u64>(amount, 0xFFFFFFFFu),
                                                 playerEntity });
                 toRemove.push_back(e);
@@ -292,7 +292,7 @@ void updatePickups(world::ChunkManager& world,
                                         pickedId, (i32)res.added);
             // Звук подбора: событие было написано, но не проигрывалось
             // нигде — предметы подбирались беззвучно.
-            world::sound(reg, world::Sound::PickupItem);
+            world::soundFor(reg, reg.stableId(playerEntity), world::Sound::PickupItem);
             if (picked) picked->push_back({ pickedId, (u32)res.added, playerEntity });
         }
     }

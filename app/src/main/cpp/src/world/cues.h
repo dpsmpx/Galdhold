@@ -78,6 +78,10 @@ struct Cue {
     f32        value = 0.f;        ///< сила (Land)
     u32        extra = 0;          ///< номер: шаг, тип урона, форма
     Burst      puff{};             ///< россыпь (Kind::Burst)
+    /// Чьё событие: устойчивый номер участника, которому оно — личный звук
+    /// без места (щелчок, еда, своя рана, подбор, ступень Резонанса); 0 —
+    /// общее, его слышит всякий рядом (Р3: участников может быть много).
+    u64        who   = 0;
 };
 
 /// Куда такт сеанса пишет события: сервис реестра на время такта.
@@ -94,6 +98,14 @@ void sound(ecs::Registry& reg, Sound s, const glm::vec3& at = glm::vec3(0.f), f3
 /// Россыпь такта (Kind::Burst); пустая (count == 0) — не событие.
 void burst(ecs::Registry& reg, const Burst& b);
 
+/// Блок разбит: звук и щепки — одним событием (Cue::Kind::BlockBreak).
+void broke(ecs::Registry& reg, const glm::ivec3& cell, u16 block, const glm::vec3& at);
+void broke(ecs::Registry* reg, const glm::ivec3& cell, u16 block, const glm::vec3& at);
+
+/// Личный звук участника `who` (устойчивый номер): его слышит только он.
+void soundFor(ecs::Registry& reg, u64 who, Sound s);
+void soundFor(ecs::Registry* reg, u64 who, Sound s);
+
 /// То же по указателю на реестр: нет реестра (тело без мира) — сразу.
 void cue(ecs::Registry* reg, const Cue& c);
 void sound(ecs::Registry* reg, Sound s, const glm::vec3& at = glm::vec3(0.f), f32 value = 0.f,
@@ -102,5 +114,7 @@ void burst(ecs::Registry* reg, const Burst& b);
 
 /// Проиграть событие: звук — audio::events(), осколки — world::particles().
 void playCue(const Cue& c);
+/// Слышит ли его участник `listener` (0 — все): личное — только свой.
+inline bool heardBy(const Cue& c, u64 listener) { return c.who == 0 || listener == 0 || c.who == listener; }
 
 } // namespace world

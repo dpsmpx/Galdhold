@@ -378,11 +378,11 @@ void tickBossFight(ecs::Registry& reg, sim::Participants who, ecs::Entity e, Mob
             dmg.sourceEntity = (u32)e;
             dmg.targetEntity = (u32)pv.entity;
             dmg.sourceName   = "Rockfall";
-            if (combat::applyDamage(reg, pv.entity, dmg) > 0.f) world::sound(reg, world::Sound::PlayerHurt);
+            if (combat::applyDamage(reg, pv.entity, dmg) > 0.f)
+                world::soundFor(reg, reg.stableId(pv.entity), world::Sound::PlayerHurt);
         }
         const glm::ivec3 cell{ (i32)std::floor(r.at.x), (i32)std::floor(r.at.y), (i32)std::floor(r.at.z) };
-        world::burst(reg, world::blockBreakBurstOf(cell, world::STONE));
-        world::sound(reg, world::Sound::BlockBreak, r.at, 0.f, 0, world::STONE);
+        world::broke(reg, cell, world::STONE, r.at);
     }
 
     // Обвал — из свода зала подземелья (bf.layout): во дворе замка и в
