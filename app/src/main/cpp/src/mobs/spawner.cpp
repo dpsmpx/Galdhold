@@ -19,6 +19,7 @@
 #include "../world/dungeon.h"
 #include "../world/particles.h"
 #include "../world/slice.h"
+#include "../world/cues.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -852,7 +853,7 @@ void Spawner::raiseBossHelpers(world::ChunkManager& world, ecs::Registry& reg, u
             const glm::vec3 pos{ (f32)x + 0.5f, (f32)y, (f32)z + 0.5f };
             const u64 who64 = sim::mix64(key ^ ((u64)(k + 1) << 52));
             if (spawnMob(world, reg, bf->helperMob, pos, content::creatureIdentity(worldSeed, who64)).valid()) {
-                world::blockBreakBurst({ x, y, z }, world::GRAVEL);
+                world::burst(reg, world::blockBreakBurstOf({ x, y, z }, world::GRAVEL));
                 ++raised;
                 ++mobCount_;
             }

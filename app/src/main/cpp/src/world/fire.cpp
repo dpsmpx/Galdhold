@@ -14,6 +14,7 @@
 #include "../ecs/components.h"
 #include "../sim/keyed_random.h"
 #include "../content/random_streams.h"
+#include "cues.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -40,7 +41,7 @@ bool isWater(u16 block) {
     return block != UNKNOWN && blocks().get(block).isLiquid() && block != LAVA;
 }
 
-void steamPuff(const glm::vec3& at) {
+void steamPuff(ecs::Registry& reg, const glm::vec3& at) {
     Burst b;
     b.origin  = at;
     b.dir     = glm::vec3(0.f, 1.f, 0.f);
@@ -51,7 +52,7 @@ void steamPuff(const glm::vec3& at) {
     b.life    = 0.8f;
     b.gravity = -2.5f;
     b.color   = STEAM;
-    particles().emit(b);
+    burst(reg, b);   // событием такта (RC-01)
 }
 
 } // namespace
@@ -215,7 +216,7 @@ bool FireField::ignite(ChunkManager& world, const glm::ivec3& base,
     return true;
 }
 
-void FireField::emitFlame(const glm::vec3& at, const glm::vec3& up, f32 size) {
+void FireField::emitFlame(ecs::Registry& reg, const glm::vec3& at, const glm::vec3& up, f32 size) {
     Burst b;
     b.origin  = at;
     b.dir     = up;
@@ -227,7 +228,7 @@ void FireField::emitFlame(const glm::vec3& at, const glm::vec3& up, f32 size) {
     b.gravity = -3.5f;   // пламя поднимается, а не падает
     b.color   = FLAME_CORE;
     b.color2  = FLAME_EDGE;
-    particles().emit(b);
+    burst(reg, b);   // событием такта (RC-01)
 }
 
 void FireField::update(ChunkManager& world, ecs::Registry& reg, f32 rain, f32 dt) {
@@ -288,7 +289,7 @@ void FireField::update(ChunkManager& world, ecs::Registry& reg, f32 rain, f32 dt
             const glm::vec3 at = face + off + n * 0.05f;
             // Пламя на стене лижет её вверх, на полу — просто вверх.
             const glm::vec3 up = glm::normalize(glm::vec3(0.f, 1.f, 0.f) + n * 0.35f);
-            emitFlame(at, up, 0.10f + frand() * 0.05f);
+            emitFlame(reg, at, up, 0.10f + frand() * 0.05f);
             // Горючее дымит.
             if (s.fuel && frand() < 0.12f) {
                 Burst b;
@@ -301,7 +302,7 @@ void FireField::update(ChunkManager& world, ecs::Registry& reg, f32 rain, f32 dt
                 b.life    = 1.2f;
                 b.gravity = -1.6f;
                 b.color   = SMOKE;
-                particles().emit(b);
+                burst(reg, b);   // событием такта (RC-01)
             }
         }
 
@@ -316,7 +317,7 @@ void FireField::update(ChunkManager& world, ecs::Registry& reg, f32 rain, f32 dt
 
             // Вода, пролитая в огонь, его гасит.
             if (isWater(world.getVoxel(s.cell.x, s.cell.y, s.cell.z))) {
-                steamPuff(face);
+                steamPuff(reg, face);
                 s.alive = false;
                 continue;
             }
@@ -421,7 +422,7 @@ void FireField::burnBodies(ChunkManager& world, ecs::Registry& reg, f32 dt) {
         if (isWater(at)) {
             se->burnTime = 0.f;
             se->burnDps = 0.f;
-            steamPuff(mid);
+            steamPuff(reg, mid);
             continue;
         }
 
@@ -436,7 +437,7 @@ void FireField::burnBodies(ChunkManager& world, ecs::Registry& reg, f32 dt) {
                 glm::vec3((frand() * 2.f - 1.f) * half.x,
                           frand() * half.y * 2.f,
                           (frand() * 2.f - 1.f) * half.z);
-            emitFlame(at3, glm::vec3(0.f, 1.f, 0.f), 0.08f + frand() * 0.05f);
+            emitFlame(reg, at3, glm::vec3(0.f, 1.f, 0.f), 0.08f + frand() * 0.05f);
         }
         glows_.push_back({ mid, 0.5f, 6.f });
     }

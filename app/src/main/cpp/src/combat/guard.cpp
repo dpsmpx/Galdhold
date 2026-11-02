@@ -9,7 +9,7 @@
 #include "../ecs/components.h"
 #include "../progression/progression.h"
 #include "../progression/resource_regen.h"
-#include "../audio/audio_events.h"
+#include "../world/cues.h"
 #include <algorithm>
 #include <cmath>
 
@@ -115,7 +115,7 @@ GuardResult resolveGuard(ecs::Registry& reg,
         g->flash     = 1.f;
         stun(reg, target, GUARD_BREAK_STUN);
         spawnHitFx(reg, fxAt, 0xFF6040FF, 0.30f, 1.3f, 0.28f);
-        audio::events().guardBreak(ttf->position);
+        world::sound(reg, world::Sound::GuardBreak, ttf->position);
         return GuardResult::Broken;
     };
     // Бросок не отбить и не принять: ни парированием, ни блоком.
@@ -140,14 +140,14 @@ GuardResult resolveGuard(ecs::Registry& reg,
         // свет Резонанса стягивается к защитнику.
         if (auto* res = reg.get<ResonanceState>(target)) {
             res->onParry(progression::derivedOf(reg, target).resonanceGainMult);
-            spawnConvergingTraces(fxAt, 1.6f, 0.30f, 12, RESONANCE_TRACE_COLOR,
+            spawnConvergingTraces(&reg, fxAt, 1.6f, 0.30f, 12, RESONANCE_TRACE_COLOR,
                                   RESONANCE_TRACE_COLOR2);
         }
 
         g->pending = GuardResult::Parried;
         g->flash   = 1.f;
         spawnHitFx(reg, fxAt, 0xFFF0A0FF, 0.35f, 1.5f, 0.30f);
-        audio::events().parry(ttf->position);
+        world::sound(reg, world::Sound::Parry, ttf->position);
         return GuardResult::Parried;
     }
 
@@ -161,7 +161,7 @@ GuardResult resolveGuard(ecs::Registry& reg,
     g->pending = GuardResult::Blocked;
     g->flash   = std::max(g->flash, 0.6f);
     spawnHitFx(reg, fxAt, 0xC0D0E0FF, 0.25f, 0.9f, 0.20f);
-    audio::events().guardHit(ttf->position);
+    world::sound(reg, world::Sound::GuardHit, ttf->position);
     return GuardResult::Blocked;
 }
 

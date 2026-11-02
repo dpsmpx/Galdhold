@@ -195,6 +195,14 @@ void WorldSession::tick(u64 tick, f32 dt, std::vector<TickParticipant>& who, Tic
 
     out.participants.assign(who.size(), ParticipantReport{});
     out.cues.clear();
+    // Звук и осколки систем такта — в отчёт, а не в звук (RC-01): на
+    // время такта события ложатся сюда (world::cue).
+    world::CueSink sink{ &out.cues };
+    registry.setService<world::CueSink>(&sink);
+    struct Unset {
+        ecs::Registry& r;
+        ~Unset() { r.setService<world::CueSink>(nullptr); }
+    } unset{ registry };
     for (usize i = 0; i < who.size(); ++i)
         if (who[i].body) out.participants[i].who = who[i].body->entity();
 
@@ -532,28 +540,9 @@ void WorldSession::tickAround(f32 dt, std::vector<TickParticipant>& who, TickRep
     lap(dbg::SimProgressMs);
 }
 
-void playCues(const TickReport& report) {
-    for (const Cue& c : report.cues) {
-        switch (c.kind) {
-            case Cue::Kind::BlockPlace:
-                audio::events().blockPlace(c.block, c.at);
-                break;
-            case Cue::Kind::BlockBreak:
-                audio::events().blockBreak(c.block, c.at);
-                if (c.burst) world::blockBreakBurst(c.cell, c.block);
-                break;
-            case Cue::Kind::BlockHit:
-                audio::events().hitBlock(c.block, c.at);
-                if (c.burst) world::blockChipBurst(c.cell, c.block, c.face);
-                break;
-            case Cue::Kind::Gather:
-                // Сорвано рукой: шорох листвы с надломом стебля (ROADMAP
-                // 3.3.8) и горсть листочков там, где росло (3.4.14).
-                audio::events().gather(c.at);
-                if (c.burst) world::blockBreakBurst(c.cell, world::LEAVES);
-                break;
-        }
-    }
+void playCues(const TickReport& report, u64 listener) {
+    for (const Cue& c : report.cues)
+        if (world::heardBy(c, listener)) world::playCue(c);
 }
 
 } // namespace game

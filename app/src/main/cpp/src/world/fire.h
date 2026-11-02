@@ -115,7 +115,8 @@ public:
 private:
     FireSpot* find(const glm::ivec3& cell);
     void burnBodies(ChunkManager& world, ecs::Registry& reg, f32 dt);
-    void emitFlame(const glm::vec3& at, const glm::vec3& up, f32 size);
+    /// Язык пламени — событием такта (world::burst, RC-01).
+    void emitFlame(ecs::Registry& reg, const glm::vec3& at, const glm::vec3& up, f32 size);
     /// Разброс для вида — языки пламени и дым. Симуляция его не
     /// касается: что и сколько горит, решает key().
     f32  frand();

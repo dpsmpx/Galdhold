@@ -728,6 +728,9 @@ private:
     bool repTiersKnown_ = false;
 
     ecs::Registry* reg_ = nullptr;
+    /// Свой устойчивый номер — хозяин личных звуков такта (world::soundFor);
+    /// 0 — тело без мира.
+    u64 selfId() const;
     ecs::Entity    entity_{};
     glm::vec3      aimDir_{0, 0, -1};
     LookTarget     look_{};

@@ -180,24 +180,35 @@ Particles& particles();
 // записано ОДИН раз.
 // ------------------------------------------------------------
 
+/// У каждого повода — россыпь как данные (`…Of`: что высыпать) и сама
+/// россыпь (без `Of`: высыпать сейчас). Такт мира отдаёт данные
+/// событием, а высыпает представление (аудит AA-готовности, RC-01).
+/// Россыпь с `count == 0` — нечего высыпать.
+
 /// Блок разбит: щепки его собственного цвета.
+Burst blockBreakBurstOf(const glm::ivec3& block, u16 blockId);
 void blockBreakBurst(const glm::ivec3& block, u16 blockId);
 
 /// Удар по блоку, который ещё держится: горсть крошки из грани, по
 /// которой бьют, — `face` смотрит из блока наружу. Без неё удержание
 /// кнопки выглядело бы стоянием на месте.
+Burst blockChipBurstOf(const glm::ivec3& block, u16 blockId, const glm::ivec3& face);
 void blockChipBurst(const glm::ivec3& block, u16 blockId, const glm::ivec3& face);
 
 /// Приземление: пыль из-под ног, цветом опоры.
 /// `fallSpeed` — модуль скорости удара о землю, блоков/с.
+Burst landingBurstOf(const glm::vec3& feet, u16 groundBlock, f32 fallSpeed);
 void landingBurst(const glm::vec3& feet, u16 groundBlock, f32 fallSpeed);
 
 /// Попадание по существу: брызги его цвета, прочь от бьющего.
 /// `severity` — доля здоровья, снятая ударом, 0..1.
+Burst woundBurstOf(const glm::vec3& at, const glm::vec3& away,
+                   u32 bodyColor, f32 severity, bool critical);
 void woundBurst(const glm::vec3& at, const glm::vec3& away,
                 u32 bodyColor, f32 severity, bool critical);
 
 /// Существо погибло: оно рассыпается собственным цветом.
+Burst deathBurstOf(const glm::vec3& at, u32 bodyColor);
 void deathBurst(const glm::vec3& at, u32 bodyColor);
 
 } // namespace world

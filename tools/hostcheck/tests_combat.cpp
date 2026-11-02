@@ -3657,8 +3657,14 @@ void testHitsLeaveAMark() {
               "woundBurst", "обычное попадание" },
             { "app/src/main/cpp/src/combat/status_effects.cpp",
               "deathBurst", "смерть существа" },
+            // Слом блока — событием такта (RC-01): сеанс пишет его в
+            // отчёт, высыпает проигрывание события (world::playCue).
             { "app/src/main/cpp/src/game/world_session.cpp",
-              "blockBreakBurst", "слом блока" },
+              "Cue::Kind::BlockBreak", "слом блока — событием отчёта" },
+            { "app/src/main/cpp/src/world/cues.cpp",
+              "blockBreakBurst", "слом блока — при проигрывании" },
+            { "app/src/main/cpp/src/game/world_session.cpp",
+              "world::playCue", "проигрывание отчёта такта" },
             { "app/src/main/cpp/src/player/player.cpp",
               "landingBurst", "приземление" },
             { "app/src/main/cpp/src/main.cpp",

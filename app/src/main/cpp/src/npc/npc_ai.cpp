@@ -20,13 +20,13 @@
 #include "../world/ai/pathfinding.h"
 #include "../physics/creature_motion.h"
 #include "../combat/weapon.h"
-#include "../audio/audio_events.h"
 #include "../core/log.h"
 #include "../sim/entity_key.h"
 #include "../content/random_streams.h"
 #include "../settlement/settlement.h"
 #include "../quests/quest.h"
 #include "../items/gathering.h"
+#include "../world/cues.h"
 #include <cmath>
 #include <algorithm>
 #include <vector>
@@ -1068,7 +1068,7 @@ void updateNpcs(world::ChunkManager& world,
                     // Звук — В НАЧАЛЕ замаха. Раньше он приходил
                     // вместе с уроном и потому не предупреждал ни о
                     // чём.
-                    audio::events().mobAttack(tf->position);
+                    world::sound(reg, world::Sound::MobAttack, tf->position);
                 }
             } else {
                 // Бежим на врага БЕГОМ и ПО ПУТИ: прямая упиралась в
@@ -1085,7 +1085,7 @@ void updateNpcs(world::ChunkManager& world,
             // замаха, уходит из-под удара — и стражник рубит воздух.
             if (swingStruck) {
                 if (dist < swing.reach) npcAttack(reg, e, target, swing);
-                else                    audio::events().swingLight(tf->position);
+                else                    world::sound(reg, world::Sound::SwingLight, tf->position);
                 ai->attackCooldown = swing.period;
             }
 

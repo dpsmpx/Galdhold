@@ -17,7 +17,7 @@
 #include "../items/item_def.h"
 #include "../content/random_streams.h"
 #include "../sim/keyed_random.h"
-#include "../audio/audio_events.h"
+#include "cues.h"
 #include <cmath>
 #include <algorithm>
 #include <initializer_list>
@@ -151,7 +151,7 @@ u32 burnInLava(world::ChunkManager& world, ecs::Registry& reg, f32 dt) {
         combat::applyDamage(reg, e, d);
         // Шипит при каждом ожоге: в лаве по колено её не всегда видно
         // из-за тела, а звук говорит, отчего уходит здоровье.
-        audio::events().spellHit(mid, (u8)combat::DamageType::Fire);
+        world::sound(reg, world::Sound::SpellHit, mid, 0.f, (u32)((u8)combat::DamageType::Fire));
     }
     return (u32)burnt.size();
 }
@@ -348,7 +348,7 @@ u32 TreasureKeeper::update(world::ChunkManager& world, ecs::Registry& reg,
         markOpened(key);
         spilled += n;
         // Высыпанное слышно оттуда, где лежал клад (ROADMAP 3.3.8).
-        audio::events().spill(at);
+        world::sound(reg, world::Sound::Spill, at);
         if (found) found->push_back({ by.entity, n });
     };
 
@@ -446,7 +446,7 @@ f32 tickTraps(ecs::Registry& reg, ecs::Entity victim,
         // дорогой, игрок должен вспомнить, где наступил.
         t->armed = false;
         t->rearm = 6.f;
-        audio::events().playerHurt();
+        world::soundFor(reg, reg.stableId(victim), world::Sound::PlayerHurt);
     }
     return dealt;
 }

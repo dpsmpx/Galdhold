@@ -207,7 +207,7 @@ void Particles::update(VoxelWorld& world, const glm::vec3& eye, f32 dt) {
 // Поводы
 // ------------------------------------------------------------
 
-void blockBreakBurst(const glm::ivec3& block, u16 blockId) {
+Burst blockBreakBurstOf(const glm::ivec3& block, u16 blockId) {
     const BlockDef& def = blocks().get(blockId);
 
     Burst b{};
@@ -223,10 +223,10 @@ void blockBreakBurst(const glm::ivec3& block, u16 blockId) {
     // Цвет у щепок не свой: он ровно тот, что был у блока. Камень
     // серый потому, что камень серый.
     b.color = def.color;
-    particles().emit(b);
+    return b;
 }
 
-void blockChipBurst(const glm::ivec3& block, u16 blockId, const glm::ivec3& face) {
+Burst blockChipBurstOf(const glm::ivec3& block, u16 blockId, const glm::ivec3& face) {
     const BlockDef& def = blocks().get(blockId);
     const glm::vec3 n(face);
     Burst b{};
@@ -241,16 +241,18 @@ void blockChipBurst(const glm::ivec3& block, u16 blockId, const glm::ivec3& face
     b.life = 0.4f;
     b.gravity = 20.f;
     b.color = def.color;
-    particles().emit(b);
+    return b;
 }
 
-void landingBurst(const glm::vec3& feet, u16 groundBlock, f32 fallSpeed) {
+Burst landingBurstOf(const glm::vec3& feet, u16 groundBlock, f32 fallSpeed) {
     // Пыль поднимает только ощутимое падение. Шаг со ступеньки её не
     // поднимает — иначе она идёт за игроком не переставая и перестаёт
     // что-либо значить.
-    if (fallSpeed < 7.f) return;
+    Burst none{};
+    none.count = 0;
+    if (fallSpeed < 7.f) return none;
     const BlockDef& def = blocks().get(groundBlock);
-    if (!def.isSolid) return;
+    if (!def.isSolid) return none;
 
     const f32 k = std::min(1.f, (fallSpeed - 7.f) / 18.f);
 
@@ -265,10 +267,10 @@ void landingBurst(const glm::vec3& feet, u16 groundBlock, f32 fallSpeed) {
     b.life = 0.45f + k * 0.35f;
     b.gravity = 12.f;
     b.color = def.color;
-    particles().emit(b);
+    return b;
 }
 
-void woundBurst(const glm::vec3& at, const glm::vec3& away,
+Burst woundBurstOf(const glm::vec3& at, const glm::vec3& away,
                 u32 bodyColor, f32 severity, bool critical)
 {
     const f32 s = std::min(1.f, std::max(0.f, severity));
@@ -295,10 +297,10 @@ void woundBurst(const glm::vec3& at, const glm::vec3& away,
         b.size *= 1.25f;
         b.color2 = 0xFFD24AFFu;
     }
-    particles().emit(b);
+    return b;
 }
 
-void deathBurst(const glm::vec3& at, u32 bodyColor) {
+Burst deathBurstOf(const glm::vec3& at, u32 bodyColor) {
     Burst b{};
     b.origin = at;
     b.dir = glm::vec3(0.f, 1.f, 0.f);
@@ -310,7 +312,22 @@ void deathBurst(const glm::vec3& at, u32 bodyColor) {
     b.gravity = 19.f;
     b.color = bodyColor;
     b.color2 = shade(bodyColor, 0.62f);
-    particles().emit(b);
+    return b;
 }
+
+
+// Высыпать — тому, у кого окно: представлению, а не такту мира (такт
+// отдаёт россыпь событием, RC-01).
+void blockBreakBurst(const glm::ivec3& block, u16 blockId) { particles().emit(blockBreakBurstOf(block, blockId)); }
+void blockChipBurst(const glm::ivec3& block, u16 blockId, const glm::ivec3& face) {
+    particles().emit(blockChipBurstOf(block, blockId, face));
+}
+void landingBurst(const glm::vec3& feet, u16 groundBlock, f32 fallSpeed) {
+    particles().emit(landingBurstOf(feet, groundBlock, fallSpeed));
+}
+void woundBurst(const glm::vec3& at, const glm::vec3& away, u32 bodyColor, f32 severity, bool critical) {
+    particles().emit(woundBurstOf(at, away, bodyColor, severity, critical));
+}
+void deathBurst(const glm::vec3& at, u32 bodyColor) { particles().emit(deathBurstOf(at, bodyColor)); }
 
 } // namespace world

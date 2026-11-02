@@ -33,6 +33,7 @@
 #include "../save/world_delta.h"
 #include "../sim/participants.h"
 #include "../world/chunk_manager.h"
+#include "../world/cues.h"
 #include "../world/day_cycle.h"
 #include "../world/fire.h"
 #include "../world/hazards.h"
@@ -88,23 +89,11 @@ struct ParticipantReport {
 };
 
 /// Что такт дал услышать и увидеть (аудит AA-готовности, RC-01): звук и
-/// осколки — представлению, а не миру. Такт их не пускает, а пишет в
-/// отчёт; игра (Engine::simTick) и ролик проигрывают их после такта
-/// (game::playCues), а мир без окна — проверки, soak — не пускает вовсе.
-struct Cue {
-    enum class Kind : u8 {
-        BlockPlace,   ///< поставлен блок
-        BlockBreak,   ///< добыт блок (и порвана паутина): звук и щепки
-        BlockHit,     ///< удар по блоку: стук и крошка (без крошки — нечем взять)
-        Gather,       ///< сорвано рукой: шорох и листочки
-    };
-    Kind       kind  = Kind::BlockHit;
-    u16        block = 0;          ///< какой блок — звук и цвет осколков
-    bool       burst = true;       ///< с осколками
-    glm::ivec3 cell{ 0 };          ///< клетка блока
-    glm::ivec3 face{ 0 };          ///< грань удара (BlockHit)
-    glm::vec3  at{ 0.f };          ///< откуда слышно
-};
+/// осколки — представлению, а не миру. Системы такта их не пускают, а
+/// отдают событием (world/cues.h) — оно ложится в отчёт; игра
+/// (Engine::simTick) и ролик проигрывают их после такта (game::playCues),
+/// а мир без окна — проверки, soak — не пускает вовсе.
+using Cue = world::Cue;
 
 struct TickReport {
     /// По участнику — в порядке TickParticipant.
@@ -116,7 +105,9 @@ struct TickReport {
 
 /// Проиграть звук и осколки отчёта такта: звук — audio::events(), осколки
 /// — world::particles(). Зовут те, у кого есть окно: игра и ролик.
-void playCues(const TickReport& report);
+/// `listener` — устойчивый номер участника у этого окна: чужие личные
+/// звуки (world::Cue::who) он не слышит; 0 — слышно всё (ролик).
+void playCues(const TickReport& report, u64 listener = 0);
 
 class WorldSession {
 public:
