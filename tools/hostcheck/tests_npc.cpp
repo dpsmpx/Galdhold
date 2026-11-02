@@ -408,7 +408,7 @@ void testVillageAnswersAssault() {
     constexpr u64 SEED = 0xA55A17u;
     world::ChunkManager world(SEED, 2);
     bool ready = false;
-    for (int i = 0; i < 900 && !ready; ++i) {
+    for (int i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
         world.update({ 8.f, 70.f, 8.f });
         ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
         if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -758,7 +758,7 @@ void testReputationHasAWayUp() {
     constexpr u64 SEED = 0x5E7101u;
     world::ChunkManager world(SEED, 2);
     bool ready = false;
-    for (int i = 0; i < 900 && !ready; ++i) {
+    for (int i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
         world.update({ 8.f, 70.f, 8.f });
         ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
         if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -931,7 +931,7 @@ void testGuardsDefendTheVillage() {
         constexpr u64 SEED = 0xDEFEA7u;
         world::ChunkManager world(SEED, 2);
         bool ready = false;
-        for (int i = 0; i < 900 && !ready; ++i) {
+        for (int i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
             world.update({ 8.f, 70.f, 8.f });
             ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
             if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -1304,7 +1304,7 @@ void testCreaturesWalkClimbAndDrop() {
         constexpr u64 SEED = 0x5A1Fu;
         world::ChunkManager world(SEED, 2);
         bool ready = false;
-        for (int i = 0; i < 900 && !ready; ++i) {
+        for (int i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
             world.update({ 8.f, 70.f, 8.f });
             ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
             if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -1983,7 +1983,7 @@ void testSpawnsStandOnGround() {
         constexpr u64 SEED = 0x5A1Fu;
         world::ChunkManager world(SEED, 2);
         bool ready = false;
-        for (int i = 0; i < 900 && !ready; ++i) {
+        for (int i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
             world.update({ 8.f, 70.f, 8.f });
             ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
             if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -2156,7 +2156,7 @@ void testSpawnsStandOnGround() {
                                 (f32)wd.generator().surfaceHeight(forest.x, forest.y) + 1.f,
                                 (f32)forest.y + 0.5f };
             bool ready = false;
-            for (i32 i = 0; i < 900 && !ready; ++i) {
+            for (i32 i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
                 wd.update(at);
                 ready = wd.isReadyAt(forest.x, forest.y) && wd.pendingJobs() == 0;
                 if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -3030,7 +3030,7 @@ void testMobArchetypes() {
     constexpr u64 SEED = 0xA2C4u;
     world::ChunkManager world(SEED, 2);
     bool ready = false;
-    for (int i = 0; i < 900 && !ready; ++i) {
+    for (int i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
         world.update({ 8.f, 70.f, 8.f });
         ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
         if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -3232,7 +3232,7 @@ void testMobGroups() {
     constexpr u64 SEED = 0x6A0u;
     world::ChunkManager world(SEED, 2);
     bool ready = false;
-    for (int i = 0; i < 900 && !ready; ++i) {
+    for (int i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
         world.update({ 8.f, 70.f, 8.f });
         ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
         if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -3405,7 +3405,7 @@ void testMobRoles() {
     constexpr u64 SEED = 0xB0A7u;
     world::ChunkManager world(SEED, 2);
     bool ready = false;
-    for (int i = 0; i < 900 && !ready; ++i) {
+    for (int i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
         world.update({ 8.f, 70.f, 8.f });
         ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
         if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -4502,7 +4502,7 @@ void testStartVillageRaid() {
         world::ChunkManager world(seed, 3);
         const glm::vec3 near = c + glm::vec3(40.f, 0.f, 0.f);
         bool ready = false;
-        for (int i = 0; i < 2000 && !ready; ++i) {
+        for (int i = 0; i < 2000 * SLOW_BUILD && !ready; ++i) {
             world.update(near);
             ready = world.isReadyAt((i32)near.x, (i32)near.z) &&
                     world.isReadyAt(v.center.x, v.center.z) && world.pendingJobs() == 0;

@@ -1337,7 +1337,7 @@ void testSurfaceHeightCacheMatchesGenerator() {
         world::ChunkManager mgr(0x5A17ULL, 2);
 
         bool ready = false;
-        for (int i = 0; i < 500 && !ready; ++i) {
+        for (int i = 0; i < 500 * SLOW_BUILD && !ready; ++i) {
             mgr.update({ 8.f, 70.f, 8.f });
             ready = mgr.isReadyAt(8, 8) && mgr.isReadyAt(40, 40);
             if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -2061,7 +2061,7 @@ void testFallsTrapsAndAmbushes() {
         constexpr u64 SEED = 0xDEAD11;
         world::ChunkManager world(SEED, 2);
         bool ready = false;
-        for (int i = 0; i < 900 && !ready; ++i) {
+        for (int i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
             world.update({ 8.f, 70.f, 8.f });
             ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
             if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -2317,7 +2317,7 @@ void testFallsTrapsAndAmbushes() {
                         (f32)a.center.y,
                         (f32)a.center.z + ((f32)b.center.z - (f32)a.center.z) * t };
                     bool ok = false;
-                    for (int i = 0; i < 700 && !ok; ++i) {
+                    for (int i = 0; i < 700 * SLOW_BUILD && !ok; ++i) {
                         w2.update(p);
                         ok = w2.isReadyAt((i32)p.x, (i32)p.z) && w2.pendingJobs() == 0;
                         if (!ok) std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -3483,7 +3483,7 @@ void testRainAndSnowParticles() {
         constexpr u64 SEED = 0x5A17Fu;
         world::ChunkManager mgr(SEED, 2);
         bool ready = false;
-        for (i32 i = 0; i < 900 && !ready; ++i) {
+        for (i32 i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
             mgr.update({ 8.f, 70.f, 8.f });
             ready = mgr.isReadyAt(8, 8) && mgr.pendingJobs() == 0;
             if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -7125,7 +7125,7 @@ void testVoxelReaderLetsGo() {
     {
         world::ChunkManager mgr(0x10C4ULL, 1);
         bool ready = false;
-        for (int i = 0; i < 500 && !ready; ++i) {
+        for (int i = 0; i < 500 * SLOW_BUILD && !ready; ++i) {
             mgr.update({ 5.f, 70.f, 5.f });
             ready = mgr.isReadyAt(5, 5);
             if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -7888,7 +7888,7 @@ void testStoryItemPlaces() {
     const glm::vec3 mid{ (f32)lair.center.x + 0.5f, (f32)gen.surfaceHeight(lair.center.x, lair.center.z),
                          (f32)lair.center.z + 0.5f };
     bool ready = false;
-    for (i32 i = 0; i < 900 && !ready; ++i) {
+    for (i32 i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
         mgr.update(mid);
         ready = mgr.isReadyAt(lair.center.x, lair.center.z) && mgr.pendingJobs() == 0;
         if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));

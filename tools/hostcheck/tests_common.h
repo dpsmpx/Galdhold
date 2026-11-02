@@ -465,7 +465,8 @@ inline bool hasLatin(const char* s) {
 }
 
 // Во сколько раз эта сборка проверок медленнее обычной — на столько же
-// растут окна, которыми проверки ждут фоновые задачи мира. Под TSan
+// растут окна, которыми проверки ждут фоновые задачи мира (и
+// loadUntilReady, и свои циклы проверок «i < N * SLOW_BUILD»). Под TSan
 // тесты игры идут примерно в восемь раз дольше (прогон 2 ноября 2026,
 // TEST-004): одна задача генерации там дольше десяти секунд. Под ASan
 // и счётчиками покрытия (quick.sh --coverage, HOSTCHECK_COVERAGE) — в
@@ -848,7 +849,7 @@ u32 frontCount(const render::VoxelModel& m, u32 color) {
 /// Площадка: ровный камень, над ним воздух.
 bool flatArena(world::ChunkManager& wd, i32& floorY) {
     bool ready = false;
-    for (int i = 0; i < 900 && !ready; ++i) {
+    for (int i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
         wd.update({ 8.f, 70.f, 8.f });
         ready = wd.isReadyAt(8, 8) && wd.pendingJobs() == 0;
         if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
