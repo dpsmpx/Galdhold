@@ -198,6 +198,7 @@ add_library(native-lib SHARED
     src/world/village_deeds.cpp
     src/world/hazards.cpp
     src/world/fire.cpp
+    src/world/cues.cpp
     src/world/spawn.cpp
     src/world/start_marker.cpp
     src/world/hydrology.cpp
