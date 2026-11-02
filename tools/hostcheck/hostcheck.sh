@@ -35,6 +35,11 @@
 #                                             игры (llvm-cov, coverage.py):
 #                                             отчёт в build/coverage, без
 #                                             порога
+#   HOSTCHECK_SHARD=k/n … --tsan | --coverage — доля k из n тестов игры:
+#                                             под TSan и счётчиками они идут
+#                                             часами, дольше предела команды
+#                                             сессии; доли вместе — все группы
+#                                             (docs/PROCESS.md, «Когда проверки»)
 #   tools/hostcheck/hostcheck.sh --tidy     — clang-tidy с узким набором
 #                                             (tidy.sh, clang-tidy.yaml)
 #   tools/hostcheck/hostcheck.sh --affected — только то, что задели
@@ -149,6 +154,28 @@ fi
 # в разы медленнее. Ловит гонки данных потоков планировщика задач
 # (подгрузка, меширование, генерация, сохранение) — sanitize.sh. С
 # --engine — только движок, с --game — тесты игры и soak.
+# Доля (HOSTCHECK_SHARD=k/n) — у --tsan и --coverage: движок — в первой
+# доле, тесты игры — своя доля групп (tests_main.cpp), soak — в
+# последней; без доли — всё сразу.
+SHARD_K=0; SHARD_N=0
+if [ -n "${HOSTCHECK_SHARD:-}" ] && [ $((TSAN_ONLY + COVERAGE_ONLY)) -gt 0 ]; then
+    [[ "$HOSTCHECK_SHARD" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] &&
+        [ "${BASH_REMATCH[1]}" -le "${BASH_REMATCH[2]}" ] ||
+        { echo "hostcheck: HOSTCHECK_SHARD=$HOSTCHECK_SHARD — нужно k/n, 1 <= k <= n"; exit 2; }
+    SHARD_K="${BASH_REMATCH[1]}"; SHARD_N="${BASH_REMATCH[2]}"
+    echo "==> Доля $SHARD_K из $SHARD_N тестов игры"
+fi
+firstShard() { [ "$SHARD_N" -eq 0 ] || [ "$SHARD_K" -eq 1 ]; }
+lastShard()  { [ "$SHARD_N" -eq 0 ] || [ "$SHARD_K" -eq "$SHARD_N" ]; }
+# Тесты доли назвали её и что-то проверили — иначе шли целиком или вхолостую.
+shardRan() {
+    [ "$SHARD_N" -eq 0 ] && return 0
+    grep -q "доля $SHARD_K из $SHARD_N" "$1" ||
+        { echo "✗ Тесты не назвали свою долю — шли целиком или не шли"; return 1; }
+    grep -qE 'итог: [1-9][0-9]* из' "$1" ||
+        { echo "✗ В долю $SHARD_K не попало ни одной проверки"; return 1; }
+}
+
 if [ "$TSAN_ONLY" -eq 1 ]; then
     mkdir -p "$OUT"
     . "$PROJ/tools/hostcheck/sanitize.sh"
@@ -161,7 +188,7 @@ if [ "$TSAN_ONLY" -eq 1 ]; then
     echo "==> Проба ThreadSanitizer..."
     tsan_probe "$OUT" || exit 1
     echo "✓ гонку двух потоков TSan ловит и останавливает"
-    if [ "$MODE" != game ]; then
+    if [ "$MODE" != game ] && firstShard; then
         echo "==> Проверки движка под TSan..."
         "$PROJ/tools/hostcheck/quick.sh" --tsan --engine > "$OUT/tsan-engine.log" 2>&1 ||
             { echo "✗ Проверки движка под TSan:"; tsanFail "$OUT/tsan-engine.log"; }
@@ -171,7 +198,14 @@ if [ "$TSAN_ONLY" -eq 1 ]; then
         echo "==> Тесты под TSan..."
         "$PROJ/tools/hostcheck/quick.sh" --tsan > "$OUT/tsan-game.log" 2>&1 ||
             { echo "✗ Тесты под TSan:"; tsanFail "$OUT/tsan-game.log"; }
+        shardRan "$OUT/tsan-game.log" || exit 1
         echo "✓ Под TSan: $(grep -E 'итог:' "$OUT/tsan-game.log" | tail -1 | sed 's/^ *итог: //')"
+    fi
+    if [ "$MODE" != engine ] && ! lastShard; then
+        echo "✓ ThreadSanitizer, доля $SHARD_K из $SHARD_N: гонок не найдено (soak — в последней доле)"
+        exit 0
+    fi
+    if [ "$MODE" != engine ]; then
         # Минута настоящей сессии — самая многопоточная проверка: подгрузка
         # и меширование на планировщике, правки блоков, сохранение.
         echo "==> Короткий soak под TSan..."
@@ -219,10 +253,12 @@ if [ "$COVERAGE_ONLY" -eq 1 ]; then
     }
     for kind in engine game; do
         [ "$MODE" = all ] || [ "$MODE" = "$kind" ] || continue
+        [ "$kind" = engine ] && ! firstShard && continue
         key=(); [ "$kind" = engine ] && key=(--engine)
         echo "==> Покрытие: проверки $( [ "$kind" = engine ] && echo движка || echo игры )..."
         "$PROJ/tools/hostcheck/quick.sh" --coverage "${key[@]}" > "$OUT/coverage-$kind.log" 2>&1 ||
             { echo "✗ Покрытие ($kind):"; covFail "$OUT/coverage-$kind.log"; }
+        [ "$kind" = game ] && { shardRan "$OUT/coverage-$kind.log" || exit 1; }
         sed -n '/^подсистема/,$p' "$OUT/coverage-$kind.log"
     done
     exit 0

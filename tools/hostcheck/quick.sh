@@ -309,10 +309,15 @@ fi
 mkdir -p "$PROJ/build/hostcheck"
 if [ "$COVERAGE" -eq 1 ]; then
     # Счётчики — в свой каталог; старые удаляются, иначе отчёт сложил бы
-    # прошлый прогон с этим. Отчёт пишется и при упавшей проверке — по
-    # ней тоже видно, что исполнялось, — а код возврата — от проверок.
+    # прошлый прогон с этим. Доля тестов игры (HOSTCHECK_SHARD=k/n) после
+    # первой их хранит: отчёт последней доли — по всем долям. Отчёт
+    # пишется и при упавшей проверке — по ней тоже видно, что
+    # исполнялось, — а код возврата — от проверок.
     KIND=game; [ "$ENGINE" -eq 1 ] && KIND=engine
-    rm -rf "$OUT/prof-$KIND"
+    case "${HOSTCHECK_SHARD:-}" in
+        ""|1/*) rm -rf "$OUT/prof-$KIND" ;;
+        *) [ "$KIND" = engine ] && rm -rf "$OUT/prof-$KIND" ;;
+    esac
     mkdir -p "$OUT/prof-$KIND"
     (cd "$PROJ" && LLVM_PROFILE_FILE="$OUT/prof-$KIND/%p.profraw" "$BIN" "${FILTER[@]}")
     rc=$?
