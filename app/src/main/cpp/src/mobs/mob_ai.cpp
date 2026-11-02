@@ -953,13 +953,16 @@ void updateMobs(world::ChunkManager& world,
                         // Роет землю — комья из-под ног и шорох, четыре
                         // раза в секунду: подготовку видно и слышно.
                         const f32 before = ai->roleTime + dt;
-                        if (std::floor(before * 4.f) != std::floor(ai->roleTime * 4.f)) {
+                        const f32 beat = std::floor(before * 4.f);
+                        if (beat != std::floor(ai->roleTime * 4.f)) {
                             const glm::ivec3 under{ (i32)std::floor(pos.x), (i32)std::floor(pos.y) - 1,
                                                     (i32)std::floor(pos.z) };
                             const u16 ground = world.getVoxel(under.x, under.y, under.z);
                             if (ground != world::AIR) {
                                 world::blockBreakBurst(under, ground);
-                                audio::events().footstep(ground, pos);
+                                // Вариант — по счёту ударов копыт этой
+                                // подготовки (AUDIO-001).
+                                audio::events().footstep(ground, pos, (u32)(i64)beat);
                             }
                         }
                         if (ai->roleTime > 0.f) break;

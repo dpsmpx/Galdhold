@@ -720,29 +720,18 @@ void Spawner::recordFallen(const ecs::Registry& reg) {
     });
 }
 
-void Spawner::setGarrisons(std::vector<u64> cleared, std::vector<std::pair<u64, u64>> slain,
-                           ecs::Registry& reg) {
+void Spawner::setGarrisons(std::vector<u64> cleared, std::vector<std::pair<u64, u64>> slain) {
+    // Загрузка — в новый сеанс: у свежего спавнера гарнизонов нет. Живой
+    // гарнизон здесь — загрузка поверх живого мира, которой у игры нет
+    // (Engine::doLoad); сказать в журнал, а не сверять молча.
+    if (!roomOf_.empty())
+        LOGE("гарнизоны: сохранение ложится на спавнер с живым гарнизоном (%zu) — "
+             "загрузка идёт не новым сеансом", roomOf_.size());
     garrisonPlaced_.clear();
     garrisonPlaced_.insert(cleared.begin(), cleared.end());
     slainSeats_.clear();
     for (const auto& [place, mask] : slain)
         if (mask) slainSeats_[place] = mask;
-    // Сохранение — правда. Тварь нынешнего реестра с места, вычищенного
-    // в сохранении, или с сиденья, павшего в нём, уходит: иначе она
-    // стояла бы никем не учтённой и уходила по despawnRadius(), то есть
-    // по тумблеру «Шире живой мир» (Р23; проверяющий PR #198). Павший
-    // (тело лежит) места не держит: иначе гарнизон, живой в сохранении,
-    // не встал бы больше никогда. Прочие живые держат своё место.
-    std::vector<ecs::Entity> gone;
-    std::erase_if(roomOf_, [&](const auto& kv) {
-        if (!garrisonLiving(reg, kv.first)) return true;
-        if (!garrisonPlaced_.count(kv.second.place) && !seatSlain(kv.second.place, kv.second.seat))
-            return false;
-        gone.push_back(ecs::Entity{ (u32)(kv.first & 0xFFFFFFFFu), (u32)(kv.first >> 32) });
-        return true;
-    });
-    for (const ecs::Entity e : gone) reg.destroy(e);
-    for (const auto& kv : roomOf_) garrisonPlaced_.insert(kv.second.place);
 }
 
 void Spawner::setDefeatedBosses(std::vector<u64> keys) {

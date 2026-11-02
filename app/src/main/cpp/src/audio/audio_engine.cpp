@@ -406,12 +406,17 @@ void AudioEngine::mixInto(f32* out, u32 frames) {
             continue;
         }
 
+        // Голос кончился в этом буфере: слот отдан, и курсор писать
+        // нельзя — игровой поток мог занять слот новым звуком сразу после
+        // freeVoice, и проверка состояния ниже увидела бы его «Active».
+        bool freed = false;
         for (u32 i = 0; i < frames; ++i) {
             if (cursor >= total) {
                 if (loop) {
                     cursor = total ? (cursor % total) : 0;
                 } else {
                     freeVoice(idx);
+                    freed = true;
                     break;
                 }
             }
@@ -427,6 +432,7 @@ void AudioEngine::mixInto(f32* out, u32 frames) {
             out[i * 2 + 1] += s * gR;
             cursor += step;
         }
+        if (freed) continue;
 
         // Положение в сэмплах сохраняем и для затухающего голоса.
         // Раньше — только для активного, и затухание проигрывало один

@@ -7,6 +7,7 @@
 #include "save_inventory.h"
 #include "../core/log.h"
 #include "../ecs/components.h"
+#include "../player/death_count.h"
 #include "../combat/components.h"
 #include "../progression/progression.h"
 #include "../progression/skill_tree.h"
@@ -308,12 +309,14 @@ void serializePlayer(ByteWriter& w, ecs::Registry& reg, ecs::Entity player) {
         w.writeU8(1);
         w.writeU8(sp->chapter);
         w.varU32(sp->activeId);
+        // Первая цель уже выдана (INTEG-008).
+        w.writeU8(sp->firstSteps ? 1u : 0u);
     } else w.writeU8(0);
 
     // Счёт смертей — статистика мира в паузе — и «пал, цена взята,
-    // возвращения ещё не было» (SAVE-006, ecs::DeathCount::fallen).
+    // возвращения ещё не было» (SAVE-006, player::DeathCount::fallen).
     {
-        const auto* dc = reg.get<ecs::DeathCount>(player);
+        const auto* dc = reg.get<::player::DeathCount>(player);
         w.varU32(dc ? dc->value : 0u);
         w.writeU8(dc && dc->fallen ? 1u : 0u);
     }
@@ -614,15 +617,20 @@ bool deserializePlayer(ByteReader& r, ecs::Registry& reg, ecs::Entity player) {
         u8 has = 0;
         if (!r.u8v(has)) return false;
         if (has) {
-            u8 chapter = 0; u32 activeId = 0;
+            u8 chapter = 0; u32 activeId = 0; u8 firstSteps = 0;
             if (!r.u8v(chapter)) return false;
             if (!r.varU32v(activeId)) return false;
+            if (!r.u8v(firstSteps) || firstSteps > 1) return false;
             auto* sp = reg.get<quests::StoryProgress>(player);
             if (!sp) {
                 reg.add(player, quests::StoryProgress{});
                 sp = reg.get<quests::StoryProgress>(player);
             }
-            if (sp) { sp->chapter = chapter; sp->activeId = activeId; }
+            if (sp) {
+                sp->chapter = chapter;
+                sp->activeId = activeId;
+                sp->firstSteps = firstSteps != 0;
+            }
         }
     }
 
@@ -630,10 +638,10 @@ bool deserializePlayer(ByteReader& r, ecs::Registry& reg, ecs::Entity player) {
         u32 deaths = 0;
         u8 fallen = 0;
         if (!r.varU32v(deaths) || !r.u8v(fallen) || fallen > 1) return false;
-        auto* dc = reg.get<ecs::DeathCount>(player);
+        auto* dc = reg.get<::player::DeathCount>(player);
         if (!dc) {
-            reg.add(player, ecs::DeathCount{});
-            dc = reg.get<ecs::DeathCount>(player);
+            reg.add(player, ::player::DeathCount{});
+            dc = reg.get<::player::DeathCount>(player);
         }
         if (dc) { dc->value = deaths; dc->fallen = fallen != 0; }
     }

@@ -1527,7 +1527,7 @@ void testNewWorldNewParticipant() {
         // Прожитое в первом мире: колодец, две смерти, добыча, монеты,
         // уровень, задание в журнале — и тварь рядом.
         auto* rp  = reg.get<ecs::Respawn>(old.entity());
-        auto* dc  = reg.get<ecs::DeathCount>(old.entity());
+        auto* dc  = reg.get<player::DeathCount>(old.entity());
         auto* inv = old.inventory();
         auto* wal = old.wallet();
         auto* prog = old.progression();
@@ -1565,7 +1565,7 @@ void testNewWorldNewParticipant() {
     check(reg.byStableId(reg.stableId(pl.entity())) == pl.entity(),
           "устойчивый номер участника — снова его");
     const auto* rp  = reg.get<ecs::Respawn>(pl.entity());
-    const auto* dc  = reg.get<ecs::DeathCount>(pl.entity());
+    const auto* dc  = reg.get<player::DeathCount>(pl.entity());
     const auto* log = reg.get<quests::QuestLog>(pl.entity());
     check(glm::length(pl.controller.state().position - spawn) < 1e-4f,
           "стоит в точке появления нового мира");
@@ -1593,7 +1593,7 @@ void testNewWorldNewParticipant() {
           body.find("destroyAllExcept") == std::string::npos,
           "makeWorld уносит прошлый мир целиком — новым сеансом, героя тоже");
     const size_t made = body.find("player = std::make_unique<player::Player>()");
-    const size_t init = body.find("player->init(session_->registry, session_->playerSpawn)");
+    const size_t init = body.find("session_->enter(*player);");
     check(made != std::string::npos && init != std::string::npos && session < made && made < init,
           "и заводит нового участника в точке появления нового сеанса");
     const std::string wsh = readSource("app/src/main/cpp/src/game/world_session.h");

@@ -12,9 +12,11 @@
  * В мир игрока ролик не пишет ничего, и после выхода из него от
  * ролика не остаётся ни чанка, ни сущности, ни осколка.
  *
- * Мир ролика живёт тем же тактом, что мир игрока (DECISIONS Р22):
- * спавнеры тварей и жителей, их ИИ и распорядок дня, физика, лежащие
- * предметы, снаряды, раны, огонь, походка. Герой — настоящий игрок,
+ * Мир ролика живёт тем же тактом, что мир игрока (DECISIONS Р22): это
+ * свой сеанс мира (game::WorldSession) и его такт — спавнеры тварей,
+ * ловушек и жителей, их ИИ и распорядок дня, физика, лежащие предметы,
+ * снаряды, раны, огонь, походка; копии такта у ролика нет (аудит
+ * AA-готовности, ARCH-004). Герой — настоящий игрок,
  * которого ведёт автопилот (autopilot.h) командами игрока. Сценарий
  * ведёт небо и текст, а камера держит его рисунок на живой цели кадра
  * (director.h); время мира идёт только вперёд.
@@ -25,8 +27,8 @@
 #pragma once
 #include "../core/types.h"
 #include "../core/fixed_step.h"
-#include "../combat/spatial_hash.h"
 #include "../ecs/registry.h"
+#include "../game/world_session.h"
 #include "../player/player.h"
 #include "../sim/participants.h"
 #include "../world/chunk_manager.h"
@@ -41,9 +43,6 @@
 #include <functional>
 #include <memory>
 #include <vector>
-
-namespace mobs { class Spawner; }
-namespace npc { class NpcSpawner; }
 
 namespace present {
 
@@ -113,11 +112,13 @@ public:
         return c;
     }
 
-    world::ChunkManager&  world()    { return *world_; }
-    ecs::Registry&        registry() { return reg_; }
+    world::ChunkManager&  world()    { return *session_.world; }
+    ecs::Registry&        registry() { return session_.registry; }
     player::Player&       hero()     { return hero_; }
     world::Precipitation& precip()   { return precip_; }
-    const world::DayCycle& day() const { return day_; }
+    const world::DayCycle& day() const { return session_.dayCycle; }
+    /// Сеанс мира ролика — тот же, что у мира игрока, свой экземпляр.
+    const game::WorldSession& session() const { return session_; }
     /// Где колодец деревни ролика (по генератору, world::villageAt).
     glm::vec3 well() const { return well_; }
     /// Тварь поединка, если позвана и ещё есть.
@@ -130,26 +131,24 @@ public:
 
 private:
     void updateLoading(f32 dt);
-    /// Такт живого мира: герой по команде автопилота, затем мир вокруг
-    /// участников — тем же порядком, что в игре (main.cpp).
-    void tick(f32 dt);
-    void steerHero(f32 dt);
+    /// Такт живого мира: команда автопилота герою, затем такт сеанса —
+    /// тот же, что у мира игрока (game::WorldSession::tick).
+    void tick(u64 tick, f32 dt);
     void callFoe(const glm::vec3& at);
     /// Камера по сценарию и живой цели кадра.
     void frame(f32 dt);
 
-    std::unique_ptr<world::ChunkManager> world_;
-    ecs::Registry          reg_;
+    /// Мир ролика: реестр, чанки сцены, спавнеры, сутки, огонь — сеанс,
+    /// как у мира игрока. Герой держит его реестр и объявлен после.
+    game::WorldSession     session_;
     player::Player         hero_;
     world::Precipitation   precip_;
-    world::DayCycle        day_;
-    combat::SpatialHash    hash_;
-    std::unique_ptr<mobs::Spawner>   spawner_;
-    std::unique_ptr<npc::NpcSpawner> npcSpawner_;
     Autopilot              pilot_;
     Director               director_;
     PilotOutput            plan_;
-    std::vector<sim::ParticipantView> participants_;
+    /// Участники такта: герой с командой автопилота и место кадра.
+    std::vector<game::TickParticipant> who_;
+    game::TickReport       report_;
     glm::vec3              well_{ 0.f };
 
     bool loading_ = true;

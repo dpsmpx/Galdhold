@@ -20,7 +20,10 @@ public:
     void setEngine(AudioEngine* e) { engine_ = e; }
 
     /// ---- Шаги ----
-    void footstep(u16 blockId, const glm::vec3& worldPos);
+    /// `step` — номер шага у этого источника: вариант звука — от него
+    /// (Sound::parts, AUDIO-001), и подряд идущие шаги одного источника
+    /// разные, сколько бы чужих шагов ни прозвучало между ними.
+    void footstep(u16 blockId, const glm::vec3& worldPos, u32 step);
 
     /// ---- Движение ----
     void jump(const glm::vec3& worldPos);
@@ -120,8 +123,6 @@ private:
 
     AudioEngine* engine_ = nullptr;
     SoundId last_ = SOUND_NONE;
-    /// Какой вариант шага следующий (Sound::parts, AUDIO-001).
-    u32 stepPart_ = 0;
 
     /// Голос дождя. Живёт, пока идёт дождь, и гаснет вместе с ним.
     VoiceHandle rainVoice_{};

@@ -5,6 +5,7 @@
 #pragma once
 #include "../core/types.h"
 #include "../ecs/registry.h"
+#include "death_count.h"
 #include "../physics/character_controller.h"
 #include "../physics/raycast.h"
 #include "../world/chunk_manager.h"
@@ -581,7 +582,7 @@ public:
     /// загрузкой не остаётся павшим (combat::Slain), лежащим и ждущим
     /// возвращения; без этого метка смерти переживала загрузку, а с ней
     /// и неуязвимость (INTEG-004, проверяющий 31 октября 2026).
-    /// Записанный в паузе смерти (ecs::DeathCount::fallen) встаёт
+    /// Записанный в паузе смерти (player::DeathCount::fallen) встаёт
     /// вернувшимся — respawn, второй цены нет (SAVE-006).
     void clearDeathState(world::ChunkManager& world);
 

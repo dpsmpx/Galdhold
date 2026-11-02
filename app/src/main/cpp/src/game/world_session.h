@@ -29,6 +29,7 @@
 #include "../player/player_command.h"
 #include "../player/screen_action.h"
 #include "../quests/quest.h"
+#include "../save/save_manager.h"
 #include "../save/world_delta.h"
 #include "../sim/participants.h"
 #include "../world/chunk_manager.h"
@@ -54,6 +55,14 @@ struct TickParticipant {
     player::Player*                   body = nullptr;
     player::PlayerCommand             command{};
     std::vector<player::ScreenAction> actions;
+    /// Участник без тела — место, где мир живёт, хотя телу там быть не
+    /// нужно (ролик: место кадра сценария, present::Presentation). Твари,
+    /// жители и ловушки появляются и живут вокруг него, как вокруг
+    /// участника; ни команды, ни действий, ни своего — заданий и карты — у
+    /// места нет, ловушки его не задевают, клада оно не открывает. Только
+    /// при body == nullptr.
+    bool                              place = false;
+    glm::vec3                         at{ 0.f };
 };
 
 /// Что такт сказал участнику: показывает игра, мир не ждёт.
@@ -64,6 +73,8 @@ struct ParticipantReport {
     /// нечего.
     bool                                bodyUpdated = false;
     player::MineEvents                  mine{};
+    /// Поставленный в этом такте блок; 0 — не ставил.
+    u16                                 placed = 0;
     std::vector<player::ScreenOutcome>  outcomes;
     /// Урон ловушки за такт; 0 — не наступил.
     f32                                 trapHurt = 0.f;
@@ -98,6 +109,45 @@ public:
     /// Участники глазами систем мира — из тел (sim/participants.h).
     void refreshParticipants(const std::vector<TickParticipant>& who);
 
+    /// Построить мир этого сеанса с зерном `seed` — одна дорога для игры
+    /// (Engine::makeWorld) и проверок (аудит AA-готовности, RC-01): чанки
+    /// с дальностью `viewDistance` и потолком памяти `memoryBudget` (0 —
+    /// без потолка), правки, спавнеры и их службы, злость босса по
+    /// деревням, точка появления и знак начала пути, погода, имя мира по
+    /// умолчанию. Зовётся один раз на свежем сеансе; участника заводит
+    /// зовущий — в playerSpawn. Ответ — сколько чанков построила проба
+    /// места появления (журнал).
+    u32 build(u64 seed, i32 viewDistance, usize memoryBudget = 0);
+
+    /// Завести участника этого мира — одна дорога для игры (первый запуск
+    /// и Engine::makeWorld) и проверок: в точке появления (playerSpawn), с
+    /// Записками путника в сумке (ROADMAP 3.3.5). Загрузка потом заменит
+    /// сумку и полку целиком (applyLoaded).
+    /// `participant` — номер участника (sim::ParticipantId; 0 — хозяин).
+    void enter(player::Player& who, u32 participant = 0);
+
+    /// Жизнь мира — общая часть build и мира ролика (present::Presentation):
+    /// спавнеры тварей, ловушек и жителей, их службы в реестре и злость
+    /// босса по деревням. Мир (`world`) и зерно (`worldSeed`) уже стоят.
+    void populate();
+
+    /// Записать мир сеанса с участником `who` в слот — одна дорога для
+    /// игры (Engine::doSave) и проверок (RC-01).
+    save::SaveStatus saveTo(save::SaveManager& mgr, const save::SaveSlot& slot,
+                            const player::Player& who);
+
+    /// Положить прочитанное сохранение на этот сеанс и участника `who` —
+    /// одна дорога для игры (Engine::doLoad) и проверок (RC-01): правки,
+    /// сущности, сутки, жители и тайники, затем зерно, время игры, имя из
+    /// слота, место героя, снятая пауза смерти (SAVE-006), погода по
+    /// месту героя и сброс того, что прошлой жизни не событие (боль,
+    /// смена тира репутации). Сеанс — построенный с зерном сохранения
+    /// (build); наложенное — уже не свежий мир, даже без такта: второе
+    /// наложение на тот же сеанс не ложится поверх первого — его ведёт
+    /// новый сеанс.
+    save::SaveStatus applyLoaded(const save::SaveManager& mgr, const save::LoadedSave& loaded,
+                                 player::Player& who);
+
     // ---- состояние одного мира ----
     //
     // Игра держит сеанс одним указателем (Engine::session_): новый мир
@@ -124,8 +174,10 @@ public:
     /// Участники глазами систем мира: чья сущность и где.
     std::vector<sim::ParticipantView>      participants_;
     f32                                    locCheckTimer_ = 0.f;   ///< цели «дойти до места»
-    /// Первая цель уже выдана: выдаётся в мире, когда он вокруг хозяина
-    /// построен, и ровно однажды.
+    /// Первая цель уже выдана всем участникам с телом — память сеанса,
+    /// чтобы не спрашивать дальше. Сам признак «выдана» — у участника и
+    /// едет в сохранении (quests::StoryProgress::firstSteps, INTEG-008);
+    /// ролик ставит этот сразу: его герою цель ни к чему.
     bool                                   firstStepsDone_ = false;
     /// Где встаёт новый участник этого мира (world::startPointOf).
     glm::vec3                              playerSpawn{ 4.5f, 60.f, 4.5f };
@@ -136,6 +188,10 @@ public:
     /// Как игрок назвал этот мир: метаданные слота и имя выгруженного
     /// файла.
     char                                   worldName[world::WORLD_NAME_CAP] = {};
+    /// Осадки, заданные извне, 0..1 (ролик: дождь сценария, Р22); меньше
+    /// нуля — своя погода мира. Заданные гасят огонь вместо погоды, и
+    /// своя погода тогда не считается.
+    f32                                    rainOverride = -1.f;
     /// Мир построен и ещё не прожил ни такта и не принял сохранения:
     /// загрузка того же зерна не строит его второй раз (SAVE-001). Такт
     /// снимает сам; наложение сохранения снимает тот, кто накладывает.
@@ -151,6 +207,8 @@ private:
     void tickAround(f32 dt, std::vector<TickParticipant>& who, TickReport& out);
 
     std::vector<save::FloraRegrowth>    regrown_;
+    /// Участники с телом — для того, что делают руки (клады).
+    std::vector<sim::ParticipantView>   bodies_;
     std::vector<hazards::TreasureFind>  treasureFinds_;
     std::vector<items::PickedUp>        pickedUp_;
     std::vector<hazards::WebTear>       webTears_;

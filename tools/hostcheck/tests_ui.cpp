@@ -13568,7 +13568,7 @@ void testPauseShowsWorldStats() {
     player::Player pl;
     pl.init(reg, glm::vec3(0.f, 64.f, 0.f));
     world::ChunkManager wd(0x57A7ull, 1);
-    auto* dc = reg.get<ecs::DeathCount>(pl.entity());
+    auto* dc = reg.get<player::DeathCount>(pl.entity());
     check(dc && dc->value == 0, "новый игрок не умирал");
     if (auto* hp = reg.get<ecs::Health>(pl.entity())) hp->current = 0.f;
     pl.update(wd, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
@@ -13584,7 +13584,7 @@ void testPauseShowsWorldStats() {
     const ecs::Entity p2 = reg2.create();
     save::ByteReader r(w.data());
     check(save::deserializePlayer(r, reg2, p2), "сохранение читается");
-    const auto* dc2 = reg2.get<ecs::DeathCount>(p2);
+    const auto* dc2 = reg2.get<player::DeathCount>(p2);
     check(dc2 && dc2->value == 1, "счёт смертей переживает сохранение");
 
     // ---- На экране ----

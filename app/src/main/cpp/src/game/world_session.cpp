@@ -4,6 +4,7 @@
  */
 #include "world_session.h"
 #include "../audio/audio_events.h"
+#include "../books/book.h"
 #include "../combat/hurt_marks.h"
 #include "../combat/projectile.h"
 #include "../combat/status_effects.h"
@@ -29,7 +30,15 @@
 #include "../world/features.h"
 #include "../world/fire.h"
 #include "../world/particles.h"
+#include "../world/world_spec.h"
+#include "../world/start_marker.h"
+#include "../world/spawn.h"
+#include "../settlement/situation.h"
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <memory>
+#include <utility>
 #include <vector>
 
 namespace game {
@@ -45,12 +54,133 @@ WorldSession::~WorldSession() {
     registry.setService<settlement::Settlements>(nullptr);
 }
 
+u32 WorldSession::build(u64 seed, i32 viewDistance, usize memoryBudget) {
+    worldSeed = seed;
+    world = std::make_unique<world::ChunkManager>(seed, viewDistance);
+    if (memoryBudget > 0) world->setMemoryBudget(memoryBudget);
+    // Правки игрока — и записываются, и накладываются на каждый
+    // строящийся чанк: ушедший из памяти и построенный заново чанк
+    // обязан вернуться с ними, а не таким, каким его сделал мир.
+    worldDelta.attach(*world);
+    populate();
+
+    // Где появиться — не «в точке (4,4)»: там с равным успехом море,
+    // обрыв или чужая стена. Воксели спрашиваются по-настоящему: перебор
+    // по рельефу не знает про деревья. Знак начала пути — после точки и
+    // вокруг неё, правкой мира: чанков ещё нет, правки лягут на них при
+    // постройке.
+    world::SpawnVoxelProbe probe(world->generator(), seed);
+    {
+        world::StartPoint sp = world::startPointOf(world->generator(), seed, probe);
+        playerSpawn = sp.spawn;
+        startMarker = std::move(sp.marker);
+    }
+    for (const world::MarkerBlock& b : startMarker.blocks)
+        worldDelta.recordBlock(b.x, b.y, b.z, b.block, b.was);
+    registry.setService<world::StartMarker>(&startMarker);
+
+    // Погода у мира своя и догоняется сразу.
+    weather.init(seed);
+    weather.snap(world->generator(), playerSpawn, dayCycle.worldSeconds());
+    // Имя по умолчанию — чтобы мир было чем назвать в списке.
+    world::defaultWorldName(worldName, sizeof(worldName), seed);
+    return probe.chunksBuilt();
+}
+
+void WorldSession::enter(player::Player& who, u32 participant) {
+    who.init(registry, playerSpawn, participant);
+    // Записки путника — книга-гайд, она же справка (ROADMAP 3.3.5): в
+    // сумке каждого нового участника.
+    books::giveGuide(registry, who.entity());
+}
+
+void WorldSession::populate() {
+    spawner = std::make_unique<mobs::Spawner>();
+    // Спавнер помнит побеждённых боссов — сюжет спрашивает его, жив ли
+    // ещё босс подземелья, куда он посылает (quests/story.cpp).
+    registry.setService<mobs::Spawner>(spawner.get());
+    // Злость босса — по беде деревень вокруг его зала: деревни строятся
+    // по требованию, а не берутся из уже построенных.
+    spawner->setBossWrath([this](glm::ivec2 hall) -> u8 {
+        auto* all = registry.service<settlement::Settlements>();
+        if (!all || !world) return 0;
+        const i32 sx = (i32)std::floor((f32)hall.x / (f32)world::SUPER_CHUNK_BLOCKS);
+        const i32 sz = (i32)std::floor((f32)hall.y / (f32)world::SUPER_CHUNK_BLOCKS);
+        u8 worst = 0;
+        for (i32 dz = -1; dz <= 1; ++dz)
+            for (i32 dx = -1; dx <= 1; ++dx) {
+                const settlement::Settlement* st = all->at(world->generator(), sx + dx, sz + dz, worldSeed);
+                if (!st) continue;
+                const settlement::Situation sit = settlement::situationOf(*st, &world->generator());
+                if (sit.threat == settlement::Threat::Violence || sit.threat == settlement::Threat::Roads)
+                    worst = std::max(worst, sit.threatLevel);
+            }
+        return worst;
+    });
+    trapSpawner = std::make_unique<hazards::TrapSpawner>();
+    npcSpawner  = std::make_unique<npc::NpcSpawner>();
+}
+
+save::SaveStatus WorldSession::saveTo(save::SaveManager& mgr, const save::SaveSlot& slot,
+                                      const player::Player& who) {
+    if (!world || !npcSpawner) return save::SaveStatus::WriteError;
+    return mgr.save(slot, *world, registry, who.entity(), worldDelta, worldSeed,
+                    playtime.seconds(), dayCycle, *npcSpawner, treasures, worldName,
+                    spawner.get());
+}
+
+save::SaveStatus WorldSession::applyLoaded(const save::SaveManager& mgr,
+                                           const save::LoadedSave& loaded, player::Player& who) {
+    if (!world || !npcSpawner) return save::SaveStatus::CorruptedData;
+    // Наложенное сохранение — уже не свежий мир, даже без единого такта:
+    // из главного меню (там тактов нет) тот же мир открывают второй раз,
+    // и второе наложение легло бы поверх первого.
+    fresh = false;
+
+    u64 loadedSeed = worldSeed;
+    u32 loadedPlaytime = 0;
+    const save::SaveStatus st = mgr.apply(loaded, *world, registry, who.entity(), worldDelta,
+                                          &loadedSeed, &loadedPlaytime, &dayCycle, *npcSpawner,
+                                          treasures, spawner.get());
+    if (st != save::SaveStatus::Ok) return st;
+
+    worldSeed = loadedSeed;
+    playtime.set(loadedPlaytime);
+    // Имя мира живёт в метаданных слота: мир, открытый из списка, обязан
+    // и называться так же, как в списке.
+    if (loaded.meta.worldName[0] != '\0')
+        std::snprintf(worldName, sizeof(worldName), "%s", loaded.meta.worldName);
+
+    if (const auto* tf = registry.get<ecs::Transform>(who.entity()))
+        who.controller.setPosition(tf->position);
+    // Смерть прошлой жизни не переживает загрузку: павший в последнем
+    // такте перед ней встаёт тем, что в сохранении, а записанный в паузе
+    // смерти — вернувшимся, у точки возвращения (SAVE-006). До погоды: она
+    // — по месту героя.
+    who.clearDeathState(*world);
+    // Время в загруженном мире другое, а погода считается от него: без
+    // этого первые полминуты в мире стояла бы погода того момента, когда
+    // сохранение открывали.
+    weather.snap(world->generator(), who.controller.state().position, dayCycle.worldSeconds());
+
+    // Загруженная репутация — не событие: объявлять смену тира за прошлую
+    // жизнь незачем. Здоровье из сохранения — тоже: трясти камеру за урон
+    // прошлой жизни незачем.
+    who.resyncReputationBaseline();
+    who.resyncImpactBaseline();
+    return st;
+}
+
 void WorldSession::refreshParticipants(const std::vector<TickParticipant>& who) {
     participants_.clear();
-    for (const TickParticipant& t : who)
+    for (const TickParticipant& t : who) {
         if (t.body)
             participants_.push_back({ t.body->entity(), t.body->controller.state().position,
                                       t.body->lookDir() });
+        // Место без тела: мир вокруг живёт, а сущности нет.
+        else if (t.place)
+            participants_.push_back({ ecs::Entity{}, t.at });
+    }
 }
 
 void WorldSession::tick(u64 tick, f32 dt, std::vector<TickParticipant>& who, TickReport& out) {
@@ -88,7 +218,7 @@ void WorldSession::tick(u64 tick, f32 dt, std::vector<TickParticipant>& who, Tic
     for (const save::FloraRegrowth& r : regrown_)
         world->restoreFlora(r.wx, r.y, r.wz, (world::FloraKind)r.kind, r.variant);
     // Погода — вокруг хозяина мира.
-    if (!who.empty() && who[0].body)
+    if (rainOverride < 0.f && !who.empty() && who[0].body)
         weather.update(world->generator(), who[0].body->controller.state().position,
                        dayCycle.worldSeconds(), dayCycle.sunElevation(), dt);
 
@@ -187,6 +317,7 @@ void WorldSession::stepBody(player::Player& p, const player::PlayerCommand& c, f
     if (c.presses(player::PRESS_PLACE)) {
         const u16 blockId = p.selectedBlock();
         if (blockId != 0 && p.tryPlaceBlock(*world, blockId)) {
+            rep.placed = blockId;
             const glm::vec3 d = p.aimDir();
             const glm::vec3 target = p.controller.state().position +
                                      glm::vec3(0.f, 1.3f, 0.f) + d * 2.f;
@@ -295,8 +426,14 @@ void WorldSession::tickAround(f32 dt, std::vector<TickParticipant>& who, TickRep
 
         // Тайник: докопавшемуся высыпается всё разом. Весть — тому, кто
         // дошёл.
+        // Клады открывают тела: место без тела (ролик: место кадра) рук
+        // не имеет — ни клада не откроет, ни раскладок вокруг себя не
+        // потребует.
         treasureFinds_.clear();
-        if (treasures.update(*world, registry, participants_, worldSeed, &treasureFinds_) > 0)
+        bodies_.clear();
+        for (const sim::ParticipantView& p : participants_)
+            if (p.entity.valid()) bodies_.push_back(p);
+        if (treasures.update(*world, registry, bodies_, worldSeed, &treasureFinds_) > 0)
             for (const hazards::TreasureFind& f : treasureFinds_)
                 if (ParticipantReport* r = reportOf(f.by)) r->treasure = true;
     }
@@ -335,13 +472,16 @@ void WorldSession::tickAround(f32 dt, std::vector<TickParticipant>& who, TickRep
         mobs::raiseAlarm(registry, t.by, t.at, hazards::webRules().alarm);
     // Огонь — после статусов: погасший в этот кадр не должен пылать ещё
     // кадр. Дождь гасит открытое пламя, снег — нет.
-    fire.update(*world, registry, weather.precip() * (1.f - weather.snowMix()), dt);
+    fire.update(*world, registry,
+                rainOverride >= 0.f ? rainOverride : weather.precip() * (1.f - weather.snowMix()), dt);
     lap(dbg::SimCombatMs);
     progression::tickProgression(registry, dt);
 
     // Своё у каждого участника: отметки «откуда ударили» и цели «принеси
     // N таких-то». Срока у заданий нет (решение автора 18 октября 2026).
     for (const sim::ParticipantView& p : participants_) {
+        // Место без тела (ролик): своего у него нет.
+        if (!p.entity.valid()) continue;
         // Отметки гаснут сами: у них своё время жизни, не привязанное ни
         // к бою, ни к здоровью.
         if (auto* hm = registry.get<combat::HurtMarks>(p.entity))
@@ -359,6 +499,7 @@ void WorldSession::tickAround(f32 dt, std::vector<TickParticipant>& who, TickRep
     if (locCheckTimer_ >= 0.5f) {
         locCheckTimer_ = 0.f;
         for (const sim::ParticipantView& p : participants_) {
+            if (!p.entity.valid()) continue;   // место без тела: ни заданий, ни карты
             const glm::ivec3 ip{ (i32)p.position.x, (i32)p.position.y, (i32)p.position.z };
             quests::notifyLocationReached(registry, (u32)p.entity, ip);
             // У задания есть исход: погиб раздатчик — поручение уходит,
@@ -370,16 +511,25 @@ void WorldSession::tickAround(f32 dt, std::vector<TickParticipant>& who, TickRep
             map::explore(registry, p.entity, *world, p.position);
         }
 
-        // Первая цель. Выдаётся здесь, а не при рождении: цель ищется В
-        // МИРЕ, а мир вокруг хозяина к первому кадру ещё не готов.
-        // Проверяется на той же полусекундной доле, что и «дошёл ли» —
-        // чаще незачем, а сама выдача случается ровно однажды: журнал
-        // перестаёт быть пустым.
-        if (!firstStepsDone_ && !who.empty() && who[0].body) {
-            const glm::vec3 p = who[0].body->controller.state().position;
-            const glm::ivec3 ip{ (i32)p.x, (i32)p.y, (i32)p.z };
-            firstStepsDone_ =
-                quests::offerFirstSteps(registry, *world, who[0].body->entity(), ip).valid();
+        // Первая цель — каждому участнику с телом (Р3). Выдаётся здесь, а
+        // не при рождении: цель ищется В МИРЕ, а мир вокруг участника к
+        // первому кадру ещё не готов. Проверяется на той же полусекундной
+        // доле, что и «дошёл ли» — чаще незачем. Выданная участнику раньше
+        // — в этом процессе или до перезапуска (признак в сохранении,
+        // INTEG-008) — второй раз не выдаётся; firstStepsDone_ — память
+        // сеанса «всем уже выдана».
+        if (!firstStepsDone_) {
+            bool allGiven = true, anyBody = false;
+            for (const TickParticipant& t : who) {
+                if (!t.body) continue;
+                anyBody = true;
+                if (quests::firstStepsGiven(registry, t.body->entity())) continue;
+                const glm::vec3 p = t.body->controller.state().position;
+                const glm::ivec3 ip{ (i32)p.x, (i32)p.y, (i32)p.z };
+                const bool given = quests::offerFirstSteps(registry, *world, t.body->entity(), ip).valid();
+                allGiven = allGiven && given;
+            }
+            firstStepsDone_ = allGiven && anyBody;
         }
     }
 

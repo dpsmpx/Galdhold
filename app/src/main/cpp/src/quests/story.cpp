@@ -207,7 +207,7 @@ ecs::Entity offerFirstSteps(ecs::Registry& reg,
     // незачем. Это же условие бережёт от повторной выдачи.
     if (!log->activeQuests.empty()) return {};
     if (auto* sp = reg.get<StoryProgress>(player))
-        if (sp->chapter > 0 || sp->activeId != 0) return {};
+        if (sp->firstSteps || sp->chapter > 0 || sp->activeId != 0) return {};
 
     const auto& gen = world.generator();
     const u64 seed = world.seed();
@@ -257,8 +257,20 @@ ecs::Entity offerFirstSteps(ecs::Registry& reg,
     const ecs::Entity qe = reg.create();
     reg.add(qe, q);
     if (!log->addActive(qe)) { reg.destroy(qe); return {}; }
+    // Выдана — один раз за мир, и после перезапуска (INTEG-008).
+    auto* sp = reg.get<StoryProgress>(player);
+    if (!sp) {
+        reg.add(player, StoryProgress{});
+        sp = reg.get<StoryProgress>(player);
+    }
+    if (sp) sp->firstSteps = true;
     LOGI("First steps: %s", questTitle(q).c_str());
     return qe;
+}
+
+bool firstStepsGiven(const ecs::Registry& reg, ecs::Entity player) {
+    const auto* sp = reg.get<StoryProgress>(player);
+    return sp && sp->firstSteps;
 }
 
 ecs::Entity offerResonanceTrial(ecs::Registry& reg, ecs::Entity player, u64 giver) {

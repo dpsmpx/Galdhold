@@ -332,24 +332,26 @@ void testFirstStepsGiveAGoal() {
     //
     // Сброс признака (`= false`: новый мир — новый участник, makeWorld)
     // — не выдача, его пропускаем; любое другое присваивание обязано
-    // брать итог выдачи.
+    // брать итог выдачи. Выдача — каждому участнику с телом (Р3): признак
+    // сеанса — «всем выдана» (allGiven), а он копится из итогов выдачи.
     {
         const std::string src = readSource("app/src/main/cpp/src/game/world_session.cpp");
         if (!src.empty()) {
-            usize sets = 0, byOffer = 0, byValid = 0;
+            usize sets = 0, byAll = 0;
             for (usize at = src.find("firstStepsDone_ ="); at != std::string::npos;
                  at = src.find("firstStepsDone_ =", at + 1)) {
                 const usize rhs = src.find_first_not_of(" \t\n", at + 17);
                 if (rhs != std::string::npos && src.compare(rhs, 6, "false;") == 0) continue;
                 ++sets;
-                const std::string tail = src.substr(at, 220);
-                byOffer += tail.find("offerFirstSteps") != std::string::npos;
-                byValid += tail.find(".valid()") != std::string::npos;
+                byAll += rhs != std::string::npos && src.compare(rhs, 8, "allGiven") == 0;
             }
+            const usize given = src.find("const bool given = quests::offerFirstSteps(");
+            const usize valid = given == std::string::npos ? std::string::npos : src.find(".valid();", given);
             check(sets > 0, "игровой цикл помнит о первой цели");
-            check(sets > 0 && byOffer == sets,
+            check(sets > 0 && byAll == sets &&
+                      src.find("allGiven = allGiven && given;") != std::string::npos,
                   "и признак выставляется ИМЕННО по итогу выдачи");
-            check(sets > 0 && byValid == sets,
+            check(given != std::string::npos && valid != std::string::npos && valid - given < 160,
                   "то есть по тому, выдалось ли задание на самом деле");
         }
     }

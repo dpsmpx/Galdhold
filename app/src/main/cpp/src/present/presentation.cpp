@@ -8,17 +8,10 @@
 #include "../world/features.h"
 #include "../world/particles.h"
 #include "../ecs/components.h"
-#include "../ecs/interpolation.h"
-#include "../combat/projectile.h"
-#include "../combat/status_effects.h"
 #include "../entity/motion.h"
-#include "../items/item_pickup.h"
 #include "../mobs/mob_ai.h"
 #include "../mobs/mob_def.h"
 #include "../mobs/spawner.h"
-#include "../npc/npc_ai.h"
-#include "../npc/npc_spawner.h"
-#include "../progression/progression.h"
 #include "../player/player_command.h"
 #include "../player/screen_action.h"
 #include <algorithm>
@@ -36,53 +29,63 @@ constexpr f32 LOAD_JOBS_MAX_S = 3.f;
 
 } // namespace
 
-Presentation::Presentation(i32 viewDistance)
-    : world_(std::make_unique<world::ChunkManager>(SCENE_SEED, viewDistance)),
-      spawner_(std::make_unique<mobs::Spawner>()),
-      npcSpawner_(std::make_unique<npc::NpcSpawner>())
-{
-    // Правки сцены неизменны и живут столько, сколько их держит
-    // источник: задачи генерации могут доигрывать и в деструкторе
-    // мира, а поля ролика к тому времени уже разрушены.
+Presentation::Presentation(i32 viewDistance) {
+    // Мир ролика — сеанс, как мир игрока: своё зерно, чанки сцены с её
+    // правками, спавнеры и их службы (WorldSession::populate). Правок
+    // игрока у сцены нет: правки сцены неизменны и живут столько, сколько
+    // их держит источник, — задачи генерации могут доигрывать и в
+    // деструкторе мира, а поля ролика к тому времени уже разрушены.
+    session_.worldSeed = SCENE_SEED;
+    session_.world = std::make_unique<world::ChunkManager>(SCENE_SEED, viewDistance);
     auto edits = std::make_shared<const Edits>(buildEdits());
-    world_->setChunkDeltaSource([edits](world::ChunkCoord c, world::Chunk& ch) {
+    session_.world->setChunkDeltaSource([edits](world::ChunkCoord c, world::Chunk& ch) {
         applyEdits(*edits, c, ch);
     });
-    reg_.setService<mobs::Spawner>(spawner_.get());
+    session_.populate();
+    world::ChunkManager& wd = *session_.world;
+    // Небо и дождь ролика — из сценария (Sample::rain): погода сеанса не
+    // считается, огонь гаснет от дождя кадра (WorldSession::rainOverride).
+    session_.weather.init(SCENE_SEED);
+    // Первая цель — дело участника игры, не героя ролика: задание ролику
+    // ни к чему, а номер задания общий на процесс (quests::nextQuestId).
+    session_.firstStepsDone_ = true;
 
     // Колодец деревни ролика — по генератору, как его видит спавнер
     // жителей: ночью герой ставит факелы у него.
     {
         const i32 sx = (i32)std::floor(CENTER_X / (f32)world::SUPER_CHUNK_BLOCKS);
         const i32 sz = (i32)std::floor(CENTER_Z / (f32)world::SUPER_CHUNK_BLOCKS);
-        const world::VillageSite v = world::villageAt(sx, sz, SCENE_SEED, &world_->generator());
+        const world::VillageSite v = world::villageAt(sx, sz, SCENE_SEED, &wd.generator());
         well_ = v.exists ? glm::vec3(v.center) + glm::vec3(0.5f, 0.f, 0.5f)
                          : glm::vec3(CENTER_X, 0.f, CENTER_Z);
         pilot_.setWell(well_);
     }
 
-    // Герой — настоящий игрок в своём реестре: та же модель, та же
+    // Герой — настоящий игрок в реестре сеанса: та же модель, та же
     // сумка, та же рука с тем же факелом. Стоит у скалы, пока мир
     // строится, и снаряжён до начала показа.
-    hero_.init(reg_, glm::vec3(MINE_STAND.x, 60.f, MINE_STAND.y));
-    Autopilot::equip(*world_, reg_, hero_);
+    hero_.init(session_.registry, glm::vec3(MINE_STAND.x, 60.f, MINE_STAND.y));
+    Autopilot::equip(wd, session_.registry, hero_);
+    who_.resize(2);
+    who_[0].body = &hero_;
+    who_[1].place = true;
     precip_.reset();
     world::particles().reset();
     now_ = sample(0.f);
-    day_.reset(now_.timeOfDay);
+    session_.dayCycle.reset(now_.timeOfDay);
+    session_.rainOverride = std::clamp(now_.rain, 0.f, 1.f);
 }
 
-Presentation::~Presentation() {
-    reg_.setService<mobs::Spawner>(nullptr);
-}
+Presentation::~Presentation() = default;
 
 void Presentation::forgetAll(const ForgetFn& forget) const {
-    if (!forget || !world_) return;
-    for (const auto& c : world_->loadedCoords()) forget(c);
+    if (!forget || !session_.world) return;
+    for (const auto& c : session_.world->loadedCoords()) forget(c);
 }
 
 void Presentation::update(f32 dt) {
-    world_->update(glm::vec3(CENTER_X, 64.f, CENTER_Z));
+    world::ChunkManager& wd = *session_.world;
+    wd.update(glm::vec3(CENTER_X, 64.f, CENTER_Z));
 
     if (loading_) {
         updateLoading(dt);
@@ -103,20 +106,21 @@ void Presentation::update(f32 dt) {
     // Сутки ролика — под кадр: сценарий переводит часы мира, а
     // жители и твари живут по ним, как в игре — ночью спят, в темноте
     // выходят враждебные.
-    day_.reset(now_.timeOfDay, day_.day());
+    session_.dayCycle.reset(now_.timeOfDay, session_.dayCycle.day());
+    session_.rainOverride = std::clamp(now_.rain, 0.f, 1.f);
 
     // Живой мир — тактом, как в игре (правило «симуляция —
     // фиксированным тактом», Р22 «тем же тактом»): прежде ИИ, физика,
     // бой и автопилот шли шагом кадра до 0,1 с.
     const u32 n = sim_.advance(step);
-    for (u32 k = 0; k < n; ++k) {
-        reg_.sim() = { SCENE_SEED, sim_.ticks() - n + k + 1 };
-        ecs::rememberPositions(reg_);
-        tick(sim_.step());
-    }
+    for (u32 k = 0; k < n; ++k) tick(sim_.ticks() - n + k + 1, sim_.step());
 
-    precip_.update(*world_, now_.eye, now_.rain, 0.f, glm::vec2(WIND_X, WIND_Z), step);
-    world::particles().update(*world_, now_.eye, step);
+    // Взгляд, фаза шага и походка — из скорости, шагом кадра после
+    // тактов, как в игре (Engine::presentFrame).
+    entity::advanceBodies(session_.registry, step);
+
+    precip_.update(wd, now_.eye, now_.rain, 0.f, glm::vec2(WIND_X, WIND_Z), step);
+    world::particles().update(wd, now_.eye, step);
 }
 
 void Presentation::updateLoading(f32 dt) {
@@ -124,13 +128,14 @@ void Presentation::updateLoading(f32 dt) {
     const i32 ccz = (i32)std::floor(CENTER_Z / (f32)world::CHUNK_SIZE);
     // Не дальше круга, который мир строит сам: при малой дальности
     // прорисовки чанков за ней не будет никогда.
-    const i32 R = std::min(LOAD_RADIUS_CHUNKS, std::max(1, world_->viewDistance()));
+    world::ChunkManager& wd = *session_.world;
+    const i32 R = std::min(LOAD_RADIUS_CHUNKS, std::max(1, wd.viewDistance()));
     u32 total = 0, ready = 0;
     for (i32 dz = -R; dz <= R; ++dz)
         for (i32 dx = -R; dx <= R; ++dx) {
             if (dx * dx + dz * dz > R * R) continue;
             ++total;
-            if (world_->isReadyAt((ccx + dx) * world::CHUNK_SIZE, (ccz + dz) * world::CHUNK_SIZE))
+            if (wd.isReadyAt((ccx + dx) * world::CHUNK_SIZE, (ccz + dz) * world::CHUNK_SIZE))
                 ++ready;
         }
 
@@ -144,7 +149,7 @@ void Presentation::updateLoading(f32 dt) {
         return;
     }
     waited_ += dt;
-    if (world_->pendingJobs() != 0 && waited_ < LOAD_JOBS_MAX_S) {
+    if (wd.pendingJobs() != 0 && waited_ < LOAD_JOBS_MAX_S) {
         loadProgress_ = 0.85f + 0.1f * std::min(1.f, waited_ / LOAD_JOBS_MAX_S);
         return;
     }
@@ -185,84 +190,50 @@ void Presentation::frame(f32 dt) {
     now_ = sample(t_);
     scriptLook_ = now_.look;
     const Cast cast{ hero_.controller.state().position, pilot_.foe() };
-    director_.frame(*world_, reg_, cast, dt, now_);
+    director_.frame(*session_.world, session_.registry, cast, dt, now_);
 }
 
 physics::RayHit Presentation::target() const {
     if (loading_ || !mining_) return physics::RayHit{};
-    return hero_.mineTarget(*world_);
+    return hero_.mineTarget(*session_.world);
 }
 
 // ------------------------------------------------------------
 // Такт живого мира
 // ------------------------------------------------------------
 
-void Presentation::tick(f32 dt) {
-    steerHero(dt);
+void Presentation::tick(u64 tick, f32 dt) {
+    world::ChunkManager& wd = *session_.world;
+    // Команда героя — от автопилота, как игроку — от его пальцев. Пока
+    // чанк под героем не построен, мир о нём ничего не знает: команды
+    // нет, тело ждёт землю, как ждёт игрок на старте (сеанс сам не даст
+    // ему шагнуть).
+    plan_ = PilotOutput{};
+    const glm::vec3 pos = hero_.controller.state().position;
+    if (wd.isReadyAt((i32)std::floor(pos.x), (i32)std::floor(pos.z))) {
+        const Beat beat = shots()[now_.shot % shotCount()].beat;
+        pilot_.think(wd, session_.registry, hero_, beat, now_.local, dt, plan_);
+    }
+    const player::PlayerCommand& c = plan_.cmd;
+    mining_ = c.holds(player::HOLD_BREAK) || c.presses(player::PRESS_BREAK);
 
-    // ---- Мир вокруг участников — порядком игры (game/world_session.cpp) ----
-    //
     // Участники — герой и место кадра сценария: мир живёт и там, где
     // идёт кадр, даже если героя в нём нет. У места тела нет — напасть
     // там не на кого, но жители и твари вокруг него есть. Место — по
     // сценарию, а не по глазу режиссёра (Director сглаживает камеру и
     // уводит её за живой целью): спавн от сглаживания не зависит.
-    participants_.clear();
-    participants_.push_back({ hero_.entity(), hero_.controller.state().position, hero_.lookDir() });
-    participants_.push_back({ ecs::Entity{}, scriptLook_ });
-    const sim::Participants who(participants_.data(), participants_.size());
+    who_[0].command = c;
+    who_[0].actions = plan_.actions;
+    who_[1].at = scriptLook_;
 
-    spawner_->update(*world_, reg_, who, day_, SCENE_SEED, dt);
-    mobs::updateMobs(*world_, reg_, who, dt);
-    npcSpawner_->settlements().setTime(day_.worldSeconds());
-    npcSpawner_->update(*world_, reg_, who, SCENE_SEED, dt);
-    npc::updateNpcs(*world_, reg_, who, day_, dt);
-    items::updatePickups(*world_, reg_, who, dt, nullptr);
-    combat::updateProjectiles(*world_, reg_, dt);
-    combat::updateHitFx(reg_, dt);
-    combat::tickStatuses(reg_, dt);
-    // Здоровье, выносливость и мана отрастают, как у игрока.
-    progression::tickProgression(reg_, dt);
-    // Взгляд, фаза шага и походка — из скорости, тем же проходом, что
-    // в игре.
-    entity::advanceBodies(reg_, dt);
-}
+    // Такт мира — тот же, что у мира игрока: тело героя, его добыча и
+    // установка, действия экранов, затем мир вокруг участников.
+    session_.tick(tick, dt, who_, report_);
 
-void Presentation::steerHero(f32 dt) {
-    mining_ = false;
-    // Пока чанк под героем не построен, мир о нём ничего не знает: всё
-    // вокруг считается камнем, и столкновения вытолкнули бы героя
-    // вверх. Ждём, как ждёт игрок на старте.
-    const glm::vec3 pos = hero_.controller.state().position;
-    if (!world_->isReadyAt((i32)std::floor(pos.x), (i32)std::floor(pos.z))) return;
-
-    const Beat beat = shots()[now_.shot % shotCount()].beat;
-    pilot_.think(*world_, reg_, hero_, beat, now_.local, dt, plan_);
-    const player::PlayerCommand& c = plan_.cmd;
-
-    // Дальше — то же, что делает игра с командой игрока
-    // (game::WorldSession, stepBody).
-    // Хеш стареет раз в такт, как в игре: без этого он перестроился бы
-    // один раз, когда твари ещё не было, и удар её не находил бы.
-    hash_.tick();
-    hash_.ensureFresh(reg_);
-    hero_.updateWithHash(*world_, &hash_, player::toInput(c), dt, c.yaw, c.pitch);
-
-    if (c.presses(player::PRESS_PLACE)) {
-        const u16 blockId = hero_.selectedBlock();
-        if (blockId != 0 && hero_.tryPlaceBlock(*world_, blockId) && blockId == world::TORCH)
-            lightsChanged_ = true;
-    }
-    {
-        const bool pressed = c.presses(player::PRESS_BREAK);
-        const bool held = c.holds(player::HOLD_BREAK) || pressed;
-        mining_ = held;
-        const player::MineEvents me = hero_.mine(*world_, pressed, held, dt);
-        if (me.broke) world::blockBreakBurst(me.block, me.blockType);
-        else if (me.hit) world::blockChipBurst(me.block, me.blockType, me.face);
-        if (me.broke && me.blockType == world::TORCH) lightsChanged_ = true;
-    }
-    for (const player::ScreenAction& a : plan_.actions) player::perform({ reg_, *world_ }, hero_, a);
+    // Факел встал или пропал — рендеру пересобрать светильники.
+    const game::ParticipantReport& r = report_.participants[0];
+    if (r.placed == world::TORCH || (r.mine.broke && r.mine.blockType == world::TORCH))
+        lightsChanged_ = true;
     if (plan_.callFoe) callFoe(plan_.foeAt);
 }
 
@@ -270,14 +241,16 @@ void Presentation::callFoe(const glm::vec3& at) {
     // Тварь ставит спавнер тварей, как ставит он её в игре; дальше она
     // живёт своим ИИ: видит героя, идёт к нему и бьётся.
     const i32 x = (i32)std::floor(at.x), z = (i32)std::floor(at.z);
-    if (!world_->isReadyAt(x, z)) return;
-    world::VoxelReader rd(*world_);
+    world::ChunkManager& wd = *session_.world;
+    if (!wd.isReadyAt(x, z)) return;
+    world::VoxelReader rd(wd);
     const i32 y = rd.surfaceAt(x, z);
     // Разбойник, а не скелет: скелет с ролей тварей (3.2.7) — лучник,
     // держится вдали и отходит, и «закрывается на замах» из кадра
     // пропадало бы; у разбойника замах вблизи и защита спереди
     // (решение автора 14 октября 2026).
-    const ecs::Entity e = mobs::spawnMob(*world_, reg_, mobs::MOB_BANDIT, glm::vec3(at.x, (f32)y + 0.1f, at.z));
+    const ecs::Entity e = mobs::spawnMob(wd, session_.registry, mobs::MOB_BANDIT,
+                                         glm::vec3(at.x, (f32)y + 0.1f, at.z));
     pilot_.setFoe(e);
 }
 

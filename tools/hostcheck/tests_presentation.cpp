@@ -7,6 +7,10 @@
 #include "tests_common.h"
 #include <map>
 #include "present/director.h"
+#include "game/world_session.h"
+#include "mobs/spawner.h"
+#include "settlement/settlement.h"
+#include "world/fire.h"
 
 
 // ============================================================
@@ -611,6 +615,25 @@ void testPresentationRuns() {
             const f32 clock = P.worldTime();
             P.go(0);
             check(P.worldTime() == clock && clock > 60.f, "выбор этапа переводит камеру, а не время мира");
+
+            // Такт ролика — такт сеанса мира, а не его копия (аудит
+            // AA-готовности, ARCH-004): огонь, спавнеры и поселения — службы
+            // реестра ролика, сеанс прожил такты.
+            const game::WorldSession& ws = P.session();
+            check(!ws.fresh && ws.registry.sim().seed == present::SCENE_SEED && ws.registry.sim().tick > 0,
+                  "мир ролика живёт тактами своего сеанса");
+            check(P.registry().service<world::FireField>() == &ws.fire &&
+                      P.registry().service<mobs::Spawner>() == ws.spawner.get() && ws.trapSpawner &&
+                      P.registry().service<settlement::Settlements>() != nullptr,
+                  "огонь, спавнеры и поселения ролика — его сеанса");
+            {
+                const std::string src = readSource("app/src/main/cpp/src/present/presentation.cpp");
+                check(src.find("session_.tick(") != std::string::npos &&
+                          src.find("mobs::updateMobs(") == std::string::npos &&
+                          src.find("npc::updateNpcs(") == std::string::npos &&
+                          src.find("updateWithHash(") == std::string::npos,
+                      "у ролика нет своей копии такта");
+            }
 
             // Уход: чанки ролика отдаются рендеру поимённо.
             usize forgotten = 0;

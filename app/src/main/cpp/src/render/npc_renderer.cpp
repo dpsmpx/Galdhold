@@ -12,6 +12,7 @@
 #include "../entity/rig.h"
 #include "../npc/npc_rig.h"
 #include "../player/gesture.h"
+#include "../player/death_count.h"
 #include "../player/player_rig.h"
 #include "../combat/components.h"
 #include "../combat/guard.h"
@@ -351,7 +352,7 @@ void NpcRenderer::appendPlayer(ecs::Registry& reg, f32 timeSec, f32 alpha) {
         // смерти по секундам с гибели. Прежде он 2,5 с паузы смерти
         // стоял в позе покоя. От первого лица — нет: камера в голове, а
         // заваленное набок тело лезло бы руками в кадр.
-        if (const auto* dc = reg.get<ecs::DeathCount>(e); dc && dc->fallen && !mine) {
+        if (const auto* dc = reg.get<player::DeathCount>(e); dc && dc->fallen && !mine) {
             st.death  = std::max(dc->fallenFor, 1e-3f);
             st.attack = 0.f;
             st.guard  = 0.f;
