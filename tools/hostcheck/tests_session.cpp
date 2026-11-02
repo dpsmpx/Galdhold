@@ -28,6 +28,7 @@
 #include "world/features.h"
 #include "world/slice.h"
 #include "world/particles.h"
+#include "trade/trade.h"
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -598,7 +599,10 @@ void testSameSlotReloadIsFresh() {
 // житель — не больше одной сущности, мёртвый в записи — ни одной;
 // узелок смерти у участника — один; тела — в конечных координатах;
 // журнал заданий — в пределе записи и без ссылок на исчезнувшие
-// задания.
+// задания; память деревни о помощи растёт только сдачей (шов 11). В
+// сценарии — ещё сделка у прилавка (шов 5: монеты и вещи не возникают и
+// не пропадают) и скачок времени при участнике у колодца (шов 12: угрозы
+// суток — те же, что у деревни без участника).
 // ------------------------------------------------------------
 namespace {
 
@@ -612,6 +616,9 @@ struct SeamWatch {
     /// Больше всего узелков смерти у одного участника за сценарий: шов 9
     /// виден, только если узелки были.
     int maxBundles = 0;
+    /// Деревня сценария и кто помогал ей — на прошлом такте (шов 11).
+    settlement::SettlementId village = settlement::NO_SETTLEMENT;
+    std::vector<u64> helpers;
 
     void fail(u64 tick, const char* what) {
         if (!broken.empty()) return;
@@ -680,6 +687,23 @@ struct SeamWatch {
             }
         }
 
+        // ---- Шов 11: помощь помнят только по сдаче ----
+        // Новый в списке помогавших — с событием «деревне помогли» от
+        // него в журнале: память — от поступка, а не от обстановки.
+        if (const settlement::Settlement* v = all ? all->find(village) : nullptr) {
+            for (const u64 h : v->helpers) {
+                if (std::binary_search(helpers.begin(), helpers.end(), h)) continue;
+                bool helped = false;
+                for (const settlement::Event& e : v->journal)
+                    helped = helped || (e.type == settlement::EventType::Helped && e.source == h);
+                if (!helped) {
+                    fail(tick, "деревня «помнит помощь» без сдачи поручения");
+                    return;
+                }
+            }
+            helpers = v->helpers;
+        }
+
         // ---- Шов 16 и 7: журнал в пределе записи, без сирот ----
         auto& logs = reg.pool<quests::QuestLog>();
         for (usize i = 0; i < logs.size(); ++i) {
@@ -719,18 +743,23 @@ void testSeamsHoldInLiveWorld() {
 
         // Деревня ближе всего к точке появления: швы жителей видны в ней.
         world::VillageSite site;
+        glm::ivec2 cell{ 0 };
         {
             const i32 sx0 = (i32)std::floor(ws.playerSpawn.x / (f32)world::SUPER_CHUNK_BLOCKS);
             const i32 sz0 = (i32)std::floor(ws.playerSpawn.z / (f32)world::SUPER_CHUNK_BLOCKS);
             for (i32 r = 0; r < 10 && !site.exists; ++r)
                 for (i32 a = -r; a <= r && !site.exists; ++a)
                     for (i32 b = -r; b <= r && !site.exists; ++b)
-                        if (std::max(std::abs(a), std::abs(b)) == r)
+                        if (std::max(std::abs(a), std::abs(b)) == r) {
                             site = world::villageAt(sx0 + a, sz0 + b, SEED, &ws.world->generator());
+                            cell = { sx0 + a, sz0 + b };
+                        }
         }
         check(site.exists, "деревня у начала пути нашлась");
+        const settlement::SettlementId villageId = settlement::settlementId(cell.x, cell.y);
 
         SeamWatch watch;
+        watch.village = villageId;
         std::vector<game::TickParticipant> who(1);
         who[0].body = &hero;
         game::TickReport rep;
@@ -820,6 +849,96 @@ void testSeamsHoldInLiveWorld() {
                 walk.move = glm::vec2(0.f, 1.f);
                 walk.yaw = (f32)k * 1.05f;
                 run(100, walk);
+            }
+
+            settlement::Settlements* towns = ws.npcSpawner ? &ws.npcSpawner->settlements() : nullptr;
+            const u64 heroId = ws.registry.stableId(hero.entity());
+            auto placeHero = [&](const glm::vec3& at) {
+                hero.controller.setPosition(at);
+                if (auto* tf = ws.registry.get<ecs::Transform>(hero.entity())) tf->position = at;
+            };
+
+            // ---- Шов 11: факел у колодца памяти не даёт ----
+            // Прежде деревня «помнила помощь» по факелам у колодца —
+            // поставить их мог кто угодно (INTEG-003).
+            {
+                const i32 tx = site.center.x + 3, tz = site.center.z;
+                const i32 ty = ws.world->generator().surfaceHeight(tx, tz) + 1;
+                const u16 was = ws.world->getVoxel(tx, ty, tz);
+                ws.world->setVoxel(tx, ty, tz, world::TORCH);
+                ws.worldDelta.recordBlock(tx, ty, tz, world::TORCH, was);
+                run(30, player::PlayerCommand{});
+                check(towns && !towns->remembersHelp(villageId, heroId),
+                      "факел героя у колодца — не помощь: деревня её не помнит");
+            }
+
+            // ---- Шов 5: сделка у прилавка — монеты и вещи не возникают и не пропадают ----
+            {
+                ecs::Entity shop{};
+                auto& counters = ws.registry.pool<trade::TradeInventory>();
+                for (usize i = 0; i < counters.size() && !shop.valid(); ++i) {
+                    const ecs::Entity e = counters.entityAt((u32)i);
+                    const npc::NpcTag* t = ws.registry.get<npc::NpcTag>(e);
+                    if (t && t->home == villageId && !ws.registry.has<combat::Slain>(e)) shop = e;
+                }
+                settlement::Settlement* market = towns ? towns->find(villageId) : nullptr;
+                auto* inv = ws.registry.get<items::Inventory>(hero.entity());
+                check(shop.valid() && market && inv && hero.wallet(), "у деревни есть прилавок");
+                if (shop.valid() && market && inv && hero.wallet()) {
+                    if (const auto* tf = ws.registry.get<ecs::Transform>(shop))
+                        placeHero(tf->position + glm::vec3(1.f, 0.f, 0.f));
+                    // Самое дешёвое, что продают со склада.
+                    u16 item = 0;
+                    u32 price = ~0u;
+                    for (const trade::TradeEntry& en : ws.registry.get<trade::TradeInventory>(shop)->entries) {
+                        if (!en.isBuyable || !en.fromStock || !en.isSellable) continue;
+                        const trade::Quote q = trade::quoteBuy(ws.registry, hero.entity(), shop, en.itemId, 1);
+                        if (q.result == trade::TradeResult::Ok && q.total < price) { price = q.total; item = en.itemId; }
+                    }
+                    auto coins = [&]() { return hero.wallet()->gold + market->stockOf(items::ITEM_GOLD_COIN); };
+                    auto things = [&]() { return (u64)inv->countOf(item) + market->stockOf(item); };
+                    const u64 coins0 = coins(), things0 = things(), bag0 = item ? inv->countOf(item) : 0;
+                    const bool bought = item != 0 &&
+                        trade::buy(ws.registry, hero.entity(), shop, item, 1) == trade::TradeResult::Ok;
+                    const bool kept1 = coins() == coins0 && things() == things0 && inv->countOf(item) == bag0 + 1;
+                    const bool sold = bought &&
+                        trade::sell(ws.registry, hero.entity(), shop, item, 1) == trade::TradeResult::Ok;
+                    const bool kept2 = coins() == coins0 && things() == things0 && inv->countOf(item) == bag0;
+                    std::snprintf(m, sizeof(m), "сделка у прилавка (%s за %u): купил и продал — монеты %llu → %llu, "
+                                  "вещи %llu → %llu", item ? items::itemKey(item) : "-", price,
+                                  (unsigned long long)coins0, (unsigned long long)coins(),
+                                  (unsigned long long)things0, (unsigned long long)things());
+                    check(bought && kept1 && sold && kept2, m);
+                    placeHero(well);
+                    run(30, player::PlayerCommand{});
+                }
+            }
+
+            // ---- Шов 12: угрозы суток — не от близости участника ----
+            // Четыреста суток проходят, пока герой стоит у колодца:
+            // поселение догоняет их при нём. Те же сутки у той же деревни,
+            // прожитые без участника, — те же унесённые угрозами.
+            if (towns) {
+                const u32 day0 = ws.dayCycle.day();
+                ws.dayCycle.reset(ws.dayCycle.timeOfDay(), day0 + 400);
+                run(60, player::PlayerCommand{});
+                settlement::Settlements alone;
+                alone.setTime(ws.dayCycle.worldSeconds());
+                const settlement::Settlement* a = alone.at(ws.world->generator(), cell.x, cell.y, SEED);
+                const settlement::Settlement* l = towns->find(villageId);
+                auto taken = [&](const settlement::Settlement* x) {
+                    std::vector<std::pair<u64, u64>> out;
+                    if (x)
+                        for (const settlement::Event& e : x->journal)
+                            if (e.type == settlement::EventType::TakenByBeasts ||
+                                (e.type == settlement::EventType::ResidentKilled && e.source == 0))
+                                out.push_back({ e.day, e.target });
+                    return out;
+                };
+                const auto ta = taken(a), tl = taken(l);
+                std::snprintf(m, sizeof(m), "400 суток при участнике у колодца: угрозы унесли %zu, без участника — %zu, "
+                              "живых %u и %u", tl.size(), ta.size(), l ? l->alive() : 0u, a ? a->alive() : 0u);
+                check(a && l && ta == tl && !tl.empty() && a->alive() == l->alive(), m);
             }
 
             // ---- Герой гибнет дважды: узелок — только последний ----
