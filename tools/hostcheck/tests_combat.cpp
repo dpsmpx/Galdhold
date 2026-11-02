@@ -417,12 +417,9 @@ void testDungeonGarrison() {
     check(room != nullptr, "в нём есть комната с гарнизоном");
     if (!room) { jobs::gJobs.stop(); return; }
     const glm::vec3 mid{ (f32)room->c.x + 0.5f, (f32)L.floorY, (f32)room->c.y + 0.5f };
-    bool ready = false;
-    for (i32 i = 0; i < 900 && !ready; ++i) {
-        mgr.update(mid);
-        ready = mgr.isReadyAt(room->c.x, room->c.y) && mgr.pendingJobs() == 0;
-        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+    // Ждать, пока подгрузка идёт (loadUntilReady), а не 9 с по часам:
+    // под счётчиками покрытия окно кончалось раньше (прогон 2 ноября 2026).
+    const bool ready = loadUntilReady(mgr, mid, room->c.x, room->c.y);
     check(ready, "комната построена");
     if (!ready) { jobs::gJobs.stop(); return; }
 
