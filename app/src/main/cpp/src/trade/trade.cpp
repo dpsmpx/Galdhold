@@ -299,10 +299,25 @@ Quote quoteBuy(ecs::Registry& reg,
     return q;
 }
 
+u32 wornPrice(u32 price, f32 durabilityFrac) {
+    if (price == 0) return 0;
+    const f32 frac = std::clamp(durabilityFrac, 0.f, 1.f);
+    return std::max(1u, (u32)std::lround((f32)price * frac));
+}
+
+namespace {
+
+/// Ячейку можно продать: сумка или пояс, а не надетое.
+bool sellableSlot(u32 slot) {
+    return slot < INV_HOTBAR_OFFSET + INV_HOTBAR_SLOTS;
+}
+
+} // namespace
+
 Quote quoteSell(ecs::Registry& reg,
                 ecs::Entity playerEntity,
                 ecs::Entity traderEntity,
-                u16 itemId, u16 count)
+                u16 itemId, u16 count, u32 slot)
 {
     Quote q;
 
@@ -321,6 +336,19 @@ Quote quoteSell(ecs::Registry& reg,
     const Quote price = dealPrice(market, *entry, tierOf(reg, playerEntity, traderEntity), false, count);
     q.unitPrice = price.unitPrice;
     q.total     = price.total;
+    // Выбранная вещь — по её износу (INTEG-006): штучные вещи изнашиваются
+    // поодиночке, и стопка у них — одна штука.
+    if (slot != ANY_SLOT) {
+        if (!sellableSlot(slot) || inv->at(slot).itemId != itemId || inv->at(slot).count < count) {
+            q.result = TradeResult::NotEnoughItems;
+            return q;
+        }
+        const f32 frac = inv->at(slot).durabilityFrac();
+        if (frac < 1.f) {
+            q.unitPrice = wornPrice(q.unitPrice, frac);
+            q.total     = wornPrice((u32)std::min<u64>(q.total, 0xFFFFFFFFull), frac);
+        }
+    }
 
     if (count == 0) { q.result = TradeResult::Ok; return q; }
 
@@ -400,11 +428,11 @@ TradeResult buy(ecs::Registry& reg,
 TradeResult sell(ecs::Registry& reg,
                  ecs::Entity playerEntity,
                  ecs::Entity traderEntity,
-                 u16 itemId, u16 count)
+                 u16 itemId, u16 count, u32 slot)
 {
     if (count == 0) return TradeResult::Ok;
 
-    const Quote q = quoteSell(reg, playerEntity, traderEntity, itemId, count);
+    const Quote q = quoteSell(reg, playerEntity, traderEntity, itemId, count, slot);
     if (q.result != TradeResult::Ok) return q.result;
 
     auto* inv  = reg.get<Inventory>(playerEntity);
@@ -415,14 +443,23 @@ TradeResult sell(ecs::Registry& reg,
     const u64 totalGain = q.total;
 
     // ---- Транзакция ----
-    u16 removed = inv->removeItem(itemId, count);
+    // Выбранная ячейка — она и уходит (INTEG-006); без выбора — первая
+    // такая вещь.
+    const ItemStack before = slot != ANY_SLOT ? inv->at(slot) : ItemStack{};
+    u16 removed = slot != ANY_SLOT ? inv->removeFromSlot(slot, count) : inv->removeItem(itemId, count);
     if (removed < count) {
         // Не смогли удалить всё — вернём в инвентарь то, что удалили
         // (это не должно произойти после проверки, но защищаемся).
-        ItemStack back;
-        back.itemId = itemId;
-        back.count  = removed;
-        inv->addStack(back);
+        if (slot != ANY_SLOT) {
+            ItemStack back = before;
+            back.count = removed;
+            inv->putStack(slot, back);
+        } else {
+            ItemStack back;
+            back.itemId = itemId;
+            back.count  = removed;
+            inv->addStack(back);
+        }
         return TradeResult::NotEnoughItems;
     }
 

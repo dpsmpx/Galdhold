@@ -40,7 +40,7 @@ enum class ScreenActionKind : u8 {
     Repair,           ///< dst: ячейка (−1 — в руке)
     Enchant,          ///< recipe
     TradeBuy,         ///< target — торговец, item, count
-    TradeSell,        ///< target — торговец, item, count
+    TradeSell,        ///< target — торговец, item, count, dst — ячейка (−1 — первая такая)
     DialogueChoice,   ///< target — собеседник, slot — номер выбора, dst — узел
     CloseDialogue,
     SpendAttributes,  ///< attrs — сколько очков в каждую из четырёх

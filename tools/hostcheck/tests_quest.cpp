@@ -1330,6 +1330,52 @@ void testTrade() {
         town->put(items::ITEM_GOLD_COIN, coins);
     }
 
+    // Продаётся выбранная ячейка, цена — по износу (аудит AA-готовности,
+    // INTEG-006; решение автора 2 ноября 2026). Прежде уходила первая
+    // такая вещь с пояса — новая, хотя нажали на изношенную в сумке, — и
+    // по цене новой.
+    {
+        const u16 PICK = items::ITEM_STONE_PICKAXE;
+        auto* counter = reg.get<trade::TradeInventory>(trader);
+        if (counter && !counter->find(PICK)) {
+            trade::TradeEntry e;
+            e.itemId = PICK;
+            e.basePrice = 40;
+            e.fromStock = false;   // своя стоимость, не по складу
+            counter->entries.push_back(e);
+        }
+        const u16 maxD = items::items().get(PICK).maxDurability;
+        check(maxD > 0, "кирка изнашивается");
+        items::ItemStack fresh{};
+        fresh.itemId = PICK;
+        fresh.count = 1;
+        items::ItemStack worn = fresh;
+        worn.wear = (u16)(maxD * 3 / 4);   // четверть прочности
+        const u32 belt = items::INV_HOTBAR_OFFSET + 3, bag = items::INV_MAIN_OFFSET + 5;
+        pinv->putStack(belt, fresh);
+        pinv->putStack(bag, worn);
+        const trade::Quote qNew  = trade::quoteSell(reg, player, trader, PICK, 1, belt);
+        const trade::Quote qWorn = trade::quoteSell(reg, player, trader, PICK, 1, bag);
+        char pm[200];
+        std::snprintf(pm, sizeof(pm), "цена новой кирки %u, изношенной на три четверти %u",
+                      qNew.unitPrice, qWorn.unitPrice);
+        check(qNew.result == trade::TradeResult::Ok && qWorn.result == trade::TradeResult::Ok &&
+                  qWorn.unitPrice < qNew.unitPrice && qWorn.unitPrice >= 1 &&
+                  qWorn.unitPrice == trade::wornPrice(qNew.unitPrice, worn.durabilityFrac()), pm);
+        const u64 before = pwal->gold;
+        check(trade::sell(reg, player, trader, PICK, 1, bag) == trade::TradeResult::Ok &&
+                  pinv->at(bag).empty() && pinv->at(belt).itemId == PICK && pinv->at(belt).wear == 0 &&
+                  pwal->gold == before + qWorn.total,
+              "ушла выбранная изношенная из сумки, новая на поясе осталась; заплачено по износу");
+        check(trade::sell(reg, player, trader, PICK, 1, bag) == trade::TradeResult::NotEnoughItems,
+              "пустую ячейку не продать — даже если такая вещь есть на поясе");
+        items::ItemStack broken = fresh;
+        broken.wear = maxD;
+        check(trade::wornPrice(qNew.unitPrice, broken.durabilityFrac()) == 1 && trade::wornPrice(0, 0.f) == 0,
+              "сломанное — почти даром, но не бесплатно");
+        pinv->removeFromSlot(belt, 1);
+    }
+
     // Проданное переживает сохранение: оно — склад тронутого поселения.
     {
         const u32 breadNow = town->stockOf(BREAD);
@@ -2041,7 +2087,8 @@ void testTradeRefusalIsVisibleAndDead() {
     sys.onAction = [&](const player::ScreenAction& a) {
         if (a.kind != player::ScreenActionKind::TradeSell) return;
         ++sellCalls;
-        trade::sell(reg, pl.entity(), trader, a.item, a.count);
+        trade::sell(reg, pl.entity(), trader, a.item, a.count,
+                    a.dst >= 0 ? (u32)a.dst : trade::ANY_SLOT);
     };
 
     const ui::Rect body = sys.layout().menuBelowTabs();

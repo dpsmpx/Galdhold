@@ -252,7 +252,8 @@ ScreenOutcome perform(ActionScene s, Player& actor, const ScreenAction& a) {
             dlg->tradeHold = npc::TRADE_HOLD_S;
         o.result = (i32)(a.kind == ScreenActionKind::TradeBuy
             ? trade::buy(s.reg, actor.entity(), trader, a.item, a.count)
-            : trade::sell(s.reg, actor.entity(), trader, a.item, a.count));
+            : trade::sell(s.reg, actor.entity(), trader, a.item, a.count,
+                          a.dst >= 0 ? (u32)a.dst : trade::ANY_SLOT));
         break;
     }
 
