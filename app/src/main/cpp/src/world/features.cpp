@@ -3983,6 +3983,7 @@ std::vector<glm::ivec2> routeRoad(const TerrainGenerator* terrain, glm::ivec3 fr
         }
     }
     std::vector<glm::ivec2> path;
+    path.reserve(out.size());
     for (const usize k : out) path.push_back(pts[k]);
     for (usize k = 1; k < path.size(); ++k)
         if (!roadSegmentBridged(*terrain, path[k - 1], path[k])) return {};

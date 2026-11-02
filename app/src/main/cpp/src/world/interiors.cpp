@@ -283,7 +283,7 @@ constexpr bool groupsValid() {
                                      st.spot == Spot::OnTable;
             if (needsAnchor && (st.anchor < 0 || (u32)st.anchor >= i)) return false;
             if (st.anchor >= (i8)i) return false;
-            if (st.spot == Spot::OnTable && g.s[(u32)st.anchor].block != PROP_TABLE) return false;
+            if (st.spot == Spot::OnTable && g.s[(u8)st.anchor].block != PROP_TABLE) return false;
         }
     }
     return true;
@@ -509,7 +509,7 @@ bool placeGroup(Planner& pl, Group g, u64 key, u32 what) {
         bool ok = true;
         for (u32 i = 1; i < def.n && ok; ++i) {
             const Step& st = def.s[i];
-            if (st.anchor >= 0 && !placed[(u32)st.anchor]) { ok = !st.required; continue; }
+            if (st.anchor >= 0 && !placed[(u8)st.anchor]) { ok = !st.required; continue; }
             if (pl.n >= HOUSE_PROPS_MAX) { ok = !st.required; continue; }
             if (st.spot == Spot::OnTable) {
                 const i32 u = at[st.anchor][0], v = at[st.anchor][1];

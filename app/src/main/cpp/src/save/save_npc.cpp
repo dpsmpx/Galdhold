@@ -98,7 +98,7 @@ bool deserializeGarrisons(ByteReader& r, mobs::Spawner* spawner) {
         if (!r.u64v(place) || !r.u64v(mask)) return false;
         slain.emplace_back(place, mask);
     }
-    if (spawner) spawner->setGarrisons(std::move(keys), std::move(slain));
+    if (spawner) spawner->setGarrisons(std::move(keys), slain);
     return true;
 }
 

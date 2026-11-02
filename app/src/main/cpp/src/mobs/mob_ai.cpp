@@ -773,13 +773,16 @@ void updateMobs(world::ChunkManager& world,
                         ai->healPrep = 0.f;
                         ai->healCooldown = def.healPeriod * style.healRetry;
                         world::sound(reg, world::Sound::MobHurt, tf->position);
-                    } else if ((ai->healPrep -= dt) <= 0.f) {
-                        ai->healPrep = 0.f;
-                        mh->current = std::min(mh->max, mh->current + def.healAmount);
-                        ai->healCooldown = def.healPeriod;
-                        // Лечение видно: зелёная вспышка на ней.
-                        combat::spawnHitFx(reg, tf->position + glm::vec3(0.f, def.bodyHeight * 0.6f, 0.f),
-                                           0x60FF90FF, 0.3f, 1.4f, 0.4f);
+                    } else {
+                        ai->healPrep -= dt;
+                        if (ai->healPrep <= 0.f) {
+                            ai->healPrep = 0.f;
+                            mh->current = std::min(mh->max, mh->current + def.healAmount);
+                            ai->healCooldown = def.healPeriod;
+                            // Лечение видно: зелёная вспышка на ней.
+                            combat::spawnHitFx(reg, tf->position + glm::vec3(0.f, def.bodyHeight * 0.6f, 0.f),
+                                               0x60FF90FF, 0.3f, 1.4f, 0.4f);
+                        }
                     }
                 } else if (wants) {
                     ai->healPrep = style.healPrep;
