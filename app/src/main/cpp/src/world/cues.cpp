@@ -17,7 +17,14 @@ void cue(ecs::Registry& reg, const Cue& c) {
     playCue(c);
 }
 
-void sound(ecs::Registry& reg, Sound s, const glm::vec3& at, f32 value, u32 extra, u16 block) {
+void cue(ecs::Registry* reg, const Cue& c) {
+    if (reg) cue(*reg, c);
+    else     playCue(c);
+}
+
+namespace {
+
+Cue soundCue(Sound s, const glm::vec3& at, f32 value, u32 extra, u16 block) {
     Cue c;
     c.kind  = Cue::Kind::Sound;
     c.sound = s;
@@ -26,56 +33,74 @@ void sound(ecs::Registry& reg, Sound s, const glm::vec3& at, f32 value, u32 extr
     c.extra = extra;
     c.block = block;
     c.burst = false;
-    cue(reg, c);
+    return c;
 }
 
-void burst(ecs::Registry& reg, const Burst& b) {
-    if (b.count == 0) return;
+Cue burstCue(const Burst& b) {
     Cue c;
     c.kind = Cue::Kind::Burst;
     c.puff = b;
     c.at   = b.origin;
-    cue(reg, c);
+    return c;
+}
+
+} // namespace
+
+void sound(ecs::Registry& reg, Sound s, const glm::vec3& at, f32 value, u32 extra, u16 block) {
+    cue(reg, soundCue(s, at, value, extra, block));
+}
+
+void sound(ecs::Registry* reg, Sound s, const glm::vec3& at, f32 value, u32 extra, u16 block) {
+    cue(reg, soundCue(s, at, value, extra, block));
+}
+
+void burst(ecs::Registry& reg, const Burst& b) {
+    if (b.count > 0) cue(reg, burstCue(b));
+}
+
+void burst(ecs::Registry* reg, const Burst& b) {
+    if (b.count > 0) cue(reg, burstCue(b));
 }
 
 namespace {
 
+// Вызовы — именем события звука (audio::events().имя): проверка звука
+// ищет каждое событие по вызову (testEveryAudioEventIsFired).
 void playSound(const Cue& c) {
-    audio::AudioEvents& ev = audio::events();
     switch (c.sound) {
-        case Sound::Footstep:              ev.footstep(c.block, c.at, c.extra); break;
-        case Sound::Jump:                  ev.jump(c.at); break;
-        case Sound::Land:                  ev.land(c.at, c.value); break;
-        case Sound::SwingLight:            ev.swingLight(c.at); break;
-        case Sound::SwingHeavy:            ev.swingHeavy(c.at); break;
-        case Sound::HitFlesh:              ev.hitFlesh(c.at); break;
-        case Sound::ArrowShoot:            ev.arrowShoot(c.at); break;
-        case Sound::ArrowHit:              ev.arrowHit(c.at); break;
-        case Sound::SpellCast:             ev.spellCast(c.at, (u8)c.extra); break;
-        case Sound::SpellHit:              ev.spellHit(c.at, (u8)c.extra); break;
-        case Sound::PickupItem:            ev.pickupItem(); break;
-        case Sound::PickupCoin:            ev.pickupCoin(); break;
-        case Sound::UiClick:               ev.uiClick(); break;
-        case Sound::UiError:               ev.uiError(); break;
-        case Sound::PlayerHurt:            ev.playerHurt(); break;
-        case Sound::PlayerDeath:           ev.playerDeath(); break;
-        case Sound::LevelUp:               ev.levelUp(); break;
-        case Sound::MobHurt:               ev.mobHurt(c.at); break;
-        case Sound::MobDeath:              ev.mobDeath(c.at); break;
-        case Sound::MobAttack:             ev.mobAttack(c.at); break;
-        case Sound::GuardHit:              ev.guardHit(c.at); break;
-        case Sound::GuardBreak:            ev.guardBreak(c.at); break;
-        case Sound::Parry:                 ev.parry(c.at); break;
-        case Sound::HitBlock:              ev.hitBlock(c.block, c.at); break;
-        case Sound::BlockBreak:            ev.blockBreak(c.block, c.at); break;
-        case Sound::Eat:                   ev.eat(); break;
-        case Sound::Drink:                 ev.drink(); break;
-        case Sound::Spill:                 ev.spill(c.at); break;
-        case Sound::Finisher:              ev.finisher((u8)c.extra, c.at); break;
-        case Sound::ResonanceAwaken:       ev.resonanceAwaken(c.at); break;
-        case Sound::ResonanceStep:         ev.resonanceStep(); break;
-        case Sound::ResonanceReady:        ev.resonanceReady(); break;
-        case Sound::ResonanceFirstRelease: ev.resonanceFirstRelease(c.at); break;
+        case Sound::Footstep:              audio::events().footstep(c.block, c.at, c.extra); break;
+        case Sound::Jump:                  audio::events().jump(c.at); break;
+        case Sound::Land:                  audio::events().land(c.at, c.value); break;
+        case Sound::SwingLight:            audio::events().swingLight(c.at); break;
+        case Sound::SwingHeavy:            audio::events().swingHeavy(c.at); break;
+        case Sound::HitFlesh:              audio::events().hitFlesh(c.at); break;
+        case Sound::ArrowShoot:            audio::events().arrowShoot(c.at); break;
+        case Sound::ArrowHit:              audio::events().arrowHit(c.at); break;
+        case Sound::SpellCast:             audio::events().spellCast(c.at, (u8)c.extra); break;
+        case Sound::SpellHit:              audio::events().spellHit(c.at, (u8)c.extra); break;
+        case Sound::PickupItem:            audio::events().pickupItem(); break;
+        case Sound::PickupCoin:            audio::events().pickupCoin(); break;
+        case Sound::UiClick:               audio::events().uiClick(); break;
+        case Sound::UiError:               audio::events().uiError(); break;
+        case Sound::PlayerHurt:            audio::events().playerHurt(); break;
+        case Sound::PlayerDeath:           audio::events().playerDeath(); break;
+        case Sound::LevelUp:               audio::events().levelUp(); break;
+        case Sound::MobHurt:               audio::events().mobHurt(c.at); break;
+        case Sound::MobDeath:              audio::events().mobDeath(c.at); break;
+        case Sound::MobAttack:             audio::events().mobAttack(c.at); break;
+        case Sound::GuardHit:              audio::events().guardHit(c.at); break;
+        case Sound::GuardBreak:            audio::events().guardBreak(c.at); break;
+        case Sound::Parry:                 audio::events().parry(c.at); break;
+        case Sound::HitBlock:              audio::events().hitBlock(c.block, c.at); break;
+        case Sound::BlockBreak:            audio::events().blockBreak(c.block, c.at); break;
+        case Sound::Eat:                   audio::events().eat(); break;
+        case Sound::Drink:                 audio::events().drink(); break;
+        case Sound::Spill:                 audio::events().spill(c.at); break;
+        case Sound::Finisher:              audio::events().finisher((u8)c.extra, c.at); break;
+        case Sound::ResonanceAwaken:       audio::events().resonanceAwaken(c.at); break;
+        case Sound::ResonanceStep:         audio::events().resonanceStep(); break;
+        case Sound::ResonanceReady:        audio::events().resonanceReady(); break;
+        case Sound::ResonanceFirstRelease: audio::events().resonanceFirstRelease(c.at); break;
     }
 }
 

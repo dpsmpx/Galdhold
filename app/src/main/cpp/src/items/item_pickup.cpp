@@ -6,13 +6,13 @@
 #include "../world/voxel_world.h"
 #include "currency.h"
 #include "../quests/quest.h"
-#include "../audio/audio_events.h"
 #include "../ecs/components.h"
 #include "../physics/raycast.h"
 #include "../world/block_types.h"
 #include "../world/particles.h"
 #include "../progression/progression.h"
 #include "../core/log.h"
+#include "../world/cues.h"
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -115,7 +115,7 @@ void updatePickups(world::ChunkManager& world,
                 b.gravity = -2.f;
                 b.color   = 0xF0782AFFu;
                 b.color2  = 0x4A4642B4u;
-                world::particles().emit(b);
+                world::burst(reg, b);
                 toRemove.push_back(e);
                 continue;
             }
@@ -268,7 +268,7 @@ void updatePickups(world::ChunkManager& world,
                 if (amount == 0) { toRemove.push_back(e); continue; }
                 wal->receive(amount);
                 // Монеты — в кошелёк: звенят монетой, а не предметом.
-                audio::events().pickupCoin();
+                world::sound(reg, world::Sound::PickupCoin);
                 if (picked) picked->push_back({ ITEM_GOLD_COIN, (u32)std::min<u64>(amount, 0xFFFFFFFFu),
                                                 playerEntity });
                 toRemove.push_back(e);
@@ -292,7 +292,7 @@ void updatePickups(world::ChunkManager& world,
                                         pickedId, (i32)res.added);
             // Звук подбора: событие было написано, но не проигрывалось
             // нигде — предметы подбирались беззвучно.
-            audio::events().pickupItem();
+            world::sound(reg, world::Sound::PickupItem);
             if (picked) picked->push_back({ pickedId, (u32)res.added, playerEntity });
         }
     }

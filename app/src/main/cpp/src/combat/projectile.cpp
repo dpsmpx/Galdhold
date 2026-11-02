@@ -10,6 +10,7 @@
 #include "../world/block_types.h"
 #include "../audio/audio_events.h"
 #include "../world/particles.h"
+#include "../world/cues.h"
 #include <cmath>
 #include <algorithm>
 #include <vector>
@@ -142,14 +143,14 @@ ecs::Entity checkSegmentCandidate(ecs::Registry& reg,
 /// Стрелы и заклинания попадали молча: audio::AudioEvents::arrowHit и
 /// spellHit были написаны и ни разу не позваны. Отличаем одно от
 /// другого по тому же полю isSpell, по которому снаряд рисуется.
-void projectileImpactSound(const Projectile& proj, const glm::vec3& pos) {
-    if (proj.isSpell) audio::events().spellHit(pos, (u8)proj.damage.type);
-    else              audio::events().arrowHit(pos);
+void projectileImpactSound(ecs::Registry& reg, const Projectile& proj, const glm::vec3& pos) {
+    if (proj.isSpell) world::sound(reg, world::Sound::SpellHit, pos, 0.f, (u32)((u8)proj.damage.type));
+    else              world::sound(reg, world::Sound::ArrowHit, pos);
 }
 
 /// Снаряд, который бьётся вдребезги: горсть осколков его цвета,
 /// отлетающих назад, навстречу стрелявшему.
-void shatter(const Projectile& proj, const glm::vec3& pos) {
+void shatter(ecs::Registry& reg, const Projectile& proj, const glm::vec3& pos) {
     if (proj.shardColor == 0) return;
     world::Burst b;
     b.origin  = pos;
@@ -162,7 +163,7 @@ void shatter(const Projectile& proj, const glm::vec3& pos) {
     b.gravity = 14.f;
     b.color   = proj.shardColor;
     b.color2  = 0xFFFFFFFFu;
-    world::particles().emit(b);
+    world::burst(reg, b);
 }
 
 } // namespace
@@ -208,8 +209,8 @@ void updateProjectiles(world::ChunkManager& world,
                 tf->position = startPos + dir * vhit.distance;
                 spawnHitFx(reg, tf->position, proj->colorRGBA,
                            0.15f, 0.55f, 0.18f);
-                shatter(*proj, tf->position);
-                projectileImpactSound(*proj, tf->position);
+                shatter(reg, *proj, tf->position);
+                projectileImpactSound(reg, *proj, tf->position);
                 toDestroy.push_back(e);
                 continue;
             }
@@ -254,8 +255,8 @@ void updateProjectiles(world::ChunkManager& world,
 
             spawnHitFx(reg, tf->position, proj->colorRGBA,
                        0.25f, 1.10f, 0.22f);
-            shatter(*proj, tf->position);
-            projectileImpactSound(*proj, tf->position);
+            shatter(reg, *proj, tf->position);
+            projectileImpactSound(reg, *proj, tf->position);
             toDestroy.push_back(e);
             continue;
         }

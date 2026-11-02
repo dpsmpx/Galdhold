@@ -10,6 +10,8 @@
 namespace platform { class Assets; }
 namespace data { class Errors; }
 
+namespace ecs { class Registry; }
+
 namespace combat {
 
 struct WeaponDef;
@@ -133,9 +135,9 @@ enum class FinisherForm : u8 { Burst = 0, Sweep, Smash, Lance, Flurry, Count };
 /// Сходящиеся следы (ROADMAP 3.4.1, раздел 22; мотив — решение автора
 /// 18 октября 2026): свет Резонанса стягивается к `center` из кольца
 /// радиуса `radius` за `time` с — `count` искр по кругу, без случая.
-/// Представление: только частицы (world::particles).
-void spawnConvergingTraces(const glm::vec3& center, f32 radius, f32 time, u32 count, u32 color,
-                           u32 color2 = 0);
+/// Представление: только частицы — событиями такта (world::burst, RC-01).
+void spawnConvergingTraces(ecs::Registry* reg, const glm::vec3& center, f32 radius, f32 time, u32 count,
+                           u32 color, u32 color2 = 0);
 /// Цвет следов Резонанса — цвет его шкалы.
 constexpr u32 RESONANCE_TRACE_COLOR  = 0xB38CFFFFu;
 constexpr u32 RESONANCE_TRACE_COLOR2 = 0xF2EAFFFFu;

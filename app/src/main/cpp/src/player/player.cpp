@@ -29,6 +29,7 @@
 #include "../audio/audio_events.h"
 #include "../world/particles.h"
 #include "../world/start_marker.h"
+#include "../world/cues.h"
 #include <cmath>
 #include <algorithm>
 #include <vector>
@@ -244,8 +245,8 @@ items::UseResult Player::useItem(world::ChunkManager& world, u32 slotIndex) {
     // с пояса, кнопкой «Предмет» (ROADMAP 3.3.8).
     if (res == items::UseResult::Consumed) {
         const items::ItemCategory c = items::items().get(itemId).category;
-        if (c == items::ItemCategory::Food)        audio::events().eat();
-        else if (c == items::ItemCategory::Potion) audio::events().drink();
+        if (c == items::ItemCategory::Food)        world::sound(reg_, world::Sound::Eat);
+        else if (c == items::ItemCategory::Potion) world::sound(reg_, world::Sound::Drink);
     }
 
     if (auto* eq = reg_->get<combat::EquippedWeapon>(entity_)) equipped = *eq;
@@ -344,10 +345,10 @@ void Player::tryInteract(ecs::Registry& reg, world::ChunkManager& world) {
         const auto st = crafting::stationOfBlock(look_.block.blockType);
         if (st != crafting::StationType::None) {
             pendingUse_ = { UseKind::Craft, (u8)st };
-            audio::events().uiClick();
+            world::sound(reg_, world::Sound::UiClick);
         } else if (look_.block.blockType == world::ENCHANT_ALTAR) {
             pendingUse_ = { UseKind::Altar, 0 };
-            audio::events().uiClick();
+            world::sound(reg_, world::Sound::UiClick);
         }
     }
     if (with != InteractWith::Being) return;
@@ -365,12 +366,12 @@ void Player::tryInteract(ecs::Registry& reg, world::ChunkManager& world) {
             ai->stateTime = 0.f;
         }
         // Phase 14: звук открытия диалога (используем UI-click).
-        audio::events().uiClick();
+        world::sound(reg_, world::Sound::UiClick);
     } else {
         // Отказ тоже надо услышать. Житель, который не станет
         // говорить с врагом деревни, иначе неотличим от промаха
         // пальцем: экран не меняется, звука нет.
-        audio::events().uiError();
+        world::sound(reg_, world::Sound::UiError);
     }
 }
 
@@ -596,7 +597,7 @@ void Player::updateImpl(world::ChunkManager& world,
             controller.state().onGround   = false;
             // Порыв принял падение целиком: для того печать и кладут.
             controller.state().landingDrop = 0.f;
-            audio::events().jump(controller.state().position);
+            world::sound(reg_, world::Sound::Jump, controller.state().position);
         }
     }
 
@@ -605,13 +606,13 @@ void Player::updateImpl(world::ChunkManager& world,
 
     // Jump: если только что покинули землю и vy > 0
     if (wasOnGround && !isOnGround && controller.state().velocity.y > 0.5f) {
-        audio::events().jump(controller.state().position);
+        world::sound(reg_, world::Sound::Jump, controller.state().position);
     }
 
     // Land: если только что приземлились и до этого падали вниз
     if (!wasOnGround && isOnGround && prevVelY < -2.f) {
         const glm::vec3 feet = controller.state().position;
-        audio::events().land(feet, prevVelY);
+        world::sound(reg_, world::Sound::Land, feet, prevVelY);
 
         // Пыль из-под ног — цветом ТОЙ ЗЕМЛИ, на которую упали.
         //
@@ -626,7 +627,7 @@ void Player::updateImpl(world::ChunkManager& world,
         const i32 bx = (i32)std::floor(feet.x);
         const i32 by = (i32)std::floor(feet.y - 0.05f);
         const i32 bz = (i32)std::floor(feet.z);
-        world::landingBurst(feet, world.getVoxel(bx, by, bz), -prevVelY);
+        world::burst(reg_, world::landingBurstOf(feet, world.getVoxel(bx, by, bz), -prevVelY));
     }
 
     // ---- Удар о землю ----
@@ -658,9 +659,9 @@ void Player::updateImpl(world::ChunkManager& world,
         // приняли удар и ушли из-под ног. Осколки её цвета и звук
         // слома — иначе игрок провалился бы сквозь крону молча.
         if (st.brokeBlock != 0) {
-            world::blockBreakBurst(st.brokeCell, st.brokeBlock);
-            audio::events().blockBreak(st.brokeBlock,
-                glm::vec3(st.brokeCell) + glm::vec3(0.5f));
+            world::burst(reg_, world::blockBreakBurstOf(st.brokeCell, st.brokeBlock));
+            world::sound(reg_, world::Sound::BlockBreak, glm::vec3(st.brokeCell) + glm::vec3(0.5f), 0.f, 0,
+                         st.brokeBlock);
         }
     }
 
@@ -781,15 +782,15 @@ void Player::updateImpl(world::ChunkManager& world,
             // Определяем "лёгкое" / "тяжёлое" оружие.
             const auto& wdef = combat::weapons().get(equipped.weaponId);
             if (wdef.windupTime > 0.20f) {
-                audio::events().swingHeavy(attackOrigin);
+                world::sound(reg_, world::Sound::SwingHeavy, attackOrigin);
             } else {
-                audio::events().swingLight(attackOrigin);
+                world::sound(reg_, world::Sound::SwingLight, attackOrigin);
             }
         }
 
         // Phase 14: звук попадания.
         if (lastAction.didMeleeHit && lastAction.hitCount > 0) {
-            audio::events().hitFlesh(lastAction.hitPoint);
+            world::sound(reg_, world::Sound::HitFlesh, lastAction.hitPoint);
 
             // Толчок камеры по ВЕСУ оружия. Кинжал едва задевает
             // кадр, топор бьёт заметно — оружие отличается не только
@@ -802,10 +803,10 @@ void Player::updateImpl(world::ChunkManager& world,
         }
 
         if (lastAction.didShoot) {
-            audio::events().arrowShoot(attackOrigin);
+            world::sound(reg_, world::Sound::ArrowShoot, attackOrigin);
         }
         if (lastAction.didCastSpell) {
-            audio::events().spellCast(attackOrigin, (u8)equipped.enchant.id);
+            world::sound(reg_, world::Sound::SpellCast, attackOrigin, 0.f, (u32)((u8)equipped.enchant.id));
         }
 
         // ---- Финишер ----
@@ -839,7 +840,7 @@ void Player::updateImpl(world::ChunkManager& world,
                     g->finisherForm = (u8)form;
                     g->finisherHold = first ? FIRST_FINISHER_HOLD_S : 0.f;
                 }
-                combat::spawnConvergingTraces(attackOrigin, first ? 2.8f : 1.8f, windup, first ? 32 : 16,
+                combat::spawnConvergingTraces(reg_, attackOrigin, first ? 2.8f : 1.8f, windup, first ? 32 : 16,
                                               combat::RESONANCE_TRACE_COLOR,
                                               combat::RESONANCE_TRACE_COLOR2);
             }
@@ -932,7 +933,7 @@ void Player::updateImpl(world::ChunkManager& world,
                     const u16 under = rd.at(cell.x, cell.y, cell.z);
                     if (under != world::AIR && under != world::UNKNOWN &&
                         world::blocks().isSolid(under))
-                        world::blockBreakBurst(cell, under);
+                        world::burst(reg_, world::blockBreakBurstOf(cell, under));
                 }
                 // Искры формы (раздел 22) — по её раскладке: вдоль полосы
                 // выпада, веером по дуге, иначе — во все стороны из места
@@ -955,19 +956,19 @@ void Player::updateImpl(world::ChunkManager& world,
                             b.dir = fd.width > 0.f ? fwd : dir;
                             b.spread = 0.35f;
                             b.count = std::max(1u, fd.sparks / POINTS);
-                            world::particles().emit(b);
+                            world::burst(reg_, b);
                         }
                     } else {
                         b.origin = center;
                         b.dir = glm::vec3(0.f, 1.f, 0.f);
                         b.spread = 1.f;
                         b.count = fd.sparks;
-                        world::particles().emit(b);
+                        world::burst(reg_, b);
                     }
                 }
                 // Свой звук у каждой формы — из места удара, и музыка на
                 // миг стихает (раздел 21).
-                audio::events().finisher((u8)form, center);
+                world::sound(reg_, world::Sound::Finisher, center, 0.f, (u32)((u8)form));
                 pendingMusicDuck = true;
                 // Испытание кузнеца засчитывает высвобождение (3.4.1, фаза 4).
                 quests::notifyFinisherReleased(*reg_, (u32)entity_);
@@ -978,7 +979,7 @@ void Player::updateImpl(world::ChunkManager& world,
                     if (auto* abF = reg_->get<progression::Abilities>(entity_)) {
                         abF->firstFinisherDone = true;
                         abF->firstReleaseFresh = true;
-                        audio::events().resonanceFirstRelease(center);
+                        world::sound(reg_, world::Sound::ResonanceFirstRelease, center);
                         cameraShake_ += 0.25f;
                     }
                 lastAction.hitCount = (i32)hits.size();
@@ -1044,7 +1045,7 @@ void Player::updateImpl(world::ChunkManager& world,
                 // удар (ROADMAP 3.4.1, раздел 21).
                 const glm::vec3 at = controller.state().position + glm::vec3(0.f, 1.2f, 0.f);
                 combat::spawnHitFx(*reg_, at, RESONANCE_AWAKENING_COLOR, 0.9f, 4.5f, 0.6f);
-                audio::events().resonanceAwaken(at);
+                world::sound(reg_, world::Sound::ResonanceAwaken, at);
                 cameraShake_ += 0.3f;
                 woke = true;
             }
@@ -1057,9 +1058,9 @@ void Player::updateImpl(world::ChunkManager& world,
             const u8 stack = (u8)std::max(0, rs->stack);
             if (abNow->resonanceAwoken && !woke) {
                 if (full && !finisherFullSeen_ && abNow->has(progression::ABILITY_FINISHER))
-                    audio::events().resonanceReady();
+                    world::sound(reg_, world::Sound::ResonanceReady);
                 else if (stack > resonanceStackSeen_)
-                    audio::events().resonanceStep();
+                    world::sound(reg_, world::Sound::ResonanceStep);
             }
             resonanceStackSeen_ = stack;
             finisherFullSeen_ = full;
@@ -1081,7 +1082,7 @@ void Player::updateImpl(world::ChunkManager& world,
             prog->pendingLevelUps = 0;
 
             // Phase 14: звук level-up.
-            audio::events().levelUp();
+            world::sound(reg_, world::Sound::LevelUp);
         }
     }
 
@@ -1600,7 +1601,7 @@ void Player::noticeWell(world::ChunkManager& world) {
         rp->point = spot;
         rp->set   = true;
         newRespawnPoint = true;
-        audio::events().uiClick();
+        world::sound(reg_, world::Sound::UiClick);
     };
 
     // Полевой колодец у точки появления — тем же правилом: подошёл —
@@ -1644,7 +1645,7 @@ void Player::noticeLair(world::ChunkManager& world) {
     if (l.kind == world::LairKind::None) return;
 
     enteredLair = true;
-    audio::events().uiClick();
+    world::sound(reg_, world::Sound::UiClick);
 }
 
 void Player::tickBreath(f32 dt) {

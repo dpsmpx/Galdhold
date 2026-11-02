@@ -9,7 +9,7 @@
 #include "../combat/projectile.h"
 #include "item_def.h"
 #include "../combat/components.h"
-#include "../audio/audio_events.h"
+#include "../world/cues.h"
 
 #include <algorithm>
 #include <cmath>
@@ -93,7 +93,7 @@ ecs::Entity throwDart(ecs::Registry& reg,
 
     // Бросок слышно. Отдельного звука у дротика нет, а выстрел из
     // лука — ровно то же событие: что-то маленькое ушло по воздуху.
-    audio::events().arrowShoot(origin);
+    world::sound(reg, world::Sound::ArrowShoot, origin);
     return combat::spawnProjectile(reg, p);
 }
 

@@ -847,13 +847,15 @@ void testInteractionsSoundTheirOwn() {
 
     // Сорванное растение звучит своим, из места, где росло (сеанс мира:
     // такт отдаёт сорванное отчётом — game::Cue::Kind::Gather, — а
-    // проигрывает его game::playCues, game/world_session.cpp).
+    // проигрывает его world::playCue, world/cues.cpp).
     const std::string mainSrc = readSource("app/src/main/cpp/src/game/world_session.cpp");
-    const usize gatherCue = mainSrc.find("case Cue::Kind::Gather:");
+    const std::string cueSrc = readSource("app/src/main/cpp/src/world/cues.cpp");
+    const usize gatherCue = cueSrc.find("case Cue::Kind::Gather:");
     check(mainSrc.find("cues.push_back({ Cue::Kind::Gather, world::LEAVES") != std::string::npos &&
               gatherCue != std::string::npos &&
-              mainSrc.find("audio::events().gather(c.at);", gatherCue) != std::string::npos &&
-              mainSrc.find("audio::events().blockBreak(world::LEAVES") == std::string::npos,
+              cueSrc.find("audio::events().gather(c.at);", gatherCue) != std::string::npos &&
+              mainSrc.find("audio::events().blockBreak(world::LEAVES") == std::string::npos &&
+              cueSrc.find("audio::events().blockBreak(world::LEAVES") == std::string::npos,
           "сорванное растение — шорох и надлом стебля, а не разбитый блок");
 
     audio::events().setEngine(nullptr);

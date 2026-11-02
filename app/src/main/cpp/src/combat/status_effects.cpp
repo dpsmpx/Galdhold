@@ -16,10 +16,10 @@
 #include "../quests/quest.h"
 #include "../sim/entity_key.h"
 #include "../content/random_streams.h"
-#include "../audio/audio_events.h"
 #include "../entity/creature_info.h"
 #include "../items/inventory.h"
 #include "../world/particles.h"
+#include "../world/cues.h"
 #include <algorithm>
 
 namespace combat {
@@ -135,8 +135,8 @@ static void killTarget(ecs::Registry& reg, ecs::Entity target,
     // развязка.
     if (!reg.has<ecs::PlayerTag>(target)) {
         if (auto* tf = reg.get<ecs::Transform>(target)) {
-            world::deathBurst(tf->position + glm::vec3(0.f, 0.6f, 0.f),
-                              entity::creatureColor(reg, target));
+            world::burst(reg, world::deathBurstOf(tf->position + glm::vec3(0.f, 0.6f, 0.f),
+                                                  entity::creatureColor(reg, target)));
         }
     }
 
@@ -267,12 +267,12 @@ f32 applyDamage(ecs::Registry& reg, ecs::Entity target, const DamageInstance& dm
     if (final > 0.f) {
         const bool isPlayer = reg.has<ecs::PlayerTag>(target);
         if (isPlayer) {
-            if (killed) audio::events().playerDeath();
-            else if (!incoming.followUp) audio::events().playerHurt();
+            if (killed) world::sound(reg, world::Sound::PlayerDeath);
+            else if (!incoming.followUp) world::sound(reg, world::Sound::PlayerHurt);
         } else if (reg.has<mobs::MobTag>(target)) {
             if (auto* tf = reg.get<ecs::Transform>(target)) {
-                if (killed) audio::events().mobDeath(tf->position);
-                else if (!incoming.followUp) audio::events().mobHurt(tf->position);
+                if (killed) world::sound(reg, world::Sound::MobDeath, tf->position);
+                else if (!incoming.followUp) world::sound(reg, world::Sound::MobHurt, tf->position);
             }
         }
     }
@@ -312,10 +312,8 @@ f32 applyDamage(ecs::Registry& reg, ecs::Entity target, const DamageInstance& dm
             }
 
             const f32 maxHp = std::max(1.f, h->max);
-            world::woundBurst(pos, away,
-                              entity::creatureColor(reg, target),
-                              final / maxHp,
-                              incoming.isCritical);
+            world::burst(reg, world::woundBurstOf(pos, away, entity::creatureColor(reg, target), final / maxHp,
+                                                  incoming.isCritical));
         }
     }
 

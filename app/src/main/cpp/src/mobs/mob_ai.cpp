@@ -15,11 +15,11 @@
 #include "../world/block_types.h"
 #include "../world/dungeon.h"
 #include "../world/particles.h"
-#include "../audio/audio_events.h"
 #include "../core/log.h"
 #include "../sim/entity_key.h"
 #include "../sim/keyed_random.h"
 #include "../content/random_streams.h"
+#include "../world/cues.h"
 #include <cmath>
 #include <algorithm>
 #include <bit>
@@ -290,7 +290,7 @@ glm::vec3 safeStep(world::ChunkManager& world, const glm::vec3& pos, const glm::
 /// до основания, основание — щебень. Правка мира (setVoxel) — та же,
 /// что у игрока: рухнувшая колонна остаётся рухнувшей и после
 /// загрузки. @return рухнула ли сейчас.
-bool breakPillar(world::ChunkManager& world, BossFight& bf, const glm::vec3& at) {
+bool breakPillar(world::ChunkManager& world, ecs::Registry* reg, BossFight& bf, const glm::vec3& at) {
     if (!bf.layout) return false;
     const world::DungeonLayout L = world::dungeonLayout(bf.hall.x, bf.hall.y, bf.siteSeed);
     const i32 x = (i32)std::floor(at.x), z = (i32)std::floor(at.z);
@@ -304,10 +304,11 @@ bool breakPillar(world::ChunkManager& world, BossFight& bf, const glm::vec3& at)
                     const u16 was = world.getVoxel(c.x + dx, y, c.y + dz);
                     world.setVoxel(c.x + dx, y, c.y + dz, y == L.floorY ? world::GRAVEL : world::AIR);
                     if (was != world::AIR && (y + dx + dz) % 3 == 0)
-                        world::blockBreakBurst({ c.x + dx, y, c.y + dz }, was);
+                        world::burst(reg, world::blockBreakBurstOf({ c.x + dx, y, c.y + dz }, was));
                 }
-        audio::events().blockBreak(world::DUNGEON_BRICK,
-                                   glm::vec3((f32)c.x + 1.f, (f32)L.floorY + 3.f, (f32)c.y + 1.f));
+        world::sound(reg, world::Sound::BlockBreak,
+                     glm::vec3((f32)c.x + 1.f, (f32)L.floorY + 3.f, (f32)c.y + 1.f), 0.f, 0,
+                     world::DUNGEON_BRICK);
         ++bf.pillarsDown;
         LOGI("Колонна зала (%d, %d) рухнула под тараном", c.x, c.y);
         return true;
@@ -355,7 +356,7 @@ void tickBossFight(ecs::Registry& reg, sim::Participants who, ecs::Entity e, Mob
             fall.life    = 0.9f;
             fall.gravity = 9.f;
             fall.color   = 0x8C867EFFu;
-            world::particles().emit(fall);
+            world::burst(reg, fall);
             world::Burst puff = fall;
             puff.origin  = r.at + glm::vec3(0.f, 0.08f, 0.f);
             puff.dir     = glm::vec3(0.f, 1.f, 0.f);
@@ -363,7 +364,7 @@ void tickBossFight(ecs::Registry& reg, sim::Participants who, ecs::Entity e, Mob
             puff.spread  = 0.9f;
             puff.gravity = -0.4f;
             puff.life    = 0.5f;
-            world::particles().emit(puff);
+            world::burst(reg, puff);
         }
         if (r.timer > 0.f) continue;
         r.timer = -1.f;
@@ -377,11 +378,11 @@ void tickBossFight(ecs::Registry& reg, sim::Participants who, ecs::Entity e, Mob
             dmg.sourceEntity = (u32)e;
             dmg.targetEntity = (u32)pv.entity;
             dmg.sourceName   = "Rockfall";
-            if (combat::applyDamage(reg, pv.entity, dmg) > 0.f) audio::events().playerHurt();
+            if (combat::applyDamage(reg, pv.entity, dmg) > 0.f) world::sound(reg, world::Sound::PlayerHurt);
         }
         const glm::ivec3 cell{ (i32)std::floor(r.at.x), (i32)std::floor(r.at.y), (i32)std::floor(r.at.z) };
-        world::blockBreakBurst(cell, world::STONE);
-        audio::events().blockBreak(world::STONE, r.at);
+        world::burst(reg, world::blockBreakBurstOf(cell, world::STONE));
+        world::sound(reg, world::Sound::BlockBreak, r.at, 0.f, 0, world::STONE);
     }
 
     // Обвал — из свода зала подземелья (bf.layout): во дворе замка и в
@@ -452,7 +453,7 @@ void mobShoot(ecs::Registry& reg, ecs::Entity shooter, const MobDef& def,
     p.colorRGBA   = 0xC0A080FF;
     p.scale       = 0.15f;
     combat::spawnProjectile(reg, p);
-    audio::events().arrowShoot(origin);
+    world::sound(reg, world::Sound::ArrowShoot, origin);
 }
 
 } // namespace
@@ -687,7 +688,7 @@ void updateMobs(world::ChunkManager& world,
             if ((nearest && distToPlayer < bf->wakeRange) || hp->current < hp->max) {
                 bf->asleep = false;
                 ai->phaseRoarTimer = def.roarWake;
-                audio::events().mobAttack(tf->position);
+                world::sound(reg, world::Sound::MobAttack, tf->position);
                 LOGI("Босс %s проснулся", def.name);
             } else {
                 stunned = true;
@@ -771,7 +772,7 @@ void updateMobs(world::ChunkManager& world,
                     if (mh->current < ai->healFrom - 0.01f) {
                         ai->healPrep = 0.f;
                         ai->healCooldown = def.healPeriod * style.healRetry;
-                        audio::events().mobHurt(tf->position);
+                        world::sound(reg, world::Sound::MobHurt, tf->position);
                     } else if ((ai->healPrep -= dt) <= 0.f) {
                         ai->healPrep = 0.f;
                         mh->current = std::min(mh->max, mh->current + def.healAmount);
@@ -783,7 +784,8 @@ void updateMobs(world::ChunkManager& world,
                 } else if (wants) {
                     ai->healPrep = style.healPrep;
                     ai->healFrom = mh->current;
-                    audio::events().spellCast(tf->position, (u8)combat::DamageType::Poison);
+                    world::sound(reg, world::Sound::SpellCast, tf->position, 0.f,
+                                 (u32)combat::DamageType::Poison);
                 }
             } else if (wants) {
                 mh->current = std::min(mh->max, mh->current + def.healAmount);
@@ -959,17 +961,17 @@ void updateMobs(world::ChunkManager& world,
                                                     (i32)std::floor(pos.z) };
                             const u16 ground = world.getVoxel(under.x, under.y, under.z);
                             if (ground != world::AIR) {
-                                world::blockBreakBurst(under, ground);
+                                world::burst(reg, world::blockBreakBurstOf(under, ground));
                                 // Вариант — по счёту ударов копыт этой
                                 // подготовки (AUDIO-001).
-                                audio::events().footstep(ground, pos, (u32)(i64)beat);
+                                world::sound(reg, world::Sound::Footstep, pos, 0.f, (u32)(i64)beat, ground);
                             }
                         }
                         if (ai->roleTime > 0.f) break;
                         ai->rolePhase = RolePhase::Charge;
                         ai->roleTime  = style.chargeTime;
                         ai->roleDir   = flat > 0.05f ? to / flat : glm::vec3(0.f, 0.f, 1.f);
-                        audio::events().swingHeavy(tf->position);
+                        world::sound(reg, world::Sound::SwingHeavy, tf->position);
                         break;
                     }
                     if (ai->rolePhase == RolePhase::Charge) {
@@ -982,7 +984,7 @@ void updateMobs(world::ChunkManager& world,
                             const glm::ivec3 under{ (i32)std::floor(pos.x), (i32)std::floor(pos.y) - 1,
                                                     (i32)std::floor(pos.z) };
                             const u16 ground = world.getVoxel(under.x, under.y, under.z);
-                            if (ground != world::AIR) world::blockBreakBurst(under, ground);
+                            if (ground != world::AIR) world::burst(reg, world::blockBreakBurstOf(under, ground));
                         }
                         // Попал — цель на линии броска, в досягаемости
                         // и не дальше тела в сторону: шаг вбок уводит.
@@ -1043,7 +1045,7 @@ void updateMobs(world::ChunkManager& world,
                         // таранами — серии вблизи (MobDef::chargeRest).
                         if (bf) bf->chargeRest = (ai->bossPhase >= 1 ? def.chargeRestLate : def.chargeRest) *
                                                  bf->chargeRestMult;
-                        audio::events().mobAttack(tf->position);
+                        world::sound(reg, world::Sound::MobAttack, tf->position);
                         vel->linear.x *= std::exp(-10.f * dt);
                         vel->linear.z *= std::exp(-10.f * dt);
                         face(to);
@@ -1297,8 +1299,8 @@ void updateMobs(world::ChunkManager& world,
                         // награда за уклонение. Тяжёлое и лёгкое
                         // различаются по той же мерке, что у игрока,
                         // — по длине замаха.
-                        if (windup > 0.40f) audio::events().swingHeavy(tf->position);
-                        else                audio::events().swingLight(tf->position);
+                        if (windup > 0.40f) world::sound(reg, world::Sound::SwingHeavy, tf->position);
+                        else                world::sound(reg, world::Sound::SwingLight, tf->position);
                     }
                     if (def.isBoss && !ai->swingIsSlam) ++ai->slamCounter;
                     ai->attackCooldown = cooldown *
@@ -1359,7 +1361,7 @@ void updateMobs(world::ChunkManager& world,
                         // не предупреждал ни о чём; теперь это
                         // единственное, что предупреждает об ударе со
                         // спины.
-                        audio::events().mobAttack(tf->position);
+                        world::sound(reg, world::Sound::MobAttack, tf->position);
                     }
                 }
 
@@ -1454,13 +1456,13 @@ void updateMobs(world::ChunkManager& world,
         if (rushing && ai->motion.hitWall && chargeBlocked(world, tf->position, ai->roleDir, def)) {
             ai->rolePhase = RolePhase::None;
             vel->linear.x = vel->linear.z = 0.f;
-            audio::events().hitBlock(world::STONE, tf->position);
+            world::sound(reg, world::Sound::HitBlock, tf->position, 0.f, 0, world::STONE);
             // Хозяин зала, врезавшийся в колонну, её рушит — и сам
             // оглушён дольше: колонн всё меньше, бой меняется. Одно
             // оглушение на удар о преграду — с отдыхом, как любое
             // (COMBAT-013).
             f32 stunFor = style.chargeStun;
-            if (bf && breakPillar(world, *bf, tf->position + ai->roleDir * (def.bodyRadius + 0.7f)))
+            if (bf && breakPillar(world, &reg, *bf, tf->position + ai->roleDir * (def.bodyRadius + 0.7f)))
                 stunFor += def.pillarStun;
             if (se) se->stun(stunFor);
         }
@@ -1487,7 +1489,9 @@ void updateMobs(world::ChunkManager& world,
 }
 
 bool breakArenaPillar(world::ChunkManager& world, BossFight& bf, const glm::vec3& at) {
-    return breakPillar(world, bf, at);
+    // Без реестра — колонна рушится прямым вызовом (проверки): осколки
+    // и звук — сразу.
+    return breakPillar(world, nullptr, bf, at);
 }
 
 u32 raiseAlarm(ecs::Registry& reg, ecs::Entity who, const glm::vec3& at, f32 radius) {

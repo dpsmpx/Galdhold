@@ -7,6 +7,7 @@
 #include "../core/log.h"
 #include "../data/toml.h"
 #include "../world/particles.h"
+#include "../world/cues.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -58,8 +59,8 @@ void ResonanceState::onParry(f32 gainMult) {
     onHit(true, gainMult * (RESONANCE_PER_PARRY / RESONANCE_PER_CRIT));
 }
 
-void spawnConvergingTraces(const glm::vec3& center, f32 radius, f32 time, u32 count, u32 color,
-                           u32 color2) {
+void spawnConvergingTraces(ecs::Registry* reg, const glm::vec3& center, f32 radius, f32 time, u32 count,
+                           u32 color, u32 color2) {
     if (count == 0 || radius <= 0.f || time <= 0.f) return;
     for (u32 i = 0; i < count; ++i) {
         // Кольцо — по кругу и слегка вверх-вниз: след идёт к центру с
@@ -78,7 +79,7 @@ void spawnConvergingTraces(const glm::vec3& center, f32 radius, f32 time, u32 co
         b.gravity = 0.f;
         b.color   = (color2 != 0u && (i & 1u)) ? color2 : color;
         b.color2  = 0;
-        world::particles().emit(b);
+        world::burst(reg, b);
     }
 }
 

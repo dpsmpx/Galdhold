@@ -94,6 +94,12 @@ void sound(ecs::Registry& reg, Sound s, const glm::vec3& at = glm::vec3(0.f), f3
 /// Россыпь такта (Kind::Burst); пустая (count == 0) — не событие.
 void burst(ecs::Registry& reg, const Burst& b);
 
+/// То же по указателю на реестр: нет реестра (тело без мира) — сразу.
+void cue(ecs::Registry* reg, const Cue& c);
+void sound(ecs::Registry* reg, Sound s, const glm::vec3& at = glm::vec3(0.f), f32 value = 0.f,
+           u32 extra = 0, u16 block = 0);
+void burst(ecs::Registry* reg, const Burst& b);
+
 /// Проиграть событие: звук — audio::events(), осколки — world::particles().
 void playCue(const Cue& c);
 

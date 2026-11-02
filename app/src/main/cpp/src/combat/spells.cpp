@@ -7,7 +7,6 @@
 #include "hit_detection.h"
 #include "projectile.h"
 #include "status_effects.h"
-#include "../audio/audio_events.h"
 #include "../ecs/components.h"
 #include "../items/inventory.h"
 #include "../items/item_def.h"
@@ -18,6 +17,7 @@
 #include "../world/particles.h"
 #include "../sim/entity_key.h"
 #include "../content/random_streams.h"
+#include "../world/cues.h"
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -161,7 +161,7 @@ u32 castIceNeedles(ecs::Registry& reg, ecs::Entity caster, u16 weaponId,
         b.gravity = -1.f;
         b.color   = FROST_MOTE;
         b.color2  = FROST_MOTE2;
-        world::particles().emit(b);
+        world::burst(reg, b);
     }
 
     // Веер: шаг между иглами ~3.4°, средняя летит точно в прицел.
@@ -259,7 +259,7 @@ void updateFlameStream(world::ChunkManager& world, ecs::Registry& reg,
     // Гул пламени: при зажигании и дальше мерно, пока горит.
     st.streamSound -= dt;
     if (started || st.streamSound <= 0.f) {
-        audio::events().spellCast(origin, (u8)DamageType::Fire);
+        world::sound(reg, world::Sound::SpellCast, origin, 0.f, (u32)DamageType::Fire);
         st.streamSound = 0.45f;
     }
 
@@ -297,7 +297,7 @@ void updateFlameStream(world::ChunkManager& world, ecs::Registry& reg,
             b.gravity = -3.f;
             b.color   = FLAME_CORE;
             b.color2  = FLAME_EDGE;
-            world::particles().emit(b);
+            world::burst(reg, b);
         }
     }
     if (auto* fire = reg.service<world::FireField>())

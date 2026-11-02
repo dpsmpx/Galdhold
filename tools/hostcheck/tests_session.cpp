@@ -29,6 +29,7 @@
 #include "world/slice.h"
 #include "world/particles.h"
 #include "trade/trade.h"
+#include "audio/audio_events.h"
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -1329,6 +1330,37 @@ void testTickCuesAreReported() {
             check(before == 0, "сам такт осколков не высыпает");
             game::playCues(all);
             check(world::particles().liveCount() > before, "проигранный отчёт высыпает осколки");
+
+            // Звук систем такта глубже удара — тоже событием (RC-01):
+            // прыжок героя в такте сеанса не звучит, а ложится в отчёт;
+            // звучит он у того, кто проиграл отчёт.
+            audio::AudioEngine snd;              // без init(): поток не нужен
+            audio::events().setEngine(&snd);
+            audio::events().uiBack();            // метка: последнее, что прозвучало
+            player::PlayerCommand jump{};
+            jump.pressed = player::PRESS_JUMP;
+            game::TickReport hop;
+            bool jumped = false;
+            // Жмёт прыжок каждый такт, пока не прыгнет: после разлома он
+            // мог ещё падать в яму.
+            for (int i = 0; i < 120 && !jumped; ++i) {
+                who[0].command = jump;
+                rig.run(who, 1, hop);
+                for (const game::Cue& c : hop.cues)
+                    jumped = jumped || (c.kind == game::Cue::Kind::Sound && c.sound == world::Sound::Jump);
+            }
+            who[0].command = player::PlayerCommand{};
+            const bool quiet = audio::events().lastSound() == audio::SOUND_UI_BACK;
+            // Проигрывается прыжок из отчёта (за ним в том же такте мог
+            // быть и другой звук — последний услышанный был бы им).
+            game::TickReport all2;
+            for (const game::Cue& c : hop.cues)
+                if (c.kind == game::Cue::Kind::Sound && c.sound == world::Sound::Jump) all2.cues.push_back(c);
+            game::playCues(all2);
+            const bool heard = audio::events().lastSound() == audio::SOUND_JUMP;
+            audio::events().setEngine(nullptr);
+            check(jumped && quiet && heard,
+                  "прыжок — событием отчёта: в такте не звучит, звучит проигранный отчёт");
         }
     }
     world::particles().reset();
