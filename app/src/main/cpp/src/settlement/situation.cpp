@@ -7,7 +7,6 @@
 #include "../content/random_streams.h"
 #include "../items/item_def.h"
 #include "../sim/keyed_random.h"
-#include "../world/features.h"
 #include <algorithm>
 
 namespace settlement {
@@ -171,14 +170,12 @@ Situation situationOf(const Settlement& s, const world::TerrainGenerator* terrai
     }
     // Звери логова, которых проредили по поручению, притихли на
     // SITUATION_RECENT_DAYS — ключ ответа — ячейка логова.
+    // Логова по соседству — из базы (Settlement::lairs): те же, что
+    // уносят жителей в сутках (threatToll).
     u8 beasts = 0;
-    if (terrain && s.freed == 0) {
-        for (i32 dz = -1; dz <= 1 && !beasts; ++dz)
-            for (i32 dx = -1; dx <= 1 && !beasts; ++dx)
-                if ((dx || dz) && world::lairAt(s.sx + dx, s.sz + dz, s.worldSeed, terrain).exists &&
-                    !answered(s, settlementId(s.sx + dx, s.sz + dz), since))
-                    beasts = 1;
-    }
+    if (terrain && s.freed == 0)
+        for (const SettlementId l : s.lairs)
+            if (!answered(s, l, since)) { beasts = 1; break; }
     // По силе; при равной — насилие, потом дороги, потом звери: то, что
     // уже случилось, весомее того, что может случиться.
     if (killed > 0)                        { out.threat = Threat::Violence; out.threatLevel = levelOf(killed); }

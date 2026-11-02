@@ -292,6 +292,7 @@ void testQuestsFromCircumstances();
 void testIdentityOnLiveWorlds();
 void testErrandsToVillagers();
 void testErrandFollowsMovedResident();
+void testThreatsInVillageDay();
 void testVisibleCircumstances();
 void testPropCatalog();
 void testDungeonBlocks();
@@ -696,6 +697,7 @@ int main(int argc, char** argv) {
     RUN(testIdentityOnLiveWorlds);
     RUN(testErrandsToVillagers);
     RUN(testErrandFollowsMovedResident);
+    RUN(testThreatsInVillageDay);
     RUN(testVisibleCircumstances);
     RUN(testPropCatalog);
     RUN(testDungeonBlocks);

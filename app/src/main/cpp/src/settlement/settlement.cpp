@@ -418,6 +418,15 @@ bool baseline(const world::TerrainGenerator& terrain, i32 sx, i32 sz, u64 worldS
     }
     std::sort(out.links.begin(), out.links.end(),
               [](const Link& a, const Link& b) { return a.to < b.to; });
+
+    // Логова по соседству (INTEG-009): угроза «звери» и звери, что
+    // уносят жителей в сутках, — по одному списку; ячейки по порядку.
+    for (i32 dz = -1; dz <= 1; ++dz)
+        for (i32 dx = -1; dx <= 1; ++dx)
+            if ((dx || dz) && world::lairAt(sx + dx, sz + dz, worldSeed, &terrain).exists)
+                out.lairs.push_back(settlementId(sx + dx, sz + dz));
+    std::sort(out.lairs.begin(), out.lairs.end());
+    out.founders = (u32)out.residents.size();
     return true;
 }
 
@@ -795,6 +804,69 @@ f64 gatherRegrowUntil(const Settlement& s, u64 day, const GatherPlant& p, f64 t)
 
 namespace {
 
+/// Кого угроза может унести: живого, если живых больше половины
+/// начального числа, — и не кормильца, без которого еды деревни не
+/// хватит оставшимся (иначе за зверями пришёл бы голод, и деревня
+/// вымерла бы и без игрока). Возвращает, сколько таких; в out — они, по
+/// порядку жителей.
+u32 threatPrey(const Settlement& s, std::vector<const Resident*>* out) {
+    const u32 alive = s.alive();
+    if (alive == 0 || alive * 2 <= s.founders) return 0;
+    u32 food = 0;
+    for (const Resident& r : s.residents) if (r.alive) food += feeds(r.job);
+    u32 n = 0;
+    for (const Resident& r : s.residents) {
+        if (!r.alive) continue;
+        const u32 f = feeds(r.job);
+        if (f > 0 && food - f < alive - 1) continue;
+        ++n;
+        if (out) out->push_back(&r);
+    }
+    return n;
+}
+
+} // namespace
+
+bool threatPossible(const Settlement& s) { return threatPrey(s, nullptr) > 0; }
+
+ThreatToll threatToll(const Settlement& s, u64 day) {
+    ThreatToll t;
+    std::vector<const Resident*> prey;
+    if (threatPrey(s, &prey) == 0) return t;
+    auto roll = [&](u64 what, u32 n) {
+        return sim::belowOf(sim::randomKey(s.worldSeed, content::RAND_THREAT, s.id, day, what), n) == 0;
+    };
+    // Звери соседнего логова — пока на них не ответили поручением и
+    // деревню не освободили (как угроза «звери» в situationOf).
+    SettlementId lair = NO_SETTLEMENT;
+    if (s.freed == 0) {
+        const u64 since = day > SITUATION_RECENT_DAYS ? day - SITUATION_RECENT_DAYS : 0;
+        for (const SettlementId l : s.lairs)
+            if (!answered(s, l, since)) { lair = l; break; }
+    }
+    bool hit = lair != NO_SETTLEMENT && roll(1, BEAST_DAYS);
+    if (!hit) {
+        lair = NO_SETTLEMENT;
+        // Ночной набег — в любой деревне; каждый страж отбивает его со
+        // своей долей.
+        if (roll(2, RAID_DAYS)) {
+            hit = true;
+            u64 guard = 0;
+            for (const Resident& r : s.residents)
+                if (r.alive && r.job == Profession::Guard && roll(0x100 + guard++, GUARD_REPEL)) hit = false;
+        }
+    }
+    if (!hit) return t;
+    // Кого — по ключу поселения и суток, из тех, кого можно, по порядку
+    // жителей.
+    t.victim = prey[sim::belowOf(sim::randomKey(s.worldSeed, content::RAND_THREAT, s.id, day, 3),
+                                 (u32)prey.size())]->key;
+    t.lair = lair;
+    return t;
+}
+
+namespace {
+
 /// Сбор в свободное время (ROADMAP 3.4.14, шаг 8; решения автора
 /// 25 октября 2026): утром свободные жители — не стража, у караула
 /// свободного времени нет, — рвут настоящие растения у колодца. В
@@ -976,6 +1048,18 @@ void liveDay(Settlement& s, u64 day, DayLog& log, std::vector<Event>& events, Ga
         const u32 add = std::min(site.regrow, site.max - std::min(site.amount, site.max));
         site.amount += add;
         log.regrown[(u32)site.kind] += add;
+    }
+
+    // ---- Ночь: угроза уносит жителя (INTEG-009) ----
+    //
+    // Одинаково, рядом участник или нет: у участника на глазах сверх
+    // этого бьют твари мира (Settlements::markDead). Житель, стоящий в
+    // мире, уходит из него, как умерший с голоду (npc::NpcSpawner).
+    const ThreatToll toll = threatToll(s, day);
+    if (Resident* r = toll.victim ? s.resident(toll.victim) : nullptr) {
+        r->alive = false;
+        const EventId e = record(s, EventType::ResidentKilled, day, 0, r->key, 0, events);
+        if (feeds(r->job) > 0) s.lastLoss = e;
     }
 }
 
@@ -1501,7 +1585,23 @@ std::vector<Report> advance(const std::vector<Settlement*>& group, f64 now, Gath
             bool quiet = today.quiet;
             for (usize k = j + 1; k < past.size(); ++k) quiet = quiet && past[k].quiet;
             const u64 period = past.size() - j;
-            const u64 cycles = quiet ? (to - day) / period : 0;
+            u64 cycles = quiet ? (to - day) / period : 0;
+            // Угроза — по ключу суток (INTEG-009): цикл не перешагивает
+            // сутки, в которые она кого-то унесёт. В тихом цикле живые и
+            // журнал те же, и ответ на каждые сутки — тот же, что прожить их.
+            // Унести некого — смотреть сутки незачем; есть кого — набег
+            // выпадет в среднем за RAID_DAYS, деленные на долю, которую
+            // не отбивает стража: просмотр короткий.
+            bool threatened = false;
+            for (usize i = 0; i < n && !threatened; ++i) threatened = threatPossible(*group[i]);
+            if (cycles > 0 && threatened) {
+                const u64 limit = day + cycles * period;
+                for (u64 d = day + 1; d <= limit; ++d) {
+                    bool toll = false;
+                    for (usize i = 0; i < n && !toll; ++i) toll = threatToll(*group[i], d).victim != 0;
+                    if (toll) { cycles = (d - 1 - day) / period; break; }
+                }
+            }
             if (cycles > 0) {
                 for (usize i = 0; i < n; ++i) {
                     for (usize k = j + 1; k < past.size(); ++k) merge(rep[i], past[k].logs[i], cycles);

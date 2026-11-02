@@ -14,6 +14,16 @@
 #include "npc/gather_world.h"
 #include <unordered_set>
 
+namespace {
+/// Угрозы суток (INTEG-009) — мимо: порог «половины начального числа»
+/// выше любого числа живых, и уносить угрозе некого. Для проверок, что
+/// меряют другое — цикл догона, ход голода, помощь соседей: смерть от
+/// зверей у двух сравниваемых путей своя и путала бы счёт. Сами угрозы —
+/// testThreatsInVillageDay.
+void withoutThreats(settlement::Settlement& s) { s.founders = ~0u; }
+void withoutThreats(std::vector<settlement::Settlement>& v) { for (auto& s : v) withoutThreats(s); }
+} // namespace
+
 // ------------------------------------------------------------
 // Деревня помнит.
 //
@@ -1121,9 +1131,14 @@ void testSettlementTime() {
             const settlement::Report ra = settlement::advance(a, 1000.0 * DAY + 5.0);
             settlement::advance(b, 1000.0 * DAY + 5.0);
             determ = determ && sameSettlement(a, b);
-            fed    = fed && a.alive() == a0.alive() && a.hungerDays == 0;
+            // Угрозы суток (INTEG-009) уносят до половины, кормильцев
+            // не трогают — голода за ними нет.
+            fed    = fed && a.alive() >= a0.founders / 2 && a.hungerDays == 0;
             whole  = whole && !ra.truncated && ra.days == 1000;
-            maxLived = std::max(maxLived, ra.livedDays);
+            // Цикл — без угроз: сутки угрозы догон проживает всегда.
+            settlement::Settlement c = a0;
+            withoutThreats(c);
+            maxLived = std::max(maxLived, settlement::advance(c, 1000.0 * DAY + 5.0).livedDays);
             Totals t;
             t.add(ra);
             cons = cons && conserved(a0, a, t);
@@ -1133,7 +1148,7 @@ void testSettlementTime() {
         std::printf("       поселений %zu, до цикла прожито не больше %llu суток из 1000\n",
                     cells.size(), (unsigned long long)maxLived);
         check(determ, "тот же мир и то же время — то же поселение, в любом сеансе");
-        check(fed, "деревня по базе себя кормит: за тысячу суток ни голода, ни смертей");
+        check(fed, "деревня по базе себя кормит: за тысячу суток ни голода, а угрозы унесли не больше половины");
         check(whole && maxLived < 1000, "тысяча суток — не тысяча шагов: поселение приходит в цикл");
         check(cons, "предметы и места: конец = начало + принесено − съедено");
         check(capped, "работа не переполняет склад сверх ёмкости");
@@ -1275,6 +1290,7 @@ void testSettlementTime() {
         // Еды нет совсем: ни на складе, ни в личных запасах (3.2.9).
         s.stock.clear();
         for (auto& res : s.residents) res.own.clear();
+        withoutThreats(s);   // ход голода — без угроз суток
         const u32 people = s.alive();
         settlement::Settlement twin = s;
 
@@ -1301,7 +1317,8 @@ void testSettlementTime() {
         const settlement::Report r = settlement::advance(s, 4.0e9 * DAY);
         check(!r.truncated && r.days == 4000000000ull && r.livedDays < 2000,
               "четыре миллиарда суток — сотни шагов, без обрыва");
-        check(s.alive() == people, "и деревня за них не вымерла");
+        check(s.alive() >= people / 2 && s.hungerDays == 0,
+              "и деревня за них не вымерла: угрозы унесли не больше половины, голода нет (INTEG-009)");
         bool capped = true;
         for (const auto& st : s.stock) capped = capped && st.count <= s.capacityOf(st.itemId);
         check(capped, "и склад не переполнился");
@@ -1736,6 +1753,10 @@ void testSettlementsAreIndependent() {
         for (usize i = 0; i < cells.size(); ++i) {
             build(hit, i);
             build(calm, i);
+            // Без угроз суток (INTEG-009): пришлые от голода меняют, кого
+            // у соседа унесут звери, а проверка — о голоде и караванах.
+            if (settlement::Settlement* x = hit.find(idOf(i))) withoutThreats(*x);
+            if (settlement::Settlement* x = calm.find(idOf(i))) withoutThreats(*x);
         }
         killFarmers(hit);
         hit.setTime(T);
@@ -2372,7 +2393,8 @@ void testCaravans() {
             for (usize i = 0; i < v.size() && cases < 12; ++i) {
                 if (v[i].links.empty()) continue;
                 auto region = v;
-                settlement::Settlement alone = v[i];
+                withoutThreats(region);   // помощь соседей — без угроз суток
+                settlement::Settlement alone = region[i];
                 std::unordered_set<u64> own;
                 for (const settlement::Resident& res : v[i].residents) own.insert(res.key);
                 for (settlement::Settlement* s : { &region[i], &alone }) {
@@ -2778,6 +2800,7 @@ void testMigration() {
                 if (base[i].links.empty()) continue;
                 ++cases;
                 auto v = base;
+                withoutThreats(v);   // переселение от голода — без угроз суток
                 starve(v[i]);
                 std::vector<u64> own;
                 for (const auto& res : v[i].residents) own.push_back(res.key);
@@ -7754,4 +7777,135 @@ void testErrandFollowsMovedResident() {
     check(!active(dq) && active(fq) && lost.size() == 1 && lost[0].why == quests::LostWhy::PartnerDied,
           "получатель умер у соседей — «доставь» провалено, «защити» — нет");
     jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+// Угрозы в сутках деревни (INTEG-009)
+// ------------------------------------------------------------
+//
+// Решения автора 2 ноября 2026: звери соседнего логова и ночной набег
+// уносят жителей в сутках поселения по ключу — одинаково, рядом участник
+// или нет, и от «Шире живой мир» не зависят; стража отбивает набег,
+// ответ поручением унимает зверей, ниже половины начального числа угрозы
+// больше не уносят. Догон одним прыжком — те же смерти, что сутки за
+// сутками: цикл не перешагивает сутки угрозы.
+void testThreatsInVillageDay() {
+    group("угрозы в сутках деревни: логово и набег уносят, стража отбивает, не до пустоты (INTEG-009)");
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+    char m[260];
+
+    constexpr u64 SEED = 0x71A6E;
+    constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    world::TerrainGenerator gen(SEED);
+    settlement::Settlement base;
+    bool found = false;
+    for (i32 r = 0; r < 10 && !found; ++r)
+        for (i32 a = -r; a <= r && !found; ++a)
+            for (i32 b = -r; b <= r && !found; ++b) {
+                if (std::max(std::abs(a), std::abs(b)) != r) continue;
+                settlement::Settlement s;
+                if (!settlement::baseline(gen, a, b, SEED, s) || s.lairs.empty() ||
+                    s.count(settlement::Profession::Guard) == 0 || s.founders < 6)
+                    continue;
+                base = s;
+                found = true;
+            }
+    check(found, "деревня с логовом по соседству и стражей нашлась");
+    if (!found) return;
+    {
+        const settlement::Situation sit = settlement::situationOf(base, &gen);
+        check(base.founders == base.residents.size() && sit.threat == settlement::Threat::Beasts,
+              "логово из базы — угроза «звери» деревни, начальное число — жители базы");
+    }
+
+    // ---- Догон одним прыжком — те же смерти, что сутки за сутками ----
+    constexpr u64 DAYS = 400;
+    auto killedIn = [](const settlement::Report& r, std::vector<std::pair<u64, u64>>& out) {
+        for (const settlement::Event& e : r.events)
+            if (e.type == settlement::EventType::ResidentKilled) out.push_back({ e.day, e.target });
+    };
+    std::vector<std::pair<u64, u64>> jumpKilled, stepKilled, wideKilled;
+    settlement::Settlement jump = base, step = base, wide = base;
+    const settlement::Report jr = settlement::advance(jump, (f64)DAYS * DAY + 1.0);
+    killedIn(jr, jumpKilled);
+    for (u64 d = 1; d <= DAYS; ++d) killedIn(settlement::advance(step, (f64)d * DAY + 1.0), stepKilled);
+    {
+        const config::Settings saved = config::settingsConst();
+        config::settings().graphics.heavyLoad = !saved.wideWorld();
+        config::settings().heavyWideWorld = !saved.wideWorld();
+        killedIn(settlement::advance(wide, (f64)DAYS * DAY + 1.0), wideKilled);
+        config::settings() = saved;
+    }
+    bool sameAlive = true;
+    for (usize k = 0; k < jump.residents.size() && k < step.residents.size(); ++k)
+        sameAlive = sameAlive && jump.residents[k].key == step.residents[k].key &&
+                    jump.residents[k].alive == step.residents[k].alive;
+    std::snprintf(m, sizeof(m), "за %llu суток унесено %zu (сутки за сутками — %zu, «шире» — %zu), прожито "
+                  "прыжком %llu суток, живых %u из %u",
+                  (unsigned long long)DAYS, jumpKilled.size(), stepKilled.size(), wideKilled.size(),
+                  (unsigned long long)jr.livedDays, jump.alive(), jump.founders);
+    check(!jumpKilled.empty() && jumpKilled == stepKilled && jumpKilled == wideKilled && sameAlive &&
+          jump.residents.size() == step.residents.size(), m);
+    // Угроза уносит, пока живых больше половины начального числа: за
+    // всё время — не больше founders − founders / 2 (голод — отдельно,
+    // переселения у одной деревни нет).
+    std::snprintf(m, sizeof(m), "угрозы не опустошают деревню: унесено %zu, не больше %u из %u",
+                  jumpKilled.size(), jump.founders - jump.founders / 2, jump.founders);
+    check(jumpKilled.size() <= jump.founders - jump.founders / 2, m);
+
+    // ---- Ниже половины — больше не уносят ----
+    {
+        settlement::Settlement half = base;
+        u32 alive = half.alive();
+        for (settlement::Resident& r : half.residents)
+            if (alive * 2 > half.founders && r.alive) { r.alive = false; --alive; }
+        u32 tolls = 0;
+        for (u64 d = 1; d <= 4000; ++d) tolls += settlement::threatToll(half, d).victim != 0 ? 1u : 0u;
+        check(tolls == 0, "живых половина — угрозы суток больше никого не уносят");
+    }
+
+    // ---- Частоты: звери — раз в BEAST_DAYS, набег — раз в RAID_DAYS, стража отбивает ----
+    {
+        constexpr u64 N = 8000;
+        u32 beasts = 0, raids = 0, raidsBare = 0, quietAnswered = 0;
+        settlement::Settlement calm = base;      // звери притихли — деревня свободна
+        calm.freed = 1;
+        settlement::Settlement bare = calm;      // без стражи
+        for (settlement::Resident& r : bare.residents)
+            if (r.job == settlement::Profession::Guard) r.job = settlement::Profession::Farmer;
+        for (u64 d = 1; d <= N; ++d) {
+            const settlement::ThreatToll t = settlement::threatToll(base, d);
+            beasts += (t.victim != 0 && t.lair != settlement::NO_SETTLEMENT) ? 1u : 0u;
+            raids += settlement::threatToll(calm, d).victim != 0 ? 1u : 0u;
+            raidsBare += settlement::threatToll(bare, d).victim != 0 ? 1u : 0u;
+        }
+        // Ответили поручением на зверей всех логов — SITUATION_RECENT_DAYS
+        // суток без зверей.
+        settlement::Settlement answered = base;
+        constexpr u64 ON = 100;
+        for (const settlement::SettlementId l : answered.lairs) {
+            settlement::Event e;
+            e.type = settlement::EventType::Answered;
+            e.day = ON;
+            e.where = answered.id;
+            e.source = 1;
+            e.target = l;
+            e.id = settlement::eventId(SEED, answered.id, e.type, ON, l);
+            answered.journal.push_back(e);
+        }
+        for (u64 d = ON; d < ON + settlement::SITUATION_RECENT_DAYS; ++d) {
+            const settlement::ThreatToll t = settlement::threatToll(answered, d);
+            quietAnswered += (t.victim != 0 && t.lair != settlement::NO_SETTLEMENT) ? 1u : 0u;
+        }
+        const u32 wantBeasts = (u32)(N / settlement::BEAST_DAYS), wantRaids = (u32)(N / settlement::RAID_DAYS);
+        std::snprintf(m, sizeof(m), "за %llu суток: звери %u (ждали около %u), набег без стражи %u (около %u), "
+                      "со стражей (%u) %u; после ответа зверей нет: %u",
+                      (unsigned long long)N, beasts, wantBeasts, raidsBare, wantRaids,
+                      base.count(settlement::Profession::Guard), raids, quietAnswered);
+        check(beasts * 10 >= wantBeasts * 7 && beasts * 10 <= wantBeasts * 13 &&
+              raidsBare * 10 >= wantRaids * 7 && raidsBare * 10 <= wantRaids * 13 &&
+              raids < raidsBare && quietAnswered == 0, m);
+    }
 }
