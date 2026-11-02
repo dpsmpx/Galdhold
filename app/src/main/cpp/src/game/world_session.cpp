@@ -511,26 +511,22 @@ void WorldSession::tickAround(f32 dt, std::vector<TickParticipant>& who, TickRep
             map::explore(registry, p.entity, *world, p.position);
         }
 
-        // Первая цель — каждому участнику с телом (Р3). Выдаётся здесь, а
-        // не при рождении: цель ищется В МИРЕ, а мир вокруг участника к
-        // первому кадру ещё не готов. Проверяется на той же полусекундной
-        // доле, что и «дошёл ли» — чаще незачем. Выданная участнику раньше
-        // — в этом процессе или до перезапуска (признак в сохранении,
-        // INTEG-008) — второй раз не выдаётся; firstStepsDone_ — память
-        // сеанса «всем уже выдана».
-        if (!firstStepsDone_) {
-            bool allGiven = true, anyBody = false;
+        // Первая цель — каждому участнику с телом (Р3), и тому, кто вошёл
+        // в мир позже. Выдаётся здесь, а не при рождении: цель ищется В
+        // МИРЕ, а мир вокруг участника к первому кадру ещё не готов.
+        // Проверяется на той же полусекундной доле, что и «дошёл ли» —
+        // чаще незачем. Выданная участнику раньше — в этом процессе или до
+        // перезапуска — второй раз не выдаётся: признак у самого участника
+        // и едет в сохранении (StoryProgress::firstSteps, INTEG-008), его
+        // ставит выдача. firstStepsDone_ — выключатель сеанса: у ролика
+        // первой цели нет.
+        if (!firstStepsDone_)
             for (const TickParticipant& t : who) {
-                if (!t.body) continue;
-                anyBody = true;
-                if (quests::firstStepsGiven(registry, t.body->entity())) continue;
+                if (!t.body || quests::firstStepsGiven(registry, t.body->entity())) continue;
                 const glm::vec3 p = t.body->controller.state().position;
                 const glm::ivec3 ip{ (i32)p.x, (i32)p.y, (i32)p.z };
-                const bool given = quests::offerFirstSteps(registry, *world, t.body->entity(), ip).valid();
-                allGiven = allGiven && given;
+                quests::offerFirstSteps(registry, *world, t.body->entity(), ip);
             }
-            firstStepsDone_ = allGiven && anyBody;
-        }
     }
 
     lap(dbg::SimProgressMs);

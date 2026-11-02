@@ -541,7 +541,22 @@ void testSameSlotReloadIsFresh() {
               c->saveTo(mgr, slotC2, heroC) == save::SaveStatus::Ok,
           "B и C после тактов перезаписаны");
     const SavedWorld savedB2 = readBack(mgr, slotB2);
-    check(!differ(savedB, savedB2).empty(), "такты B изменили мир: сравнение не пустое");
+    // Правки мира — в частях регионов: время игры (метаданные) и часы
+    // мира (часть world) меняет любой такт, а регионы — только добыча и
+    // установка.
+    {
+        auto regions = [](const SavedWorld& w) {
+            std::vector<save::CatalogPart> out;
+            for (const save::CatalogPart& p : w.parts)
+                if (p.name.rfind("region_", 0) == 0) out.push_back(p);
+            return out;
+        };
+        const std::vector<save::CatalogPart> r0 = regions(savedB), r1 = regions(savedB2);
+        bool same = r0.size() == r1.size();
+        for (usize i = 0; same && i < r0.size(); ++i)
+            same = r0[i].name == r1[i].name && r0[i].body == r1[i].body;
+        check(!same, "такты B правили мир: добыча и установка легли в регионы сохранения");
+    }
     d = differ(savedB2, readBack(mgr, slotC2));
     std::snprintf(m, sizeof(m), "после 300 одинаковых тактов B и C — одно и то же%s%s",
                   d.empty() ? "" : ": ", d.c_str());
@@ -1000,7 +1015,7 @@ void testFirstStepsOncePerWorld() {
         // Первая цель выдаётся тактом, когда мир вокруг построен.
         u64 tick = 1;
         for (int i = 0; i < 600 && journal(a, hero) == 0; ++i) runTicks(a, hero, tick, 1);
-        check(journal(a, hero) == 1 && a.firstStepsDone_ && quests::firstStepsGiven(a.registry, hero.entity()),
+        check(journal(a, hero) == 1 && quests::firstStepsGiven(a.registry, hero.entity()),
               "первая цель выдана тактом и отмечена у участника");
         // Сдана: из журнала — в историю.
         if (auto* log = a.registry.get<quests::QuestLog>(hero.entity()); log && !log->activeQuests.empty()) {
@@ -1081,6 +1096,53 @@ void testPlacesDoNotOpenTreasures() {
             }
             check(opened, "тело в кладе — клад открыт, добыча высыпалась ему");
         }
+    }
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+// Первая цель — и участнику, вошедшему в мир позже (Р3; проверяющий перед
+// вливанием PR #220). Признак сеанса «всем выдана» ставился, как только
+// цель получили бывшие в такте тела, и второй участник, пришедший потом,
+// её уже не получал. Теперь такт спрашивает признак у каждого тела.
+// ------------------------------------------------------------
+void testFirstStepsForLateParticipant() {
+    group("сеанс мира: первая цель — и участнику, вошедшему позже (Р3)");
+    if (!jobs::gJobs.running()) jobs::gJobs.start(2);
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+    npc::npcRegistry();
+    char m[200];
+    {
+        game::WorldSession ws;
+        ws.build(0x1A7E5EEDull, 2);
+        player::Player host, guest;
+        ws.enter(host, 0);
+        check(settleAround(*ws.world, ws.playerSpawn), "мир достроен");
+        auto journal = [&](player::Player& who) {
+            const auto* log = ws.registry.get<quests::QuestLog>(who.entity());
+            return log ? log->activeQuests.size() : (usize)0;
+        };
+        std::vector<game::TickParticipant> one(1);
+        one[0].body = &host;
+        game::TickReport rep;
+        u64 tick = 1;
+        for (int i = 0; i < 600 && journal(host) == 0; ++i) ws.tick(tick++, TICK, one, rep);
+        check(journal(host) == 1 && quests::firstStepsGiven(ws.registry, host.entity()),
+              "хозяин получил первую цель");
+
+        // Второй участник входит в мир, когда хозяин уже при цели.
+        ws.enter(guest, 1);
+        std::vector<game::TickParticipant> two(2);
+        two[0].body = &host;
+        two[1].body = &guest;
+        for (int i = 0; i < 600 && journal(guest) == 0; ++i) ws.tick(tick++, TICK, two, rep);
+        for (int i = 0; i < 120; ++i) ws.tick(tick++, TICK, two, rep);
+        std::snprintf(m, sizeof(m), "вошедший позже получил первую цель: у хозяина %zu, у гостя %zu",
+                      journal(host), journal(guest));
+        check(journal(host) == 1 && journal(guest) == 1 &&
+                  quests::firstStepsGiven(ws.registry, guest.entity()), m);
     }
     jobs::gJobs.stop();
 }

@@ -384,6 +384,7 @@ void testSeamsHoldInLiveWorld();
 void testDeathPauseReloadOnSession();
 void testFirstStepsOncePerWorld();
 void testPlacesDoNotOpenTreasures();
+void testFirstStepsForLateParticipant();
 void testBodiesWaitForGround();
 void testBookScreens();
 void testGuideBook();
@@ -872,6 +873,7 @@ int main(int argc, char** argv) {
     RUN(testDeathPauseReloadOnSession);
     RUN(testFirstStepsOncePerWorld);
     RUN(testPlacesDoNotOpenTreasures);
+    RUN(testFirstStepsForLateParticipant);
     RUN(testBodiesWaitForGround);
     RUN(testBooks);
     RUN(testBookScreens);

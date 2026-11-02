@@ -330,29 +330,36 @@ void testFirstStepsGiveAGoal() {
     // на `true`, вызов оставляла — и грубая проверка на имя функции
     // её пропускала.
     //
-    // Сброс признака (`= false`: новый мир — новый участник, makeWorld)
-    // — не выдача, его пропускаем; любое другое присваивание обязано
-    // брать итог выдачи. Выдача — каждому участнику с телом (Р3): признак
-    // сеанса — «всем выдана» (allGiven), а он копится из итогов выдачи.
+    // Выдача — каждому участнику с телом (Р3), и тому, кто вошёл в мир
+    // позже: такт спрашивает признак у каждого тела и зовёт выдачу, а
+    // признак «выдана» ставит сама выдача — после того, как задание легло
+    // в журнал (story.cpp), а не такт. Признак сеанса — выключатель
+    // ролика: такт его не ставит (сброс `= false` — не выдача).
     {
         const std::string src = readSource("app/src/main/cpp/src/game/world_session.cpp");
-        if (!src.empty()) {
-            usize sets = 0, byAll = 0;
+        const std::string st = readSource("app/src/main/cpp/src/quests/story.cpp");
+        if (!src.empty() && !st.empty()) {
+            const usize given = src.find("quests::firstStepsGiven(registry, t.body->entity())");
+            const usize offer = given == std::string::npos ? std::string::npos
+                : src.find("quests::offerFirstSteps(registry, *world, t.body->entity(), ip);", given);
+            check(given != std::string::npos && offer != std::string::npos && offer - given < 400,
+                  "игровой цикл спрашивает о первой цели каждое тело");
+            const usize fn = st.find("ecs::Entity offerFirstSteps(");
+            const usize add = fn == std::string::npos ? std::string::npos
+                : st.find("if (!log->addActive(qe)) { reg.destroy(qe); return {}; }", fn);
+            const usize mark = add == std::string::npos ? std::string::npos
+                : st.find("if (sp) sp->firstSteps = true;", add);
+            const usize next = fn == std::string::npos ? std::string::npos : st.find("\n}\n", fn);
+            check(add != std::string::npos && mark != std::string::npos && mark < next,
+                  "и признак «выдана» ставит ИМЕННО выдача — когда задание легло в журнал");
+            usize sets = 0;
             for (usize at = src.find("firstStepsDone_ ="); at != std::string::npos;
                  at = src.find("firstStepsDone_ =", at + 1)) {
                 const usize rhs = src.find_first_not_of(" \t\n", at + 17);
                 if (rhs != std::string::npos && src.compare(rhs, 6, "false;") == 0) continue;
                 ++sets;
-                byAll += rhs != std::string::npos && src.compare(rhs, 8, "allGiven") == 0;
             }
-            const usize given = src.find("const bool given = quests::offerFirstSteps(");
-            const usize valid = given == std::string::npos ? std::string::npos : src.find(".valid();", given);
-            check(sets > 0, "игровой цикл помнит о первой цели");
-            check(sets > 0 && byAll == sets &&
-                      src.find("allGiven = allGiven && given;") != std::string::npos,
-                  "и признак выставляется ИМЕННО по итогу выдачи");
-            check(given != std::string::npos && valid != std::string::npos && valid - given < 160,
-                  "то есть по тому, выдалось ли задание на самом деле");
+            check(sets == 0, "признак сеанса — выключатель ролика, такт его не ставит");
         }
     }
 
