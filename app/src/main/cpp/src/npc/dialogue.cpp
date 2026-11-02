@@ -923,7 +923,15 @@ bool applyChoice(ecs::Registry& reg,
             // Награда — золото из казны деревни раздатчика, сколько в ней
             // есть, и ответ на беду, о которой поручение (quests::
             // payReward — то же правило, что у «дела погибшего»).
-            settlement::Settlement* home = npcHome(reg, dlg.npcEntity);
+            // «Доставь» сдают получателю, а он мог уйти к соседям
+            // (INTEG-002, б): деревня задания — раздатчика (villageId),
+            // её казна платит и её память помнит, а получатель — там, где
+            // живёт теперь.
+            const bool deliver = q->tmpl.type == quests::QuestType::Deliver;
+            settlement::Settlement* speakerHome = npcHome(reg, dlg.npcEntity);
+            settlement::Settlement* home = speakerHome;
+            if (deliver)
+                if (auto* all = reg.service<settlement::Settlements>()) home = all->find(q->villageId);
             const quests::GrantedRewards got = quests::payReward(reg, dlg.playerEntity, *q, home);
             dlg.lastRewards = got;
 
@@ -933,8 +941,8 @@ bool applyChoice(ecs::Registry& reg,
             if (home) {
                 // Доставленное — получателю в руки, в его личный запас:
                 // склад отдал его при взятии задания.
-                settlement::Resident* to = q->tmpl.type == quests::QuestType::Deliver
-                                         ? home->resident(q->partnerKey) : nullptr;
+                settlement::Resident* to = deliver && speakerHome ? speakerHome->resident(q->partnerKey)
+                                                                  : nullptr;
                 if (to && carried != items::ITEM_NONE && q->tmpl.requiredCount > 0)
                     settlement::addStock(to->own, carried, (u32)q->tmpl.requiredCount);
                 else if (carried != items::ITEM_NONE && q->tmpl.requiredCount > 0)

@@ -143,9 +143,11 @@ bool tickErrands(ecs::Registry& reg, world::ChunkManager& world,
                 continue;
             }
             r = w.resident;
-            if (r && w.at != q->villageId) {
-                // «Доставь» — к его новому дому; «защити» — к месту его
-                // ремесла у новой деревни (своего места там нет — к дому).
+            if (r) {
+                // Цель — там, где он живёт сейчас, и когда вернулся домой:
+                // «доставь» — к его дому, «защити» — к месту его ремесла у
+                // той деревни (своего места там нет — к дому). Дома это
+                // то же место, что дало задание.
                 glm::vec3 place = r->home;
                 const settlement::Settlement* now = settlements->find(w.at);
                 const settlement::SiteKind kind = settlement::professions().get(r->job).site;

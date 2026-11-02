@@ -255,8 +255,9 @@ constexpr u32 ATONE_NODE = 902;
 /// бы «деревня помнит, что ты сделал». Победа над тем, что грозило
 /// деревне, — сильнее прочих дел игрока, но не горя соседа.
 enum class Greeting : u8 { Plain = 0, Memory, Deeds, Situation, Victory };
-/// `memoryLine` — memoryNode, `deeds` — игрок оставил деревне след
-/// (world::villageDeeds), `situationLine` — situationNode, `freed` —
+/// `memoryLine` — memoryNode, `deeds` — деревня помнит помощь этого
+/// участника (Settlements::remembersHelp, INTEG-003), `situationLine` —
+/// situationNode, `freed` —
 /// деревня освобождена (settlement::Settlement::freed).
 Greeting greetingOf(u32 memoryLine, bool deeds, u32 situationLine, bool freed = false);
 

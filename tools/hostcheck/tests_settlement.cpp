@@ -32,10 +32,10 @@ void withoutThreats(std::vector<settlement::Settlement>& v) { for (auto& s : v) 
 // ничем. Это было единственное звено петли, где обратная связь шла
 // только числами.
 //
-// Теперь за сделанное для деревни в ней зажигается факел. Проверки
-// спрашивают мир, а не таблицу: таблицы и нет — память о работе
-// игрока это сам изменённый блок, и едет он в сохранении вместе с
-// остальной дельтой мира.
+// Теперь за сделанное для деревни в ней зажигается факел — вид следа в
+// мире: блок в дельте мира, он едет в сохранении. Памятью деревни факел
+// не служит (INTEG-003; решение автора 2 ноября 2026): помнит она по
+// журналу и списку помогавших (Settlements::remembersHelp).
 // ------------------------------------------------------------
 void testVillageRemembers() {
     group("деревня: за сделанное зажигается факел");
@@ -1748,15 +1748,23 @@ void testSettlementsAreIndependent() {
     // поселения в поселение. В сохранение уходит её регион.
     {
         settlement::Settlements hit, calm;
+        // Без угроз суток (INTEG-009) — у всех поселений региона и с
+        // нулевых суток: смерть от угрозы до часа вмешательства зовёт
+        // наследника от соседа (его уход — причиной из другого поселения),
+        // а проверка — о голоде и караванах.
+        for (settlement::Settlements* st : { &hit, &calm }) {
+            st->setTime(0.0);
+            for (usize i = 0; i < cells.size(); ++i) {
+                build(*st, i);
+                for (const settlement::SettlementId id : st->members(settlement::regionOf(idOf(i))))
+                    if (settlement::Settlement* x = st->find(id)) withoutThreats(*x);
+            }
+        }
         hit.setTime(T1);
         calm.setTime(T1);
         for (usize i = 0; i < cells.size(); ++i) {
             build(hit, i);
             build(calm, i);
-            // Без угроз суток (INTEG-009): пришлые от голода меняют, кого
-            // у соседа унесут звери, а проверка — о голоде и караванах.
-            if (settlement::Settlement* x = hit.find(idOf(i))) withoutThreats(*x);
-            if (settlement::Settlement* x = calm.find(idOf(i))) withoutThreats(*x);
         }
         killFarmers(hit);
         hit.setTime(T);
@@ -7694,6 +7702,7 @@ void testErrandFollowsMovedResident() {
         q.tmpl.requiredCount = type == quests::QuestType::Deliver ? 1 : 30;
         q.tmpl.targetItemId = type == quests::QuestType::Deliver ? food : items::ITEM_NONE;
         q.ownerId = reg.stableId(p);
+        q.rewards.gold = 30;
         q.villageId = from->id;
         q.partnerKey = key;
         q.partnerJob = (u8)r->job;
@@ -7728,14 +7737,23 @@ void testErrandFollowsMovedResident() {
                 return;
             }
     };
+    // Бой «защити» шёл, когда работник ушёл: у прежнего места он не в
+    // счёт.
+    if (quests::Quest* f = reg.get<quests::Quest>(fq)) {
+        f->defendStage = quests::DEFEND_UNDER_ATTACK;
+        f->defendTimer = 5.f;
+        f->progress = 3;
+    }
     leave(recvKey);
     leave(workerKey);
     std::vector<quests::LostQuest> lost;
     quests::tickErrands(reg, wd, me, sim::one(me), 0.1f, &lost);
     check(lost.empty() && active(dq) && active(fq) &&
           reg.get<quests::Quest>(dq)->tmpl.targetLocation == dWas &&
-          reg.get<quests::Quest>(fq)->tmpl.targetLocation == fWas,
-          "в пути к соседям — задания ждут: не провалены, цель прежняя");
+          reg.get<quests::Quest>(fq)->tmpl.targetLocation == fWas &&
+          reg.get<quests::Quest>(fq)->defendStage == quests::DEFEND_WAITING &&
+          reg.get<quests::Quest>(fq)->progress == 0,
+          "в пути к соседям — задания ждут: не провалены, цель прежняя, бой «защити» — заново");
 
     // Пришли: у соседа, дом — у его колодца; там же — место ремесла.
     auto arrive = [&](u64 key, const glm::vec3& home) {
@@ -7770,11 +7788,81 @@ void testErrandFollowsMovedResident() {
     inv->addItem(food, 1);
     check(d && quests::turnsInWith(*d, ecs::keyedStableId(content::STABLE_NPC, recvKey), inv),
           "«доставь» сдаётся переехавшему получателю");
+    const quests::Quest dLater = d ? *d : quests::Quest{};
 
-    // Умер у соседей — вот теперь провал.
+    // Сдача — разговором с ним у соседей: платит казна деревни задания
+    // (раздатчика), её память о помощи, а вещь — получателю в руки.
+    {
+        const settlement::Resident* rr = to->resident(recvKey);
+        const ecs::Entity rcv = reg.create();
+        reg.add(rcv, ecs::Transform{ far + glm::vec3(1.f, 0.f, 0.f) });
+        npc::NpcTag tag;
+        tag.id = rr->npcType;
+        tag.persistKey = recvKey;
+        tag.home = to->id;
+        reg.add(rcv, tag);
+        reg.add(rcv, npc::NpcAI{});
+        reg.add(rcv, ecs::Health{ 20.f, 20.f, 0.f, 0.f });
+        reg.add(rcv, ecs::Velocity{});
+        reg.add(rcv, ecs::NPCTag{});
+        reg.setStableId(rcv, ecs::keyedStableId(content::STABLE_NPC, recvKey));
+        from->put(items::ITEM_GOLD_COIN, 500);
+        const u32 coinsA = from->stockOf(items::ITEM_GOLD_COIN), coinsB = to->stockOf(items::ITEM_GOLD_COIN);
+        auto ownFood = [&]() {
+            u32 n = 0;
+            if (const settlement::Resident* x = to->resident(recvKey))
+                for (const settlement::Stock& st : x->own) if (st.itemId == food) n += st.count;
+            return n;
+        };
+        const u32 ownBefore = ownFood();
+        const u64 goldBefore = reg.get<items::Wallet>(p) ? reg.get<items::Wallet>(p)->gold : 0;
+        bool handed = false;
+        const char* root = npc::npcRegistry().get(tag.id).dialogueRoot;
+        if (npc::startDialogue(reg, wd, (u32)p, (u32)rcv, root)) {
+            auto* dl = reg.get<npc::ActiveDialogue>(p);
+            for (int step = 0; dl && dl->active && step < 6 && !handed; ++step) {
+                const npc::DialogueNode* n = dl->findNode(dl->currentNodeId);
+                if (!n) break;
+                const npc::DialogueChoice* pick = nullptr;
+                const npc::DialogueChoice* next = nullptr;
+                for (const npc::DialogueChoice& c : n->choices) {
+                    if (c.action == npc::DialogueAction::CompleteQuest) pick = &c;
+                    if (!next && c.action == npc::DialogueAction::None && c.nextNodeId != 0) next = &c;
+                }
+                const npc::DialogueChoice c = pick ? *pick : next ? *next : npc::DialogueChoice{};
+                if (!pick && !next) break;
+                npc::applyChoice(reg, wd, *dl, c);
+                handed = pick != nullptr;
+            }
+            npc::endDialogue(reg, (u32)p);
+        }
+        const u64 goldAfter = reg.get<items::Wallet>(p) ? reg.get<items::Wallet>(p)->gold : 0;
+        std::snprintf(m, sizeof(m), "сдано у соседей: золото %llu → %llu, казна задания %u → %u, соседей %u → %u, "
+                      "у получателя еды %u → %u",
+                      (unsigned long long)goldBefore, (unsigned long long)goldAfter, coinsA,
+                      from->stockOf(items::ITEM_GOLD_COIN), coinsB, to->stockOf(items::ITEM_GOLD_COIN), ownBefore,
+                      ownFood());
+        check(handed && !active(dq) && goldAfter > goldBefore &&
+                  from->stockOf(items::ITEM_GOLD_COIN) + (u32)(goldAfter - goldBefore) == coinsA &&
+                  to->stockOf(items::ITEM_GOLD_COIN) == coinsB && ownFood() == ownBefore + 1, m);
+        check(store.remembersHelp(from->id, reg.stableId(p)) && !store.remembersHelp(to->id, reg.stableId(p)),
+              "помощь помнит деревня задания, а не та, где живёт получатель");
+        reg.destroy(rcv);
+    }
+
+    // Умер у соседей — вот теперь провал (то же «доставь», взятое снова).
+    const ecs::Entity dq2 = reg.create();
+    {
+        quests::Quest again = dLater;
+        again.id = 0xE4203u;
+        again.state = quests::QuestState::Active;
+        reg.add(dq2, again);
+        log->activeQuests.push_back(dq2);
+    }
+    lost.clear();
     if (settlement::Resident* r = to->resident(recvKey)) r->alive = false;
     quests::tickErrands(reg, wd, me, sim::one(me), 0.1f, &lost);
-    check(!active(dq) && active(fq) && lost.size() == 1 && lost[0].why == quests::LostWhy::PartnerDied,
+    check(!active(dq2) && active(fq) && lost.size() == 1 && lost[0].why == quests::LostWhy::PartnerDied,
           "получатель умер у соседей — «доставь» провалено, «защити» — нет");
     jobs::gJobs.stop();
 }
@@ -7822,9 +7910,18 @@ void testThreatsInVillageDay() {
 
     // ---- Догон одним прыжком — те же смерти, что сутки за сутками ----
     constexpr u64 DAYS = 400;
-    auto killedIn = [](const settlement::Report& r, std::vector<std::pair<u64, u64>>& out) {
-        for (const settlement::Event& e : r.events)
-            if (e.type == settlement::EventType::ResidentKilled) out.push_back({ e.day, e.target });
+    // Унесённые: зверями логова — TakenByBeasts с ячейкой логова,
+    // набегом — ResidentKilled без источника.
+    bool lairSources = true;
+    auto killedIn = [&](const settlement::Report& r, std::vector<std::pair<u64, u64>>& out) {
+        for (const settlement::Event& e : r.events) {
+            if (e.type == settlement::EventType::TakenByBeasts)
+                lairSources = lairSources && std::binary_search(base.lairs.begin(), base.lairs.end(), e.source);
+            if (e.type == settlement::EventType::ResidentKilled)
+                lairSources = lairSources && e.source == 0;
+            if (e.type == settlement::EventType::ResidentKilled || e.type == settlement::EventType::TakenByBeasts)
+                out.push_back({ e.day, e.target });
+        }
     };
     std::vector<std::pair<u64, u64>> jumpKilled, stepKilled, wideKilled;
     settlement::Settlement jump = base, step = base, wide = base;
@@ -7854,6 +7951,44 @@ void testThreatsInVillageDay() {
     std::snprintf(m, sizeof(m), "угрозы не опустошают деревню: унесено %zu, не больше %u из %u",
                   jumpKilled.size(), jump.founders - jump.founders / 2, jump.founders);
     check(jumpKilled.size() <= jump.founders - jump.founders / 2, m);
+    check(lairSources, "унесённые зверями — с ячейкой своего логова, набегом — без источника");
+
+    // ---- Звери — бедой зверей: угроза «звери», ответ на логово её снимает ----
+    {
+        settlement::Settlement s = base;
+        u64 day = 0;
+        settlement::SettlementId lair = settlement::NO_SETTLEMENT;
+        for (u64 d = 1; d <= 4000 && day == 0; ++d) {
+            const settlement::ThreatToll t = settlement::threatToll(s, d);
+            if (t.victim != 0 && t.lair != settlement::NO_SETTLEMENT) { day = d; lair = t.lair; }
+        }
+        settlement::advance(s, (f64)day * DAY + 1.0);
+        u32 taken = 0;
+        for (const settlement::Event& e : s.journal) taken += e.type == settlement::EventType::TakenByBeasts ? 1u : 0u;
+        const settlement::Situation was = settlement::situationOf(s, &gen);
+        // Ответили: проредили это логово — его беда снята.
+        settlement::Event a;
+        a.type = settlement::EventType::Answered;
+        a.day = day;
+        a.where = s.id;
+        a.source = 1;
+        a.target = lair;
+        a.id = settlement::eventId(SEED, s.id, a.type, day, lair);
+        s.journal.push_back(a);
+        for (const settlement::SettlementId l : s.lairs)
+            if (l != lair) {
+                settlement::Event b = a;
+                b.target = l;
+                b.id = settlement::eventId(SEED, s.id, b.type, day, l);
+                s.journal.push_back(b);
+            }
+        const settlement::Situation now = settlement::situationOf(s, &gen);
+        std::snprintf(m, sizeof(m), "звери унесли (сутки %llu, событий %u): угроза «%s» %u; после ответа — «%s»",
+                      (unsigned long long)day, taken, settlement::threatName(was.threat), was.threatLevel,
+                      settlement::threatName(now.threat));
+        check(day != 0 && taken >= 1 && was.threat == settlement::Threat::Beasts && was.threatLevel >= 1 &&
+              now.threat != settlement::Threat::Beasts && now.threat != settlement::Threat::Violence, m);
+    }
 
     // ---- Ниже половины — больше не уносят ----
     {

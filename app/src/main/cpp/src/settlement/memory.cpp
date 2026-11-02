@@ -124,6 +124,7 @@ Memory recall(const Settlement& s, u64 key, u64 today) {
     for (const Event& e : s.journal) {
         switch (e.type) {
             case EventType::ResidentKilled:
+            case EventType::TakenByBeasts:   // как по убитому (INTEG-009)
                 if (e.target != key) consider(MemoryKind::Killed, bondOf(s, key, e.target), e.day, e.target, e.id);
                 break;
             case EventType::Starved:
@@ -162,7 +163,8 @@ Memory recall(const Settlement& s, u64 key, u64 today) {
 
 bool grieves(const Settlement& s, u64 key, u64 today) {
     for (const Event& e : s.journal) {
-        if (e.type != EventType::ResidentKilled && e.type != EventType::Starved) continue;
+        if (e.type != EventType::ResidentKilled && e.type != EventType::Starved &&
+            e.type != EventType::TakenByBeasts) continue;
         if (e.target == key || e.day + GRIEF_DAYS <= today) continue;
         const Bond b = bondOf(s, key, e.target);
         if (b == Bond::Friend || b == Bond::Neighbor) return true;
