@@ -1518,7 +1518,8 @@ void testTickCuesAreReported() {
 // него в такте сеанса не исполняла ни одна проверка. А оно ставило на
 // место только контроллер — сущность, чьё место читает запись, до
 // следующего такта оставалась внизу (или в NaN), и сохранение между
-// тактами несло бы именно это.
+// тактами несло бы именно это. NaN в месте до такта (из записи) тело
+// не спасал вовсе: оно ждало землю без конца.
 void testBodyRescuedIntoWorld() {
     group("сеанс мира: тело вне мира — на поверхность, и в записи тоже");
     if (!jobs::gJobs.running()) jobs::gJobs.start(2);
@@ -1555,6 +1556,30 @@ void testBodyRescuedIntoWorld() {
             rescuedAs("ниже мира", glm::vec3(3.5f, -30.f, 2.5f));
             rig.run(who, 30, rep);
             rescuedAs("выше мира", glm::vec3(-4.5f, (f32)world::CHUNK_SIZE_Y + 100.f, 5.5f));
+
+            // NaN в месте ещё до такта — как его оставило бы наложение
+            // такой записи (applyLoaded: контроллер — из сущности). По NaN
+            // не узнать, построен ли чанк, и тело ждало бы землю без конца;
+            // теперь оно сразу встаёт на поверхность у последнего
+            // конечного места, и физика того же такта идёт.
+            rig.run(who, 30, rep);
+            const glm::vec3 last = hero.controller.state().position;
+            const glm::vec3 nan{ std::nanf(""), std::nanf(""), std::nanf("") };
+            hero.controller.setPosition(nan);
+            if (auto* tf = ws.registry.get<ecs::Transform>(hero.entity())) tf->position = nan;
+            rep = game::TickReport{};
+            rig.run(who, 1, rep);
+            const glm::vec3 at = hero.controller.state().position;
+            const auto* tf = ws.registry.get<ecs::Transform>(hero.entity());
+            const f32 surf = (f32)ws.world->generator().surfaceHeight((i32)std::floor(last.x),
+                                                                      (i32)std::floor(last.z));
+            const bool back = std::isfinite(at.x) && std::isfinite(at.y) && std::isfinite(at.z) &&
+                              std::fabs(at.x - last.x) < 1.f && std::fabs(at.z - last.z) < 1.f &&
+                              std::fabs(at.y - (surf + 1.5f)) < 0.5f;
+            check(back && tf && glm::length(tf->position - at) < 1e-3f && rep.participants.size() == 1 &&
+                      rep.participants[0].bodyUpdated,
+                  "NaN в месте до такта: тело — на поверхности у последнего места, сущность там же, "
+                  "физика такта шла");
         }
     }
     jobs::gJobs.stop();
