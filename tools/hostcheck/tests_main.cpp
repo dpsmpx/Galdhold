@@ -390,6 +390,7 @@ void testPlacesDoNotOpenTreasures();
 void testFirstStepsForLateParticipant();
 void testTickCuesAreReported();
 void testBodyRescuedIntoWorld();
+void testBossWrathFromVillageTrouble();
 void testBodiesWaitForGround();
 void testBookScreens();
 void testGuideBook();
@@ -884,6 +885,7 @@ int main(int argc, char** argv) {
     RUN(testFirstStepsForLateParticipant);
     RUN(testTickCuesAreReported);
     RUN(testBodyRescuedIntoWorld);
+    RUN(testBossWrathFromVillageTrouble);
     RUN(testBodiesWaitForGround);
     RUN(testBooks);
     RUN(testBookScreens);

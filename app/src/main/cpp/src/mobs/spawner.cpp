@@ -479,7 +479,7 @@ void Spawner::updateBosses(world::ChunkManager& world, ecs::Registry& reg,
             bf.siteSeed = site.seed;
             bf.layout   = laidOut;
             // Профиль встречи — по ключу места и беде ближней деревни.
-            const u8 wrath = wrathAt_ ? wrathAt_(bf.hall) : 0;
+            const u8 wrath = wrathAt(bf.hall);
             applyBossProfile(bf, content::encounterIdentity(worldSeed, key), wrath);
             reg.add(boss, bf);
             bossAlive_[key] = boss;

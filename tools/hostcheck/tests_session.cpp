@@ -1584,3 +1584,59 @@ void testBodyRescuedIntoWorld() {
     }
     jobs::gJobs.stop();
 }
+
+// ------------------------------------------------------------
+// Злость босса — по беде деревень вокруг его зала, в сеансе
+// ------------------------------------------------------------
+//
+// Покрытие 2 ноября 2026 (TEST-004): функцию, которую сеанс отдаёт
+// спавнеру (WorldSession::populate → Spawner::setBossWrath), не
+// исполняла ни одна проверка — была только сверка текста исходника.
+// Здесь — она сама, на службах сеанса: у спокойной деревни босс
+// спокоен, убитый житель (насилие) его злит, дальний зал — не трогает.
+void testBossWrathFromVillageTrouble() {
+    group("сеанс мира: злость босса — по беде деревень вокруг зала");
+    world::blocks();
+    constexpr u64 SEED = 0xB055;
+    game::WorldSession ws;
+    ws.worldSeed = SEED;
+    ws.world = std::make_unique<world::ChunkManager>(SEED, 2);
+    ws.populate();
+    // Службу поселений реестру отдаёт такт жителей (NpcSpawner::update) —
+    // здесь тактов нет.
+    settlement::Settlements& store = ws.npcSpawner->settlements();
+    ws.registry.setService(&store);
+    store.setTime(1.0 * (f64)world::DayCycle::DAY_LENGTH_SEC + 1.0);
+
+    const world::TerrainGenerator& gen = ws.world->generator();
+    i32 vx = 0, vz = 0;
+    bool found = false;
+    for (i32 r = 0; r <= 6 && !found; ++r)
+        for (i32 a = -r; a <= r && !found; ++a)
+            for (i32 b = -r; b <= r && !found; ++b)
+                if (std::max(std::abs(a), std::abs(b)) == r && world::villageAt(a, b, SEED, &gen).exists) {
+                    vx = a; vz = b; found = true;
+                }
+    check(found, "деревня в округе нашлась");
+    if (!found) return;
+    const i32 S = world::SUPER_CHUNK_BLOCKS;
+    const glm::ivec2 hall{ vx * S + S / 2, vz * S + S / 2 };
+    const glm::ivec2 far{ (vx + 6) * S + S / 2, (vz + 6) * S + S / 2 };
+    const u8 calm = ws.spawner->wrathAt(hall);
+    const u8 farBefore = ws.spawner->wrathAt(far);
+
+    settlement::Settlement* s = store.at(gen, vx, vz, SEED);
+    const settlement::Resident* victim = nullptr;
+    if (s)
+        for (const settlement::Resident& r : s->residents)
+            if (r.alive) { victim = &r; break; }
+    check(s && victim, "в деревне есть живой житель");
+    if (!s || !victim) return;
+    check(store.markDead(s->id, victim->key, 0x1234), "житель убит — беда насилия");
+    const u8 angry = ws.spawner->wrathAt(hall);
+    const u8 farAfter = ws.spawner->wrathAt(far);
+    char m[200];
+    std::snprintf(m, sizeof(m), "злость зала у деревни: до убийства %u, после %u; дальнего зала — %u и %u",
+                  (unsigned)calm, (unsigned)angry, (unsigned)farBefore, (unsigned)farAfter);
+    check(calm == 0 && angry > 0 && farAfter == farBefore, m);
+}
