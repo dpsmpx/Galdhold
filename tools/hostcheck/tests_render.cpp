@@ -3286,7 +3286,7 @@ void testTorchesLightTheDark() {
         // куда свет не доходит, — только свой чанк (и соседи у края).
         {
             auto settle = [&]() {
-                for (int i = 0; i < 2000 && world.pendingJobs() > 0; ++i)
+                for (int i = 0; i < 2000 * SLOW_BUILD && world.pendingJobs() > 0; ++i)
                     std::this_thread::sleep_for(std::chrono::milliseconds(5));
             };
             settle();

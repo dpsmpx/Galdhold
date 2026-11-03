@@ -2005,7 +2005,7 @@ void testFellingTakesTheWholeTree() {
             for (i32 k = 0; k < t.trunk; ++k)
                 if (mgr.getVoxel(wx, t.y + k, wz) != world::AIR) ++left;
             check(left == 0, "от ствола ничего не осталось");
-            for (int i = 0; i < 300 && mgr.pendingJobs() != 0; ++i)
+            for (int i = 0; i < 300 * SLOW_BUILD && mgr.pendingJobs() != 0; ++i)
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
             check(!shown(), "и модель дерева больше не показывается");
             check(mgr.setVoxel(wx, t.y - 1, wz, world::AIR) == 1,

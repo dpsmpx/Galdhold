@@ -1671,7 +1671,7 @@ void testWorldStaysWithinMemoryBudget() {
         check(mgr.residentBytes() <= mgr.memoryBudget(), m);
         // Занятое — по настоящим вокселям (Chunk::residentVoxelBytes), и
         // в среднем оно меньше заложенного: потолок считает с запасом.
-        for (int i = 0; i < 600 && mgr.pendingJobs() > 0; ++i) {   // чанки — построенными
+        for (int i = 0; i < 600 * SLOW_BUILD && mgr.pendingJobs() > 0; ++i) {   // чанки — построенными
             mgr.update(pos);
             auto over = mgr.collectOverBudget(pos);
             if (!over.empty()) mgr.removeChunks(over);
@@ -10174,7 +10174,7 @@ void testStreamedMeshesMatchFresh() {
         world::ChunkManager mgr(0x9E3779B9ULL, 6);
         u64 taken = 0;
         int idle = 0;
-        for (int spin = 0; spin < 60000 && idle < (taken == 0 ? 5000 : 400); ++spin) {
+        for (int spin = 0; spin < 60000 * SLOW_BUILD && idle < (taken == 0 ? 5000 : 400) * SLOW_BUILD; ++spin) {
             mgr.update({ 0.f, 70.f, 0.f });
             const auto batch = mgr.pollMeshesReady();
             if (batch.empty()) {
@@ -10185,7 +10185,7 @@ void testStreamedMeshesMatchFresh() {
             idle = 0;
             taken += batch.size();
         }
-        for (int w = 0; w < 20000 && mgr.pendingJobs() > 0; ++w) {
+        for (int w = 0; w < 20000 * SLOW_BUILD && mgr.pendingJobs() > 0; ++w) {
             mgr.pollMeshesReady();
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
