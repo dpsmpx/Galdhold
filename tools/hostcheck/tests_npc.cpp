@@ -2901,7 +2901,7 @@ void testPathShape() {
         // Ждём настоящий рельеф: без него весь мир — сплошной камень,
         // и путей не существует ни у правильного A*, ни у сломанного.
         bool ready = false;
-        for (int i = 0; i < 500 && !ready; ++i) {
+        for (int i = 0; i < 500 * SLOW_BUILD && !ready; ++i) {
             mgr.update({ 8.f, 70.f, 8.f });
             ready = mgr.getVoxel(8, world::CHUNK_SIZE_Y - 1, 8) == world::AIR &&
                     mgr.getVoxel(8, 0, 8) == world::BEDROCK;

@@ -702,7 +702,7 @@ struct Arena {
 
         // Ждём генерацию: писать в чанк до неё бессмысленно — задача
         // перезапишет всё своим рельефом.
-        for (int spin = 0; spin < 20000; ++spin) {
+        for (int spin = 0; spin < 20000 * SLOW_BUILD; ++spin) {
             bool all = true;
             for (auto& c : got)
                 if (!c->generated.load(std::memory_order_acquire)) all = false;
