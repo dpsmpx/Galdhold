@@ -1806,6 +1806,13 @@ void Player::tickDeath(world::ChunkManager& world, f32 dt) {
     respawn(world);
 }
 
+void Player::placeAt(const glm::vec3& to) {
+    controller.setPosition(to);
+    if (!reg_) return;
+    if (auto* tf = reg_->get<ecs::Transform>(entity_)) tf->position = to;
+    if (auto* v = reg_->get<ecs::Velocity>(entity_)) v->linear = glm::vec3(0.f);
+}
+
 void Player::respawn(world::ChunkManager& world) {
     auto* hp = reg_ ? reg_->get<ecs::Health>(entity_) : nullptr;
     if (!hp) return;
@@ -1824,13 +1831,11 @@ void Player::respawn(world::ChunkManager& world) {
                                                     (i32)std::floor(to.z)) + 1.f;
     }
 
-    controller.setPosition(to);
     // И сущность — сразу, а не с первого обновления тела: запись до
     // него (загрузка паузы смерти и тут же свёрнутое приложение) несла
     // бы место гибели с полным здоровьем (проверяющий, 1 ноября 2026);
     // и кадр не тянул бы модель от места гибели.
-    if (auto* tf = reg_->get<ecs::Transform>(entity_)) tf->position = to;
-    if (auto* v = reg_->get<ecs::Velocity>(entity_)) v->linear = glm::vec3(0.f);
+    placeAt(to);
     hp->current = hp->max;
     if (auto* m = reg_->get<ecs::Mana>(entity_))    m->current = m->max;
     if (auto* st = reg_->get<ecs::Stamina>(entity_)) st->current = st->max;

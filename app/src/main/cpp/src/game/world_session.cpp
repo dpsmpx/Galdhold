@@ -309,7 +309,10 @@ void WorldSession::stepBody(player::Player& p, const player::PlayerCommand& c, f
             const glm::vec3 rescued{ pos.x, (f32)surf + 1.5f, pos.z };
             LOGW("Игрок вне мира (y=%.1f) — возвращён на поверхность y=%.1f",
                  (double)pos.y, (double)rescued.y);
-            p.controller.setPosition(rescued);
+            // И сущность — тоже: её место читает запись, и сохранение до
+            // следующего такта несло бы NaN или место под миром
+            // (покрытие 2 ноября 2026, TEST-004).
+            p.placeAt(rescued);
         } else {
             p.lastFinitePos = pos;
             p.haveFinitePos = true;
