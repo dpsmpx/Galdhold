@@ -3258,7 +3258,7 @@ void testTorchesLightTheDark() {
         // попадали бы в обход.
         constexpr i32 OX = -128, OZ = -128;
         bool ready = false;
-        for (int i = 0; i < 900 && !ready; ++i) {
+        for (int i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
             world.update({ (f32)OX + 8.f, 70.f, (f32)OZ + 8.f });
             ready = world.isReadyAt(OX + 8, OZ + 8) && world.pendingJobs() == 0;
             if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -3286,7 +3286,7 @@ void testTorchesLightTheDark() {
         // куда свет не доходит, — только свой чанк (и соседи у края).
         {
             auto settle = [&]() {
-                for (int i = 0; i < 2000 && world.pendingJobs() > 0; ++i)
+                for (int i = 0; i < 2000 * SLOW_BUILD && world.pendingJobs() > 0; ++i)
                     std::this_thread::sleep_for(std::chrono::milliseconds(5));
             };
             settle();

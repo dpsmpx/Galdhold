@@ -1394,7 +1394,7 @@ void testStableIds() {
         constexpr u64 SEED = 0x57AB1Eu;
         world::ChunkManager world(SEED, 2);
         bool ready = false;
-        for (int i = 0; i < 900 && !ready; ++i) {
+        for (int i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
             world.update({ 8.f, 70.f, 8.f });
             ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
             if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -1638,7 +1638,7 @@ void testParticipants() {
     const glm::vec3 B{ 8.f + 40.f * (f32)world::CHUNK_SIZE, 70.f, 8.f };
     const glm::vec3 centers[] = { A, B };
     bool ready = false;
-    for (int i = 0; i < 1500 && !ready; ++i) {
+    for (int i = 0; i < 1500 * SLOW_BUILD && !ready; ++i) {
         world.update(centers);
         ready = world.isReadyAt((i32)A.x, (i32)A.z) && world.isReadyAt((i32)B.x, (i32)B.z) &&
                 world.pendingJobs() == 0;

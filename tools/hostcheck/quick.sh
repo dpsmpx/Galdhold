@@ -132,7 +132,9 @@ fi
 # обычными их не смешать.
 if [ "$COVERAGE" -eq 1 ]; then
     OUT="$PROJ/build/quick-cov"
-    FLAGS+=(-fprofile-instr-generate -fcoverage-mapping)
+    # HOSTCHECK_COVERAGE — проверкам: сборка медленная, ждать дольше
+    # (SLOW_BUILD, tests_common.h).
+    FLAGS+=(-fprofile-instr-generate -fcoverage-mapping -DHOSTCHECK_COVERAGE=1)
     LINK_FLAGS=(-fprofile-instr-generate)
 fi
 # Фаззинг: те же санитайзеры и покрытие для libFuzzer во всех объектах —
@@ -309,12 +311,22 @@ fi
 mkdir -p "$PROJ/build/hostcheck"
 if [ "$COVERAGE" -eq 1 ]; then
     # Счётчики — в свой каталог; старые удаляются, иначе отчёт сложил бы
-    # прошлый прогон с этим. Отчёт пишется и при упавшей проверке — по
-    # ней тоже видно, что исполнялось, — а код возврата — от проверок.
+    # прошлый прогон с этим. Доля тестов игры (HOSTCHECK_SHARD=k/n) после
+    # первой их хранит: отчёт последней доли — по всем долям. Отчёт
+    # пишется и при упавшей проверке — по ней тоже видно, что
+    # исполнялось, — а код возврата — от проверок.
+    # Счётчики доли — со своим номером: повтор доли заменяет её прежние,
+    # а не складывается с ними, и номер процесса другой доли их не затрёт.
     KIND=game; [ "$ENGINE" -eq 1 ] && KIND=engine
-    rm -rf "$OUT/prof-$KIND"
+    SH="${HOSTCHECK_SHARD:-}"; PREFIX=""
+    if [ "$KIND" = engine ] || [ -z "$SH" ] || [ "${SH%%/*}" = 1 ]; then
+        rm -rf "$OUT/prof-$KIND"
+    else
+        rm -f "$OUT/prof-$KIND/s${SH%%/*}-"*.profraw
+    fi
+    [ "$KIND" = game ] && [ -n "$SH" ] && PREFIX="s${SH%%/*}-"
     mkdir -p "$OUT/prof-$KIND"
-    (cd "$PROJ" && LLVM_PROFILE_FILE="$OUT/prof-$KIND/%p.profraw" "$BIN" "${FILTER[@]}")
+    (cd "$PROJ" && LLVM_PROFILE_FILE="$OUT/prof-$KIND/${PREFIX}%p.profraw" "$BIN" "${FILTER[@]}")
     rc=$?
     python3 "$PROJ/tools/hostcheck/coverage.py" "$BIN" "$OUT/prof-$KIND" \
         "$PROJ/build/coverage/$KIND" || exit 1

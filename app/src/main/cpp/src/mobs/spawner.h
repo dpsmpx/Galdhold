@@ -190,7 +190,7 @@ public:
     /// у него нет, и сверять сохранение не с чем. Гарнизон, живой в
     /// сохранении, встаёт, когда участник подойдёт, — как в свежем
     /// процессе.
-    void setGarrisons(std::vector<u64> cleared, std::vector<std::pair<u64, u64>> slain);
+    void setGarrisons(std::vector<u64> cleared, const std::vector<std::pair<u64, u64>>& slain);
 
     /// ---- «Деревня в беде» ----
     ///

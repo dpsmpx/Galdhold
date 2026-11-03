@@ -279,7 +279,7 @@ void testDeathPenalty() {
         pl.init(reg, glm::vec3(0.5f, 80.f, 0.5f));
 
         bool ready = false;
-        for (int i = 0; i < 900 && !ready; ++i) {
+        for (int i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
             wd.update({ 0.5f, 80.f, 0.5f });
             ready = wd.isReadyAt(0, 0) && wd.isReadyAt(12, 12) && wd.pendingJobs() == 0;
             if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -465,7 +465,7 @@ void testCoinsGoToTheWallet() {
     // упёрся в стену, и до подбора дело не доходит.
     {
         bool ready = false;
-        for (int i = 0; i < 900 && !ready; ++i) {
+        for (int i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
             wd.update(tf->position);
             ready = wd.isReadyAt((i32)tf->position.x, (i32)tf->position.z) &&
                     wd.pendingJobs() == 0;
@@ -516,7 +516,7 @@ void testPickupLandsOnTable() {
         world::ChunkManager wd(0xC01A4ull, 1);
         const i32 x0 = 0, z0 = 0;
         bool ready = false;
-        for (int i = 0; i < 900 && !ready; ++i) {
+        for (int i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
             wd.update(glm::vec3((f32)x0, 80.f, (f32)z0));
             ready = wd.isReadyAt(x0, z0) && wd.isReadyAt(x0 + 3, z0) && wd.pendingJobs() == 0;
             if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -597,7 +597,7 @@ void testBlockEconomy() {
     {
         world::ChunkManager mgr(0xB10CULL, 2);
         bool ready = false;
-        for (int i = 0; i < 500 && !ready; ++i) {
+        for (int i = 0; i < 500 * SLOW_BUILD && !ready; ++i) {
             mgr.update({ 8.f, 70.f, 8.f });
             ready = mgr.isReadyAt(8, 8);
             if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -1419,7 +1419,7 @@ void testWellIsRespawnPoint() {
                           (f32)site.center.z + 0.5f };
 
     bool ready = false;
-    for (int i = 0; i < 900 && !ready; ++i) {
+    for (int i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
         world.update(well);
         ready = world.isReadyAt(site.center.x, site.center.z) &&
                 world.pendingJobs() == 0;
@@ -1630,7 +1630,7 @@ void testFieldWellIsRespawnPoint() {
     for (const world::MarkerBlock& b : mk.blocks) delta.recordBlock(b.x, b.y, b.z, b.block, b.was);
 
     bool ready = false;
-    for (int i = 0; i < 900 && !ready; ++i) {
+    for (int i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
         world.update(spawn);
         ready = world.isReadyAt(mk.at.x, mk.at.z) && world.isReadyAt((i32)spawn.x, (i32)spawn.z) &&
                 world.pendingJobs() == 0;
@@ -1759,7 +1759,7 @@ void testSoftLandings() {
     {
         world::ChunkManager world(0x50F7, 2);
         bool ready = false;
-        for (int i = 0; i < 900 && !ready; ++i) {
+        for (int i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
             world.update({ 8.f, 70.f, 8.f });
             ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
             if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -1970,7 +1970,7 @@ void testFellingTakesTheWholeTree() {
                 }
         check(found, "лес нашёлся");
         bool ready = false;
-        for (int i = 0; i < 900 && !ready; ++i) {
+        for (int i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
             mgr.update({ (f32)at.x, 80.f, (f32)at.y });
             ready = mgr.isReadyAt(at.x, at.y) && mgr.pendingJobs() == 0;
             if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -2005,7 +2005,7 @@ void testFellingTakesTheWholeTree() {
             for (i32 k = 0; k < t.trunk; ++k)
                 if (mgr.getVoxel(wx, t.y + k, wz) != world::AIR) ++left;
             check(left == 0, "от ствола ничего не осталось");
-            for (int i = 0; i < 300 && mgr.pendingJobs() != 0; ++i)
+            for (int i = 0; i < 300 * SLOW_BUILD && mgr.pendingJobs() != 0; ++i)
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
             check(!shown(), "и модель дерева больше не показывается");
             check(mgr.setVoxel(wx, t.y - 1, wz, world::AIR) == 1,
@@ -2026,7 +2026,7 @@ void testDashMovesForward() {
     {
         world::ChunkManager world(0xDA54, 2);
         bool ready = false;
-        for (int i = 0; i < 600 && !ready; ++i) {
+        for (int i = 0; i < 600 * SLOW_BUILD && !ready; ++i) {
             world.update({ 8.f, 70.f, 8.f });
             ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
             if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -2274,7 +2274,7 @@ void testSwimmingAndDiving() {
     {
         world::ChunkManager world(0x57174Bu, 2);
         bool ready = false;
-        for (int i = 0; i < 900 && !ready; ++i) {
+        for (int i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
             world.update({ 8.f, 70.f, 8.f });
             ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
             if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -2624,7 +2624,7 @@ void testRunningAndFightingTire() {
     {
         world::ChunkManager world(0xFA71, 2);
         bool ready = false;
-        for (int i = 0; i < 600 && !ready; ++i) {
+        for (int i = 0; i < 600 * SLOW_BUILD && !ready; ++i) {
             world.update({ 8.f, 70.f, 8.f });
             ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
             if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -2906,7 +2906,7 @@ void testGustSealThrowAndLift() {
         const f32 SZ = (f32)flat.point.z + 0.5f;
 
         bool ready = false;
-        for (int i = 0; i < 600 && !ready; ++i) {
+        for (int i = 0; i < 600 * SLOW_BUILD && !ready; ++i) {
             world.update({ SX, 70.f, SZ });
             ready = world.isReadyAt(flat.point.x, flat.point.z) &&
                     world.pendingJobs() == 0;
@@ -4403,7 +4403,7 @@ void testMiningTakesTime() {
     {
         world::ChunkManager mgr(0x3171EULL, 2);
         bool ready = false;
-        for (int i = 0; i < 500 && !ready; ++i) {
+        for (int i = 0; i < 500 * SLOW_BUILD && !ready; ++i) {
             mgr.update({ 8.f, 70.f, 8.f });
             ready = mgr.isReadyAt(8, 8);
             if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -4541,7 +4541,7 @@ void testBranchesByHand() {
     {
         world::ChunkManager mgr(0x3171EULL, 2);
         bool ready = false;
-        for (int i = 0; i < 500 && !ready; ++i) {
+        for (int i = 0; i < 500 * SLOW_BUILD && !ready; ++i) {
             mgr.update({ 8.f, 70.f, 8.f });
             ready = mgr.isReadyAt(8, 8);
             if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -4656,7 +4656,7 @@ void testBranchesByHand() {
         jobs::gJobs.start(2);
         const glm::vec3 at{ (f32)bush.x + 0.5f, (f32)bush.y + 1.f, (f32)bush.z + 0.5f };
         bool ready = false;
-        for (int i = 0; i < 800 && !ready; ++i) {
+        for (int i = 0; i < 800 * SLOW_BUILD && !ready; ++i) {
             mgr.update(at);
             ready = mgr.isReadyAt(bush.x, bush.z) && mgr.pendingJobs() == 0;
             if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -5079,7 +5079,7 @@ void testGathering() {
         auto waitChunk = [&](world::ChunkManager& w) {
             const glm::vec3 at{ (f32)bush.x + 0.5f, (f32)bush.y + 1.f, (f32)bush.z + 0.5f };
             bool ready = false;
-            for (int i = 0; i < 900 && !ready; ++i) {
+            for (int i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
                 w.update(at);
                 ready = w.isReadyAt(bush.x, bush.z) && w.pendingJobs() == 0;
                 if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -5508,7 +5508,7 @@ void testAbilitiesAreEarned() {
     {
         world::ChunkManager world(0xAB11, 2);
         bool ready = false;
-        for (int i = 0; i < 600 && !ready; ++i) {
+        for (int i = 0; i < 600 * SLOW_BUILD && !ready; ++i) {
             world.update({ 8.f, 70.f, 8.f });
             ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
             if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -5802,7 +5802,7 @@ void testThirdPersonCrosshairRaised() {
     // упёрлась бы в него вплотную.
     world::ChunkManager world(0xC0571ull, 1);
     bool ready = false;
-    for (int i = 0; i < 500 && !ready; ++i) {
+    for (int i = 0; i < 500 * SLOW_BUILD && !ready; ++i) {
         world.update({ 8.f, 70.f, 8.f });
         ready = world.isReadyAt(8, 8);
         if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));

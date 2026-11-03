@@ -1509,3 +1509,53 @@ void testTickCuesAreReported() {
     world::particles().reset();
     jobs::gJobs.stop();
 }
+
+// ------------------------------------------------------------
+// Тело вне мира — на поверхность, и запись видит его там же
+// ------------------------------------------------------------
+//
+// Покрытие 2 ноября 2026 (TEST-004): спасение из-под мира и из-над
+// него в такте сеанса не исполняла ни одна проверка. А оно ставило на
+// место только контроллер — сущность, чьё место читает запись, до
+// следующего такта оставалась внизу (или в NaN), и сохранение между
+// тактами несло бы именно это.
+void testBodyRescuedIntoWorld() {
+    group("сеанс мира: тело вне мира — на поверхность, и в записи тоже");
+    if (!jobs::gJobs.running()) jobs::gJobs.start(2);
+    {
+        SessionRig rig;
+        check(rig.build(), "арена построена");
+        if (rig.ok) {
+            game::WorldSession& ws = rig.ws;
+            player::Player hero;
+            hero.init(ws.registry, glm::vec3(0.5f, (f32)Arena::FLOOR + 1.05f, 0.5f));
+            std::vector<game::TickParticipant> who(1);
+            who[0].body = &hero;
+            game::TickReport rep;
+            rig.run(who, 30, rep);   // встал на пол арены
+
+            // Куда спасение ставит: на поверхность по генератору в той же
+            // клетке, где тело оказалось после физики такта.
+            auto rescuedAs = [&](const char* where, const glm::vec3& from) {
+                hero.controller.setPosition(from);
+                rig.run(who, 1, rep);
+                const glm::vec3 at = hero.controller.state().position;
+                const auto* tf = ws.registry.get<ecs::Transform>(hero.entity());
+                const f32 surf = (f32)ws.world->generator().surfaceHeight((i32)std::floor(at.x),
+                                                                          (i32)std::floor(at.z));
+                const bool onTop = std::isfinite(at.y) && std::fabs(at.y - (surf + 1.5f)) < 1e-3f &&
+                                   std::fabs(at.x - from.x) < 1.f && std::fabs(at.z - from.z) < 1.f;
+                const bool same = tf && glm::length(tf->position - at) < 1e-3f;
+                char m[200];
+                std::snprintf(m, sizeof(m), "%s: тело на поверхности (y %.1f при %.1f) — %s, сущность там же — %s",
+                              where, (double)at.y, (double)(surf + 1.5f), onTop ? "да" : "нет",
+                              same ? "да" : "нет");
+                check(onTop && same, m);
+            };
+            rescuedAs("ниже мира", glm::vec3(3.5f, -30.f, 2.5f));
+            rig.run(who, 30, rep);
+            rescuedAs("выше мира", glm::vec3(-4.5f, (f32)world::CHUNK_SIZE_Y + 100.f, 5.5f));
+        }
+    }
+    jobs::gJobs.stop();
+}

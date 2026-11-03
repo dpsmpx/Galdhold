@@ -289,7 +289,7 @@ void testPresentationRuns() {
         bool loaded = false;
         f32 lastProgress = 0.f;
         bool monotone = true;
-        for (int i = 0; i < 3000 && !loaded; ++i) {
+        for (int i = 0; i < 3000 * SLOW_BUILD && !loaded; ++i) {
             P.update(1.f / 30.f);
             monotone &= P.loadProgress() + 1e-4f >= lastProgress || P.loadProgress() < 0.85f;
             lastProgress = P.loadProgress();

@@ -189,7 +189,7 @@ void testBooks() {
             world::ChunkManager mgr(seed, 3);
             const glm::vec3 at{ (f32)v.center.x + 0.5f, (f32)v.center.y, (f32)v.center.z + 0.5f };
             bool ready = false;
-            for (int i = 0; i < 3000 && !ready; ++i) {
+            for (int i = 0; i < 3000 * SLOW_BUILD && !ready; ++i) {
                 mgr.update(at);
                 ready = mgr.isReadyAt(v.center.x, v.center.z) && mgr.pendingJobs() == 0;
                 if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(5));

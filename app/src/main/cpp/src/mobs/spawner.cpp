@@ -721,7 +721,7 @@ void Spawner::recordFallen(const ecs::Registry& reg) {
     });
 }
 
-void Spawner::setGarrisons(std::vector<u64> cleared, std::vector<std::pair<u64, u64>> slain) {
+void Spawner::setGarrisons(std::vector<u64> cleared, const std::vector<std::pair<u64, u64>>& slain) {
     // Загрузка — в новый сеанс: у свежего спавнера гарнизонов нет. Живой
     // гарнизон здесь — загрузка поверх живого мира, которой у игры нет
     // (Engine::doLoad); сказать в журнал, а не сверять молча.
