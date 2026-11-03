@@ -1675,6 +1675,15 @@ void testWorldsMenuCreateAndTransfer() {
                       cpp.find("EXPORT_MAX_BYTES = 256ull * 1024ull * 1024ull;") != std::string::npos &&
                       save::EXPORT_MAX_BYTES == 256ull * 1024ull * 1024ull,
                   "предел копии на Android — тот же, что у загрузки");
+            // И копия — не в потоке интерфейса (PLAT-003): документ из
+            // облака читается по сети, и главный поток на нём — ANR.
+            const usize res  = java.find("protected void onActivityResult(");
+            const usize copy = java.find("private static void copyPicked(");
+            const usize loop = java.find("while ((n = in.read(buf)) > 0)");
+            check(res != std::string::npos && copy != std::string::npos && loop != std::string::npos &&
+                      res < copy && copy < loop && java.find("COPY.execute(", res) < copy &&
+                      java.find("newSingleThreadExecutor()") != std::string::npos,
+                  "копия выбранного файла — в своём потоке, а не в onActivityResult");
         }
 
         std::remove(junk.c_str());

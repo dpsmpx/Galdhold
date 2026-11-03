@@ -1,5 +1,6 @@
 package com.dpsmpx.galdhold;
 
+import android.content.ContentResolver;
 import android.content.Intent;
 import android.net.Uri;
 import android.util.Log;
@@ -8,6 +9,8 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import voxel.engine.EngineActivity;
 
@@ -80,7 +83,7 @@ public class MainActivity extends EngineActivity {
         super.onActivityResult(request, result, data);
         if (request != REQ_PICK_WORLD) return;
 
-        Uri uri = (data != null) ? data.getData() : null;
+        final Uri uri = (data != null) ? data.getData() : null;
         if (result != RESULT_OK || uri == null) {
             nativeWorldPicked(null);
             return;
@@ -89,12 +92,30 @@ public class MainActivity extends EngineActivity {
         // Копируем СОДЕРЖИМОЕ, а не путь: выбранный документ может
         // лежать в облаке, на карте или в чужом приложении, и
         // открывать его позже по URI уже будет нельзя — разрешение
-        // действует до конца этого вызова.
-        File out = new File(getCacheDir(), PICKED_NAME);
+        // временное, у этой активности. Копия — сразу, но не в потоке
+        // интерфейса (PLAT-003): чтение из облака идёт по сети, до
+        // предела в 256 МиБ, и главный поток на нём давал бы «Приложение
+        // не отвечает». Игра всё это время ждёт ответа выбора
+        // (sys::pickerPending).
+        final ContentResolver resolver = getContentResolver();
+        final File out = new File(getCacheDir(), PICKED_NAME);
+        COPY.execute(new Runnable() {
+            @Override public void run() { copyPicked(resolver, uri, out); }
+        });
+    }
+
+    // Копии выбранного — одним потоком на все: файл копии у них один, и
+    // следующий выбор ждёт, пока допишется прошлый.
+    private static final ExecutorService COPY = Executors.newSingleThreadExecutor();
+
+    // Скопировать выбранный документ в `out` и сказать игре, что
+    // выбрано (nativeWorldPicked — из любого потока: ответ в игре — под
+    // замком). Поток копии, не интерфейса.
+    private static void copyPicked(ContentResolver resolver, Uri uri, File out) {
         InputStream in = null;
         OutputStream os = null;
         try {
-            in = getContentResolver().openInputStream(uri);
+            in = resolver.openInputStream(uri);
             if (in == null) { nativeWorldPicked(null); return; }
             os = new FileOutputStream(out);
             byte[] buf = new byte[64 * 1024];

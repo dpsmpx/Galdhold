@@ -658,6 +658,9 @@ struct Engine final : platform::App {
 
     /// APP_CMD_INIT_WINDOW: окно появилось (платформа уже взяла его).
     void onWindowInit() override {
+        // Окно вернулось раньше, чем мир записан, — сначала записать: так
+        // запись — того мгновения, когда окно ушло.
+        finishLeave();
         // Окно вернулось после сворачивания — на то же устройство, в ту
         // же игру. Не вышло — разбираем прежнее и строим всё заново.
         if (suspended_) {
@@ -1497,21 +1500,49 @@ struct Engine final : platform::App {
     // того же кадра. Полная разборка — shutdownAll — только при выходе
     // и если вернуть окно на прежнее устройство не вышло.
 
+    /// Мир в свой слот и его превью — при уходе из игры.
+    void saveOnLeave(bool preview = true) {
+        LOGI("Сохранение мира при выходе...");
+        saveWorld();
+        // Мир выгружается — самое время снять его превью: после
+        // этого места мира в памяти уже не будет. Превью рисуется в свою
+        // картинку, окно ему не нужно. На потерянном устройстве снимать
+        // нечем.
+        if (preview && !vk.deviceLost()) renderWorldPreview();
+    }
+
+    /// Запись мира, отложенная из обработчиков потери фокуса и
+    /// сворачивания (PLAT-003): поток интерфейса Android ждёт, пока
+    /// поток игры разберёт APP_CMD_TERM_WINDOW (и паузу, которая идёт
+    /// за потерей фокуса), и запись большого мира с превью держала бы
+    /// его секундами — «Приложение не отвечает». Окно отпускается сразу,
+    /// а мир пишет следующий проход цикла (frame), или раньше — шаг,
+    /// которому нужен прежний мир (возвращение окна, полная разборка).
+    enum class Leave : u8 { None, Save, SaveAndPreview };
+    Leave leavePending_ = Leave::None;
+    void finishLeave() {
+        const Leave l = leavePending_;
+        if (l == Leave::None) return;
+        leavePending_ = Leave::None;
+        saveOnLeave(l == Leave::SaveAndPreview);
+    }
+
     /// Уход из игры — общее у сворачивания и выхода: мир в свой слот,
-    /// превью, настройки, журнал в буфер обмена.
-    void leaveWindow() {
+    /// превью, настройки, журнал в буфер обмена. `deferSave` — мир и
+    /// превью потом (finishLeave), остальное — сейчас.
+    void leaveWindow(bool deferSave = false) {
         const bool inGame = initialized && player && session_->world &&
                             !(ui && ui->atMainMenu);
         if (inGame) {
             // Только из игры. В главном меню мир уже сохранён —
             // выходом в меню, — или в нём вовсе не играли: свежий мир
             // первого запуска записывать незачем.
-            LOGI("Сохранение мира при выходе...");
-            saveWorld();
-            // Мир выгружается — самое время снять его превью: после
-            // этого места мира в памяти уже не будет. На потерянном
-            // устройстве снимать нечем.
-            if (!vk.deviceLost()) renderWorldPreview();
+            if (deferSave) {
+                leavePending_ = Leave::SaveAndPreview;
+            } else {
+                leavePending_ = Leave::None;   // пишется сейчас
+                saveOnLeave();
+            }
         }
         // Окно вернётся — вернуться туда же, где были (это нужно полной
         // сборке: при возвращении на то же устройство экран и так тот же).
@@ -1557,7 +1588,8 @@ struct Engine final : platform::App {
             }
             return;
         }
-        leaveWindow();
+        // Мир и превью — после обработчика (finishLeave), окно — сразу.
+        leaveWindow(/*deferSave=*/true);
         // Окна больше нет — рисовать нельзя, чем бы ни был фокус.
         initialized = false;
         updateRunning();
@@ -1597,6 +1629,7 @@ struct Engine final : platform::App {
     /// вернуть на прежнее устройство.
     void shutdownAll() {
         if (initialized) leaveWindow();
+        finishLeave();
         if (!initialized && !suspended_ && boot_ == Boot::Off) return;
         suspended_ = false;
         // Банк звуков может ещё синтезироваться в фоне — его не ждём:
@@ -3949,9 +3982,11 @@ struct Engine final : platform::App {
         if (!gained) {
             // Только из игры: в главном меню мир уже сохранён выходом в
             // меню или в нём вовсе не играли — и свежий мир первого
-            // запуска не должен занимать слот.
-            if (initialized && player && session_->world && !(ui && ui->atMainMenu))
-                saveWorld();
+            // запуска не должен занимать слот. Пишет следующий проход
+            // цикла, а не обработчик (PLAT-003, finishLeave).
+            if (initialized && player && session_->world && !(ui && ui->atMainMenu) &&
+                leavePending_ == Leave::None)
+                leavePending_ = Leave::Save;
         }
         hasFocus = gained;
         // Alt+Tab уводит окно раньше, чем Alt отпущен: отпускания оно уже
@@ -4410,7 +4445,7 @@ struct Engine final : platform::App {
     /// Во время запуска — кадры экрана загрузки, с фокусом или без:
     /// загрузка не ждёт, пока игрок вернётся к окну.
     bool wantsFrames() const override {
-        return boot_ != Boot::Off || (running && initialized);
+        return leavePending_ != Leave::None || boot_ != Boot::Off || (running && initialized);
     }
     bool wantsQuit() const override { return wantQuit; }
 
@@ -4630,6 +4665,9 @@ struct Engine final : platform::App {
 #endif
 
     void frame() override {
+        // Свернули — мир пишется здесь, после обработчика, а не в нём
+        // (PLAT-003); окна нет, рисовать нечего.
+        if (leavePending_ != Leave::None) { finishLeave(); return; }
         // Устройство потеряно — собрать заново, прежде чем рисовать.
         if (vk.deviceLost()) { recoverFromDeviceLoss(); return; }
 #ifdef VOXEL_TEST_HOOKS

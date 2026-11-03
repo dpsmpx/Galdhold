@@ -1148,8 +1148,22 @@ void testWindowLifecycle() {
     check(!term.empty() && term.find("vk.releaseSurface()") != std::string::npos &&
           term.find("audio::engine().suspend()") != std::string::npos &&
           term.find("suspended_ = true") != std::string::npos &&
-          term.find("leaveWindow()") != std::string::npos,
-          "окно ушло: мир сохранён, поверхность отпущена, звук на паузе");
+          term.find("leaveWindow(/*deferSave=*/true)") != std::string::npos,
+          "окно ушло: мир пишется после обработчика, поверхность отпущена, звук на паузе");
+    // Запись мира — не в обработчике сворачивания и потери фокуса
+    // (PLAT-003): поток интерфейса Android ждёт его. Её доделывает
+    // следующий проход цикла — или раньше шаг, которому нужен прежний мир.
+    const std::string focus = body("void onFocus(bool gained) override {");
+    const std::string frame = body("void frame() override {");
+    const std::string wants = body("bool wantsFrames() const override {");
+    check(!focus.empty() && focus.find("saveWorld()") == std::string::npos &&
+              focus.find("leavePending_ = Leave::Save") != std::string::npos &&
+              term.find("saveWorld()") == std::string::npos,
+          "ни потеря фокуса, ни сворачивание не пишут мир в обработчике");
+    check(frame.find("finishLeave()") != std::string::npos &&
+              frame.find("finishLeave()") < frame.find("vk.deviceLost()") &&
+              wants.find("leavePending_") != std::string::npos,
+          "отложенную запись доделывает первый же проход цикла — он идёт и без окна");
     check(term.find("vk.shutdown()") == std::string::npos &&
           term.find("world.reset()") == std::string::npos &&
           term.find("registry.clear()") == std::string::npos &&
@@ -1163,6 +1177,9 @@ void testWindowLifecycle() {
     const usize full = init.find("crash::step(");
     check(res != std::string::npos && full != std::string::npos && res < full,
           "вернувшееся окно сперва пробует прежнее устройство, и только потом полную сборку");
+    const usize done = init.find("finishLeave()");
+    check(done != std::string::npos && done < res,
+          "вернувшееся окно сперва дописывает мир ушедшего — запись того мгновения");
 
     const std::string resume = body("bool resumeWindow() {");
     check(resume.find("vk.recreateSurface(w)") != std::string::npos &&
@@ -1177,6 +1194,9 @@ void testWindowLifecycle() {
     // держит реестр сеанса.
     const usize allGone = all.find("player.reset();");
     const usize allNew  = all.find("session_ = std::make_unique<game::WorldSession>()");
+    check(all.find("finishLeave()") != std::string::npos &&
+              all.find("finishLeave()") < allGone,
+          "полная разборка дописывает отложенный мир до того, как его разобрать");
     check(all.find("vk.shutdown()") != std::string::npos && allNew != std::string::npos &&
               allGone != std::string::npos && allGone < allNew &&
               all.find("audio::engine().shutdown()") != std::string::npos,
