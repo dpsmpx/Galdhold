@@ -4626,6 +4626,10 @@ struct Engine final : platform::App {
     std::vector<cfg::SettingsSweep::Step> sweepSteps_;
     u32 sweepStep_ = 0, sweepFrames_ = 0;
     std::vector<i64> sweepRss_;
+    /// Точка замера ждёт, пока мир не встанет: кадров подряд без работ
+    /// подгрузки и с тем же числом чанков.
+    u32 sweepCalm_ = 0;
+    usize sweepChunks_ = 0;
 
     void settingsSweepTick() {
         if (!settingsSweep || settingsSweepDone || !ui) return;
@@ -4641,11 +4645,29 @@ struct Engine final : platform::App {
         if (++sweepFrames_ < cfg::SettingsSweep::HOLD_FRAMES) return;
         // Шаг отстоял: точка замера — память процесса.
         if (sweepSteps_[sweepStep_].checkpoint) {
+            // После «всё по верху» мир ещё выгружает дальние чанки и
+            // догружает свои: замер в это время ловит обмен, а не утечку
+            // (VAL-001: проход прибавлял от −22 до +36 МБ без утечки).
+            // Ждать, пока подгрузка не встанет, но не дольше предела.
+            usize chunks = 0;
+            if (session_ && session_->world) {
+                chunks = session_->world->loadedChunks();
+                const bool calm = session_->world->pendingJobs() == 0 && chunks == sweepChunks_;
+                sweepChunks_ = chunks;
+                sweepCalm_ = calm ? sweepCalm_ + 1 : 0;
+                if (sweepCalm_ < cfg::SettingsSweep::CALM_FRAMES &&
+                    sweepFrames_ < cfg::SettingsSweep::HOLD_FRAMES + cfg::SettingsSweep::CALM_MAX_FRAMES)
+                    return;
+            }
             platform::MemoryInfo mi;
             platform::readOsMemory(mi);
             sweepRss_.push_back(mi.rssBytes);
-            LOGI("развёртка настроек: %s — память процесса %lld МБ", sweepSteps_[sweepStep_].name.c_str(),
-                 (long long)(mi.rssBytes >> 20));
+            LOGI("развёртка настроек: %s — память процесса %lld МБ (чанков %zu, мир вставал %u кадров%s)",
+                 sweepSteps_[sweepStep_].name.c_str(), (long long)(mi.rssBytes >> 20), chunks,
+                 sweepFrames_ - cfg::SettingsSweep::HOLD_FRAMES,
+                 sweepCalm_ >= cfg::SettingsSweep::CALM_FRAMES ? "" : ", не встал");
+            sweepCalm_ = 0;
+            sweepChunks_ = 0;
         }
         if (++sweepStep_ >= sweepSteps_.size()) {
             settingsSweepDone = true;
