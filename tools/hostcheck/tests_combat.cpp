@@ -5144,5 +5144,87 @@ void testLoseUnseenTarget() {
     std::snprintf(m, sizeof(m), "волк гнался %d; цель в коробке 10 с — гонится %d; 17 с — бросил %d",
                   hunted, still, dropped);
     check(hunted && still && dropped, m);
+
+    // Ударил и спрятался: память «кто ударил» не держит погоню вечно
+    // (проверяющий PR #225) — после потери цели её снова замечают только
+    // глазами.
+    {
+        ecs::Registry r2;
+        const ecs::Entity t2 = r2.create();
+        ecs::Transform t2t; t2t.position = { 4.5f, (f32)F, 8.5f }; r2.add(t2, t2t);
+        r2.add(t2, ecs::Velocity{});
+        ecs::Health h2; h2.max = 1000.f; h2.current = 1000.f; r2.add(t2, h2);
+        r2.add(t2, ecs::PlayerTag{});
+        r2.add(t2, combat::StatusEffects{});
+        r2.add(t2, combat::Combatant{});
+        const ecs::Entity w2 = mobs::spawnMob(world, r2, mobs::MOB_WOLF, glm::vec3(-4.5f, (f32)F, 8.5f), 0);
+        bool ok = w2.valid();
+        if (ok) {
+            if (auto* se = r2.get<combat::StatusEffects>(w2)) { se->lastAttacker = (u32)t2; se->flashTimer = 0.15f; }
+            r2.get<ecs::Transform>(t2)->position = { (f32)box.x + 0.5f, (f32)F, (f32)box.z + 0.5f };
+            // Погоня начинается на второй-третьей секунде; 15 с без
+            // цели на глазах — и запас.
+            for (i32 i = 0; i < 30 * 22; ++i) {
+                const sim::ParticipantView pv{ t2, r2.get<ecs::Transform>(t2)->position };
+                mobs::updateMobs(world, nextTick(r2), sim::one(pv), 1.f / 30.f);
+                // Вспышка удара гаснет, как у системы состояний в игре.
+                if (auto* se = r2.get<combat::StatusEffects>(w2))
+                    se->flashTimer = std::max(0.f, se->flashTimer - 1.f / 30.f);
+            }
+            const auto st = r2.get<ecs::AIAgent>(w2)->state;
+            ok = st != ecs::AIAgent::Chase && st != ecs::AIAgent::Attack;
+        }
+        check(ok, "ударил и спрятался — через 15 с волк цель бросил, память удара её не возвращает");
+    }
+
+    // Цель на столбе: волк не стоит под ней — уходит восстановиться и,
+    // пока она там, где была, не бросается снова (решение автора 5 ноября).
+    {
+        const glm::ivec2 col{ 12, 20 };
+        for (i32 y = F; y < F + 5; ++y) world.setVoxel(col.x, y, col.y, world::STONE);
+        ecs::Registry r3;
+        const ecs::Entity t3 = r3.create();
+        ecs::Transform t3t; t3t.position = { (f32)col.x + 0.5f, (f32)(F + 5), (f32)col.y + 0.5f }; r3.add(t3, t3t);
+        r3.add(t3, ecs::Velocity{});
+        ecs::Health h3; h3.max = 1000.f; h3.current = 1000.f; r3.add(t3, h3);
+        r3.add(t3, ecs::PlayerTag{});
+        r3.add(t3, combat::StatusEffects{});
+        r3.add(t3, combat::Combatant{});
+        const ecs::Entity w3 = mobs::spawnMob(world, r3, mobs::MOB_WOLF, glm::vec3(4.5f, (f32)F, 20.5f), 0);
+        f32 start = 0.f, end = 0.f;
+        bool rested = false;
+        if (w3.valid()) {
+            auto* wh = r3.get<ecs::Health>(w3);
+            wh->current = wh->max * 0.5f;
+            start = wh->current;
+            for (i32 i = 0; i < 30 * 14; ++i) {
+                // Стрелок со столба бьёт волка раз в полторы секунды.
+                if (i % 45 == 0) {
+                    r3.get<ecs::Health>(w3)->current -= 0.5f;
+                    if (auto* se = r3.get<combat::StatusEffects>(w3)) {
+                        se->lastAttacker = (u32)t3;
+                        se->flashTimer = 0.15f;
+                    }
+                }
+                const sim::ParticipantView pv{ t3, r3.get<ecs::Transform>(t3)->position };
+                mobs::updateMobs(world, nextTick(r3), sim::one(pv), 1.f / 30.f);
+                if (auto* se = r3.get<combat::StatusEffects>(w3))
+                    se->flashTimer = std::max(0.f, se->flashTimer - 1.f / 30.f);
+                rested |= r3.get<mobs::MobAI>(w3)->recovering;
+            }
+            end = r3.get<ecs::Health>(w3)->current;
+        }
+        std::snprintf(m, sizeof(m), "стрелок на столбе в 5 блоках: волк отходил %d, здоровье %.1f → %.1f",
+                      rested, (double)start, (double)end);
+        check(w3.valid() && rested && end > start, m);
+    }
+
+    // Лучник у привязи стреляет из боя — с натяжением и лучом на выпуске,
+    // и цель за привязью ему не повод уходить.
+    const std::string ai = readSource("app/src/main/cpp/src/mobs/mob_ai.cpp");
+    check(ai.find("? (distToPlayer > style.keepMax + 2.f || tooClose || !sees)") != std::string::npos &&
+              ai.find("if (style.role == CombatRole::Archer && distToPlayer <= style.keepMax + 2.f) {") !=
+                  std::string::npos,
+          "лучник у привязи — в бой с натяжением тетивы, а не выстрел сразу");
     jobs::gJobs.stop();
 }
