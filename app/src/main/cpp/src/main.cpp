@@ -4691,31 +4691,37 @@ struct Engine final : platform::App {
         }
         if (++sweepStep_ >= sweepSteps_.size()) {
             settingsSweepDone = true;
-            // Утечка — рост занятой кучи третьим проходом над вторым: к
-            // нему куча уже на полке. Память процесса держит и то, что
-            // аллокатор и драйвер не вернули системе, и скачет на
-            // десятки МБ без утечки (VAL-001) — она в журнале, но не мера.
-            // Нет glibc — мера она: другого нет.
+            // Утечка — рост занятой кучи: меньшее из двух последних
+            // замеров над меньшим из двух до них (к ним куча на полке).
+            // Один замер скачет на ±30 МБ и без утечки, а утечка поднимает
+            // все следующие (VAL-001). Память процесса держит и то, что
+            // аллокатор и драйвер не вернули системе, — она в журнале, но
+            // не мера; нет glibc — мера она: другого нет.
             constexpr usize POINTS = cfg::SettingsSweep::PASSES + 1;
+            static_assert(POINTS >= 5, "сравнение — по два замера после прогрева");
             const bool byHeap = sweepHeap_.size() == POINTS && sweepHeap_[POINTS - 1] > 0;
             const std::vector<i64>& mem = byHeap ? sweepHeap_ : sweepRss_;
             const char* what = byHeap ? "занятой кучи" : "памяти процесса";
-            const bool measured = mem.size() == POINTS && mem[POINTS - 2] > 0 && mem[POINTS - 1] > 0;
-            const i64 growMb = measured ? (mem[POINTS - 1] - mem[POINTS - 2]) >> 20 : 0;
-            const i64 rssMb = sweepRss_.size() == POINTS
-                            ? (sweepRss_[POINTS - 1] - sweepRss_[POINTS - 2]) >> 20 : 0;
+            bool measured = mem.size() == POINTS;
+            for (usize k = POINTS - 4; measured && k < POINTS; ++k) measured = mem[k] > 0;
+            auto growOf = [&](const std::vector<i64>& v) -> i64 {
+                return (std::min(v[POINTS - 1], v[POINTS - 2]) - std::min(v[POINTS - 3], v[POINTS - 4])) >> 20;
+            };
+            const i64 growMb = measured ? growOf(mem) : 0;
+            const i64 rssMb = sweepRss_.size() == POINTS ? growOf(sweepRss_) : 0;
+            const i64 limitMb = 2 * cfg::SettingsSweep::LEAK_MB;
             // Не измерено — тоже провал: иначе сломанный замер молча
             // выключил бы поиск утечки (проверяющий 24 октября 2026).
             if (!measured)
                 LOGE("развёртка настроек: ПРОВАЛ — память не измерена");
-            else if (growMb > cfg::SettingsSweep::LEAK_MB)
-                LOGE("развёртка настроек: ПРОВАЛ — третий проход прибавил %lld МБ %s (предел %lld; "
-                     "память процесса %+lld МБ)", (long long)growMb, what,
-                     (long long)cfg::SettingsSweep::LEAK_MB, (long long)rssMb);
+            else if (growMb > limitMb)
+                LOGE("развёртка настроек: ПРОВАЛ — два последних прохода прибавили %lld МБ %s (предел %lld; "
+                     "память процесса %+lld МБ)", (long long)growMb, what, (long long)limitMb,
+                     (long long)rssMb);
             else
-                LOGI("развёртка настроек: шагов %zu пройдено, третий проход прибавил %lld МБ %s "
+                LOGI("развёртка настроек: шагов %zu пройдено, два последних прохода прибавили %lld МБ %s "
                      "(предел %lld; память процесса %+lld МБ)", sweepSteps_.size(), (long long)growMb,
-                     what, (long long)cfg::SettingsSweep::LEAK_MB, (long long)rssMb);
+                     what, (long long)limitMb, (long long)rssMb);
             wantQuit = true;
             return;
         }

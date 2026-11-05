@@ -355,7 +355,7 @@ void testSettingsSweepPlan() {
     std::snprintf(m, sizeof(m), "шагов %zu: вне пределов %u, точек замера памяти %u", steps.size(), invalid,
                   checkpoints);
     check(invalid == 0 && checkpoints == (u32)config::SettingsSweep::PASSES + 1 &&
-              config::SettingsSweep::PASSES == 3 && steps.front().checkpoint && steps.back().checkpoint, m);
+              config::SettingsSweep::PASSES == 5 && steps.front().checkpoint && steps.back().checkpoint, m);
     bool rowsApplied = true;
     for (usize i = 0; i < rows.size() && i < 3; ++i) {
         const config::Settings s = config::SettingsSweep::applyRow(base, rows[i]);

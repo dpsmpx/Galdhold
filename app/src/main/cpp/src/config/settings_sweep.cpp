@@ -173,14 +173,11 @@ std::vector<SettingsSweep::Step> SettingsSweep::plan(const Settings& base) {
     steps.push_back({ base, "исходные", true });
     static const char* const AFTER[PASSES] = { "исходные после первого прохода",
                                                "исходные после второго прохода",
-                                               "исходные после третьего прохода" };
+                                               "исходные после третьего прохода",
+                                               "исходные после четвёртого прохода",
+                                               "исходные после пятого прохода" };
     for (int p = 0; p < PASSES; ++p) {
         steps.insert(steps.end(), pass.begin(), pass.end());
-        // Перед замером — всё по низу: мир сжимается до малой дальности, и
-        // исходные грузят ровно свой круг. Сразу после «всё по верху» в
-        // полосе выгрузки оставалось сколько успело загрузиться — 161…257
-        // чанков, и занятая куча скакала вместе с ними (VAL-001).
-        steps.push_back({ applyRow(base, lo), "всё по низу перед замером" });
         steps.push_back({ base, AFTER[p], true });
     }
     return steps;
