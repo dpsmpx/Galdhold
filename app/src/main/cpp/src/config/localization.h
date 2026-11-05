@@ -239,7 +239,7 @@ enum class StrKey : u16 {
     // --- Уведомления про миры ---
     Notif_WorldCreated, Notif_WorldDeleted, World_SlotsFull, World_Replace,
     Notif_Exported, Notif_ExportFailed,
-    Notif_Imported, Notif_ImportFailed,
+    Notif_Imported, Notif_ImportFailed, Notif_ImportBusy,
     // Мир не открылся или не записался — словами игрока и с тем, что
     // делать, а не «Corrupted data» строкой статуса (DECISIONS Р19,
     // docs/direction/SAVE_COMPATIBILITY.md, 1.1).

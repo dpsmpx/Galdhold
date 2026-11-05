@@ -876,6 +876,15 @@ struct Engine final : platform::App {
             // было вовсе, — и файлы перебирались по кругу: игрок
             // клал мир в единственную известную игре папку и жал
             // кнопку, пока не попадётся нужный.
+            //
+            // Прошлый выбор ещё не разобран: файл выбран и копируется
+            // (из облака — долго, копия не в потоке интерфейса,
+            // PLAT-003), а игра уже на переднем плане. Новый запрос
+            // перебил бы его — прошлый файл лёг бы в слот нового.
+            if (importInto.requested && services_.filePickerPending()) {
+                ui->notify(cfg::T(cfg::StrKey::Notif_ImportBusy), ui::theme::NoticeKind::Info);
+                return;
+            }
             importInto = { p, s, true };
             if (services_.openFilePicker()) return;
             importInto.requested = false;

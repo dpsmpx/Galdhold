@@ -85,7 +85,11 @@ public class MainActivity extends EngineActivity {
 
         final Uri uri = (data != null) ? data.getData() : null;
         if (result != RESULT_OK || uri == null) {
-            nativeWorldPicked(null);
+            // Отмена — той же очередью, что и копии: ответы выбора
+            // доходят до игры в том порядке, в каком пришли.
+            COPY.execute(new Runnable() {
+                @Override public void run() { nativeWorldPicked(null); }
+            });
             return;
         }
 

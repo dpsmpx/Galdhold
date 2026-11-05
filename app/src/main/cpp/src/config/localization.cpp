@@ -378,6 +378,7 @@ static const char* EN[STR_KEY_COUNT] = {
     /* Notif_ExportFailed */  "Export failed",
     /* Notif_Imported */      "World imported",
     /* Notif_ImportFailed */  "Import failed",
+    /* Notif_ImportBusy */    "The chosen file is still being copied — wait for it",
     /* Save_LoadNotFound */   "The world was not found: its slot is empty.",
     /* Save_LoadOtherVersion */ "This world was saved by another version of the game, "
                               "and this version cannot open it. Its files were not changed.",
@@ -813,6 +814,7 @@ static const char* RU[STR_KEY_COUNT] = {
     /* Notif_ExportFailed */  "Выгрузить не вышло",
     /* Notif_Imported */      "Мир загружен",
     /* Notif_ImportFailed */  "Загрузить не вышло",
+    /* Notif_ImportBusy */    "Выбранный файл ещё копируется — дождись его",
     /* Save_LoadNotFound */   "Мир не найден: слот пуст.",
     /* Save_LoadOtherVersion */ "Этот мир сохранён другой версией игры, и эта версия "
                               "его не открывает. Файлы мира не тронуты.",
