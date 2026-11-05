@@ -113,6 +113,7 @@ void repath(world::ChunkManager& world,
         ai.moveParams,
         1500);
 
+    ai.pathFound = r.ok;
     if (r.ok && r.waypoints.size() > 1) {
         world::ai::smoothPath(world, r.waypoints, ai.moveParams);
         ai.path = std::move(r.waypoints);
@@ -830,6 +831,7 @@ void updateMobs(world::ChunkManager& world,
         if (agent->state != AIAgent::Chase) {
             ai->stallTime = 0.f;
             ai->bestDist = 1.0e9f;
+            ai->pathFound = true;
         }
 
         // Встреча с боссом в зале: фаза, отдых тарана, обвал.
@@ -1364,9 +1366,11 @@ void updateMobs(world::ChunkManager& world,
                 }
 
                 // Сближается ли погоня: лучшее расстояние за UNREACH_STALL_S
-                // не улучшилось — цель недосягаема (выше).
-                if (distToPlayer < ai->bestDist - 0.5f) {
-                    ai->bestDist = distToPlayer;
+                // не улучшилось и пути до цели нет — цель недосягаема
+                // (выше). Путь есть — это обход: вокруг длинной стены
+                // расстояние до добычи и растёт.
+                if (ai->pathFound || distToPlayer < ai->bestDist - 0.5f) {
+                    ai->bestDist = std::min(ai->bestDist, distToPlayer);
                     ai->stallTime = 0.f;
                 } else {
                     ai->stallTime += dt;
