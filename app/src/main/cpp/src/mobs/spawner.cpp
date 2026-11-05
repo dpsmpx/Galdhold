@@ -872,7 +872,16 @@ void Spawner::raiseBossHelpers(world::ChunkManager& world, ecs::Registry& reg, u
                 continue;
             const glm::vec3 pos{ (f32)x + 0.5f, (f32)y, (f32)z + 0.5f };
             const u64 who64 = sim::mix64(key ^ ((u64)(k + 1) << 52));
-            if (spawnMob(world, reg, bf->helperMob, pos, content::creatureIdentity(worldSeed, who64)).valid()) {
+            if (const ecs::Entity h = spawnMob(world, reg, bf->helperMob, pos,
+                                               content::creatureIdentity(worldSeed, who64));
+                h.valid()) {
+                // Помощники — часть встречи, а встреча выверена: сила 1,
+                // как у хозяина, где бы ни стоял зал (LOOP-006).
+                if (auto* t = reg.get<MobTag>(h)) t->power = 1.f;
+                if (auto* hh = reg.get<ecs::Health>(h)) {
+                    const f32 full = mobRegistry().get(bf->helperMob).maxHealth;
+                    *hh = ecs::Health{ full, full, 0.f, 0.f };
+                }
                 world::burst(reg, world::blockBreakBurstOf({ x, y, z }, world::GRAVEL));
                 ++raised;
                 ++mobCount_;

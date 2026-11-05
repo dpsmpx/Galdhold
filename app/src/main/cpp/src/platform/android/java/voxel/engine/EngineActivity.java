@@ -79,6 +79,22 @@ public class EngineActivity extends NativeActivity {
         handleBack();
     }
 
+    /** Опрос тепла — только пока активность на экране: в фоне он ни к чему. */
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (thermalHandler != null) {
+            thermalHandler.removeCallbacks(thermalPoll);
+            thermalHandler.post(thermalPoll);
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        if (thermalHandler != null) thermalHandler.removeCallbacks(thermalPoll);
+        super.onPause();
+    }
+
     @Override
     protected void onDestroy() {
         if (Build.VERSION.SDK_INT >= 33 && backCallback != null)
@@ -167,10 +183,6 @@ public class EngineActivity extends NativeActivity {
     }
 
     /**
-     * Частота экрана — в нативный код при запуске и при каждой смене
-     * режима экрана (другое разрешение, другой экран у складного).
-     */
-    /**
      * Запас по теплу (PERF-011, ответ автора 5 ноября 2026): телефон,
      * нагретый долгой игрой, сам снижает частоты, и графика спускалась
      * до конца сессии. По запасу игра заранее опускает предел кадров, а
@@ -193,6 +205,10 @@ public class EngineActivity extends NativeActivity {
         thermalHandler.post(thermalPoll);
     }
 
+    /**
+     * Частота экрана — в нативный код при запуске и при каждой смене
+     * режима экрана (другое разрешение, другой экран у складного).
+     */
     private void watchRefreshRate() {
         reportRefreshRate();
         DisplayManager dm = (DisplayManager) getSystemService(DISPLAY_SERVICE);

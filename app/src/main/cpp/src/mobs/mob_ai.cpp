@@ -329,7 +329,7 @@ void tickBossFight(ecs::Registry& reg, sim::Participants who, ecs::Entity e, Mob
                    ecs::Entity target, const glm::vec3& targetPos, f32 dt) {
     bf.chargeRest = std::max(0.f, bf.chargeRest - dt);
     ai.phaseRoarTimer = std::max(0.f, ai.phaseRoarTimer - dt);
-    const u8 phase = bossPhaseFor(hp.current / def.maxHealth, def.phaseCount);
+    const u8 phase = bossPhaseFor(hp.current / hp.max, def.phaseCount);
     if (phase > ai.bossPhase) {
         ai.bossPhase = phase;
         ai.phaseRoarTimer = def.roarPhase;
@@ -722,7 +722,7 @@ void updateMobs(world::ChunkManager& world,
         // Отход раненого — по порогу архетипа: осторожный уходит рано,
         // отчаянный (0) не уходит вовсе.
         const bool wantFlee = isHostile &&
-            (hp->current / def.maxHealth < arch.fleeBelow) &&
+            (hp->current / hp->max < arch.fleeBelow) &&
             (agent->state == AIAgent::Chase || agent->state == AIAgent::Attack);
 
         if (wantFlee && agent->state != AIAgent::Flee) {
@@ -789,7 +789,7 @@ void updateMobs(world::ChunkManager& world,
                         ai->healPrep -= dt;
                         if (ai->healPrep <= 0.f) {
                             ai->healPrep = 0.f;
-                            mh->current = std::min(mh->max, mh->current + def.healAmount);
+                            mh->current = std::min(mh->max, mh->current + def.healAmount * tag->power);
                             ai->healCooldown = def.healPeriod;
                             // Лечение видно: зелёная вспышка на ней.
                             combat::spawnHitFx(reg, tf->position + glm::vec3(0.f, def.bodyHeight * 0.6f, 0.f),
@@ -803,7 +803,7 @@ void updateMobs(world::ChunkManager& world,
                                  (u32)combat::DamageType::Poison);
                 }
             } else if (wants) {
-                mh->current = std::min(mh->max, mh->current + def.healAmount);
+                mh->current = std::min(mh->max, mh->current + def.healAmount * tag->power);
                 ai->healCooldown = def.healPeriod;
             }
         }
@@ -817,8 +817,10 @@ void updateMobs(world::ChunkManager& world,
                 // тварь, такт.
                 const u64 key = sim::entityKey(reg, content::RAND_MOB_IDLE, e);
                 // Хозяин зала вне места встречи (отогнан тараном, потерял
-                // цель за дверью) — домой, а не стоять в коридоре.
-                if (bf && !nearHome(pos)) {
+                // цель за дверью) — домой, а не стоять в коридоре. Пути
+                // домой нет — следующая попытка через секунду, а не каждый
+                // такт: поиск пути делит общий бюджет.
+                if (bf && !nearHome(pos) && ai->stateTime > 1.f) {
                     agent->state = AIAgent::Patrol;
                     ai->stateTime = 0.f;
                     ai->wanderTarget = ai->homePos;
@@ -1248,7 +1250,7 @@ void updateMobs(world::ChunkManager& world,
                 f32 cooldown  = MOB_ATTACK_COOLDOWN;
                 f32 windup    = def.windupTime;
                 if (def.isBoss) {
-                    const u8 phase = bossPhaseFor(hp->current / def.maxHealth,
+                    const u8 phase = bossPhaseFor(hp->current / hp->max,
                                                   def.phaseCount);
                     if (phase > ai->bossPhase) {
                         ai->bossPhase = phase;
@@ -1435,7 +1437,7 @@ void updateMobs(world::ChunkManager& world,
                 // Раненый хищник отходит, пока не оправится; робкое
                 // животное — пока не отбежит подальше.
                 const bool calm = isHostile
-                    ? hp->current / def.maxHealth > 0.7f
+                    ? hp->current / hp->max > 0.7f
                     : distToPlayer > arch.shyRange * 1.6f;
                 if (calm || ai->stateTime > 8.f) {
                     agent->state = AIAgent::Idle;

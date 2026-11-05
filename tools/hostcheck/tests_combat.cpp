@@ -5021,6 +5021,15 @@ void testDangerByPlace() {
               ai.find("dmg.poisonDps  = poisonDps * power;") != std::string::npos &&
               ai.find("p.damage.amount       = def.attackDamage * (tag ? tag->power : 1.f);") != std::string::npos,
           "удар, яд и стрела твари — с её силой");
+    // Доли здоровья — от своего максимума: при силе 2,5 отход по
+    // архетипу шёл бы на 16 % вместо 40 % (проверяющий PR #225).
+    check(ai.find("/ def.maxHealth") == std::string::npos &&
+              ai.find("hp->current / hp->max < arch.fleeBelow") != std::string::npos &&
+              ai.find("def.healAmount * tag->power") != std::string::npos,
+          "отход, выход из бегства, фазы и лечение — от здоровья самой твари");
+    const std::string spw = readSource("app/src/main/cpp/src/mobs/spawner.cpp");
+    check(spw.find("if (auto* t = reg.get<MobTag>(h)) t->power = 1.f;") != std::string::npos,
+          "помощники хозяина зала — сила 1, как у него");
     const std::string xp = readSource("app/src/main/cpp/src/combat/status_effects.cpp");
     check(xp.find("(f64)def.xpReward * (f64)tag->power") != std::string::npos, "опыт за тварь — с её силой");
     const std::string ws = readSource("app/src/main/cpp/src/game/world_session.cpp");

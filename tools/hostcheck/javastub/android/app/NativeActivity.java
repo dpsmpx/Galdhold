@@ -15,6 +15,8 @@ public class NativeActivity {
     public Intent getIntent() { return null; }
     public boolean moveTaskToBack(boolean nonRoot) { return false; }
     protected void onDestroy() {}
+    protected void onResume() {}
+    protected void onPause() {}
     public android.window.OnBackInvokedDispatcher getOnBackInvokedDispatcher() { return null; }
     protected void onActivityResult(int a, int b, Intent c) {}
     public void startActivityForResult(Intent i, int r) {}
