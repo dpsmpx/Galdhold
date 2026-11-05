@@ -62,6 +62,9 @@
 #include "platform/sdl/sdl_platform.h"
 #endif
 #endif
+#if defined(VOXEL_TEST_HOOKS) && defined(__GLIBC__)
+#include <malloc.h>   // mallinfo2: занятая куча — замер развёртки настроек
+#endif
 #include "world/enchant_altar.h"
 #include "world/gen_layers.h"
 #include "world/day_cycle.h"
@@ -4626,6 +4629,18 @@ struct Engine final : platform::App {
     std::vector<cfg::SettingsSweep::Step> sweepSteps_;
     u32 sweepStep_ = 0, sweepFrames_ = 0;
     std::vector<i64> sweepRss_;
+    std::vector<i64> sweepHeap_;
+    /// Занятая куча, байты: в отличие от памяти процесса не держит
+    /// освобождённого (кусков, что аллокатор не вернул системе). Нет
+    /// glibc — −1.
+    static i64 heapInUse() {
+#if defined(__GLIBC__)
+        const struct mallinfo2 mi = mallinfo2();
+        return (i64)(mi.uordblks + mi.hblkhd);
+#else
+        return -1;
+#endif
+    }
     /// Точка замера ждёт, пока мир не встанет: кадров подряд без работ
     /// подгрузки и с тем же числом чанков.
     u32 sweepCalm_ = 0;
@@ -4662,8 +4677,13 @@ struct Engine final : platform::App {
             platform::MemoryInfo mi;
             platform::readOsMemory(mi);
             sweepRss_.push_back(mi.rssBytes);
-            LOGI("развёртка настроек: %s — память процесса %lld МБ (чанков %zu, мир вставал %u кадров%s)",
-                 sweepSteps_[sweepStep_].name.c_str(), (long long)(mi.rssBytes >> 20), chunks,
+            const i64 heap = heapInUse();
+            sweepHeap_.push_back(heap);
+            const i64 voxels = session_ && session_->world ? (i64)session_->world->residentBytes() : 0;
+            LOGI("развёртка настроек: %s — память процесса %lld МБ, куча занята %lld МБ, воксели мира "
+                 "%lld МБ (чанков %zu, мир вставал %u кадров%s)",
+                 sweepSteps_[sweepStep_].name.c_str(), (long long)(mi.rssBytes >> 20),
+                 (long long)(heap >> 20), (long long)(voxels >> 20), chunks,
                  sweepFrames_ - cfg::SettingsSweep::HOLD_FRAMES,
                  sweepCalm_ >= cfg::SettingsSweep::CALM_FRAMES ? "" : ", не встал");
             sweepCalm_ = 0;
