@@ -5516,17 +5516,20 @@ void testLoseUnseenTarget() {
 
     // Проём уже тела (проверяющий PR #225): путь через дверь в блок
     // находится, а слизень шириной больше блока упирается в косяк — это
-    // застревание, и под стрелами из дома он не стоит.
+    // застревание, и под стрелами из дома он не стоит. Стрелок прошёлся
+    // по дому — слизень снова у двери, но уже без долгого ожидания.
     {
-        const glm::ivec2 c{ 28, -10 };
-        for (i32 dz = -3; dz <= 3; ++dz)
-            for (i32 dx = -3; dx <= 3; ++dx) {
-                if (std::abs(dx) != 3 && std::abs(dz) != 3) continue;
+        const f32 slimeR = mobs::mobRegistry().get(mobs::MOB_SLIME).bodyRadius;
+        check(slimeR > 0.5f, "слизень шире блока — проверка двери в блок имеет смысл");
+        const glm::ivec2 c{ 27, -10 };
+        for (i32 dz = -4; dz <= 4; ++dz)
+            for (i32 dx = -4; dx <= 4; ++dx) {
+                if (std::abs(dx) != 4 && std::abs(dz) != 4) continue;
                 for (i32 y = F; y < F + 3; ++y) world.setVoxel(c.x + dx, y, c.y + dz, world::STONE);
             }
         // Дверь в блок шириной и в два высотой — в стене со стороны +z.
-        world.setVoxel(c.x, F, c.y + 3, world::AIR);
-        world.setVoxel(c.x, F + 1, c.y + 3, world::AIR);
+        world.setVoxel(c.x, F, c.y + 4, world::AIR);
+        world.setVoxel(c.x, F + 1, c.y + 4, world::AIR);
         ecs::Registry r11;
         const ecs::Entity tin = r11.create();
         ecs::Transform tit; tit.position = { (f32)c.x + 0.5f, (f32)F, (f32)c.y + 0.5f }; r11.add(tin, tit);
@@ -5536,12 +5539,13 @@ void testLoseUnseenTarget() {
         r11.add(tin, combat::StatusEffects{});
         r11.add(tin, combat::Combatant{});
         const ecs::Entity sl = mobs::spawnMob(world, r11, mobs::MOB_SLIME,
-                                              glm::vec3((f32)c.x + 0.5f, (f32)F, (f32)c.y + 7.5f), 0);
+                                              glm::vec3((f32)c.x + 0.5f, (f32)F, (f32)c.y + 8.5f), 0);
         bool rested = false, inside = false;
+        i32 firstRest = -1, moved = -1, rechase = -1, secondRest = -1;
         if (sl.valid()) {
             // Застревание при пути — 12 с (у угла стены тварь и с путём
-            // топчется), подход к двери и запас.
-            for (i32 i = 0; i < 30 * 22; ++i) {
+            // топчется), подход к двери и запас; потом второй круг.
+            for (i32 i = 0; i < 30 * 40; ++i) {
                 if (i % 45 == 0) {
                     r11.get<ecs::Health>(sl)->current -= 0.5f;
                     if (auto* se = r11.get<combat::StatusEffects>(sl)) {
@@ -5549,14 +5553,77 @@ void testLoseUnseenTarget() {
                         ++se->hitsBySource;
                     }
                 }
+                // Через 2 с после отхода — три шага вглубь дома.
+                if (firstRest >= 0 && moved < 0 && i >= firstRest + 60) {
+                    r11.get<ecs::Transform>(tin)->position = { (f32)c.x + 0.5f, (f32)F, (f32)c.y - 2.5f };
+                    moved = i;
+                }
                 const sim::ParticipantView pv{ tin, r11.get<ecs::Transform>(tin)->position };
                 mobs::updateMobs(world, nextTick(r11), sim::one(pv), 1.f / 30.f);
-                rested |= r11.get<mobs::MobAI>(sl)->recovering;
-                inside |= r11.get<ecs::Transform>(sl)->position.z < (f32)(c.y + 3);
+                const bool rec = r11.get<mobs::MobAI>(sl)->recovering;
+                const auto st = r11.get<ecs::AIAgent>(sl)->state;
+                if (rec && firstRest < 0) firstRest = i;
+                if (moved >= 0 && rechase < 0 && st == ecs::AIAgent::Chase) rechase = i;
+                if (rechase >= 0 && secondRest < 0 && rec) secondRest = i;
+                rested |= rec;
+                inside |= r11.get<ecs::Transform>(sl)->position.z < (f32)(c.y + 4);
             }
         }
-        std::snprintf(m, sizeof(m), "слизень у двери уже себя: пролез внутрь %d, отходил %d", inside, rested);
-        check(sl.valid() && !inside && rested, m);
+        const f32 again = secondRest >= 0 ? (f32)(secondRest - rechase) / 30.f : -1.f;
+        std::snprintf(m, sizeof(m), "слизень у двери уже себя: внутрь %d, отходил %d; второй раз у двери — "
+                      "отход через %.1f с", inside, rested, (double)again);
+        check(sl.valid() && !inside && rested && again > 0.f && again < 8.f, m);
+    }
+
+    // Сменилась цель (проверяющий PR #225): волк застрял под стрелком на
+    // столбе, и тут его бьёт второй, с земли. «Пути нет» к первому
+    // второму не достаётся: сперва поиск пути к нему.
+    {
+        const glm::ivec2 col{ 12, 20 };
+        for (i32 y = F; y < F + 5; ++y) world.setVoxel(col.x, y, col.y, world::STONE);
+        ecs::Registry r12;
+        auto body = [&](const glm::vec3& at) {
+            const ecs::Entity b = r12.create();
+            ecs::Transform bt; bt.position = at; r12.add(b, bt);
+            r12.add(b, ecs::Velocity{});
+            ecs::Health bh; bh.max = 1000.f; bh.current = 1000.f; r12.add(b, bh);
+            r12.add(b, ecs::PlayerTag{});
+            r12.add(b, combat::StatusEffects{});
+            r12.add(b, combat::Combatant{});
+            return b;
+        };
+        const ecs::Entity roof = body({ (f32)col.x + 0.5f, (f32)(F + 5), (f32)col.y + 0.5f });
+        const ecs::Entity ground = body({ 4.5f, (f32)F, 25.5f });
+        const ecs::Entity w12 = mobs::spawnMob(world, r12, mobs::MOB_WOLF, glm::vec3(6.5f, (f32)F, 20.5f), 0);
+        bool late = false, groundFree = true, bit = false;
+        if (w12.valid()) {
+            if (auto* se = r12.get<combat::StatusEffects>(w12)) { se->lastAttacker = (u32)roof; ++se->hitsBySource; }
+            i32 hitAt = -1;
+            for (i32 i = 0; i < 30 * 16; ++i) {
+                auto* ai = r12.get<mobs::MobAI>(w12);
+                // Удар с земли — в самый последний миг счёта застревания.
+                if (hitAt < 0 && ai->stallTime > 3.4f) {
+                    if (auto* se = r12.get<combat::StatusEffects>(w12)) {
+                        se->lastAttacker = (u32)ground;
+                        ++se->hitsBySource;
+                    }
+                    hitAt = i;
+                    late = true;
+                }
+                const sim::ParticipantView pv[2] = {
+                    { roof, r12.get<ecs::Transform>(roof)->position },
+                    { ground, r12.get<ecs::Transform>(ground)->position },
+                };
+                mobs::updateMobs(world, nextTick(r12), sim::Participants(pv, 2), 1.f / 30.f);
+                if (hitAt >= 0) {
+                    groundFree &= !ai->isUnreachable(ground);
+                    bit |= r12.get<ecs::AIAgent>(w12)->state == ecs::AIAgent::Attack && ai->target == ground;
+                }
+            }
+        }
+        std::snprintf(m, sizeof(m), "удар с земли в конце застревания под столбом: был %d, второй в памяти "
+                      "недосягаемых %d, волк его укусил %d", late, !groundFree, bit);
+        check(w12.valid() && late && groundFree && bit, m);
     }
 
     // Лучник под гнездом на столбе (проверяющий PR #225): стрелка за

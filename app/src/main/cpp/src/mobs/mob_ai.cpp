@@ -111,11 +111,12 @@ static i32 g_pathBudget = 0;
 
 void resetPathBudget(i32 n) { g_pathBudget = n; }
 
-void repath(world::ChunkManager& world,
+/// @return шёл ли поиск: общий запас на кадр кончился — нет.
+bool repath(world::ChunkManager& world,
             MobAI& ai,
             const glm::vec3& from, const glm::vec3& to)
 {
-    if (g_pathBudget <= 0) return;
+    if (g_pathBudget <= 0) return false;
     --g_pathBudget;
 
     world::ai::PathResult r = world::ai::findPath(
@@ -134,6 +135,7 @@ void repath(world::ChunkManager& world,
         ai.path.clear();
         ai.pathIndex = 0;
     }
+    return true;
 }
 
 glm::vec3 followPath(const MobAI& ai, const glm::vec3& pos,
@@ -851,6 +853,7 @@ void updateMobs(world::ChunkManager& world,
             ai->bestDist = 1.0e9f;
             ai->pathAge = 0.f;
             ai->stallFrom = pos;
+            ai->searchedFor = ecs::Entity{};
         } else {
             // Стареет во всей погоне, а не только в подходе: пятящийся
             // лучник путь не ищет, и найденный раньше не должен
@@ -1120,14 +1123,19 @@ void updateMobs(world::ChunkManager& world,
                     break;
                 }
                 // Недосягаемая цель (решение автора 5 ноября 2026): за
-                // привязью или погоня UNREACH_STALL_S не сокращает
-                // расстояние (высота, нет пути), а цель на виду. Лучник
-                // стреляет оттуда, где стоит; остальные — домой
-                // восстановиться.
-                const f32 stallLimit = ai->pathAge < PATH_FRESH_S ? UNREACH_JAM_S : UNREACH_STALL_S;
+                // привязью или погоня не сокращает расстояние (ниже, у
+                // счёта застревания): без пути — UNREACH_STALL_S, с путём,
+                // но на месте — UNREACH_JAM_S; а цель на виду или недавно
+                // ранила. Лучник стреляет оттуда, где стоит; остальные —
+                // домой восстановиться. Сменилась цель — путь к ней ищется
+                // сразу, и до поиска застревание не решает.
+                if (targetEntity != ai->searchedFor) ai->repathCooldown = 0.f;
+                const bool jam = ai->pathAge < PATH_FRESH_S && targetEntity != ai->jammedBy;
+                const f32 stallLimit = jam ? UNREACH_JAM_S : UNREACH_STALL_S;
                 if (leashed || blockedBy(targetEntity) ||
-                    (ai->stallTime > stallLimit &&
+                    (ai->searchedFor == targetEntity && ai->stallTime > stallLimit &&
                      (ai->seesTarget || ai->sinceHit < UNREACH_STALL_S + 1.f))) {
+                    if (!leashed && !blockedBy(targetEntity) && jam) ai->jammedBy = targetEntity;
                     ai->stallTime = 0.f;
                     ai->bestDist = 1.0e9f;
                     if (style.role == CombatRole::Archer && ai->seesTarget &&
@@ -1390,11 +1398,12 @@ void updateMobs(world::ChunkManager& world,
                     break;
                 }
 
-                // Сближается ли погоня: лучшее расстояние за UNREACH_STALL_S
-                // не улучшилось — цель недосягаема (выше). Идёт по
-                // свежему пути и сдвинулась — это обход: вокруг длинной
-                // стены расстояние до добычи и растёт. Стоит при пути —
-                // застряла (проём уже тела).
+                // Сближается ли погоня: лучшее расстояние не улучшилось
+                // дольше предела — цель недосягаема (выше). Путь к ней
+                // нашёлся за PATH_FRESH_S и тварь по нему сдвинулась на
+                // STALL_MOVE — это обход: вокруг длинной стены расстояние
+                // до добычи и растёт. Стоит при пути — застряла (проём
+                // уже тела).
                 glm::vec3 shift = pos - ai->stallFrom;
                 shift.y = 0.f;
                 if (distToPlayer < ai->bestDist - 0.5f) {
@@ -1407,8 +1416,11 @@ void updateMobs(world::ChunkManager& world,
                 } else {
                     ai->stallTime += dt;
                 }
-                if (ai->repathCooldown <= 0.f) {
-                    repath(world, *ai, pos, targetPos);
+                // Запаса на кадр не хватило — поиск в следующем кадре, а
+                // не через откат: иначе путь устаревал бы и погоня за
+                // досягаемой целью считалась бы застреванием без пути.
+                if (ai->repathCooldown <= 0.f && repath(world, *ai, pos, targetPos)) {
+                    ai->searchedFor = targetEntity;
                     ai->repathCooldown = REPATH_INTERVAL * 0.6f;
                 }
                 bool end = false;
