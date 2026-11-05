@@ -4127,6 +4127,28 @@ void testVillagersGather() {
         bool same = g.picked.size() == f.picked.size();
         for (usize i = 0; same && i < g.picked.size(); ++i) same = samePlant(g.picked[i], f.picked[i]);
         check(perDay && same && sameSettlement(a, b), "по суткам — то же, что одним вызовом, и не больше нормы");
+
+        // Сытый колодец (SIM-001): у колодца — только растения, чьи плоды
+        // на складе уже по ёмкости. Рвать некуда, мир не правится, и
+        // догон сворачивается циклом, а не живёт каждые сутки; итог — тот
+        // же, что по суткам.
+        FakeGather sat;
+        for (const settlement::GatherPlant& p : fresh.plants) {
+            u16 item = 0;
+            u32 count = 0;
+            if (settlement::gatherYield(p.kind, p.variant, item, count) &&
+                b.stockOf(item) + count > b.capacityOf(item))
+                sat.plants.push_back(p);
+        }
+        const f64 from = MORNING + 200.0 * DAY;
+        settlement::Settlement one = b, step = b;
+        FakeGather s1 = sat, s2 = sat;
+        const settlement::Report rs = settlement::advance(one, from + 2000.0 * DAY, &s1);
+        for (u32 d = 1; d <= 2000; ++d) settlement::advance(step, from + (f64)d * DAY, &s2);
+        std::snprintf(m, sizeof(m), "сытый колодец (растений %zu): 2000 суток догона — прожито %llu, сорвано %zu",
+                      sat.plants.size(), (unsigned long long)rs.livedDays, s1.picked.size());
+        check(!sat.plants.empty() && !rs.truncated && rs.livedDays < 400 && s1.picked.empty() &&
+                  s2.picked.empty() && sameSettlement(one, step), m);
     }
 }
 

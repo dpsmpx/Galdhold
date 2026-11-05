@@ -816,20 +816,45 @@ namespace {
 ///
 /// Правда — в самом мире (GatherWorld): спелые в час сбора растения
 /// берутся в порядке ключа суток, правка ложится в хранилище мира и
-/// там, где чанки не построены, срок отрастания — от часа сбора. Такие
-/// сутки в повтор не берутся (`unrepeatable`): что спело завтра, решают
-/// растения, а их в состоянии поселения нет.
+/// там, где чанки не построены, срок отрастания — от часа сбора. Сутки,
+/// где сбор мог править мир, в повтор не берутся (`unrepeatable`): что
+/// спело завтра, решают растения, а их в состоянии поселения нет. Не мог
+/// — ни один плод растений у колодца не влезает на склад (roomForYield),
+/// — сутки повторимы: исход завтра от мира не зависит, только от склада,
+/// а он в состоянии, и догон сытой деревни сворачивается циклом, а не
+/// живёт по суткам (аудит AA-готовности, SIM-001). Тревога — сутки
+/// неповторимы и без сбора: когда она кончится, решает журнал, а его в
+/// состоянии нет, и цикл, найденный в тревогу, свернул бы и её конец.
+bool roomForYield(const Settlement& s, GatherWorld& w) {
+    const std::vector<GatherPlant>* plants = w.plantsOf(s);
+    if (!plants) return false;
+    for (const GatherPlant& p : *plants) {
+        u16 item = 0;
+        u32 count = 0;
+        if (gatherYield(p.kind, p.variant, item, count) && s.stockOf(item) + count <= s.capacityOf(item))
+            return true;
+    }
+    return false;
+}
+
 void gatherPicks(Settlement& s, u64 day, DayLog& log, GatherWorld* w) {
     const u32 gatherers = gatherersOf(s);
     if (gatherers == 0) return;
-    log.unrepeatable = true;
-    if (alarmedOn(s.journal, ALARM_DAYS, day)) return;
+    if (alarmedOn(s.journal, ALARM_DAYS, day)) {
+        log.unrepeatable = true;
+        return;
+    }
     const items::GatheringDef::Villagers& v = items::gathering().villagers;
     const u32 want = gatherers * v.plants;
     // Сорванное у всех на глазах (Settlements::gatherPick) уже в руках
-    // или на складе: полночь берёт только остаток нормы.
+    // или на складе: полночь берёт только остаток нормы. Оно правило
+    // мир — сутки неповторимы.
     const u32 seen = s.gatherDay == day ? s.gathered : 0u;
+    if (seen > 0) log.unrepeatable = true;
     if (seen >= want) return;
+    // Рвать некуда — очередь растений не строится, мир не правится.
+    if (!roomForYield(s, *w)) return;
+    log.unrepeatable = true;
     const f64 t = gatherTime(day);
     std::vector<const GatherPlant*> queue;
     gatherQueue(s, *w, day, t, queue);
