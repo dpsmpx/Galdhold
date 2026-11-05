@@ -323,7 +323,7 @@ def hook(event, scope=SCOPE):
     return 2, (f"Границы задачи «{task}»: {rel} — вне заявленных путей. Нужна правка — запиши "
                f"причину: python3 tools/hostcheck/scope_check.py add {rel} \"почему\"; "
                f"не нужна — верни файл; это границы другой, прошлой задачи — запиши новые "
-               f"(scope_check.py start). Правку хук не останавливает (DECISIONS.md, история, "
+               f"(scope_check.py start). Правку хук не останавливает (DECISIONS_HISTORY.md, "
                f"24 октября 2026).")
 
 

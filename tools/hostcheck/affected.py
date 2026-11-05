@@ -117,7 +117,7 @@ TEST_FILE = re.compile(r"^tools/hostcheck/(tests_[a-z_]+\.cpp|engine_tests\.cpp)
 GAME_TESTS_ALL = {"tools/hostcheck/tests_main.cpp", "tools/hostcheck/tests_common.h"}
 ALL_TESTS = {"tools/hostcheck/check.h"}
 # Решения и правила: задача, которая их меняет, — системная.
-RULES = {"CLAUDE.md", "docs/direction/DECISIONS.md"}
+RULES = {"CLAUDE.md", "docs/direction/DECISIONS.md", "docs/direction/DECISIONS_HISTORY.md"}
 # Таблицы строк идут с любой видимой правкой: подсистемой для класса
 # задачи они не считаются.
 STRINGS = re.compile(r"^app/src/main/data/content/lang/")
