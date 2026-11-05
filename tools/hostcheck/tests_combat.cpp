@@ -5224,17 +5224,23 @@ void testLoseUnseenTarget() {
         // удара не оживляет (проверяющий PR #225).
         bool calm = ok;
         if (ok) {
-            if (auto* se = r2.get<combat::StatusEffects>(w2)) se->flashTimer = 0.15f;
+            // Тем же путём, что ожог лавой (hazards): урон без источника.
+            auto* se = r2.get<combat::StatusEffects>(w2);
+            const u32 hits = se ? se->hitsBySource : 0;
+            combat::DamageInstance burn;
+            burn.amount = 0.5f;
+            combat::applyDamage(r2, w2, burn);
+            calm = se && se->hitsBySource == hits && se->flashTimer > 0.f;
             for (i32 i = 0; i < 30 * 3; ++i) {
                 const sim::ParticipantView pv{ t2, r2.get<ecs::Transform>(t2)->position };
                 mobs::updateMobs(world, nextTick(r2), sim::one(pv), 1.f / 30.f);
-                if (auto* se = r2.get<combat::StatusEffects>(w2))
-                    se->flashTimer = std::max(0.f, se->flashTimer - 1.f / 30.f);
+                if (auto* e2 = r2.get<combat::StatusEffects>(w2))
+                    e2->flashTimer = std::max(0.f, e2->flashTimer - 1.f / 30.f);
                 const auto st = r2.get<ecs::AIAgent>(w2)->state;
                 calm &= st != ecs::AIAgent::Chase && st != ecs::AIAgent::Attack;
             }
         }
-        check(calm, "ожог без источника после потери цели погоню за ударившим не возвращает");
+        check(calm, "ожог без источника (вспышка есть, удара нет) погоню за ударившим не возвращает");
     }
 
     // Память удара — 15 с (решение автора 5 ноября): ударил и спрятался,
@@ -5491,11 +5497,66 @@ void testLoseUnseenTarget() {
         const glm::vec3 w{ 26.5f, (f32)F, 28.5f };
         const glm::vec3 distant = w + glm::vec3(5.f, 0.f, 0.f);
         const int held  = answers(w, distant, distant);
-        const int close = answers(w, w + glm::vec3(1.5f, 0.f, 0.f), w + glm::vec3(1.5f, 0.f, 0.f));
+        // Подошёл сам: был в 2,7 блока, шагнул на 1,5.
+        const int close = answers(w, w + glm::vec3(1.5f, 0.f, 0.f), w + glm::vec3(2.7f, 0.f, 0.f));
+        // Сошёл на 2 блока вниз — больше прыжка.
         const int down  = answers(w, distant, distant + glm::vec3(-1.f, 2.f, 0.f));
-        std::snprintf(m, sizeof(m), "недосягаемый на месте — волк не отвечает %d; подошёл на удар — "
-                      "отвечает %d; спустился — отвечает %d", held == 0, close, down);
-        check(held == 0 && close == 1 && down == 1, m);
+        // Приземлился после прыжка на месте — не спуск.
+        const int hop   = answers(w, distant, distant + glm::vec3(0.f, 1.2f, 0.f));
+        // Подошёл к стене, за которой волк: у ног камень — не досягаем
+        // (стрелок у окна бункера).
+        world.setVoxel((i32)std::floor(w.x + 1.f), F, (i32)std::floor(w.z), world::STONE);
+        const int walled = answers(w, w + glm::vec3(1.6f, 0.f, 0.f), w + glm::vec3(2.8f, 0.f, 0.f));
+        world.setVoxel((i32)std::floor(w.x + 1.f), F, (i32)std::floor(w.z), world::AIR);
+        std::snprintf(m, sizeof(m), "недосягаемый на месте — волк молчит %d; подошёл на удар — отвечает %d; "
+                      "спустился — %d; прыжок — молчит %d; за камнем — молчит %d",
+                      held == 0, close, down, hop == 0, walled == 0);
+        check(held == 0 && close == 1 && down == 1 && hop == 0 && walled == 0, m);
+    }
+
+    // Проём уже тела (проверяющий PR #225): путь через дверь в блок
+    // находится, а слизень шириной больше блока упирается в косяк — это
+    // застревание, и под стрелами из дома он не стоит.
+    {
+        const glm::ivec2 c{ 28, -10 };
+        for (i32 dz = -3; dz <= 3; ++dz)
+            for (i32 dx = -3; dx <= 3; ++dx) {
+                if (std::abs(dx) != 3 && std::abs(dz) != 3) continue;
+                for (i32 y = F; y < F + 3; ++y) world.setVoxel(c.x + dx, y, c.y + dz, world::STONE);
+            }
+        // Дверь в блок шириной и в два высотой — в стене со стороны +z.
+        world.setVoxel(c.x, F, c.y + 3, world::AIR);
+        world.setVoxel(c.x, F + 1, c.y + 3, world::AIR);
+        ecs::Registry r11;
+        const ecs::Entity tin = r11.create();
+        ecs::Transform tit; tit.position = { (f32)c.x + 0.5f, (f32)F, (f32)c.y + 0.5f }; r11.add(tin, tit);
+        r11.add(tin, ecs::Velocity{});
+        ecs::Health tih; tih.max = 1000.f; tih.current = 1000.f; r11.add(tin, tih);
+        r11.add(tin, ecs::PlayerTag{});
+        r11.add(tin, combat::StatusEffects{});
+        r11.add(tin, combat::Combatant{});
+        const ecs::Entity sl = mobs::spawnMob(world, r11, mobs::MOB_SLIME,
+                                              glm::vec3((f32)c.x + 0.5f, (f32)F, (f32)c.y + 7.5f), 0);
+        bool rested = false, inside = false;
+        if (sl.valid()) {
+            // Застревание при пути — 12 с (у угла стены тварь и с путём
+            // топчется), подход к двери и запас.
+            for (i32 i = 0; i < 30 * 22; ++i) {
+                if (i % 45 == 0) {
+                    r11.get<ecs::Health>(sl)->current -= 0.5f;
+                    if (auto* se = r11.get<combat::StatusEffects>(sl)) {
+                        se->lastAttacker = (u32)tin;
+                        ++se->hitsBySource;
+                    }
+                }
+                const sim::ParticipantView pv{ tin, r11.get<ecs::Transform>(tin)->position };
+                mobs::updateMobs(world, nextTick(r11), sim::one(pv), 1.f / 30.f);
+                rested |= r11.get<mobs::MobAI>(sl)->recovering;
+                inside |= r11.get<ecs::Transform>(sl)->position.z < (f32)(c.y + 3);
+            }
+        }
+        std::snprintf(m, sizeof(m), "слизень у двери уже себя: пролез внутрь %d, отходил %d", inside, rested);
+        check(sl.valid() && !inside && rested, m);
     }
 
     // Лучник под гнездом на столбе (проверяющий PR #225): стрелка за

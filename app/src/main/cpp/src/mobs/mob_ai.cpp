@@ -94,6 +94,18 @@ constexpr f32 LOS_CHECK_S     = 0.25f;
 /// Цель сдвинулась на столько блоков от места, где была недосягаема, —
 /// её снова можно пытаться достать.
 constexpr f32 RECOVER_MOVED   = 3.f;
+/// Спустился ниже места, где был недосягаем, больше чем на прыжок, —
+/// забыт: приземление после прыжка на столбе спуском не считается.
+constexpr f32 RECOVER_DROP    = 1.5f;
+/// Путь до цели свеж столько секунд после найденного (пропуск одного
+/// поиска из-за общего запаса — не «пути нет»); сдвиг на столько блоков
+/// по нему — обход, а не застревание.
+constexpr f32 PATH_FRESH_S    = 2.f;
+constexpr f32 STALL_MOVE      = 2.f;
+/// Путь есть, а тварь стоит — застряла (проём уже тела: поиск пути
+/// ширины не знает). Ждёт дольше UNREACH_STALL_S: у угла стены тварь и с
+/// путём топчется по нескольку секунд, прежде чем обойти.
+constexpr f32 UNREACH_JAM_S   = 12.f;
 
 static i32 g_pathBudget = 0;
 
@@ -113,7 +125,7 @@ void repath(world::ChunkManager& world,
         ai.moveParams,
         1500);
 
-    ai.pathFound = r.ok;
+    if (r.ok) ai.pathAge = 0.f;
     if (r.ok && r.waypoints.size() > 1) {
         world::ai::smoothPath(world, r.waypoints, ai.moveParams);
         ai.path = std::move(r.waypoints);
@@ -591,9 +603,15 @@ void updateMobs(world::ChunkManager& world,
             glm::vec3 gap = utf->position - tf->position;
             const f32 rise = gap.y;
             gap.y = 0.f;
-            if (glm::length(utf->position - u.at) >= RECOVER_MOVED ||
-                utf->position.y < u.at.y - 0.5f ||
-                (std::fabs(rise) < 1.f && glm::length(gap) <= def.attackRange + 0.4f))
+            const f32 shift = glm::length(utf->position - u.at);
+            // Подошёл на удар — только сам (сдвинулся с места) и без
+            // преграды у ног: стрелок у окна бункера, к которому подошла
+            // тварь, досягаемым не становится.
+            if (shift >= RECOVER_MOVED || utf->position.y < u.at.y - RECOVER_DROP ||
+                (shift >= 1.f && std::fabs(rise) < 1.f &&
+                 glm::length(gap) <= def.attackRange + 0.4f &&
+                 hasLOS(world, tf->position + glm::vec3(0.f, 0.3f, 0.f),
+                        utf->position + glm::vec3(0.f, 0.3f, 0.f))))
                 u.who = ecs::Entity{};
         }
         auto blockedBy = [&](ecs::Entity who) { return ai->isUnreachable(who); };
@@ -831,7 +849,13 @@ void updateMobs(world::ChunkManager& world,
         if (agent->state != AIAgent::Chase) {
             ai->stallTime = 0.f;
             ai->bestDist = 1.0e9f;
-            ai->pathFound = true;
+            ai->pathAge = 0.f;
+            ai->stallFrom = pos;
+        } else {
+            // Стареет во всей погоне, а не только в подходе: пятящийся
+            // лучник путь не ищет, и найденный раньше не должен
+            // казаться свежим.
+            ai->pathAge += dt;
         }
 
         // Встреча с боссом в зале: фаза, отдых тарана, обвал.
@@ -1100,8 +1124,9 @@ void updateMobs(world::ChunkManager& world,
                 // расстояние (высота, нет пути), а цель на виду. Лучник
                 // стреляет оттуда, где стоит; остальные — домой
                 // восстановиться.
+                const f32 stallLimit = ai->pathAge < PATH_FRESH_S ? UNREACH_JAM_S : UNREACH_STALL_S;
                 if (leashed || blockedBy(targetEntity) ||
-                    (ai->stallTime > UNREACH_STALL_S &&
+                    (ai->stallTime > stallLimit &&
                      (ai->seesTarget || ai->sinceHit < UNREACH_STALL_S + 1.f))) {
                     ai->stallTime = 0.f;
                     ai->bestDist = 1.0e9f;
@@ -1366,12 +1391,19 @@ void updateMobs(world::ChunkManager& world,
                 }
 
                 // Сближается ли погоня: лучшее расстояние за UNREACH_STALL_S
-                // не улучшилось и пути до цели нет — цель недосягаема
-                // (выше). Путь есть — это обход: вокруг длинной стены
-                // расстояние до добычи и растёт.
-                if (ai->pathFound || distToPlayer < ai->bestDist - 0.5f) {
-                    ai->bestDist = std::min(ai->bestDist, distToPlayer);
+                // не улучшилось — цель недосягаема (выше). Идёт по
+                // свежему пути и сдвинулась — это обход: вокруг длинной
+                // стены расстояние до добычи и растёт. Стоит при пути —
+                // застряла (проём уже тела).
+                glm::vec3 shift = pos - ai->stallFrom;
+                shift.y = 0.f;
+                if (distToPlayer < ai->bestDist - 0.5f) {
+                    ai->bestDist = distToPlayer;
                     ai->stallTime = 0.f;
+                    ai->stallFrom = pos;
+                } else if (ai->pathAge < PATH_FRESH_S && glm::length(shift) > STALL_MOVE) {
+                    ai->stallTime = 0.f;
+                    ai->stallFrom = pos;
                 } else {
                     ai->stallTime += dt;
                 }
