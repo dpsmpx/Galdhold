@@ -50,6 +50,7 @@ WorldSession::~WorldSession() {
     // раньше реестра.
     registry.setService<world::FireField>(nullptr);
     registry.setService<world::StartMarker>(nullptr);
+    registry.setService<mobs::DangerOrigin>(nullptr);
     registry.setService<mobs::Spawner>(nullptr);
     registry.setService<settlement::Settlements>(nullptr);
 }
@@ -78,6 +79,8 @@ u32 WorldSession::build(u64 seed, i32 viewDistance, usize memoryBudget) {
     for (const world::MarkerBlock& b : startMarker.blocks)
         worldDelta.recordBlock(b.x, b.y, b.z, b.block, b.was);
     registry.setService<world::StartMarker>(&startMarker);
+    dangerOrigin.start = { playerSpawn.x, playerSpawn.z };
+    registry.setService<mobs::DangerOrigin>(&dangerOrigin);
 
     // Погода у мира своя и догоняется сразу.
     weather.init(seed);

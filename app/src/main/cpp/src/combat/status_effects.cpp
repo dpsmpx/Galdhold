@@ -63,7 +63,8 @@ static void onTargetDeath(ecs::Registry& reg,
     u64 xpReward = 0;
     if (auto* tag = reg.get<mobs::MobTag>(target)) {
         const auto& def = mobs::mobRegistry().get(tag->id);
-        xpReward = def.xpReward;
+        // Сильнее по месту — и опыта больше (LOOP-006).
+        xpReward = (u64)std::llround((f64)def.xpReward * (f64)tag->power);
 
         // Цели вида «убить N таких-то» отмечаются здесь же, где
         // начисляется опыт: это единственное место, которое знает и

@@ -234,6 +234,7 @@ void testFloraOnTheGrid();
 void testBossesAndDaylightMonsters();
 void testBossStaysAndStaysDead();
 void testHollowEncounter();
+void testDangerByPlace();
 void testBossProfiles();
 void testHollowBell();
 void testStoryItems();
@@ -756,6 +757,7 @@ int main(int argc, char** argv) {
     RUN(testBossesAndDaylightMonsters);
     RUN(testBossStaysAndStaysDead);
     RUN(testHollowEncounter);
+    RUN(testDangerByPlace);
     RUN(testBossProfiles);
     RUN(testHollowBell);
     RUN(testStoryItems);

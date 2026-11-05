@@ -199,11 +199,15 @@ void mobAttackPlayer(ecs::Registry& reg, ecs::Entity attacker,
         return;
     }
 
+    // Сила по месту появления (LOOP-006): урон и яд — с ней.
+    const auto* tag = reg.get<MobTag>(attacker);
+    const f32 power = tag ? tag->power : 1.f;
+
     combat::DamageInstance dmg{};
-    dmg.amount     = damage;
+    dmg.amount     = damage * power;
     dmg.type       = poisonTime > 0.f ? combat::DamageType::Poison
                                       : combat::DamageType::Physical;
-    dmg.poisonDps  = poisonDps;
+    dmg.poisonDps  = poisonDps * power;
     dmg.poisonTime = poisonTime;
     dmg.breaksGuard = breaksGuard;
     dmg.slowAmount   = slowAmount;
@@ -444,7 +448,8 @@ void mobShoot(ecs::Registry& reg, ecs::Entity shooter, const MobDef& def,
     p.direction    = dir;
     p.ownerEntity  = (u32)shooter;
     p.ownerFaction = combat::Faction::Hostile;
-    p.damage.amount       = def.attackDamage;
+    const auto* tag = reg.get<MobTag>(shooter);
+    p.damage.amount       = def.attackDamage * (tag ? tag->power : 1.f);
     p.damage.type         = combat::DamageType::Physical;
     p.damage.sourceEntity = (u32)shooter;
     p.speed       = def.style.shotSpeed;

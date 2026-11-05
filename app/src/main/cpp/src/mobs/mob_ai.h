@@ -44,6 +44,9 @@ struct MobTag {
     u8  member = 0;
     GroupRole role = GroupRole::Solo;
     u64 group = 0;
+    /// Сила по месту появления (mobs::dangerPower, LOOP-006): множитель
+    /// здоровья, урона и опыта. У хозяев залов — 1: встреча выверена.
+    f32 power = 1.f;
 };
 
 struct MobAI {

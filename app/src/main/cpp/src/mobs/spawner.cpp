@@ -218,7 +218,17 @@ ecs::Entity spawnMob(world::ChunkManager& world,
     // оснастки вида, где она выведена из длины ног.
     reg.add(e, ecs::Gait{ 0.f, rigFor(mobId).strideLength });
     reg.add(e, ecs::Locomotion{});
-    reg.add(e, ecs::Health{ def.maxHealth, def.maxHealth, 0.f, 0.f });
+    // Сила по месту (LOOP-006): от удаления от начала пути и Чёрного
+    // леса, одна при любых настройках (Р23). У мирных и хозяев залов —
+    // 1: их встреча выверена. Нет начала пути (проверки) — 1.
+    f32 power = 1.f;
+    if (def.hostile && !def.isBoss)
+        if (const DangerOrigin* origin = reg.service<DangerOrigin>())
+            power = dangerPower(mobRegistry().danger(),
+                                glm::length(glm::vec2(at.x, at.z) - origin->start),
+                                world.generator().biomeAt((i32)std::floor(at.x),
+                                                          (i32)std::floor(at.z)) == world::Blight);
+    reg.add(e, ecs::Health{ def.maxHealth * power, def.maxHealth * power, 0.f, 0.f });
     reg.add(e, ecs::Collider{
         glm::vec3(def.bodyRadius, def.bodyHeight * 0.5f, def.bodyRadius)
     });
@@ -227,7 +237,9 @@ ecs::Entity spawnMob(world::ChunkManager& world,
     });
     if (def.hostile) reg.add(e, ecs::EnemyTag{});
     reg.add(e, ecs::AIAgent{});
-    reg.add(e, MobTag{ mobId, pickArchetype(def, identity) });
+    MobTag tag{ mobId, pickArchetype(def, identity) };
+    tag.power = power;
+    reg.add(e, tag);
 
     MobAI ai;
     ai.homePos = at;

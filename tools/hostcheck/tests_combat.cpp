@@ -4919,3 +4919,113 @@ void testDeathPoseLiesDown() {
     check(pc.find("dc->fallenFor = DEATH_DELAY - deathTimer;") != std::string::npos,
           "секунды с гибели считает пауза смерти участника");
 }
+
+// ------------------------------------------------------------
+// Сила тварей по месту (LOOP-006, ответ автора 5 ноября 2026): после
+// среза мир не становился опаснее — твари у замка за три тысячи блоков
+// были те же, что у первой деревни. Теперь сила растёт с удалением от
+// начала пути и в Чёрном лесу; от настроек игрока она не зависит (Р23):
+// у функции нет входа настроек, только место.
+// ------------------------------------------------------------
+void testDangerByPlace() {
+    group("сила тварей по месту: удаление от начала пути и Чёрный лес (LOOP-006)");
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+    char m[200];
+
+    const mobs::DangerCurve& c = mobs::mobRegistry().danger();
+    std::snprintf(m, sizeof(m), "числа из [danger] в mobs.toml: круг %.0f, +%.2f за 1000, потолок %.2f, лес ×%.2f",
+                  (double)c.calmRadius, (double)c.perThousand, (double)c.maxPower, (double)c.blight);
+    check(c.calmRadius == 900.f && c.perThousand == 0.5f && c.maxPower == 2.5f && c.blight == 1.35f, m);
+    check(mobs::dangerPower(c, 0.f, false) == 1.f && mobs::dangerPower(c, 900.f, false) == 1.f,
+          "в спокойном круге — срез — сила 1");
+    check(std::fabs(mobs::dangerPower(c, 1900.f, false) - 1.5f) < 1e-4f,
+          "в тысяче блоков за кругом — 1,5");
+    check(mobs::dangerPower(c, 1e6f, false) == 2.5f, "выше потолка не растёт");
+    check(std::fabs(mobs::dangerPower(c, 0.f, true) - 1.35f) < 1e-4f &&
+              std::fabs(mobs::dangerPower(c, 1900.f, true) - 1.5f * 1.35f) < 1e-4f,
+          "Чёрный лес — поверх удаления, и у начала пути тоже");
+    check(mobs::dangerPower(c, std::nanf(""), false) == 1.f && mobs::dangerPower(c, -5.f, false) == 1.f,
+          "NaN и минус — как у начала пути");
+    bool rising = true;
+    for (f32 d = 0.f; d < 6000.f; d += 50.f)
+        rising &= mobs::dangerPower(c, d + 50.f, false) >= mobs::dangerPower(c, d, false);
+    check(rising, "дальше — не слабее");
+
+    // ---- spawnMob: сила — по месту появления ----
+    if (!jobs::gJobs.running()) jobs::gJobs.start(2);
+    constexpr u64 SEED = 0xA2C4u;
+    world::ChunkManager world(SEED, 2);
+    bool ready = false;
+    for (int i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
+        world.update({ 8.f, 70.f, 8.f });
+        ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
+        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    check(ready, "мир построен");
+    if (!ready) { jobs::gJobs.stop(); return; }
+    const i32 F = world.generator().surfaceHeight(8, 8) + 6;
+    for (i32 z = -12; z <= 28; ++z)
+        for (i32 x = -12; x <= 28; ++x) {
+            world.setVoxel(x, F - 1, z, world::STONE);
+            for (i32 y = F; y < F + 6; ++y) world.setVoxel(x, y, z, world::AIR);
+        }
+    const glm::vec3 at{ 8.5f, (f32)F, 8.5f };
+    const bool blight = world.generator().biomeAt(8, 8) == world::Blight;
+    struct Spawned { f32 power = 0.f, health = 0.f, max = 0.f; };
+    auto spawnAt = [&](u16 mob, const mobs::DangerOrigin* origin) {
+        ecs::Registry reg;
+        reg.setService<mobs::DangerOrigin>(const_cast<mobs::DangerOrigin*>(origin));
+        Spawned s;
+        const ecs::Entity e = mobs::spawnMob(world, reg, mob, at);
+        if (!e.valid()) return s;
+        s.power = reg.get<mobs::MobTag>(e)->power;
+        s.health = reg.get<ecs::Health>(e)->current;
+        s.max = reg.get<ecs::Health>(e)->max;
+        reg.setService<mobs::DangerOrigin>(nullptr);
+        return s;
+    };
+    const mobs::MobDef& wolf = mobs::mobRegistry().get(mobs::MOB_WOLF);
+    const mobs::DangerOrigin near{ { at.x, at.z } };
+    const mobs::DangerOrigin far{ { at.x - 2900.f, at.z } };
+    const Spawned wNear = spawnAt(mobs::MOB_WOLF, &near);
+    const Spawned wFar = spawnAt(mobs::MOB_WOLF, &far);
+    const Spawned wNone = spawnAt(mobs::MOB_WOLF, nullptr);
+    const f32 wantNear = mobs::dangerPower(c, 0.f, blight);
+    const f32 wantFar = mobs::dangerPower(c, 2900.f, blight);
+    std::snprintf(m, sizeof(m), "волк у начала пути — сила %.2f, здоровье %.0f; в 2900 блоках — %.2f, %.0f "
+                  "(ждали %.2f и %.2f; Чёрный лес %d)", (double)wNear.power, (double)wNear.max,
+                  (double)wFar.power, (double)wFar.max, (double)wantNear, (double)wantFar, blight);
+    check(std::fabs(wNear.power - wantNear) < 1e-4f && std::fabs(wFar.power - wantFar) < 1e-4f &&
+              std::fabs(wFar.max - wolf.maxHealth * wantFar) < 1e-3f && wFar.health == wFar.max &&
+              wFar.power > wNear.power, m);
+    check(wNone.power == 1.f && wNone.max == wolf.maxHealth, "без начала пути (проверки, полигон) — сила 1");
+    const Spawned sheep = spawnAt(mobs::MOB_SHEEP, &far);
+    check(sheep.power == 1.f, "мирная овца вдали не сильнее");
+    // Хозяину зала место не нужно ровным: проверяем только силу.
+    {
+        ecs::Registry reg;
+        reg.setService<mobs::DangerOrigin>(const_cast<mobs::DangerOrigin*>(&far));
+        const ecs::Entity b = mobs::spawnMob(world, reg, mobs::MOB_BOSS_HOLLOW, at);
+        check(b.valid() && reg.get<mobs::MobTag>(b)->power == 1.f &&
+                  reg.get<ecs::Health>(b)->max == mobs::mobRegistry().get(mobs::MOB_BOSS_HOLLOW).maxHealth,
+              "хозяин зала вдали — как выверен: сила 1");
+        reg.setService<mobs::DangerOrigin>(nullptr);
+    }
+    jobs::gJobs.stop();
+
+    // Урон, яд и опыт — с той же силой; начало пути — точка появления.
+    const std::string ai = readSource("app/src/main/cpp/src/mobs/mob_ai.cpp");
+    check(ai.find("dmg.amount     = damage * power;") != std::string::npos &&
+              ai.find("dmg.poisonDps  = poisonDps * power;") != std::string::npos &&
+              ai.find("p.damage.amount       = def.attackDamage * (tag ? tag->power : 1.f);") != std::string::npos,
+          "удар, яд и стрела твари — с её силой");
+    const std::string xp = readSource("app/src/main/cpp/src/combat/status_effects.cpp");
+    check(xp.find("(f64)def.xpReward * (f64)tag->power") != std::string::npos, "опыт за тварь — с её силой");
+    const std::string ws = readSource("app/src/main/cpp/src/game/world_session.cpp");
+    check(ws.find("dangerOrigin.start = { playerSpawn.x, playerSpawn.z };") != std::string::npos &&
+              ws.find("registry.setService<mobs::DangerOrigin>(&dangerOrigin);") != std::string::npos &&
+              ws.find("registry.setService<mobs::DangerOrigin>(nullptr);") != std::string::npos,
+          "начало пути — точка появления мира, служба сеанса");
+}

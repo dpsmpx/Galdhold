@@ -382,6 +382,32 @@ inline u16 bossForDungeon(u32 siteSeed, bool slice) {
     return (siteSeed & 1u) ? MOB_BOSS_WARDEN : MOB_BOSS_HOLLOW;
 }
 
+/// Сила тварей по месту (LOOP-006, ответ автора 5 ноября 2026): растёт с
+/// удалением от начала пути и в Чёрном лесу. Зависит только от места в
+/// мире — одна при любой графике, нагрузке и дальности (Р23). Числа —
+/// content/mobs.toml, [danger].
+struct DangerCurve {
+    /// До этого удаления от начала пути сила — 1: срез (около восьмисот
+    /// блоков вдоль дороги) выверен как есть.
+    f32 calmRadius = 900.f;
+    /// Прибавка силы за каждые 1000 блоков дальше спокойного круга.
+    f32 perThousand = 0.5f;
+    /// Выше сила от удаления не растёт.
+    f32 maxPower = 2.5f;
+    /// Чёрный лес — множитель поверх удаления.
+    f32 blight = 1.35f;
+};
+
+/// Сила твари: множитель здоровья, урона и опыта. `fromStart` — удаление
+/// места от начала пути по земле, блоки; `blight` — место в Чёрном лесу.
+f32 dangerPower(const DangerCurve& c, f32 fromStart, bool blight);
+
+/// Начало пути мира — служба реестра сеанса (game::WorldSession): от
+/// него считается удаление. Нет службы (проверки, полигон) — сила 1.
+struct DangerOrigin {
+    glm::vec2 start{ 0.f };
+};
+
 /// Виды мобов.
 ///
 /// Что такое каждый вид — скорости, урон, размеры, — описывает файл
@@ -418,6 +444,9 @@ public:
     /// Предел числа архетипов в реестре.
     static constexpr u32 MAX_ARCHETYPES = 16;
 
+    /// Сила тварей по месту ([danger] в content/mobs.toml).
+    const DangerCurve& danger() const { return danger_; }
+
 private:
     MobRegistry();
     static MobRegistry& mutableInstance();
@@ -426,6 +455,7 @@ private:
     Archetype   archetypes_[MAX_ARCHETYPES];
     std::string archetypeKeys_[MAX_ARCHETYPES];
     u8          archetypeCount_ = 1;
+    DangerCurve danger_;
 };
 
 inline const MobRegistry& mobRegistry() { return MobRegistry::instance(); }
