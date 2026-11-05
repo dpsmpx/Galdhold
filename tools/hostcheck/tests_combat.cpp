@@ -268,6 +268,44 @@ void testHollowEncounter() {
               "спавнер ставит привязь каждому хозяину: зал, зал ствола, двор замка");
     }
 
+    // ---- 7. Стрелок за привязью (решение автора 5 ноября 2026) ----
+    //
+    // С привязью игрок вставал в ходу за ней и расстреливал хозяина, а
+    // тот не отвечал. Теперь недосягаемый для него стрелок не наносит
+    // урона: хозяин уходит в середину и восстанавливается.
+    {
+        ecs::Registry reg;
+        const ecs::Entity boss = mobs::spawnMob(mgr, reg, mobs::MOB_BOSS_HOLLOW, mid + glm::vec3(0.f, 0.05f, 0.f));
+        check(boss.valid(), "Владыка поставлен — стрелок из хода");
+        if (boss.valid()) {
+            mobs::BossFight f = bf;
+            f.leash = (f32)world::DUNGEON_HALL_HALF + 2.f;
+            reg.add(boss, f);
+            const glm::vec3 axis = L.gateAlongX ? glm::vec3((f32)L.gateSide, 0.f, 0.f)
+                                                : glm::vec3(0.f, 0.f, (f32)L.gateSide);
+            const ecs::Entity t = makeTarget(reg, mid + axis * 12.f);
+            auto* bh = reg.get<ecs::Health>(boss);
+            bh->current = bh->max * 0.5f;
+            const f32 start = bh->current;
+            f32 farthest = 0.f;
+            for (i32 i = 0; i < 30 * 10; ++i) {
+                // Стрела раз в секунду: урон и «кто ударил».
+                if (i % 30 == 0) {
+                    reg.get<ecs::Health>(boss)->current -= 6.f;
+                    if (auto* se = reg.get<combat::StatusEffects>(boss)) se->lastAttacker = (u32)t;
+                }
+                const sim::ParticipantView pv{ t, reg.get<ecs::Transform>(t)->position };
+                mobs::updateMobs(mgr, nextTick(reg), sim::one(pv), 1.f / 30.f);
+                const glm::vec3 at = reg.get<ecs::Transform>(boss)->position;
+                farthest = std::max(farthest, std::max(std::fabs(at.x - mid.x), std::fabs(at.z - mid.z)));
+            }
+            const f32 end = reg.get<ecs::Health>(boss)->current;
+            std::snprintf(m, sizeof(m), "стрелок в ходу в 12 блоках: здоровье хозяина %.0f → %.0f (стрелы сняли 60), "
+                          "отходил на %.1f", (double)start, (double)end, (double)farthest);
+            check(end > start && farthest <= f.leash + 0.5f, m);
+        }
+    }
+
     // ---- 5. Хозяин пал: лава зала остывает, весть уходит один раз ----
     {
         auto lavaInHall = [&] {
@@ -5037,4 +5075,74 @@ void testDangerByPlace() {
               ws.find("registry.setService<mobs::DangerOrigin>(&dangerOrigin);") != std::string::npos &&
               ws.find("registry.setService<mobs::DangerOrigin>(nullptr);") != std::string::npos,
           "начало пути — точка появления мира, служба сеанса");
+}
+
+// ------------------------------------------------------------
+// Потеря цели (решение автора 5 ноября 2026): тварь, что не видит цель
+// дольше 15 с, её бросает — прежде гналась вслепую, пока не отстанет на
+// полторы дальности тревоги.
+// ------------------------------------------------------------
+void testLoseUnseenTarget() {
+    group("тварь бросает цель, которой не видит дольше 15 секунд");
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+    char m[200];
+    if (!jobs::gJobs.running()) jobs::gJobs.start(2);
+    constexpr u64 SEED = 0xA2C4u;
+    world::ChunkManager world(SEED, 2);
+    bool ready = false;
+    for (int i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
+        world.update({ 8.f, 70.f, 8.f });
+        ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
+        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    check(ready, "мир построен");
+    if (!ready) { jobs::gJobs.stop(); return; }
+    const i32 F = world.generator().surfaceHeight(8, 8) + 6;
+    for (i32 z = -16; z <= 32; ++z)
+        for (i32 x = -16; x <= 32; ++x) {
+            world.setVoxel(x, F - 1, z, world::STONE);
+            for (i32 y = F; y < F + 8; ++y) world.setVoxel(x, y, z, world::AIR);
+        }
+    // Каменная коробка 5 × 5 с целью внутри — глазами её не видно.
+    const glm::ivec3 box{ 20, F, 8 };
+    for (i32 dz = -2; dz <= 2; ++dz)
+        for (i32 dx = -2; dx <= 2; ++dx)
+            for (i32 dy = 0; dy <= 3; ++dy)
+                if (std::abs(dx) == 2 || std::abs(dz) == 2 || dy == 3)
+                    world.setVoxel(box.x + dx, box.y + dy, box.z + dz, world::STONE);
+    ecs::Registry reg;
+    const ecs::Entity t = reg.create();
+    ecs::Transform tt; tt.position = { 4.5f, (f32)F, 8.5f }; reg.add(t, tt);
+    reg.add(t, ecs::Velocity{});
+    ecs::Health th; th.max = 1000.f; th.current = 1000.f; reg.add(t, th);
+    reg.add(t, ecs::PlayerTag{});
+    reg.add(t, combat::StatusEffects{});
+    reg.add(t, combat::Combatant{});
+    const ecs::Entity w = mobs::spawnMob(world, reg, mobs::MOB_WOLF, glm::vec3(-4.5f, (f32)F, 8.5f), 0);
+    check(w.valid(), "волк поставлен");
+    if (!w.valid()) { jobs::gJobs.stop(); return; }
+    auto step = [&](i32 ticks) {
+        for (i32 i = 0; i < ticks; ++i) {
+            const sim::ParticipantView pv{ t, reg.get<ecs::Transform>(t)->position };
+            mobs::updateMobs(world, nextTick(reg), sim::one(pv), 1.f / 30.f);
+        }
+    };
+    auto chasing = [&] {
+        const auto st = reg.get<ecs::AIAgent>(w)->state;
+        return st == ecs::AIAgent::Chase || st == ecs::AIAgent::Attack;
+    };
+    step(30 * 2);
+    const bool hunted = chasing();
+    // Цель скрылась в коробке.
+    reg.get<ecs::Transform>(t)->position = { (f32)box.x + 0.5f, (f32)F, (f32)box.z + 0.5f };
+    step(30 * 10);
+    const bool still = chasing();
+    step(30 * 7);
+    const bool dropped = !chasing();
+    std::snprintf(m, sizeof(m), "волк гнался %d; цель в коробке 10 с — гонится %d; 17 с — бросил %d",
+                  hunted, still, dropped);
+    check(hunted && still && dropped, m);
+    jobs::gJobs.stop();
 }

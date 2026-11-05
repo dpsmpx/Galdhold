@@ -83,6 +83,15 @@ bool hasLOS(world::ChunkManager& world,
 /// съедала пятнадцать миллисекунд из шестнадцати. Мобу, которому не
 /// хватило бюджета, ничего не делается: он идёт по старому пути и
 /// пересчитает его в следующем кадре.
+/// Недосягаемая цель (решение автора 5 ноября 2026): погоня столько
+/// секунд не сокращает расстояние — цель недосягаема; цель не видна
+/// столько секунд — потеряна; отходящий восстанавливает такую долю
+/// здоровья в секунду; луч видимости — не чаще раза в LOS_CHECK_S.
+constexpr f32 UNREACH_STALL_S = 4.f;
+constexpr f32 LOSE_TARGET_S   = 15.f;
+constexpr f32 RECOVER_PER_S   = 0.08f;
+constexpr f32 LOS_CHECK_S     = 0.25f;
+
 static i32 g_pathBudget = 0;
 
 void resetPathBudget(i32 n) { g_pathBudget = n; }
@@ -656,9 +665,23 @@ void updateMobs(world::ChunkManager& world,
                 const ecs::Entity atk = reg.fromId(se->lastAttacker);
                 auto* ahp = reg.get<Health>(atk);
                 auto* atf = reg.get<Transform>(atk);
-                if (ahp && atf && ahp->current > 0.f && atk != e &&
-                    glm::length(atf->position - pos) < aggroRange * 1.6f &&
-                    nearHome(atf->position))
+                const bool alive = ahp && atf && ahp->current > 0.f && atk != e &&
+                    glm::length(atf->position - pos) < aggroRange * 1.6f;
+                // Ударил из-за привязи — недосягаем (решение автора
+                // 5 ноября 2026): лучник отвечает выстрелом (погоня у
+                // привязи стреляет), остальные отходят домой
+                // восстановиться — стоять под стрелами незачем.
+                if (alive && !nearHome(atf->position) && style.role != CombatRole::Archer) {
+                    ai->recovering = true;
+                    if ((agent->state == AIAgent::Idle || agent->state == AIAgent::Patrol) &&
+                        glm::length(pos - ai->homePos) > 2.f) {
+                        agent->state = AIAgent::Patrol;
+                        ai->wanderTarget = ai->homePos;
+                        ai->stateTime = 0.f;
+                        ai->repathCooldown = 0.f;
+                    }
+                }
+                if (alive && (nearHome(atf->position) || style.role == CombatRole::Archer))
                 {
                     ai->target = atk;
                     ai->targetCooldown = 1.5f;
@@ -690,6 +713,49 @@ void updateMobs(world::ChunkManager& world,
             }
         }
         const f32 distToPlayer = glm::length(targetPos - pos);
+
+        // ---- Видит ли цель и не потерял ли её ----
+        //
+        // Луч — дорогой, раз в LOS_CHECK_S. Цель не видна дольше
+        // LOSE_TARGET_S — потеряна: тварь идёт домой, снова заметит —
+        // только глазами (решение автора 5 ноября 2026).
+        if (isHostile && targetEntity.valid() &&
+            (agent->state == AIAgent::Chase || agent->state == AIAgent::Attack)) {
+            ai->losTimer -= dt;
+            if (ai->losTimer <= 0.f) {
+                ai->losTimer = LOS_CHECK_S;
+                ai->seesTarget = hasLOS(world, pos + glm::vec3(0, def.eyeHeight, 0),
+                                        targetPos + glm::vec3(0, 1.f, 0));
+            }
+            ai->unseenTime = ai->seesTarget ? 0.f : ai->unseenTime + dt;
+            if (ai->unseenTime > LOSE_TARGET_S) {
+                agent->state = AIAgent::Patrol;
+                ai->wanderTarget = ai->homePos;
+                ai->stateTime = 0.f;
+                ai->repathCooldown = 0.f;
+                ai->target = ecs::Entity{};
+                ai->targetCooldown = 2.f;
+                ai->unseenTime = 0.f;
+                ai->stallTime = 0.f;
+                ai->bestDist = 1.0e9f;
+            }
+        } else {
+            ai->unseenTime = 0.f;
+            ai->seesTarget = true;
+        }
+        // Отходит восстановиться — лечится, пока не полон и не в бою.
+        if (ai->recovering) {
+            if (agent->state == AIAgent::Chase || agent->state == AIAgent::Attack ||
+                hp->current >= hp->max)
+                ai->recovering = false;
+            else
+                hp->current = std::min(hp->max, hp->current + RECOVER_PER_S * hp->max * dt);
+        }
+        // Сближение считается заново в каждой погоне.
+        if (agent->state != AIAgent::Chase) {
+            ai->stallTime = 0.f;
+            ai->bestDist = 1.0e9f;
+        }
 
         // Встреча с боссом в зале: фаза, отдых тарана, обвал.
         if (bf) tickBossFight(reg, who, e, *ai, def, *bf, *hp, targetEntity, targetPos, dt);
@@ -930,12 +996,44 @@ void updateMobs(world::ChunkManager& world,
                 // возвращается домой. Раньше ролей: архетип работает
                 // поверх роли, и ни отход, ни выстрел привязь не
                 // обходят.
-                if (!nearHome(pos) || !nearHome(targetPos)) {
+                //
+                // Цель за привязью, но на виду, — недосягаема (ниже): не
+                // стоять под уроном. Не видна — домой, как прежде.
+                const bool leashed = nearHome(pos) && !nearHome(targetPos) && ai->seesTarget;
+                if (!leashed && (!nearHome(pos) || !nearHome(targetPos))) {
                     agent->state = AIAgent::Patrol;
                     ai->wanderTarget = ai->homePos;
                     ai->stateTime = 0.f;
                     ai->target = ecs::Entity{};
                     ai->targetCooldown = 2.f;
+                    break;
+                }
+                // Недосягаемая цель (решение автора 5 ноября 2026): за
+                // привязью или погоня UNREACH_STALL_S не сокращает
+                // расстояние (высота, нет пути), а цель на виду. Лучник
+                // стреляет оттуда, где стоит; остальные — домой
+                // восстановиться.
+                if (leashed || (ai->stallTime > UNREACH_STALL_S && ai->seesTarget)) {
+                    ai->stallTime = 0.f;
+                    ai->bestDist = 1.0e9f;
+                    if (style.role == CombatRole::Archer && distToPlayer <= style.keepMax + 4.f) {
+                        vel->linear.x *= std::exp(-8.f * dt);
+                        vel->linear.z *= std::exp(-8.f * dt);
+                        if (auto* fc = reg.get<ecs::Facing>(e)) {
+                            const glm::vec3 to = targetPos - pos;
+                            if (to.x * to.x + to.z * to.z > 1e-4f) fc->moveYaw = std::atan2(to.x, to.z);
+                        }
+                        if (ai->attackCooldown <= 0.f) {
+                            mobShoot(reg, e, def, pos, targetPos);
+                            ai->attackCooldown = style.shotCooldown;
+                        }
+                        break;
+                    }
+                    ai->recovering = true;
+                    agent->state = AIAgent::Patrol;
+                    ai->wanderTarget = ai->homePos;
+                    ai->stateTime = 0.f;
+                    ai->repathCooldown = 0.f;
                     break;
                 }
                 // Загонщик после укуса отскакивает: бежит от цели, пока
@@ -1179,6 +1277,14 @@ void updateMobs(world::ChunkManager& world,
                     break;
                 }
 
+                // Сближается ли погоня: лучшее расстояние за UNREACH_STALL_S
+                // не улучшилось — цель недосягаема (выше).
+                if (distToPlayer < ai->bestDist - 0.5f) {
+                    ai->bestDist = distToPlayer;
+                    ai->stallTime = 0.f;
+                } else {
+                    ai->stallTime += dt;
+                }
                 if (ai->repathCooldown <= 0.f) {
                     repath(world, *ai, pos, targetPos);
                     ai->repathCooldown = REPATH_INTERVAL * 0.6f;

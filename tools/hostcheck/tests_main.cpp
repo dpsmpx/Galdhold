@@ -235,6 +235,7 @@ void testBossesAndDaylightMonsters();
 void testBossStaysAndStaysDead();
 void testHollowEncounter();
 void testDangerByPlace();
+void testLoseUnseenTarget();
 void testBossProfiles();
 void testHollowBell();
 void testStoryItems();
@@ -758,6 +759,7 @@ int main(int argc, char** argv) {
     RUN(testBossStaysAndStaysDead);
     RUN(testHollowEncounter);
     RUN(testDangerByPlace);
+    RUN(testLoseUnseenTarget);
     RUN(testBossProfiles);
     RUN(testHollowBell);
     RUN(testStoryItems);
