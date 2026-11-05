@@ -63,7 +63,10 @@
 #endif
 #endif
 #if defined(VOXEL_TEST_HOOKS) && defined(__GLIBC__)
+#if __GLIBC_PREREQ(2, 33)
 #include <malloc.h>   // mallinfo2: занятая куча — замер развёртки настроек
+#define VOXEL_HEAP_INFO 1
+#endif
 #endif
 #include "world/enchant_altar.h"
 #include "world/gen_layers.h"
@@ -4634,7 +4637,7 @@ struct Engine final : platform::App {
     /// освобождённого (кусков, что аллокатор не вернул системе). Нет
     /// glibc — −1.
     static i64 heapInUse() {
-#if defined(__GLIBC__)
+#if defined(VOXEL_HEAP_INFO)
         const struct mallinfo2 mi = mallinfo2();
         return (i64)(mi.uordblks + mi.hblkhd);
 #else
@@ -4658,7 +4661,7 @@ struct Engine final : platform::App {
             return;
         }
         if (++sweepFrames_ < cfg::SettingsSweep::HOLD_FRAMES) return;
-        // Шаг отстоял: точка замера — память процесса.
+        // Шаг отстоял: точка замера — память (куча и процесс).
         if (sweepSteps_[sweepStep_].checkpoint) {
             // После «всё по верху» мир ещё выгружает дальние чанки и
             // догружает свои: замер в это время ловит обмен, а не утечку
@@ -4702,14 +4705,25 @@ struct Engine final : platform::App {
             const bool byHeap = sweepHeap_.size() == POINTS && sweepHeap_[POINTS - 1] > 0;
             const std::vector<i64>& mem = byHeap ? sweepHeap_ : sweepRss_;
             const char* what = byHeap ? "занятой кучи" : "памяти процесса";
-            bool measured = mem.size() == POINTS;
-            for (usize k = POINTS - 4; measured && k < POINTS; ++k) measured = mem[k] > 0;
+            auto full = [&](const std::vector<i64>& v) {
+                bool ok = v.size() == POINTS;
+                for (usize k = POINTS - 4; ok && k < POINTS; ++k) ok = v[k] > 0;
+                return ok;
+            };
             auto growOf = [&](const std::vector<i64>& v) -> i64 {
                 return (std::min(v[POINTS - 1], v[POINTS - 2]) - std::min(v[POINTS - 3], v[POINTS - 4])) >> 20;
             };
+            const bool measured = full(mem);
             const i64 growMb = measured ? growOf(mem) : 0;
-            const i64 rssMb = sweepRss_.size() == POINTS ? growOf(sweepRss_) : 0;
+            const bool rssMeasured = full(sweepRss_);
+            const i64 rssMb = rssMeasured ? growOf(sweepRss_) : 0;
             const i64 limitMb = 2 * cfg::SettingsSweep::LEAK_MB;
+            // Запасной предел по памяти процесса: куча не видит памяти
+            // устройства (lavapipe берёт её мимо malloc), и картинка цели
+            // рисования, что копится до выхода, прошла бы мимо неё и мимо
+            // слоя проверки. Выше разброса памяти процесса (+36…+50 МБ
+            // без утечки), ниже такой утечки (≈150 МБ за проход).
+            const i64 rssLimitMb = 4 * cfg::SettingsSweep::LEAK_MB;
             // Не измерено — тоже провал: иначе сломанный замер молча
             // выключил бы поиск утечки (проверяющий 24 октября 2026).
             if (!measured)
@@ -4718,10 +4732,14 @@ struct Engine final : platform::App {
                 LOGE("развёртка настроек: ПРОВАЛ — два последних прохода прибавили %lld МБ %s (предел %lld; "
                      "память процесса %+lld МБ)", (long long)growMb, what, (long long)limitMb,
                      (long long)rssMb);
+            else if (byHeap && rssMeasured && rssMb > rssLimitMb)
+                LOGE("развёртка настроек: ПРОВАЛ — два последних прохода прибавили %lld МБ памяти процесса "
+                     "(запасной предел %lld; занятой кучи %+lld МБ) — утечка мимо кучи, память устройства?",
+                     (long long)rssMb, (long long)rssLimitMb, (long long)growMb);
             else
                 LOGI("развёртка настроек: шагов %zu пройдено, два последних прохода прибавили %lld МБ %s "
-                     "(предел %lld; память процесса %+lld МБ)", sweepSteps_.size(), (long long)growMb,
-                     what, (long long)limitMb, (long long)rssMb);
+                     "(предел %lld; память процесса %+lld МБ, запасной предел %lld)", sweepSteps_.size(),
+                     (long long)growMb, what, (long long)limitMb, (long long)rssMb, (long long)rssLimitMb);
             wantQuit = true;
             return;
         }
