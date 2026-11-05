@@ -138,17 +138,37 @@ struct MobAI {
     bool      seesTarget = true;
     /// Отходит восстановиться: лечится, пока не полон и не в бою.
     bool      recovering = false;
-    /// Кто недосягаем по месту (высота, нет пути) и где: пока он в
-    /// RECOVER_MOVED от recoverAt и жив, его не замечают заново и на его
-    /// удары не бросаются — кого бы тварь ни выбрала целью и полна ли
-    /// она. За привязью не запоминается: её держит сама привязь.
-    ecs::Entity unreachable{};
-    glm::vec3 recoverAt{ 0.f };
-    /// Сколько секунд назад ранили: ранит — значит, дотягивается до
-    /// твари, и недосягаемость её касается, даже когда луча нет
-    /// (стрелок на столбе виден снизу не всегда). Память удара
+    /// Кто недосягаем по месту (высота, нет пути) и где. Пока он жив, не
+    /// ушёл от того места на RECOVER_MOVED, не спустился и не подошёл
+    /// на удар, его не замечают заново, не берут добычей и на его удары
+    /// не бросаются — кого бы тварь ни выбрала целью и полна ли она.
+    /// Мест несколько: двое стрелков на двух столбах не гоняют тварь от
+    /// одного к другому. За привязью не запоминается — её держит сама
+    /// привязь.
+    struct Unreachable { ecs::Entity who{}; glm::vec3 at{ 0.f }; };
+    static constexpr u32 UNREACH_SLOTS = 8;
+    Unreachable unreachable[UNREACH_SLOTS]{};
+    u8        unreachNext = 0;
+    bool isUnreachable(ecs::Entity e) const {
+        if (!e.valid()) return false;
+        for (const Unreachable& u : unreachable)
+            if (u.who == e) return true;
+        return false;
+    }
+    void rememberUnreachable(ecs::Entity e, const glm::vec3& at) {
+        if (!e.valid() || isUnreachable(e)) return;
+        for (Unreachable& u : unreachable)
+            if (!u.who.valid()) { u = { e, at }; return; }
+        unreachable[unreachNext] = { e, at };
+        unreachNext = (u8)((unreachNext + 1) % UNREACH_SLOTS);
+    }
+    /// Сколько секунд назад ранил кто-то (combat::StatusEffects::
+    /// hitsBySource; лава и ловушки — не в счёт): ранит — значит,
+    /// дотягивается до твари, и недосягаемость её касается, даже когда
+    /// луча нет (стрелок на столбе виден снизу не всегда). Память удара
     /// (lastAttacker) ведёт погоню LOSE_TARGET_S после него.
     f32       sinceHit  = 1.0e9f;
+    u32       hitsSeen  = 0;
 };
 
 /// Встреча с боссом в его зале (ROADMAP 3.2.10): где зал, что из

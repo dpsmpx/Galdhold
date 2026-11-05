@@ -152,15 +152,19 @@ struct Prey {
     bool valid() const { return e.valid(); }
 };
 
+/// Недосягаемого по месту (MobAI::isUnreachable) добычей не берёт: иначе
+/// стрелок на столбе, что ближе жителя, заслонял бы его собой.
 Prey findPrey(ecs::Registry& reg,
               sim::Participants who,
               const glm::vec3& from,
-              f32 maxDist)
+              f32 maxDist,
+              const MobAI* mind = nullptr)
 {
     Prey best;
     const f32 maxD2 = maxDist * maxDist;
 
     auto consider = [&](ecs::Entity e, const glm::vec3& p) {
+        if (mind && mind->isUnreachable(e)) return;
         const glm::vec3 d = p - from;
         const f32 d2 = glm::dot(d, d);
         if (d2 > maxD2 || d2 >= best.dist * best.dist) return;
@@ -572,21 +576,34 @@ void updateMobs(world::ChunkManager& world,
                        std::fabs(p.z - ((f32)bf->hall.y + 0.5f)) <= bf->leash;
             return arch.leash <= 0.f || glm::length(p - ai->homePos) <= arch.leash;
         };
-        // Недосягаемый по месту (MobAI::unreachable) забыт, когда ушёл с
-        // того места или пал; пока помнится — его не замечают заново и
-        // на его удары не бросаются, кого бы тварь ни выбрала целью.
-        // За привязью — не память: недосягаемость держит сама привязь,
-        // а шагнувшую внутрь цель тварь достаёт сразу.
-        if (ai->unreachable.valid()) {
-            const auto* utf = reg.alive(ai->unreachable) ? reg.get<Transform>(ai->unreachable) : nullptr;
-            const auto* uhp = utf ? reg.get<Health>(ai->unreachable) : nullptr;
-            if (!uhp || uhp->current <= 0.f ||
-                glm::length(utf->position - ai->recoverAt) >= RECOVER_MOVED)
-                ai->unreachable = ecs::Entity{};
+        // Недосягаемый по месту (MobAI::unreachable) забыт, когда пал,
+        // ушёл с того места, спустился или подошёл на удар; пока
+        // помнится — его не замечают заново, не берут добычей и на его
+        // удары не бросаются, кого бы тварь ни выбрала целью. За
+        // привязью — не память: недосягаемость держит сама привязь, а
+        // шагнувшую внутрь цель тварь достаёт сразу.
+        for (MobAI::Unreachable& u : ai->unreachable) {
+            if (!u.who.valid()) continue;
+            const auto* utf = reg.alive(u.who) ? reg.get<Transform>(u.who) : nullptr;
+            const auto* uhp = utf ? reg.get<Health>(u.who) : nullptr;
+            if (!uhp || uhp->current <= 0.f) { u.who = ecs::Entity{}; continue; }
+            glm::vec3 gap = utf->position - tf->position;
+            const f32 rise = gap.y;
+            gap.y = 0.f;
+            if (glm::length(utf->position - u.at) >= RECOVER_MOVED ||
+                utf->position.y < u.at.y - 0.5f ||
+                (std::fabs(rise) < 1.f && glm::length(gap) <= def.attackRange + 0.4f))
+                u.who = ecs::Entity{};
         }
-        auto blockedBy = [&](ecs::Entity who) {
-            return who.valid() && who == ai->unreachable;
-        };
+        auto blockedBy = [&](ecs::Entity who) { return ai->isUnreachable(who); };
+        // Удар с источником (не лава, не ловушка) — отметка; по ней
+        // память удара и «недавно ранил».
+        if (se && se->hitsBySource != ai->hitsSeen) {
+            ai->hitsSeen = se->hitsBySource;
+            ai->sinceHit = 0.f;
+        } else {
+            ai->sinceHit += dt;
+        }
 
         if (hp->invulnTime > 0.f) hp->invulnTime = std::max(0.f, hp->invulnTime - dt);
         if (ai->damageFlash > 0.f) ai->damageFlash = std::max(0.f, ai->damageFlash - dt);
@@ -683,8 +700,7 @@ void updateMobs(world::ChunkManager& world,
             // ранил — потерян, как невидимый (решение автора 5 ноября
             // 2026). Сам lastAttacker остаётся: по нему награда за
             // добивание ядом и весть о павшем хозяине.
-            if (se && se->lastAttacker != 0 &&
-                (se->flashTimer > 0.f || ai->sinceHit <= LOSE_TARGET_S)) {
+            if (se && se->lastAttacker != 0 && ai->sinceHit <= LOSE_TARGET_S) {
                 const ecs::Entity atk = reg.fromId(se->lastAttacker);
                 auto* ahp = reg.get<Health>(atk);
                 auto* atf = reg.get<Transform>(atk);
@@ -695,9 +711,10 @@ void updateMobs(world::ChunkManager& world,
                 // стрелой (погоня у привязи переходит в выстрел),
                 // остальные отходят домой восстановиться — стоять под
                 // стрелами незачем. Недосягаемый по месту — то же, пока
-                // стоит, где стоял. Лучнику нужен и луч: вне боя он проверяется так же,
-                // раз в LOS_CHECK_S, — иначе лучник, потерявший стрелка
-                // из виду, метался бы между погоней и домом.
+                // стоит, где стоял. Лучнику нужен и луч: вне боя он
+                // проверяется так же, раз в LOS_CHECK_S, — иначе лучник,
+                // потерявший стрелка из виду, метался бы между погоней
+                // и домом.
                 const bool beyond = alive && (!nearHome(atf->position) || blockedBy(atk));
                 bool archerReach = false;
                 if (beyond && style.role == CombatRole::Archer &&
@@ -742,12 +759,12 @@ void updateMobs(world::ChunkManager& world,
                         // — нет (иначе «ударил и спрятался» держал бы
                         // погоню вечно).
                         ai->losTimer = 0.f;
-                        if (se->flashTimer > 0.f) ai->unseenTime = 0.f;
+                        if (ai->sinceHit <= 0.f) ai->unseenTime = 0.f;
                     }
                 }
             }
             if (ai->targetCooldown <= 0.f) {
-                const Prey p = findPrey(reg, who, pos, aggroRange * 1.6f);
+                const Prey p = findPrey(reg, who, pos, aggroRange * 1.6f, ai);
                 ai->target = p.valid() ? p.e : ecs::Entity{};
                 ai->targetCooldown = 0.5f;
             }
@@ -799,7 +816,6 @@ void updateMobs(world::ChunkManager& world,
             // считается видимым заранее: его держит лучник (выше).
             ai->unseenTime = 0.f;
         }
-        ai->sinceHit = (se && se->flashTimer > 0.f) ? 0.f : ai->sinceHit + dt;
         // Отходит восстановиться — лечится, пока не полон и не в бою.
         // Целая тварь к столбу не возвращается и так: недосягаемого
         // держит память (blockedBy), а не отход.
@@ -1098,10 +1114,7 @@ void updateMobs(world::ChunkManager& world,
                     }
                     // Недосягаем по месту — запомнить кого и где; за
                     // привязью — нет (выше, у blockedBy).
-                    if (!leashed && targetEntity.valid() && !blockedBy(targetEntity)) {
-                        ai->unreachable = targetEntity;
-                        ai->recoverAt = targetPos;
-                    }
+                    if (!leashed) ai->rememberUnreachable(targetEntity, targetPos);
                     ai->recovering = true;
                     agent->state = AIAgent::Patrol;
                     ai->wanderTarget = ai->homePos;

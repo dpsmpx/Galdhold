@@ -294,7 +294,7 @@ void testHollowEncounter() {
                     reg.get<ecs::Health>(boss)->current -= 6.f;
                     if (auto* se = reg.get<combat::StatusEffects>(boss)) {
                         se->lastAttacker = (u32)t;
-                        se->flashTimer = 0.15f;
+                        ++se->hitsBySource;
                     }
                 }
                 const sim::ParticipantView pv{ t, reg.get<ecs::Transform>(t)->position };
@@ -335,7 +335,7 @@ void testHollowEncounter() {
                     reg.get<ecs::Health>(boss)->current -= 6.f;
                     if (auto* se = reg.get<combat::StatusEffects>(boss)) {
                         se->lastAttacker = (u32)t;
-                        se->flashTimer = 0.15f;
+                        ++se->hitsBySource;
                     }
                 }
                 if (i == 90) reg.get<ecs::Transform>(t)->position = mid + axis * 8.f;
@@ -5208,21 +5208,73 @@ void testLoseUnseenTarget() {
         const ecs::Entity w2 = mobs::spawnMob(world, r2, mobs::MOB_WOLF, glm::vec3(-4.5f, (f32)F, 8.5f), 0);
         bool ok = w2.valid();
         if (ok) {
-            if (auto* se = r2.get<combat::StatusEffects>(w2)) { se->lastAttacker = (u32)t2; se->flashTimer = 0.15f; }
+            if (auto* se = r2.get<combat::StatusEffects>(w2)) { se->lastAttacker = (u32)t2; ++se->hitsBySource; }
             r2.get<ecs::Transform>(t2)->position = { (f32)box.x + 0.5f, (f32)F, (f32)box.z + 0.5f };
             // Погоня начинается на второй-третьей секунде; 15 с без
             // цели на глазах — и запас.
             for (i32 i = 0; i < 30 * 22; ++i) {
                 const sim::ParticipantView pv{ t2, r2.get<ecs::Transform>(t2)->position };
                 mobs::updateMobs(world, nextTick(r2), sim::one(pv), 1.f / 30.f);
-                // Вспышка удара гаснет, как у системы состояний в игре.
-                if (auto* se = r2.get<combat::StatusEffects>(w2))
-                    se->flashTimer = std::max(0.f, se->flashTimer - 1.f / 30.f);
             }
             const auto st = r2.get<ecs::AIAgent>(w2)->state;
             ok = st != ecs::AIAgent::Chase && st != ecs::AIAgent::Attack;
         }
         check(ok, "ударил и спрятался — через 15 с волк цель бросил, память удара её не возвращает");
+        // Ожог без источника (лава, ловушка) даёт вспышку, но память
+        // удара не оживляет (проверяющий PR #225).
+        bool calm = ok;
+        if (ok) {
+            if (auto* se = r2.get<combat::StatusEffects>(w2)) se->flashTimer = 0.15f;
+            for (i32 i = 0; i < 30 * 3; ++i) {
+                const sim::ParticipantView pv{ t2, r2.get<ecs::Transform>(t2)->position };
+                mobs::updateMobs(world, nextTick(r2), sim::one(pv), 1.f / 30.f);
+                if (auto* se = r2.get<combat::StatusEffects>(w2))
+                    se->flashTimer = std::max(0.f, se->flashTimer - 1.f / 30.f);
+                const auto st = r2.get<ecs::AIAgent>(w2)->state;
+                calm &= st != ecs::AIAgent::Chase && st != ecs::AIAgent::Attack;
+            }
+        }
+        check(calm, "ожог без источника после потери цели погоню за ударившим не возвращает");
+    }
+
+    // Память удара — 15 с (решение автора 5 ноября): ударил и спрятался,
+    // а рядом с укрытием стоит другой — волк сперва ищет ударившего,
+    // потом берётся за того, кто на виду.
+    {
+        ecs::Registry r8;
+        auto body = [&](const glm::vec3& at) {
+            const ecs::Entity b = r8.create();
+            ecs::Transform bt; bt.position = at; r8.add(b, bt);
+            r8.add(b, ecs::Velocity{});
+            ecs::Health bh; bh.max = 1000.f; bh.current = 1000.f; r8.add(b, bh);
+            r8.add(b, ecs::PlayerTag{});
+            r8.add(b, combat::StatusEffects{});
+            r8.add(b, combat::Combatant{});
+            return b;
+        };
+        const ecs::Entity hid = body({ (f32)box.x + 0.5f, (f32)F, (f32)box.z + 0.5f });
+        const ecs::Entity seen = body({ 14.5f, (f32)F, 8.5f });
+        const ecs::Entity w8 = mobs::spawnMob(world, r8, mobs::MOB_WOLF, glm::vec3(-4.5f, (f32)F, 8.5f), 0);
+        bool held = false, switched = false;
+        if (w8.valid()) {
+            if (auto* se = r8.get<combat::StatusEffects>(w8)) { se->lastAttacker = (u32)hid; ++se->hitsBySource; }
+            for (i32 i = 0; i < 30 * 28; ++i) {
+                const sim::ParticipantView pv[2] = {
+                    { hid, r8.get<ecs::Transform>(hid)->position },
+                    { seen, r8.get<ecs::Transform>(seen)->position },
+                };
+                mobs::updateMobs(world, nextTick(r8), sim::Participants(pv, 2), 1.f / 30.f);
+                const auto* ai = r8.get<mobs::MobAI>(w8);
+                const auto st = r8.get<ecs::AIAgent>(w8)->state;
+                if (i == 30 * 10) held = ai->target == hid;
+                if (i > 30 * 10 && ai->target == seen &&
+                    (st == ecs::AIAgent::Chase || st == ecs::AIAgent::Attack))
+                    switched = true;
+            }
+        }
+        std::snprintf(m, sizeof(m), "ударил и спрятался, другой на виду: через 10 с волк ищет ударившего %d, "
+                      "потом берётся за другого %d", held, switched);
+        check(w8.valid() && held && switched, m);
     }
 
     // Цель на столбе: волк не стоит под ней — уходит восстановиться и,
@@ -5251,13 +5303,11 @@ void testLoseUnseenTarget() {
                     r3.get<ecs::Health>(w3)->current -= 0.5f;
                     if (auto* se = r3.get<combat::StatusEffects>(w3)) {
                         se->lastAttacker = (u32)t3;
-                        se->flashTimer = 0.15f;
+                        ++se->hitsBySource;
                     }
                 }
                 const sim::ParticipantView pv{ t3, r3.get<ecs::Transform>(t3)->position };
                 mobs::updateMobs(world, nextTick(r3), sim::one(pv), 1.f / 30.f);
-                if (auto* se = r3.get<combat::StatusEffects>(w3))
-                    se->flashTimer = std::max(0.f, se->flashTimer - 1.f / 30.f);
                 rested |= r3.get<mobs::MobAI>(w3)->recovering;
             }
             end = r3.get<ecs::Health>(w3)->current;
@@ -5291,13 +5341,11 @@ void testLoseUnseenTarget() {
                     r4.get<ecs::Health>(w4)->current -= 0.5f;
                     if (auto* se = r4.get<combat::StatusEffects>(w4)) {
                         se->lastAttacker = (u32)t4;
-                        se->flashTimer = 0.15f;
+                        ++se->hitsBySource;
                     }
                 }
                 const sim::ParticipantView pv{ t4, r4.get<ecs::Transform>(t4)->position };
                 mobs::updateMobs(world, nextTick(r4), sim::one(pv), 1.f / 30.f);
-                if (auto* se = r4.get<combat::StatusEffects>(w4))
-                    se->flashTimer = std::max(0.f, se->flashTimer - 1.f / 30.f);
                 const auto st = r4.get<ecs::AIAgent>(w4)->state;
                 if (rested && st == ecs::AIAgent::Chase && last != ecs::AIAgent::Chase) ++again;
                 rested |= r4.get<mobs::MobAI>(w4)->recovering;
@@ -5327,17 +5375,20 @@ void testLoseUnseenTarget() {
             return b;
         };
         const ecs::Entity top = body({ (f32)col.x + 0.5f, (f32)(F + 5), (f32)col.y + 0.5f });
-        const ecs::Entity low = body({ 1.5f, (f32)F, 20.5f });
-        const ecs::Entity w7 = mobs::spawnMob(world, r7, mobs::MOB_WOLF, glm::vec3(4.5f, (f32)F, 20.5f), 0);
+        // Волк у столба: стрелок ему ближе нижнего — и добычей всё равно
+        // не берётся.
+        const ecs::Entity low = body({ 2.5f, (f32)F, 20.5f });
+        const ecs::Entity w7 = mobs::spawnMob(world, r7, mobs::MOB_WOLF, glm::vec3(9.5f, (f32)F, 20.5f), 0);
         bool marked = false, fought = false;
         u32 underTop = 0;
+        i32 markedAt = -1, foughtAt = -1;
         if (w7.valid()) {
             for (i32 i = 0; i < 30 * 24; ++i) {
                 if (i % 45 == 0) {
                     r7.get<ecs::Health>(w7)->current -= 0.5f;
                     if (auto* se = r7.get<combat::StatusEffects>(w7)) {
                         se->lastAttacker = (u32)top;
-                        se->flashTimer = 0.15f;
+                        ++se->hitsBySource;
                     }
                 }
                 const sim::ParticipantView pv[2] = {
@@ -5345,19 +5396,106 @@ void testLoseUnseenTarget() {
                     { low, r7.get<ecs::Transform>(low)->position },
                 };
                 mobs::updateMobs(world, nextTick(r7), sim::Participants(pv, 2), 1.f / 30.f);
-                if (auto* se = r7.get<combat::StatusEffects>(w7))
-                    se->flashTimer = std::max(0.f, se->flashTimer - 1.f / 30.f);
                 const auto* ai = r7.get<mobs::MobAI>(w7);
                 const auto st = r7.get<ecs::AIAgent>(w7)->state;
                 const bool busy = st == ecs::AIAgent::Chase || st == ecs::AIAgent::Attack;
                 if (marked && busy && ai->target == top) ++underTop;
-                if (marked && busy && ai->target == low) fought = true;
-                marked |= ai->unreachable == top;
+                if (marked && busy && ai->target == low && !fought) { fought = true; foughtAt = i; }
+                if (!marked && ai->isUnreachable(top)) { marked = true; markedAt = i; }
             }
         }
+        const f32 delay = fought ? (f32)(foughtAt - markedAt) / 30.f : -1.f;
         std::snprintf(m, sizeof(m), "волк под стрелком и второй внизу: стрелок недосягаем %d, "
-                      "тактов в погоне за ним после — %u, бился с нижним %d", marked, underTop, fought);
-        check(w7.valid() && marked && underTop < 15 && fought, m);
+                      "тактов в погоне за ним после — %u, за нижним через %.1f с", marked, underTop, (double)delay);
+        check(w7.valid() && marked && underTop < 15 && fought && delay <= 2.5f, m);
+    }
+
+    // Двое на двух столбах (проверяющий PR #225): память о
+    // недосягаемых — не одна, и стрелки не гоняют волка от столба к
+    // столбу.
+    {
+        const glm::ivec2 colA{ 12, 20 }, colB{ 4, 13 };
+        for (i32 y = F; y < F + 5; ++y) {
+            world.setVoxel(colA.x, y, colA.y, world::STONE);
+            world.setVoxel(colB.x, y, colB.y, world::STONE);
+        }
+        ecs::Registry r9;
+        auto body = [&](const glm::vec3& at) {
+            const ecs::Entity b = r9.create();
+            ecs::Transform bt; bt.position = at; r9.add(b, bt);
+            r9.add(b, ecs::Velocity{});
+            ecs::Health bh; bh.max = 1000.f; bh.current = 1000.f; r9.add(b, bh);
+            r9.add(b, ecs::PlayerTag{});
+            r9.add(b, combat::StatusEffects{});
+            r9.add(b, combat::Combatant{});
+            return b;
+        };
+        const ecs::Entity pa = body({ (f32)colA.x + 0.5f, (f32)(F + 5), (f32)colA.y + 0.5f });
+        const ecs::Entity pb = body({ (f32)colB.x + 0.5f, (f32)(F + 5), (f32)colB.y + 0.5f });
+        const ecs::Entity w9 = mobs::spawnMob(world, r9, mobs::MOB_WOLF, glm::vec3(4.5f, (f32)F, 20.5f), 0);
+        u32 late = 0;
+        if (w9.valid()) {
+            for (i32 i = 0; i < 30 * 34; ++i) {
+                // По очереди: раз в полторы секунды то один, то другой.
+                if (i % 45 == 0) {
+                    r9.get<ecs::Health>(w9)->current -= 0.5f;
+                    if (auto* se = r9.get<combat::StatusEffects>(w9)) {
+                        se->lastAttacker = (u32)((i / 45) % 2 ? pb : pa);
+                        ++se->hitsBySource;
+                    }
+                }
+                const sim::ParticipantView pv[2] = {
+                    { pa, r9.get<ecs::Transform>(pa)->position },
+                    { pb, r9.get<ecs::Transform>(pb)->position },
+                };
+                mobs::updateMobs(world, nextTick(r9), sim::Participants(pv, 2), 1.f / 30.f);
+                const auto st = r9.get<ecs::AIAgent>(w9)->state;
+                if (i >= 30 * 20 && (st == ecs::AIAgent::Chase || st == ecs::AIAgent::Attack)) ++late;
+            }
+        }
+        std::snprintf(m, sizeof(m), "двое на двух столбах: тактов в погоне после 20-й секунды — %u", late);
+        check(w9.valid() && late < 15, m);
+    }
+
+    // Забыт, кто подошёл на удар или спустился (проверяющий PR #225):
+    // память о недосягаемом не держит того, кто уже досягаем. Столб в
+    // 2 блока волк берёт прыжком — такая цель недосягаемой и не
+    // становится, поэтому память ставится руками.
+    {
+        auto answers = [&](const glm::vec3& wolfAt, const glm::vec3& foeAt, const glm::vec3& memAt) {
+            ecs::Registry r;
+            const ecs::Entity foe = r.create();
+            ecs::Transform ft; ft.position = foeAt; r.add(foe, ft);
+            r.add(foe, ecs::Velocity{});
+            ecs::Health fh; fh.max = 1000.f; fh.current = 1000.f; r.add(foe, fh);
+            r.add(foe, ecs::PlayerTag{});
+            r.add(foe, combat::StatusEffects{});
+            r.add(foe, combat::Combatant{});
+            const ecs::Entity wolf = mobs::spawnMob(world, r, mobs::MOB_WOLF, wolfAt, 0);
+            if (!wolf.valid()) return -1;
+            r.get<mobs::MobAI>(wolf)->rememberUnreachable(foe, memAt);
+            bool fought = false;
+            for (i32 i = 0; i < 30 * 3; ++i) {
+                if (i % 30 == 0)
+                    if (auto* se = r.get<combat::StatusEffects>(wolf)) {
+                        se->lastAttacker = (u32)foe;
+                        ++se->hitsBySource;
+                    }
+                const sim::ParticipantView pv{ foe, r.get<ecs::Transform>(foe)->position };
+                mobs::updateMobs(world, nextTick(r), sim::one(pv), 1.f / 30.f);
+                const auto st = r.get<ecs::AIAgent>(wolf)->state;
+                fought |= st == ecs::AIAgent::Chase || st == ecs::AIAgent::Attack;
+            }
+            return fought ? 1 : 0;
+        };
+        const glm::vec3 w{ 26.5f, (f32)F, 28.5f };
+        const glm::vec3 distant = w + glm::vec3(5.f, 0.f, 0.f);
+        const int held  = answers(w, distant, distant);
+        const int close = answers(w, w + glm::vec3(1.5f, 0.f, 0.f), w + glm::vec3(1.5f, 0.f, 0.f));
+        const int down  = answers(w, distant, distant + glm::vec3(-1.f, 2.f, 0.f));
+        std::snprintf(m, sizeof(m), "недосягаемый на месте — волк не отвечает %d; подошёл на удар — "
+                      "отвечает %d; спустился — отвечает %d", held == 0, close, down);
+        check(held == 0 && close == 1 && down == 1, m);
     }
 
     // Лучник под гнездом на столбе (проверяющий PR #225): стрелка за
@@ -5389,13 +5527,11 @@ void testLoseUnseenTarget() {
                     r5.get<ecs::Health>(s5)->current -= 0.5f;
                     if (auto* se = r5.get<combat::StatusEffects>(s5)) {
                         se->lastAttacker = (u32)t5;
-                        se->flashTimer = 0.15f;
+                        ++se->hitsBySource;
                     }
                 }
                 const sim::ParticipantView pv{ t5, r5.get<ecs::Transform>(t5)->position };
                 mobs::updateMobs(world, nextTick(r5), sim::one(pv), 1.f / 30.f);
-                if (auto* se = r5.get<combat::StatusEffects>(s5))
-                    se->flashTimer = std::max(0.f, se->flashTimer - 1.f / 30.f);
                 shots += r5.get<ecs::AIAgent>(s5)->state == ecs::AIAgent::Attack;
                 rested |= r5.get<mobs::MobAI>(s5)->recovering;
             }
@@ -5436,7 +5572,7 @@ void testLoseUnseenTarget() {
             r6.get<ecs::Health>(s6)->current = r6.get<ecs::Health>(s6)->max * 0.5f;
             if (auto* se = r6.get<combat::StatusEffects>(s6)) {
                 se->lastAttacker = (u32)t6;
-                se->flashTimer = 0.15f;
+                ++se->hitsBySource;
             }
             auto last = r6.get<ecs::AIAgent>(s6)->state;
             for (i32 i = 0; i < 30 * 9; ++i) {
@@ -5445,8 +5581,6 @@ void testLoseUnseenTarget() {
                 if (i == 90) r6.get<ecs::Transform>(t6)->position = at + glm::vec3(12.f, 0.f, 4.f);
                 const sim::ParticipantView pv{ t6, r6.get<ecs::Transform>(t6)->position };
                 mobs::updateMobs(world, nextTick(r6), sim::one(pv), 1.f / 30.f);
-                if (auto* se = r6.get<combat::StatusEffects>(s6))
-                    se->flashTimer = std::max(0.f, se->flashTimer - 1.f / 30.f);
                 const auto st = r6.get<ecs::AIAgent>(s6)->state;
                 if (i < 90) {
                     shot |= countProjectiles(r6) > 0;

@@ -45,6 +45,7 @@ void applyStatuses(StatusEffects& se, const DamageInstance& dmg) {
 
     if (dmg.sourceEntity != 0) {
         se.lastAttacker = dmg.sourceEntity;
+        ++se.hitsBySource;
     }
 
     se.flashTimer = std::max(se.flashTimer, 0.15f);
