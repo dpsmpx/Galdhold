@@ -24,8 +24,12 @@
 //   ./tools/soak/run.sh                 — 20 минут игрового времени
 //   ./tools/soak/run.sh --minutes 5     — короче
 //   ./tools/soak/run.sh --profile sprint — какой сценарий движения
+//   ./tools/soak/run.sh --bench          — стенд цены такта и записи
+//                                           (perf_check.py, PERF-005)
 // ============================================================
 #include "core/job_system.h"
+#include "core/debug_metrics.h"
+#include "debug/game_metrics.h"
 #include "world/block_types.h"
 #include "content/content.h"
 #include "platform/dir_assets.h"
@@ -39,6 +43,9 @@
 #include "items/item_def.h"
 #include "mobs/mob_def.h"
 #include "npc/npc_def.h"
+#include "npc/npc_spawner.h"
+#include "mobs/mob_ai.h"
+#include "mobs/spawner.h"
 #include "player/player.h"
 
 #include <algorithm>
@@ -151,6 +158,120 @@ glm::vec3 positionAt(Profile p, f32 t) {
 
 } // namespace
 
+// ---- Стенд цены такта и записи (аудит AA-готовности, PERF-005) ----
+//
+// Пороги производительности видели только генерацию чанка и меш
+// полигона: правка, вдвое удорожившая такт ИИ или запись мира, проходила
+// зелёной. Здесь — та же сцена каждый раз: участник у начала пути, вокруг
+// жители (30 жителей и 10 стражей) и 60 тварей разных ролей — бой у
+// деревни; мир вокруг построен заранее, затем 600 тактов сеанса подряд
+// (WorldSession::tick) и пятнадцать записей мира (WorldSession::saveTo).
+// Средний такт — вся работа ИИ и мира (ИИ думает не каждый такт, и
+// медиана дорогих тактов не видит), p99 — редкие тяжёлые такты.
+// Время — в мс на этой машине: доли эталона считает perf_check.py.
+int runBench() {
+    constexpr u64 SEED = 0x5EEDULL;
+    constexpr f32 DT = 1.f / 60.f;
+    constexpr int WARM = 120, TICKS = 600, SAVES = 15;
+    constexpr int MOBS = 60, VILLAGERS = 30, GUARDS = 10;
+    jobs::gJobs.start(3);
+    int rc = 0;
+    {
+        game::WorldSession ws;
+        ws.build(SEED, 6);
+        world::ChunkManager& world = *ws.world;
+        save::SaveManager saves;
+        saves.init("build/soak");
+        player::Player hero;
+        hero.init(ws.registry, ws.playerSpawn);
+        // Стенд меряет такт, а не смерть героя: он не падает.
+        if (auto* hp = ws.registry.get<ecs::Health>(hero.entity())) { hp->max = 1.0e6f; hp->current = 1.0e6f; }
+        const glm::vec3 at = ws.playerSpawn;
+        // Мир вокруг — построен: такт меряется без потоковой загрузки.
+        bool ready = false;
+        for (int i = 0; i < 6000 && !ready; ++i) {
+            world.setCameraPosition(at);
+            world.update(at);
+            world.pollMeshesReady();
+            ready = world.pendingJobs() == 0 && world.isReadyAround(at.x, at.z, 48.f);
+            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        if (!ready) { std::printf("стенд такта: мир вокруг не построился\n"); jobs::gJobs.stop(); return 1; }
+        auto ground = [&](f32 x, f32 z) {
+            return glm::vec3(x, (f32)world.generator().surfaceHeight((i32)std::floor(x), (i32)std::floor(z)) + 1.f, z);
+        };
+        constexpr f32 GOLDEN = 2.39996323f;
+        static const u16 KINDS[4] = { mobs::MOB_WOLF, mobs::MOB_SKELETON, mobs::MOB_GOBLIN, mobs::MOB_BOAR };
+        usize placedMobs = 0, placedNpcs = 0;
+        for (int i = 0; i < VILLAGERS + GUARDS; ++i) {
+            const f32 r = 5.f + 15.f * (f32)i / (f32)(VILLAGERS + GUARDS);
+            const glm::vec3 p = ground(at.x + std::cos(GOLDEN * (f32)i) * r, at.z + std::sin(GOLDEN * (f32)i) * r);
+            placedNpcs += npc::spawnNpc(world, ws.registry, i < VILLAGERS ? npc::NPC_VILLAGER : npc::NPC_GUARD,
+                                        p, 0).valid();
+        }
+        for (int i = 0; i < MOBS; ++i) {
+            const f32 r = 18.f + 22.f * (f32)i / (f32)MOBS;
+            const glm::vec3 p = ground(at.x + std::cos(GOLDEN * (f32)i + 1.f) * r,
+                                       at.z + std::sin(GOLDEN * (f32)i + 1.f) * r);
+            placedMobs += mobs::spawnMob(world, ws.registry, KINDS[i % 4], p, 0).valid();
+        }
+        std::vector<game::TickParticipant> who(1);
+        who[0].body = &hero;
+        game::TickReport report;
+        std::vector<double> tickMs;
+        tickMs.reserve(TICKS);
+        usize mobsAt = 0, npcsAt = 0;
+        for (int f = 0; f < WARM + TICKS; ++f) {
+            world.setCameraPosition(at);
+            world.update(at);
+            world.pollMeshesReady();
+            hero.controller.setPosition(at);
+            if (f == WARM) {
+                mobsAt = ws.registry.pool<mobs::MobTag>().size();
+                npcsAt = ws.registry.pool<ecs::NPCTag>().size();
+                // Время по системам — сборщик такта (WorldSession::tick):
+                // одно окно на весь замер.
+                dbg::metrics().setWindow(1.0e9);
+                dbg::metrics().reset(dbg::now());
+            }
+            const auto t0 = Clock::now();
+            ws.tick((u64)f + 1, DT, who, report);
+            const double ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+            if (f >= WARM) tickMs.push_back(ms);
+        }
+        dbg::metrics().snapshotNow(dbg::now());
+        auto perTick = [&](u32 id) {
+            const dbg::Accum& a = dbg::metrics().lastWindow(id);
+            return TICKS > 0 ? a.sum / (double)TICKS : 0.0;
+        };
+        const double mobsMs = perTick(dbg::SimMobsMs), npcsMs = perTick(dbg::SimNpcsMs);
+        std::vector<double> saveMs;
+        const save::SaveSlot slot = saves.slots().slot(0, 0);
+        for (int i = 0; i < SAVES; ++i) {
+            const auto t0 = Clock::now();
+            if (ws.saveTo(saves, slot, hero) != save::SaveStatus::Ok) rc = 1;
+            saveMs.push_back(std::chrono::duration<double, std::milli>(Clock::now() - t0).count());
+        }
+        std::sort(tickMs.begin(), tickMs.end());
+        std::sort(saveMs.begin(), saveMs.end());
+        auto pct = [](const std::vector<double>& v, double p) {
+            return v.empty() ? 0.0 : v[(usize)(p * (double)(v.size() - 1))];
+        };
+        std::printf("стенд такта: поставлено тварей %zu, жителей %zu; на замере тварей %zu, жителей %zu\n",
+                    placedMobs, placedNpcs, mobsAt, npcsAt);
+        double sum = 0.0;
+        for (double v : tickMs) sum += v;
+        std::printf("стенд такта: такт средний %.4f мс p50 %.4f мс p99 %.4f мс; запись p50 %.3f мс%s\n",
+                    tickMs.empty() ? 0.0 : sum / (double)tickMs.size(), pct(tickMs, 0.5),
+                    pct(tickMs, 0.99), pct(saveMs, 0.5), rc ? " (запись с ошибкой)" : "");
+        // По системам — на такт: правка одной системы тонет в такте
+        // целиком (вдвое дороже поиск угрозы у жителя — +25 % такта).
+        std::printf("стенд такта: на такт твари %.4f мс, жители %.4f мс\n", mobsMs, npcsMs);
+    }
+    jobs::gJobs.stop();
+    return rc;
+}
+
 int main(int argc, char** argv) {
     // Содержимое игры — до первого мира; файлы контента — из исходников.
     const platform::DirAssets gameData({ "app/src/main/data" });
@@ -188,8 +309,14 @@ int main(int argc, char** argv) {
         else if (a == "--quiet") quiet = true;
     }
     if (speed <= 0.0) speed = 1.0;
-    {
-    }
+    for (int i = 1; i < argc; ++i)
+        if (std::string(argv[i]) == "--bench") {
+            world::blocks();
+            items::items();
+            mobs::mobRegistry();
+            npc::npcRegistry();
+            return runBench();
+        }
 
     world::blocks();
     items::items();
