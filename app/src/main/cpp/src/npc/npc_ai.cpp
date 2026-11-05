@@ -29,6 +29,7 @@
 #include "../world/cues.h"
 #include <cmath>
 #include <algorithm>
+#include <unordered_map>
 #include <vector>
 
 namespace npc {
@@ -345,8 +346,37 @@ void npcAttack(ecs::Registry& reg, ecs::Entity npc, ecs::Entity target,
     }
 }
 
-/// Есть ли рядом враждебная тварь, от которой безоружному надо бежать.
-ecs::Entity threatNear(ecs::Registry& reg, const glm::vec3& pos, f32 radius) {
+/// Враги по клеткам — на один проход updateNpcs (аудит AA-готовности,
+/// PERF-001): осмотр угроз перебирал все сущности со здоровьем на каждого
+/// жителя до трёх раз за такт — пятая часть такта при двух сотнях тварей.
+/// Ответ — тот же, что у перебора: первый враг в порядке пула здоровья,
+/// с живой проверкой здоровья и места; клетки — по месту на начало прохода
+/// с запасом MARGIN (твари в проходе жителей не ходят). Пул сменился
+/// посреди прохода (кто-то ушёл или пришёл) — перебором, как прежде.
+struct ThreatIndex {
+    static constexpr f32 CELL = 16.f;
+    static constexpr f32 MARGIN = 2.f;
+    struct Entry { u32 idx; ecs::Entity e; };
+    usize builtSize = 0;
+    std::unordered_map<u64, std::vector<Entry>> cells;
+    static u64 key(i32 cx, i32 cz) { return ((u64)(u32)cx << 32) | (u64)(u32)cz; }
+    void build(ecs::Registry& reg) {
+        cells.clear();
+        auto& hp = reg.pool<ecs::Health>();
+        builtSize = hp.size();
+        for (usize i = 0; i < hp.size(); ++i) {
+            const ecs::Entity e = hp.entityAt((u32)i);
+            if (!reg.has<ecs::EnemyTag>(e)) continue;
+            const auto* tf = reg.get<ecs::Transform>(e);
+            if (!tf) continue;
+            cells[key((i32)std::floor(tf->position.x / CELL), (i32)std::floor(tf->position.z / CELL))]
+                .push_back({ (u32)i, e });
+        }
+    }
+};
+ThreatIndex* g_threats = nullptr;
+
+ecs::Entity threatNearScan(ecs::Registry& reg, const glm::vec3& pos, f32 radius) {
     auto& hp = reg.pool<ecs::Health>();
     const f32 r2 = radius * radius;
     for (usize i = 0; i < hp.size(); ++i) {
@@ -360,6 +390,41 @@ ecs::Entity threatNear(ecs::Registry& reg, const glm::vec3& pos, f32 radius) {
         if (glm::dot(d, d) < r2) return e;
     }
     return {};
+}
+
+/// Есть ли рядом враждебная тварь, от которой безоружному надо бежать.
+ecs::Entity threatNear(ecs::Registry& reg, const glm::vec3& pos, f32 radius) {
+    auto& hp = reg.pool<ecs::Health>();
+    if (!g_threats || g_threats->builtSize != hp.size()) return threatNearScan(reg, pos, radius);
+    const f32 r2 = radius * radius;
+    const f32 reach = radius + ThreatIndex::MARGIN;
+    const i32 x0 = (i32)std::floor((pos.x - reach) / ThreatIndex::CELL);
+    const i32 x1 = (i32)std::floor((pos.x + reach) / ThreatIndex::CELL);
+    const i32 z0 = (i32)std::floor((pos.z - reach) / ThreatIndex::CELL);
+    const i32 z1 = (i32)std::floor((pos.z + reach) / ThreatIndex::CELL);
+    u32 best = ~0u;
+    ecs::Entity bestE{};
+    for (i32 cz = z0; cz <= z1; ++cz)
+        for (i32 cx = x0; cx <= x1; ++cx) {
+            const auto it = g_threats->cells.find(ThreatIndex::key(cx, cz));
+            if (it == g_threats->cells.end()) continue;
+            for (const ThreatIndex::Entry& en : it->second) {
+                if (en.idx >= best) continue;
+                // Пул не тот, что при постройке (ушедший заменён
+                // последним), — перебором.
+                if (hp.entityAt(en.idx) != en.e) return threatNearScan(reg, pos, radius);
+                auto* h = reg.get<ecs::Health>(en.e);
+                auto* tf = reg.get<ecs::Transform>(en.e);
+                if (!h || !tf || h->current <= 0.f) continue;
+                glm::vec3 d = tf->position - pos;
+                d.y = 0.f;
+                if (glm::dot(d, d) < r2) {
+                    best = en.idx;
+                    bestE = en.e;
+                }
+            }
+        }
+    return bestE;
 }
 
 /// Защитник берёт участника `by` целью на время тревоги (NPC-008).
@@ -580,6 +645,11 @@ void updateNpcs(world::ChunkManager& world,
     // очередь до них доходит: бой заказывает путь каждые полсекунды,
     // прогулка — раз в две.
     g_npcPathBudget = 2;
+    // Враги по клеткам — на весь проход (ThreatIndex).
+    ThreatIndex threats;
+    threats.build(reg);
+    g_threats = &threats;
+    struct Unset { ~Unset() { g_threats = nullptr; } } unsetThreats;
     // Поселения — служба реестра (её кладёт спавнер жителей): приказы
     // на работу и склад, куда сдают сделанное.
     settlement::Settlements* settlements = reg.service<settlement::Settlements>();
