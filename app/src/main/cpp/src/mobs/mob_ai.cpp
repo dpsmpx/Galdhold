@@ -544,7 +544,15 @@ void updateMobs(world::ChunkManager& world,
         // Защитник места (leash) замечает и гонит только тех, кто у его
         // места: иначе у края привязи он метался бы — домой, снова в
         // погоню — и тратил общий бюджет поиска пути.
+        //
+        // Хозяин зала держится места встречи (COMBAT-005): прежде он
+        // уходил за игроком в коридор и стоял там, где его потерял, — бой
+        // с колоннами, обвалом и лавой переезжал из зала в ход.
+        BossFight* bf = def.isBoss ? reg.get<BossFight>(e) : nullptr;
         auto nearHome = [&](const glm::vec3& p) {
+            if (bf && bf->leash > 0.f)
+                return std::fabs(p.x - ((f32)bf->hall.x + 0.5f)) <= bf->leash &&
+                       std::fabs(p.z - ((f32)bf->hall.y + 0.5f)) <= bf->leash;
             return arch.leash <= 0.f || glm::length(p - ai->homePos) <= arch.leash;
         };
 
@@ -679,7 +687,6 @@ void updateMobs(world::ChunkManager& world,
         const f32 distToPlayer = glm::length(targetPos - pos);
 
         // Встреча с боссом в зале: фаза, отдых тарана, обвал.
-        BossFight* bf = def.isBoss ? reg.get<BossFight>(e) : nullptr;
         if (bf) tickBossFight(reg, who, e, *ai, def, *bf, *hp, targetEntity, targetPos, dt);
         // Спящий хозяин зала (профиль sleep) встаёт на шум: подошли
         // ближе wakeRange или ударили. До тех пор — как оглушённый:
@@ -804,6 +811,15 @@ void updateMobs(world::ChunkManager& world,
                 // Порог, угол и радиус — три броска одного ключа:
                 // тварь, такт.
                 const u64 key = sim::entityKey(reg, content::RAND_MOB_IDLE, e);
+                // Хозяин зала вне места встречи (отогнан тараном, потерял
+                // цель за дверью) — домой, а не стоять в коридоре.
+                if (bf && !nearHome(pos)) {
+                    agent->state = AIAgent::Patrol;
+                    ai->stateTime = 0.f;
+                    ai->wanderTarget = ai->homePos;
+                    ai->repathCooldown = 0.f;
+                    break;
+                }
                 // В засаде не бродят: стоят, пока добыча не подойдёт.
                 // Хозяин зала стережёт середину (профиль wait) или
                 // обходит колонны по кругу (prowl).

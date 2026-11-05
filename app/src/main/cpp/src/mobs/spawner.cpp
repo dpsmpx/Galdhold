@@ -445,9 +445,16 @@ void Spawner::updateBosses(world::ChunkManager& world, ecs::Registry& reg,
         // Зал подземелья под землёй — из раскладки (world::dungeonLayout):
         // босс знает свои колонны.
         const bool laidOut = site.exists;
-        if (!site.exists)
-            site = world::treeDungeonAt(cx, cz, worldSeed, &world.generator());
+        // Место встречи — от середины: пол зала, зал ствола, двор замка;
+        // и два блока запаса, чтобы край не дёргал хозяина туда-обратно.
+        constexpr f32 LEASH_SPARE = 2.f;
+        f32 leash = (f32)world::DUNGEON_HALL_HALF + LEASH_SPARE;
         if (!site.exists) {
+            site = world::treeDungeonAt(cx, cz, worldSeed, &world.generator());
+            leash = (f32)world::ChunkManager::TREE_HALL_REACH + LEASH_SPARE;
+        }
+        if (!site.exists) {
+            leash = (f32)world::CASTLE_HALF + LEASH_SPARE;
             const world::CastleSite castle =
                 world::castleAt(cx, cz, worldSeed, &world.generator());
             if (castle.exists) {
@@ -478,6 +485,7 @@ void Spawner::updateBosses(world::ChunkManager& world, ecs::Registry& reg,
             bf.floorY   = site.center.y;
             bf.siteSeed = site.seed;
             bf.layout   = laidOut;
+            bf.leash    = leash;
             // Профиль встречи — по ключу места и беде ближней деревни.
             const u8 wrath = wrathAt(bf.hall);
             applyBossProfile(bf, content::encounterIdentity(worldSeed, key), wrath);

@@ -230,6 +230,44 @@ void testHollowEncounter() {
         }
     }
 
+    // ---- 6. Хозяин держится зала (COMBAT-005) ----
+    //
+    // Прежде он шёл за отступившим игроком по ходу и стоял там, где его
+    // потерял: бой с колоннами, обвалом и лавой переезжал в коридор.
+    {
+        ecs::Registry reg;
+        const ecs::Entity boss = mobs::spawnMob(mgr, reg, mobs::MOB_BOSS_HOLLOW, mid + glm::vec3(0.f, 0.05f, 0.f));
+        check(boss.valid(), "Владыка поставлен в зале — привязь к залу");
+        if (boss.valid()) {
+            mobs::BossFight f = bf;
+            f.leash = (f32)world::DUNGEON_HALL_HALF + 2.f;
+            reg.add(boss, f);
+            const glm::vec3 axis = L.gateAlongX ? glm::vec3((f32)L.gateSide, 0.f, 0.f)
+                                                : glm::vec3(0.f, 0.f, (f32)L.gateSide);
+            const ecs::Entity t = makeTarget(reg, mid + axis * 4.f);
+            f32 farthest = 0.f;
+            for (i32 i = 0; i < 30 * 20; ++i) {
+                // Две секунды бой в зале, потом цель отступила в ход.
+                if (i == 60) reg.get<ecs::Transform>(t)->position = mid + axis * 16.f;
+                const sim::ParticipantView pv{ t, reg.get<ecs::Transform>(t)->position };
+                mobs::updateMobs(mgr, nextTick(reg), sim::one(pv), 1.f / 30.f);
+                const glm::vec3 at = reg.get<ecs::Transform>(boss)->position;
+                farthest = std::max(farthest, std::max(std::fabs(at.x - mid.x), std::fabs(at.z - mid.z)));
+            }
+            const glm::vec3 at = reg.get<ecs::Transform>(boss)->position;
+            const f32 last = std::max(std::fabs(at.x - mid.x), std::fabs(at.z - mid.z));
+            std::snprintf(m, sizeof(m), "цель в ходу в 16 блоках: хозяин отходил на %.1f (привязь %.0f), "
+                          "через 20 с — %.1f от середины", (double)farthest, (double)f.leash, (double)last);
+            check(farthest <= f.leash + 0.5f && last <= (f32)world::DUNGEON_HALL_HALF + 0.5f, m);
+        }
+        const std::string sp = readSource("app/src/main/cpp/src/mobs/spawner.cpp");
+        check(sp.find("f32 leash = (f32)world::DUNGEON_HALL_HALF + LEASH_SPARE;") != std::string::npos &&
+                  sp.find("leash = (f32)world::ChunkManager::TREE_HALL_REACH + LEASH_SPARE;") != std::string::npos &&
+                  sp.find("leash = (f32)world::CASTLE_HALF + LEASH_SPARE;") != std::string::npos &&
+                  sp.find("bf.leash    = leash;") != std::string::npos,
+              "спавнер ставит привязь каждому хозяину: зал, зал ствола, двор замка");
+    }
+
     // ---- 5. Хозяин пал: лава зала остывает, весть уходит один раз ----
     {
         auto lavaInHall = [&] {
