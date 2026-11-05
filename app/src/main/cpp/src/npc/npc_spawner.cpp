@@ -239,6 +239,12 @@ ecs::Entity spawnMigrant(world::ChunkManager& world, ecs::Registry& reg,
 
 } // namespace
 
+void NpcSpawner::prefetchAround(const world::ChunkManager& world, sim::Participants who,
+                                u64 worldSeed) {
+    settlements_.prefetch(world.generator(),
+                          sim::cellsAround(who, (f32)SUPER_BLOCKS, ASK_RING + 1), worldSeed);
+}
+
 void NpcSpawner::update(world::ChunkManager& world,
                         ecs::Registry& reg,
                         sim::Participants who,
@@ -382,6 +388,10 @@ void NpcSpawner::update(world::ChunkManager& world,
                 if (const NpcTag* t = tags.get(tags.entityAt((u32)i)); t && t->persistKey)
                     present.insert(t->persistKey);
         }
+        // Регионы на кольцо дальше заготавливаются заранее в рабочих
+        // потоках (Settlements::prefetch): постройка региона на главном
+        // потоке шла рывком кадра при входе в новые места (SIM-001).
+        prefetchAround(world, who, worldSeed);
         for (const glm::ivec2 cell : sim::cellsAround(who, (f32)SUPER_BLOCKS, ASK_RING)) {
             const i32 sx = cell.x;
             const i32 sz = cell.y;

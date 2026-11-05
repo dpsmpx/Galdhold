@@ -1850,6 +1850,78 @@ void testSettlementsAreIndependent() {
 // построенных сверх окрестности, а ушедшее и вернувшееся поселение —
 // то же, что у того, кто никуда не уходил.
 // ------------------------------------------------------------
+// Заготовка регионов в рабочих потоках (SIM-001): постройка региона на
+// главном потоке шла рывком кадра при входе в новые места (около 90 мс на
+// хосте). База из заготовки — та же, что построенная на месте, и вопрос
+// берёт её, а не строит заново; без воркеров заготовки нет.
+void testSettlementPrefetch() {
+    group("поселения: заготовка региона в рабочих потоках — то же, что постройка на месте");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    constexpr u64 SEED = 0x71A6E;
+    world::TerrainGenerator gen(SEED);
+    std::vector<std::pair<i32, i32>> home;
+    for (i32 sz = -2; sz <= 2; ++sz)
+        for (i32 sx = -2; sx <= 2; ++sx)
+            if (world::villageAt(sx, sz, SEED, &gen).exists) home.push_back({ sx, sz });
+    check(home.size() >= 2, "в начальном регионе есть деревни");
+    if (home.size() < 2) return;
+
+    // Без воркеров — ничего не заготавливается.
+    const bool hadJobs = jobs::gJobs.running();
+    if (hadJobs) jobs::gJobs.stop();
+    {
+        settlement::Settlements idle;
+        idle.prefetch(gen, { glm::ivec2(0, 0) }, SEED);
+        idle.at(gen, home[0].first, home[0].second, SEED);
+        check(!idle.prefetchReady(0, 0) && idle.preparedUsed() == 0, "без воркеров заготовки нет, регион строится на месте");
+    }
+
+    jobs::gJobs.start(2);
+    settlement::Settlements pre, plain;
+    pre.prefetch(gen, { glm::ivec2(0, 0) }, SEED);
+    bool ready = false;
+    for (int i = 0; i < 2000 * SLOW_BUILD && !ready; ++i) {
+        ready = pre.prefetchReady(0, 0);
+        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    check(ready, "заготовка региона дошла");
+    bool same = ready;
+    for (const auto& [sx, sz] : home) {
+        const settlement::Settlement* a = pre.at(gen, sx, sz, SEED);
+        const settlement::Settlement* b = plain.at(gen, sx, sz, SEED);
+        same = same && a && b && sameSettlement(*a, *b) && a->residents.size() == b->residents.size();
+        for (usize i = 0; same && i < a->residents.size(); ++i)
+            same = a->residents[i].key == b->residents[i].key &&
+                   a->residents[i].home == b->residents[i].home &&
+                   a->residents[i].house == b->residents[i].house;
+    }
+    char m[160];
+    std::snprintf(m, sizeof(m), "деревень %zu: из заготовки — те же, что построенные на месте; регионов из заготовки %u",
+                  home.size(), pre.preparedUsed());
+    check(same && pre.preparedUsed() == 1 && plain.preparedUsed() == 0, m);
+
+    // Планировщик не чистит очередь при stop(): задача, взятая после
+    // следующего start(), — уже без поселений и без рельефа. Отменённая,
+    // она их не трогает (под ASan полного прогона это видно).
+    {
+        auto gone = std::make_unique<world::TerrainGenerator>(SEED + 1);
+        auto st = std::make_unique<settlement::Settlements>();
+        st->prefetch(*gone, { glm::ivec2(40, 40), glm::ivec2(-40, 40) }, SEED + 1);
+        jobs::gJobs.stop();
+        st.reset();
+        gone.reset();
+        jobs::gJobs.start(2);
+        for (int i = 0; i < 40; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        check(true, "заготовка, пережившая поселения и рельеф, их не трогает");
+    }
+    jobs::gJobs.stop();
+    if (hadJobs) jobs::gJobs.start(2);
+}
+
 void testSettlementsForgetFar() {
     group("поселения: дальние забываются, вернувшиеся — те же");
 

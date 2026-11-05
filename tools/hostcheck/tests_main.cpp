@@ -195,6 +195,7 @@ void testSettlementState();
 void testSettlementTime();
 void testSettlementEvents();
 void testSettlementsAreIndependent();
+void testSettlementPrefetch();
 void testSettlementsForgetFar();
 void testRegionsLiveTogether();
 void testRegionRoads();
@@ -719,6 +720,7 @@ int main(int argc, char** argv) {
     RUN(testSettlementTime);
     RUN(testSettlementEvents);
     RUN(testSettlementsAreIndependent);
+    RUN(testSettlementPrefetch);
     RUN(testSettlementsForgetFar);
     RUN(testRegionsLiveTogether);
     RUN(testRegionRoads);

@@ -82,6 +82,14 @@ u32 WorldSession::build(u64 seed, i32 viewDistance, usize memoryBudget) {
     dangerOrigin.start = { playerSpawn.x, playerSpawn.z };
     registry.setService<mobs::DangerOrigin>(&dangerOrigin);
 
+    // Поселения у точки появления — заготовка в рабочих потоках, пока
+    // строится мир (SIM-001): первый вопрос жителей не строит их регион
+    // на главном потоке.
+    if (npcSpawner) {
+        const sim::ParticipantView at{ ecs::Entity{}, playerSpawn };
+        npcSpawner->prefetchAround(*world, sim::one(at), seed);
+    }
+
     // Погода у мира своя и догоняется сразу.
     weather.init(seed);
     weather.snap(world->generator(), playerSpawn, dayCycle.worldSeconds());

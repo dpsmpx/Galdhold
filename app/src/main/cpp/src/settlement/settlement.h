@@ -28,6 +28,7 @@
 #include "../world/region.h"
 #include <glm/glm.hpp>
 #include <map>
+#include <memory>
 #include <set>
 #include <unordered_set>
 #include <utility>
@@ -549,6 +550,28 @@ struct Deviation {
 /// Поселения, которые мир уже видел: база + время + вмешательства.
 class Settlements {
 public:
+    Settlements();
+    /// Ждёт заготовок регионов в рабочих потоках (prefetch): они читают
+    /// рельеф мира, а мир уходит после поселений (game::WorldSession).
+    ~Settlements();
+    Settlements(const Settlements&) = delete;
+    Settlements& operator=(const Settlements&) = delete;
+
+    /// Заготовить базы регионов вокруг `cells` заранее — в рабочих
+    /// потоках (jobs::gJobs), пока к ним не спросили: постройка региона
+    /// — до двадцати пяти выборок рельефа под деревни — на главном
+    /// потоке шла рывком кадра при входе в новые места (аудит
+    /// AA-готовности, SIM-001; около 90 мс на хосте). База — чистая
+    /// функция клетки и мира: готовая заготовка и постройка на месте
+    /// дают одно и то же, не успела — at() строит, как прежде. Без
+    /// воркеров — ничего.
+    void prefetch(const world::TerrainGenerator& terrain,
+                  const std::vector<glm::ivec2>& cells, u64 worldSeed);
+    /// Заготовка региона клетки готова — для проверок.
+    bool prefetchReady(i32 sx, i32 sz) const;
+    /// Сколько регионов построено из заготовок — для проверок.
+    u32 preparedUsed() const { return preparedUsed_; }
+
     /// Поселение супер-чанка, прожитое до текущего времени (setTime);
     /// nullptr — деревни там нет. При первом вопросе строится весь его
     /// регион — база каждого поселения, сохранённое ложится поверх, — и
@@ -789,6 +812,12 @@ private:
     void buildRegion(const world::TerrainGenerator& terrain, RegionId region, u64 worldSeed);
     /// Догнать регион до now_.
     void advanceRegion(RegionId region);
+
+    /// Заготовки регионов в рабочих потоках (prefetch); устройство — в
+    /// settlement.cpp.
+    struct Prefetch;
+    std::unique_ptr<Prefetch> prefetch_;
+    u32 preparedUsed_ = 0;
 
     std::map<SettlementId, Settlement> built_;
     /// Кто кого ударил в эти сутки — для штрафа раз на жителя

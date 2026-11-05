@@ -23,7 +23,10 @@ STRICT_FP_BEGIN
 #include "../world/flora.h"
 #include "../world/interiors.h"
 #include "../world/terrain.h"
+#include "../core/job_system.h"
 #include <algorithm>
+#include <atomic>
+#include <thread>
 #include <cmath>
 #include <cstddef>
 #include <map>
@@ -1768,9 +1771,107 @@ Settlement* Settlements::at(const world::TerrainGenerator& terrain, i32 sx, i32 
     return &it->second;
 }
 
+// ---- Заготовка регионов в рабочих потоках (SIM-001) ----
+//
+// Задача держит свою заготовку сама (shared_ptr): планировщик не чистит
+// очередь при stop(), и задача, взятая после следующего start(), не
+// должна встретить освобождённое. Отменённая до начала — рельефа не
+// трогает; начатую деструктор дожидается (она коротка).
+struct Settlements::Prefetch {
+    enum : int { QUEUED = 0, RUNNING = 1, DONE = 2, CANCELLED = 3 };
+    struct Region {
+        const world::TerrainGenerator* terrain = nullptr;
+        u64 seed = 0;
+        RegionId region = 0;
+        /// Базы деревень региона — только у тех клеток, где деревня есть.
+        std::vector<std::pair<SettlementId, Settlement>> out;
+        std::atomic<int> state{ QUEUED };
+    };
+    std::map<RegionId, std::shared_ptr<Region>> regions;
+
+    static bool ready(const Region& r) { return r.state.load(std::memory_order_acquire) == DONE; }
+
+    static void job(void* p) {
+        auto* box = static_cast<std::shared_ptr<Region>*>(p);
+        Region& r = **box;
+        int queued = QUEUED;
+        if (r.state.compare_exchange_strong(queued, RUNNING, std::memory_order_acq_rel)) {
+            const i32 x0 = regionFirstCell(settlementX(r.region));
+            const i32 z0 = regionFirstCell(settlementZ(r.region));
+            for (i32 sz = z0; sz < z0 + REGION_CELLS; ++sz)
+                for (i32 sx = x0; sx < x0 + REGION_CELLS; ++sx) {
+                    Settlement s;
+                    if (baseline(*r.terrain, sx, sz, r.seed, s))
+                        r.out.emplace_back(settlementId(sx, sz), std::move(s));
+                }
+            r.state.store(DONE, std::memory_order_release);
+        }
+        delete box;
+    }
+};
+
+Settlements::Settlements() = default;
+
+Settlements::~Settlements() {
+    if (!prefetch_) return;
+    // Не начатые — отменить: они не тронут рельефа. Начатые — дождаться:
+    // они читают рельеф мира, а мир уходит после поселений.
+    for (auto& [id, r] : prefetch_->regions) {
+        int queued = Prefetch::QUEUED;
+        r->state.compare_exchange_strong(queued, Prefetch::CANCELLED, std::memory_order_acq_rel);
+    }
+    for (auto& [id, r] : prefetch_->regions)
+        while (r->state.load(std::memory_order_acquire) == Prefetch::RUNNING) std::this_thread::yield();
+}
+
+void Settlements::prefetch(const world::TerrainGenerator& terrain,
+                           const std::vector<glm::ivec2>& cells, u64 worldSeed) {
+    if (!jobs::gJobs.running()) return;
+    if (!prefetch_) prefetch_ = std::make_unique<Prefetch>();
+    // Готовые заготовки построенных регионов и тех, что вышли из кольца,
+    // — прочь: иначе на долгой прогулке они копились бы.
+    std::set<RegionId> wanted;
+    for (const glm::ivec2 c : cells) wanted.insert(regionOf(settlementId(c.x, c.y)));
+    for (auto it = prefetch_->regions.begin(); it != prefetch_->regions.end();) {
+        if (Prefetch::ready(*it->second) && (regions_.count(it->first) || !wanted.count(it->first)))
+            it = prefetch_->regions.erase(it);
+        else
+            ++it;
+    }
+    for (const RegionId region : wanted) {
+        if (regions_.count(region) || prefetch_->regions.count(region)) continue;
+        auto r = std::make_shared<Prefetch::Region>();
+        r->terrain = &terrain;
+        r->seed = worldSeed;
+        r->region = region;
+        prefetch_->regions.emplace(region, r);
+        jobs::gJobs.submit(&Prefetch::job, new std::shared_ptr<Prefetch::Region>(std::move(r)));
+    }
+}
+
+bool Settlements::prefetchReady(i32 sx, i32 sz) const {
+    if (!prefetch_) return false;
+    auto it = prefetch_->regions.find(regionOf(settlementId(sx, sz)));
+    return it != prefetch_->regions.end() && Prefetch::ready(*it->second);
+}
+
 void Settlements::buildRegion(const world::TerrainGenerator& terrain, RegionId region,
                               u64 worldSeed)
 {
+    // Заготовка готова — базы из неё; не готова — строим здесь, как
+    // прежде (она дойдёт и уйдёт при следующей уборке в prefetch).
+    std::vector<std::pair<SettlementId, Settlement>> ready;
+    bool prepared = false;
+    if (prefetch_) {
+        auto it = prefetch_->regions.find(region);
+        if (it != prefetch_->regions.end() && Prefetch::ready(*it->second) &&
+            it->second->terrain == &terrain && it->second->seed == worldSeed) {
+            ready = std::move(it->second->out);
+            prepared = true;
+            ++preparedUsed_;
+            prefetch_->regions.erase(it);
+        }
+    }
     const i32 x0 = regionFirstCell(settlementX(region));
     const i32 z0 = regionFirstCell(settlementZ(region));
     for (i32 sz = z0; sz < z0 + REGION_CELLS; ++sz)
@@ -1778,7 +1879,14 @@ void Settlements::buildRegion(const world::TerrainGenerator& terrain, RegionId r
             const SettlementId id = settlementId(sx, sz);
             if (built_.count(id)) continue;
             Settlement s;
-            if (!baseline(terrain, sx, sz, worldSeed, s)) continue;
+            if (prepared) {
+                auto r = std::find_if(ready.begin(), ready.end(),
+                                      [id](const auto& p) { return p.first == id; });
+                if (r == ready.end()) continue;
+                s = std::move(r->second);
+            } else if (!baseline(terrain, sx, sz, worldSeed, s)) {
+                continue;
+            }
             if (auto p = pending_.find(id); p != pending_.end()) {
                 restore(s, p->second);
                 pending_.erase(p);
