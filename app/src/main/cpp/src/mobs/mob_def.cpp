@@ -364,9 +364,31 @@ bool MobRegistry::load(const platform::Assets& assets, data::Errors& err) {
         }
     }
 
+    // Сила по месту (LOOP-006). Пределы — чтобы опечатка в файле не
+    // сделала тварей бессмертными или беззубыми (CONTENT-001).
+    if (root.has("danger")) {
+        data::Table t = root.table("danger", err);
+        if (t.valid()) {
+            DangerCurve c;
+            c.calmRadius  = t.number("calm_radius", c.calmRadius, err);
+            c.perThousand = t.number("per_thousand", c.perThousand, err);
+            c.maxPower    = t.number("max_power", c.maxPower, err);
+            c.blight      = t.number("blight", c.blight, err);
+            if (!(c.calmRadius >= 0.f && c.calmRadius <= 10000.f))
+                t.fail(err, "calm_radius", "0–10000 блоков");
+            if (!(c.perThousand >= 0.f && c.perThousand <= 4.f))
+                t.fail(err, "per_thousand", "0–4");
+            if (!(c.maxPower >= 1.f && c.maxPower <= 10.f))
+                t.fail(err, "max_power", "1–10");
+            if (!(c.blight >= 1.f && c.blight <= 4.f))
+                t.fail(err, "blight", "1–4");
+            mutableInstance().danger_ = c;
+        }
+    }
+
     bool described[MOB_COUNT] = {};
     for (const std::string& k : root.keys()) {
-        if (k == "archetypes") continue;
+        if (k == "archetypes" || k == "danger") continue;
         u16 id = MOB_NONE;
         for (u16 i = 1; i < MOB_COUNT; ++i)
             if (k == KEYS[i]) { id = i; break; }
@@ -389,6 +411,13 @@ bool MobRegistry::load(const platform::Assets& assets, data::Errors& err) {
     LOGI("MobRegistry: из %s — %d видов%s", doc.name().c_str(), (int)MOB_COUNT - 1,
          ok ? "" : ", с ошибками");
     return ok;
+}
+
+f32 dangerPower(const DangerCurve& c, f32 fromStart, bool blight) {
+    // NaN и минус — «у начала пути».
+    const f32 beyond = fromStart > c.calmRadius ? fromStart - c.calmRadius : 0.f;
+    const f32 byDistance = std::min(1.f + c.perThousand * beyond / 1000.f, c.maxPower);
+    return byDistance * (blight ? c.blight : 1.f);
 }
 
 u16 mobByKey(std::string_view key) {

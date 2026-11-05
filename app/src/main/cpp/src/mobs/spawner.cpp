@@ -218,7 +218,17 @@ ecs::Entity spawnMob(world::ChunkManager& world,
     // оснастки вида, где она выведена из длины ног.
     reg.add(e, ecs::Gait{ 0.f, rigFor(mobId).strideLength });
     reg.add(e, ecs::Locomotion{});
-    reg.add(e, ecs::Health{ def.maxHealth, def.maxHealth, 0.f, 0.f });
+    // Сила по месту (LOOP-006): от удаления от начала пути и Чёрного
+    // леса, одна при любых настройках (Р23). У мирных и хозяев залов —
+    // 1: их встреча выверена. Нет начала пути (проверки) — 1.
+    f32 power = 1.f;
+    if (def.hostile && !def.isBoss)
+        if (const DangerOrigin* origin = reg.service<DangerOrigin>())
+            power = dangerPower(mobRegistry().danger(),
+                                glm::length(glm::vec2(at.x, at.z) - origin->start),
+                                world.generator().biomeAt((i32)std::floor(at.x),
+                                                          (i32)std::floor(at.z)) == world::Blight);
+    reg.add(e, ecs::Health{ def.maxHealth * power, def.maxHealth * power, 0.f, 0.f });
     reg.add(e, ecs::Collider{
         glm::vec3(def.bodyRadius, def.bodyHeight * 0.5f, def.bodyRadius)
     });
@@ -227,7 +237,9 @@ ecs::Entity spawnMob(world::ChunkManager& world,
     });
     if (def.hostile) reg.add(e, ecs::EnemyTag{});
     reg.add(e, ecs::AIAgent{});
-    reg.add(e, MobTag{ mobId, pickArchetype(def, identity) });
+    MobTag tag{ mobId, pickArchetype(def, identity) };
+    tag.power = power;
+    reg.add(e, tag);
 
     MobAI ai;
     ai.homePos = at;
@@ -445,9 +457,16 @@ void Spawner::updateBosses(world::ChunkManager& world, ecs::Registry& reg,
         // Зал подземелья под землёй — из раскладки (world::dungeonLayout):
         // босс знает свои колонны.
         const bool laidOut = site.exists;
-        if (!site.exists)
-            site = world::treeDungeonAt(cx, cz, worldSeed, &world.generator());
+        // Место встречи — от середины: пол зала, зал ствола, двор замка;
+        // и два блока запаса, чтобы край не дёргал хозяина туда-обратно.
+        constexpr f32 LEASH_SPARE = 2.f;
+        f32 leash = (f32)world::DUNGEON_HALL_HALF + LEASH_SPARE;
         if (!site.exists) {
+            site = world::treeDungeonAt(cx, cz, worldSeed, &world.generator());
+            leash = (f32)world::ChunkManager::TREE_HALL_REACH + LEASH_SPARE;
+        }
+        if (!site.exists) {
+            leash = (f32)world::CASTLE_HALF + LEASH_SPARE;
             const world::CastleSite castle =
                 world::castleAt(cx, cz, worldSeed, &world.generator());
             if (castle.exists) {
@@ -478,8 +497,9 @@ void Spawner::updateBosses(world::ChunkManager& world, ecs::Registry& reg,
             bf.floorY   = site.center.y;
             bf.siteSeed = site.seed;
             bf.layout   = laidOut;
+            bf.leash    = leash;
             // Профиль встречи — по ключу места и беде ближней деревни.
-            const u8 wrath = wrathAt_ ? wrathAt_(bf.hall) : 0;
+            const u8 wrath = wrathAt(bf.hall);
             applyBossProfile(bf, content::encounterIdentity(worldSeed, key), wrath);
             reg.add(boss, bf);
             bossAlive_[key] = boss;
@@ -852,7 +872,16 @@ void Spawner::raiseBossHelpers(world::ChunkManager& world, ecs::Registry& reg, u
                 continue;
             const glm::vec3 pos{ (f32)x + 0.5f, (f32)y, (f32)z + 0.5f };
             const u64 who64 = sim::mix64(key ^ ((u64)(k + 1) << 52));
-            if (spawnMob(world, reg, bf->helperMob, pos, content::creatureIdentity(worldSeed, who64)).valid()) {
+            if (const ecs::Entity h = spawnMob(world, reg, bf->helperMob, pos,
+                                               content::creatureIdentity(worldSeed, who64));
+                h.valid()) {
+                // Помощники — часть встречи, а встреча выверена: сила 1,
+                // как у хозяина, где бы ни стоял зал (LOOP-006).
+                if (auto* t = reg.get<MobTag>(h)) t->power = 1.f;
+                if (auto* hh = reg.get<ecs::Health>(h)) {
+                    const f32 full = mobRegistry().get(bf->helperMob).maxHealth;
+                    *hh = ecs::Health{ full, full, 0.f, 0.f };
+                }
                 world::burst(reg, world::blockBreakBurstOf({ x, y, z }, world::GRAVEL));
                 ++raised;
                 ++mobCount_;

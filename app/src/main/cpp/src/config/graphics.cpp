@@ -57,7 +57,7 @@ const char* const DETAIL_KEYS[]  = { "low", "high", "full" };
 /// детальности (Full), обрыв подлеска вдали, грубые растения в карте
 /// теней, потолок дальности (до предела устройства по мини-замеру), и
 /// включает всё лучшее: MSAA 4x, тени High. Чего не трогает: воду
-/// (живая вода — только тяжёлая нагрузка, DECISIONS.md, история 13
+/// (живая вода — только тяжёлая нагрузка, DECISIONS_HISTORY.md 13
 /// октября) и радиус жизни мира (симуляция, Р23).
 struct LevelValues {
     i32               renderScale;
@@ -428,6 +428,19 @@ FramePacing framePacing(bool vsync, f32 refreshHz, u32 fpsLimit) {
         if (p.hintHz > cap) p.hintHz = cap;
     }
     return p;
+}
+
+u32 thermalFpsCap(f32 headroom, u32 current) {
+    // Неизвестен (NaN, минус) — предела нет.
+    if (!(headroom >= 0.f)) return 0;
+    u32 want = headroom >= THERMAL_HOT ? THERMAL_HOT_FPS
+             : headroom >= THERMAL_WARM ? THERMAL_WARM_FPS : 0;
+    if (current == THERMAL_HOT_FPS && want != THERMAL_HOT_FPS &&
+        headroom >= THERMAL_HOT - THERMAL_COOL_GAP)
+        want = THERMAL_HOT_FPS;
+    else if (current != 0 && want == 0 && headroom >= THERMAL_WARM - THERMAL_COOL_GAP)
+        want = THERMAL_WARM_FPS;
+    return want;
 }
 
 bool vsyncLowersGraphics(const FramePacing& before, const FramePacing& after,

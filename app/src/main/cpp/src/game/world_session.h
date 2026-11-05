@@ -25,6 +25,7 @@
 #include "../combat/spatial_hash.h"
 #include "../ecs/registry.h"
 #include "../items/item_pickup.h"
+#include "../mobs/mob_def.h"
 #include "../player/player.h"
 #include "../player/player_command.h"
 #include "../player/screen_action.h"
@@ -200,6 +201,9 @@ public:
     /// мира: лежит сервисом реестра, полевой колодец из него берёт
     /// каждый участник (Player::noticeWell).
     world::StartMarker                     startMarker;
+    /// Начало пути для силы тварей по месту (mobs::DangerOrigin, LOOP-006):
+    /// точка появления; лежит сервисом реестра.
+    mobs::DangerOrigin                     dangerOrigin;
     /// Как игрок назвал этот мир: метаданные слота и имя выгруженного
     /// файла.
     char                                   worldName[world::WORLD_NAME_CAP] = {};

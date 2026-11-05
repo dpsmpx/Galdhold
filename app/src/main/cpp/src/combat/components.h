@@ -112,6 +112,10 @@ struct StatusEffects {
     /// Phase 9: последний, кто нанёс урон — для награды XP
     /// при смерти от DoT (burn/poison).
     u32 lastAttacker = 0;
+    /// Сколько получено ударов, у которых есть кто ударил: вспышку дают
+    /// и лава с ловушками, а память удара твари (mobs::updateMobs) от
+    /// них оживать не должна.
+    u32 hitsBySource = 0;
 
     bool stunned()   const { return stunTime > 0.f; }
     /// Оглушить на `seconds` — единственный путь оглушения: только цель,

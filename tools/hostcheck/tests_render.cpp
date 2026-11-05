@@ -1801,7 +1801,7 @@ void testFrameGpuBreakdown() {
         }
         // Сам путь wantQuit обязан копировать журнал — иначе автовыход
         // отнимает у замера его результат.
-        const usize term = mainSrc.find("void leaveWindow()");
+        const usize term = mainSrc.find("void leaveWindow(bool deferSave");
         check(term != NONE, "уход из игры собран в leaveWindow");
         if (term != NONE) {
             const std::string tw = mainSrc.substr(term, 3000);
@@ -6964,7 +6964,7 @@ void testDeviceLossIsHandled() {
               body.find("onWindowInit();") != std::string::npos &&
               body.find("Start_DeviceLost") != std::string::npos,
           "восстановление — мир в слот, всё заново; MAX_DEVICE_LOSSES-я — слова игроку");
-    check(m.find("if (!vk.deviceLost()) renderWorldPreview();") != std::string::npos,
+    check(m.find("if (preview && !vk.deviceLost()) renderWorldPreview();") != std::string::npos,
           "на потерянном устройстве превью мира не снимается");
 
     // Крюк проверки (--lose-device-at) — только в сборке без окна для
@@ -7012,7 +7012,7 @@ void testSecondCopySaysSo() {
 void testLogClipboardOnlyOnPhone() {
     group("журнал: в буфер обмена при уходе — только на телефоне");
     const std::string m = readSource("app/src/main/cpp/src/main.cpp");
-    const usize at = m.find("void leaveWindow() {");
+    const usize at = m.find("void leaveWindow(bool deferSave = false) {");
     const std::string body = at != std::string::npos ? m.substr(at, 3200) : "";
     const usize copy = body.find("platform::copyFileToClipboard(services_, crash::logPath())");
     const usize guard = body.find("crash::enabled() && !services_.desktop()");

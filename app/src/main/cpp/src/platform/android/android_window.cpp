@@ -20,11 +20,17 @@ namespace {
 std::atomic<i32> gSafeLeft{0}, gSafeTop{0}, gSafeRight{0}, gSafeBottom{0};
 /// Частота экрана, Гц; 0 — Java ещё не прислала.
 std::atomic<f32> gRefreshHz{0.f};
+/// Запас по теплу (PERF-011); меньше нуля — Java не прислала.
+std::atomic<f32> gThermalHeadroom{-1.f};
 
 } // namespace
 
 f32 AndroidWindow::refreshRate() const {
     return gRefreshHz.load(std::memory_order_relaxed);
+}
+
+f32 AndroidWindow::thermalHeadroom() const {
+    return gThermalHeadroom.load(std::memory_order_relaxed);
 }
 
 SafeArea AndroidWindow::safeArea() const {
@@ -92,4 +98,13 @@ Java_voxel_engine_EngineActivity_nativeSafeInsets(JNIEnv*, jclass,
 extern "C" JNIEXPORT void JNICALL
 Java_voxel_engine_EngineActivity_nativeScreenRefresh(JNIEnv*, jclass, jfloat hz) {
     platform::gRefreshHz.store(hz > 0.f ? (f32)hz : 0.f, std::memory_order_relaxed);
+}
+
+/// Запас по теплу от активности движка (EngineActivity.nativeThermalHeadroom,
+/// Android 11+, раз в 10 с): по нему игра заранее опускает предел кадров
+/// (config::thermalFpsCap, PERF-011). NaN и минус — «неизвестен».
+extern "C" JNIEXPORT void JNICALL
+Java_voxel_engine_EngineActivity_nativeThermalHeadroom(JNIEnv*, jclass, jfloat headroom) {
+    platform::gThermalHeadroom.store(headroom >= 0.f ? (f32)headroom : -1.f,
+                                     std::memory_order_relaxed);
 }

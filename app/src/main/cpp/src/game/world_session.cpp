@@ -50,6 +50,7 @@ WorldSession::~WorldSession() {
     // раньше реестра.
     registry.setService<world::FireField>(nullptr);
     registry.setService<world::StartMarker>(nullptr);
+    registry.setService<mobs::DangerOrigin>(nullptr);
     registry.setService<mobs::Spawner>(nullptr);
     registry.setService<settlement::Settlements>(nullptr);
 }
@@ -78,6 +79,8 @@ u32 WorldSession::build(u64 seed, i32 viewDistance, usize memoryBudget) {
     for (const world::MarkerBlock& b : startMarker.blocks)
         worldDelta.recordBlock(b.x, b.y, b.z, b.block, b.was);
     registry.setService<world::StartMarker>(&startMarker);
+    dangerOrigin.start = { playerSpawn.x, playerSpawn.z };
+    registry.setService<mobs::DangerOrigin>(&dangerOrigin);
 
     // Погода у мира своя и догоняется сразу.
     weather.init(seed);
@@ -262,9 +265,39 @@ void WorldSession::tick(u64 tick, f32 dt, std::vector<TickParticipant>& who, Tic
     tickAround(dt, who, out);
 }
 
+namespace {
+
+bool finiteAt(const glm::vec3& v) {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
+
+/// Тело вне мира — на поверхность по генератору. NaN проходил мимо
+/// проверок высоты (сравнения с NaN ложны), а (i32)floor(NaN) —
+/// неопределённое поведение: игрок навсегда «исчезал», и то же NaN
+/// уходило в сохранение. У NaN место — последнее конечное (или начало
+/// мира). Сущность — вместе с контроллером: её место читает запись
+/// (покрытие 2 ноября 2026, TEST-004).
+void rescueToSurface(world::ChunkManager& w, player::Player& p, glm::vec3 pos) {
+    const bool finite = finiteAt(pos);
+    if (!finite) pos = p.haveFinitePos ? p.lastFinitePos : glm::vec3(0.f);
+    const i32 surf = w.generator().surfaceHeight((i32)std::floor(pos.x), (i32)std::floor(pos.z));
+    const glm::vec3 rescued{ pos.x, (f32)surf + 1.5f, pos.z };
+    LOGW("Игрок вне мира (%s) — возвращён на поверхность y=%.1f",
+         finite ? "за высотой мира" : "место не число", (double)rescued.y);
+    p.placeAt(rescued);
+}
+
+} // namespace
+
 void WorldSession::stepBody(player::Player& p, const player::PlayerCommand& c, f32 dt,
                             ParticipantReport& rep, std::vector<Cue>& cues) {
     spatialHash.ensureFresh(registry);
+
+    // NaN в месте ещё до физики (из записи или прошлого такта): по нему
+    // не узнать, построен ли чанк, — (i32)floor(NaN) — неопределённое
+    // поведение, и тело ждало бы землю без конца. Сначала — на место.
+    if (!finiteAt(p.controller.state().position))
+        rescueToSurface(*world, p, p.controller.state().position);
 
     // Пока чанк под участником не сгенерирован, мир о нём ничего не
     // знает: всё вокруг считается камнем, и столкновения вытолкнут его
@@ -293,26 +326,9 @@ void WorldSession::stepBody(player::Player& p, const player::PlayerCommand& c, f
         // нулевой отметки мир отвечает камнем, — но сохранения, сделанные
         // до этой починки, хранят игрока далеко внизу, да и любая будущая
         // щель в столкновениях не должна означать падение без возврата.
-        glm::vec3 pos = p.controller.state().position;
-        // NaN проходил мимо обеих проверок высоты (сравнения с NaN ложны),
-        // а (i32)floor(NaN) — неопределённое поведение: игрок навсегда
-        // «исчезал», и то же NaN уходило в сохранение.
-        const bool finite = std::isfinite(pos.x) && std::isfinite(pos.y) &&
-                            std::isfinite(pos.z);
-        if (!finite) {
-            pos = p.haveFinitePos ? p.lastFinitePos : glm::vec3(0.f, -1.f, 0.f);
-            pos.y = -1.f;                // пусть спасёт ветка ниже
-        }
-        if (!finite || pos.y < 0.f || pos.y > (f32)world::CHUNK_SIZE_Y + 16.f) {
-            const i32 surf = world->generator().surfaceHeight(
-                (i32)std::floor(pos.x), (i32)std::floor(pos.z));
-            const glm::vec3 rescued{ pos.x, (f32)surf + 1.5f, pos.z };
-            LOGW("Игрок вне мира (y=%.1f) — возвращён на поверхность y=%.1f",
-                 (double)pos.y, (double)rescued.y);
-            // И сущность — тоже: её место читает запись, и сохранение до
-            // следующего такта несло бы NaN или место под миром
-            // (покрытие 2 ноября 2026, TEST-004).
-            p.placeAt(rescued);
+        const glm::vec3 pos = p.controller.state().position;
+        if (!finiteAt(pos) || pos.y < 0.f || pos.y > (f32)world::CHUNK_SIZE_Y + 16.f) {
+            rescueToSurface(*world, p, pos);
         } else {
             p.lastFinitePos = pos;
             p.haveFinitePos = true;

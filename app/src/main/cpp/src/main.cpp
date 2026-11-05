@@ -62,6 +62,12 @@
 #include "platform/sdl/sdl_platform.h"
 #endif
 #endif
+#if defined(VOXEL_TEST_HOOKS) && defined(__GLIBC__)
+#if __GLIBC_PREREQ(2, 33)
+#include <malloc.h>   // mallinfo2: занятая куча — замер развёртки настроек
+#define VOXEL_HEAP_INFO 1
+#endif
+#endif
 #include "world/enchant_altar.h"
 #include "world/gen_layers.h"
 #include "world/day_cycle.h"
@@ -273,6 +279,9 @@ struct Engine final : platform::App {
     /// синхронизации после этого — действие игрока.
     bool                                   pacingKnown_ = false;
     f32                                    pacingRefreshHz_ = -1.f;
+    /// Предел кадров по запасу тепла (cfg::thermalFpsCap, PERF-011); 0 —
+    /// нет.
+    u32                                    thermalCap_ = 0;
     /// Часы такта симуляции (DECISIONS Р7): физика, ИИ, бой и мир
     /// идут ровными тактами, кадр — как получится.
     core::FixedStep                        simClock_;
@@ -614,9 +623,11 @@ struct Engine final : platform::App {
     /// цель — бюджет кадра автонастройки и динамического разрешения.
     void applyFrameRate() {
         pacingRefreshHz_ = window_.refreshRate();
+        // Предел игрока и предел по теплу — действует меньший.
+        u32 limit = cfg::settingsConst().graphics.fpsLimit;
+        if (thermalCap_ && (limit == 0 || thermalCap_ < limit)) limit = thermalCap_;
         const cfg::FramePacing p = cfg::framePacing(cfg::settingsConst().graphics.vsync,
-                                                    pacingRefreshHz_,
-                                                    cfg::settingsConst().graphics.fpsLimit);
+                                                    pacingRefreshHz_, limit);
         if (p.vsync != pacing_.vsync || p.capFps != pacing_.capFps ||
             p.targetFps != pacing_.targetFps)
             LOGI("Кадры: синхронизация %s, экран %.0f Гц%s — цель %.0f кадров%s",
@@ -658,6 +669,9 @@ struct Engine final : platform::App {
 
     /// APP_CMD_INIT_WINDOW: окно появилось (платформа уже взяла его).
     void onWindowInit() override {
+        // Окно вернулось раньше, чем мир записан, — сначала записать: так
+        // запись — того мгновения, когда окно ушло.
+        finishLeave();
         // Окно вернулось после сворачивания — на то же устройство, в ту
         // же игру. Не вышло — разбираем прежнее и строим всё заново.
         if (suspended_) {
@@ -873,6 +887,15 @@ struct Engine final : platform::App {
             // было вовсе, — и файлы перебирались по кругу: игрок
             // клал мир в единственную известную игре папку и жал
             // кнопку, пока не попадётся нужный.
+            //
+            // Прошлый выбор ещё не разобран: файл выбран и копируется
+            // (из облака — долго, копия не в потоке интерфейса,
+            // PLAT-003), а игра уже на переднем плане. Новый запрос
+            // перебил бы его — прошлый файл лёг бы в слот нового.
+            if (importInto.requested && services_.filePickerPending()) {
+                ui->notify(cfg::T(cfg::StrKey::Notif_ImportBusy), ui::theme::NoticeKind::Info);
+                return;
+            }
             importInto = { p, s, true };
             if (services_.openFilePicker()) return;
             importInto.requested = false;
@@ -1497,21 +1520,49 @@ struct Engine final : platform::App {
     // того же кадра. Полная разборка — shutdownAll — только при выходе
     // и если вернуть окно на прежнее устройство не вышло.
 
+    /// Мир в свой слот и его превью — при уходе из игры.
+    void saveOnLeave(bool preview = true) {
+        LOGI("Сохранение мира при выходе...");
+        saveWorld();
+        // Мир выгружается — самое время снять его превью: после
+        // этого места мира в памяти уже не будет. Превью рисуется в свою
+        // картинку, окно ему не нужно. На потерянном устройстве снимать
+        // нечем.
+        if (preview && !vk.deviceLost()) renderWorldPreview();
+    }
+
+    /// Запись мира, отложенная из обработчиков потери фокуса и
+    /// сворачивания (PLAT-003): поток интерфейса Android ждёт, пока
+    /// поток игры разберёт APP_CMD_TERM_WINDOW (и паузу, которая идёт
+    /// за потерей фокуса), и запись большого мира с превью держала бы
+    /// его секундами — «Приложение не отвечает». Окно отпускается сразу,
+    /// а мир пишет следующий проход цикла (frame), или раньше — шаг,
+    /// которому нужен прежний мир (возвращение окна, полная разборка).
+    enum class Leave : u8 { None, Save, SaveAndPreview };
+    Leave leavePending_ = Leave::None;
+    void finishLeave() {
+        const Leave l = leavePending_;
+        if (l == Leave::None) return;
+        leavePending_ = Leave::None;
+        saveOnLeave(l == Leave::SaveAndPreview);
+    }
+
     /// Уход из игры — общее у сворачивания и выхода: мир в свой слот,
-    /// превью, настройки, журнал в буфер обмена.
-    void leaveWindow() {
+    /// превью, настройки, журнал в буфер обмена. `deferSave` — мир и
+    /// превью потом (finishLeave), остальное — сейчас.
+    void leaveWindow(bool deferSave = false) {
         const bool inGame = initialized && player && session_->world &&
                             !(ui && ui->atMainMenu);
         if (inGame) {
             // Только из игры. В главном меню мир уже сохранён —
             // выходом в меню, — или в нём вовсе не играли: свежий мир
             // первого запуска записывать незачем.
-            LOGI("Сохранение мира при выходе...");
-            saveWorld();
-            // Мир выгружается — самое время снять его превью: после
-            // этого места мира в памяти уже не будет. На потерянном
-            // устройстве снимать нечем.
-            if (!vk.deviceLost()) renderWorldPreview();
+            if (deferSave) {
+                leavePending_ = Leave::SaveAndPreview;
+            } else {
+                leavePending_ = Leave::None;   // пишется сейчас
+                saveOnLeave();
+            }
         }
         // Окно вернётся — вернуться туда же, где были (это нужно полной
         // сборке: при возвращении на то же устройство экран и так тот же).
@@ -1557,7 +1608,8 @@ struct Engine final : platform::App {
             }
             return;
         }
-        leaveWindow();
+        // Мир и превью — после обработчика (finishLeave), окно — сразу.
+        leaveWindow(/*deferSave=*/true);
         // Окна больше нет — рисовать нельзя, чем бы ни был фокус.
         initialized = false;
         updateRunning();
@@ -1597,6 +1649,7 @@ struct Engine final : platform::App {
     /// вернуть на прежнее устройство.
     void shutdownAll() {
         if (initialized) leaveWindow();
+        finishLeave();
         if (!initialized && !suspended_ && boot_ == Boot::Off) return;
         suspended_ = false;
         // Банк звуков может ещё синтезироваться в фоне — его не ждём:
@@ -3949,9 +4002,11 @@ struct Engine final : platform::App {
         if (!gained) {
             // Только из игры: в главном меню мир уже сохранён выходом в
             // меню или в нём вовсе не играли — и свежий мир первого
-            // запуска не должен занимать слот.
-            if (initialized && player && session_->world && !(ui && ui->atMainMenu))
-                saveWorld();
+            // запуска не должен занимать слот. Пишет следующий проход
+            // цикла, а не обработчик (PLAT-003, finishLeave).
+            if (initialized && player && session_->world && !(ui && ui->atMainMenu) &&
+                leavePending_ == Leave::None)
+                leavePending_ = Leave::Save;
         }
         hasFocus = gained;
         // Alt+Tab уводит окно раньше, чем Alt отпущен: отпускания оно уже
@@ -4410,7 +4465,7 @@ struct Engine final : platform::App {
     /// Во время запуска — кадры экрана загрузки, с фокусом или без:
     /// загрузка не ждёт, пока игрок вернётся к окну.
     bool wantsFrames() const override {
-        return boot_ != Boot::Off || (running && initialized);
+        return leavePending_ != Leave::None || boot_ != Boot::Off || (running && initialized);
     }
     bool wantsQuit() const override { return wantQuit; }
 
@@ -4577,6 +4632,22 @@ struct Engine final : platform::App {
     std::vector<cfg::SettingsSweep::Step> sweepSteps_;
     u32 sweepStep_ = 0, sweepFrames_ = 0;
     std::vector<i64> sweepRss_;
+    std::vector<i64> sweepHeap_;
+    /// Занятая куча, байты: в отличие от памяти процесса не держит
+    /// освобождённого (кусков, что аллокатор не вернул системе). Нет
+    /// glibc — −1.
+    static i64 heapInUse() {
+#if defined(VOXEL_HEAP_INFO)
+        const struct mallinfo2 mi = mallinfo2();
+        return (i64)(mi.uordblks + mi.hblkhd);
+#else
+        return -1;
+#endif
+    }
+    /// Точка замера ждёт, пока мир не встанет: кадров подряд без работ
+    /// подгрузки и с тем же числом чанков.
+    u32 sweepCalm_ = 0;
+    usize sweepChunks_ = 0;
 
     void settingsSweepTick() {
         if (!settingsSweep || settingsSweepDone || !ui) return;
@@ -4590,29 +4661,85 @@ struct Engine final : platform::App {
             return;
         }
         if (++sweepFrames_ < cfg::SettingsSweep::HOLD_FRAMES) return;
-        // Шаг отстоял: точка замера — память процесса.
+        // Шаг отстоял: точка замера — память (куча и процесс).
         if (sweepSteps_[sweepStep_].checkpoint) {
+            // После «всё по верху» мир ещё выгружает дальние чанки и
+            // догружает свои: замер в это время ловит обмен, а не утечку
+            // (VAL-001: проход прибавлял от −22 до +36 МБ без утечки).
+            // Ждать, пока подгрузка не встанет, но не дольше предела.
+            usize chunks = 0;
+            if (session_ && session_->world) {
+                chunks = session_->world->loadedChunks();
+                const bool calm = session_->world->pendingJobs() == 0 && chunks == sweepChunks_;
+                sweepChunks_ = chunks;
+                sweepCalm_ = calm ? sweepCalm_ + 1 : 0;
+                if (sweepCalm_ < cfg::SettingsSweep::CALM_FRAMES &&
+                    sweepFrames_ < cfg::SettingsSweep::HOLD_FRAMES + cfg::SettingsSweep::CALM_MAX_FRAMES)
+                    return;
+            }
             platform::MemoryInfo mi;
             platform::readOsMemory(mi);
             sweepRss_.push_back(mi.rssBytes);
-            LOGI("развёртка настроек: %s — память процесса %lld МБ", sweepSteps_[sweepStep_].name.c_str(),
-                 (long long)(mi.rssBytes >> 20));
+            const i64 heap = heapInUse();
+            sweepHeap_.push_back(heap);
+            const i64 voxels = session_ && session_->world ? (i64)session_->world->residentBytes() : 0;
+            LOGI("развёртка настроек: %s — память процесса %lld МБ, куча занята %lld МБ, воксели мира "
+                 "%lld МБ (чанков %zu, мир вставал %u кадров%s)",
+                 sweepSteps_[sweepStep_].name.c_str(), (long long)(mi.rssBytes >> 20),
+                 (long long)(heap >> 20), (long long)(voxels >> 20), chunks,
+                 sweepFrames_ - cfg::SettingsSweep::HOLD_FRAMES,
+                 sweepCalm_ >= cfg::SettingsSweep::CALM_FRAMES ? "" : ", не встал");
+            sweepCalm_ = 0;
+            sweepChunks_ = 0;
         }
         if (++sweepStep_ >= sweepSteps_.size()) {
             settingsSweepDone = true;
-            const bool measured = sweepRss_.size() == 3 && sweepRss_[1] > 0 && sweepRss_[2] > 0;
-            const i64 growMb = measured ? (sweepRss_[2] - sweepRss_[1]) >> 20 : 0;
+            // Утечка — рост занятой кучи: меньшее из двух последних
+            // замеров над меньшим из двух до них (к ним куча на полке).
+            // Один замер скачет на ±30 МБ и без утечки, а утечка поднимает
+            // все следующие (VAL-001). Память процесса держит и то, что
+            // аллокатор и драйвер не вернули системе, — она в журнале, но
+            // не мера; нет glibc — мера она: другого нет.
+            constexpr usize POINTS = cfg::SettingsSweep::PASSES + 1;
+            static_assert(POINTS >= 5, "сравнение — по два замера после прогрева");
+            const bool byHeap = sweepHeap_.size() == POINTS && sweepHeap_[POINTS - 1] > 0;
+            const std::vector<i64>& mem = byHeap ? sweepHeap_ : sweepRss_;
+            const char* what = byHeap ? "занятой кучи" : "памяти процесса";
+            auto full = [&](const std::vector<i64>& v) {
+                bool ok = v.size() == POINTS;
+                for (usize k = POINTS - 4; ok && k < POINTS; ++k) ok = v[k] > 0;
+                return ok;
+            };
+            auto growOf = [&](const std::vector<i64>& v) -> i64 {
+                return (std::min(v[POINTS - 1], v[POINTS - 2]) - std::min(v[POINTS - 3], v[POINTS - 4])) >> 20;
+            };
+            const bool measured = full(mem);
+            const i64 growMb = measured ? growOf(mem) : 0;
+            const bool rssMeasured = full(sweepRss_);
+            const i64 rssMb = rssMeasured ? growOf(sweepRss_) : 0;
+            const i64 limitMb = 2 * cfg::SettingsSweep::LEAK_MB;
+            // Запасной предел по памяти процесса: куча не видит памяти
+            // устройства (lavapipe берёт её мимо malloc), и картинка цели
+            // рисования, что копится до выхода, прошла бы мимо неё и мимо
+            // слоя проверки. Выше разброса памяти процесса (+36…+50 МБ
+            // без утечки), ниже такой утечки (≈150 МБ за проход).
+            const i64 rssLimitMb = 4 * cfg::SettingsSweep::LEAK_MB;
             // Не измерено — тоже провал: иначе сломанный замер молча
             // выключил бы поиск утечки (проверяющий 24 октября 2026).
             if (!measured)
-                LOGE("развёртка настроек: ПРОВАЛ — память процесса не измерена");
-            else if (growMb > cfg::SettingsSweep::LEAK_MB)
-                LOGE("развёртка настроек: ПРОВАЛ — второй проход прибавил %lld МБ памяти (предел %lld)",
-                     (long long)growMb, (long long)cfg::SettingsSweep::LEAK_MB);
+                LOGE("развёртка настроек: ПРОВАЛ — память не измерена");
+            else if (growMb > limitMb)
+                LOGE("развёртка настроек: ПРОВАЛ — два последних прохода прибавили %lld МБ %s (предел %lld; "
+                     "память процесса %+lld МБ)", (long long)growMb, what, (long long)limitMb,
+                     (long long)rssMb);
+            else if (byHeap && rssMeasured && rssMb > rssLimitMb)
+                LOGE("развёртка настроек: ПРОВАЛ — два последних прохода прибавили %lld МБ памяти процесса "
+                     "(запасной предел %lld; занятой кучи %+lld МБ) — утечка мимо кучи, память устройства?",
+                     (long long)rssMb, (long long)rssLimitMb, (long long)growMb);
             else
-                LOGI("развёртка настроек: шагов %zu пройдено, второй проход прибавил %lld МБ памяти "
-                     "(предел %lld)", sweepSteps_.size(), (long long)growMb,
-                     (long long)cfg::SettingsSweep::LEAK_MB);
+                LOGI("развёртка настроек: шагов %zu пройдено, два последних прохода прибавили %lld МБ %s "
+                     "(предел %lld; память процесса %+lld МБ, запасной предел %lld)", sweepSteps_.size(),
+                     (long long)growMb, what, (long long)limitMb, (long long)rssMb, (long long)rssLimitMb);
             wantQuit = true;
             return;
         }
@@ -4630,6 +4757,9 @@ struct Engine final : platform::App {
 #endif
 
     void frame() override {
+        // Свернули — мир пишется здесь, после обработчика, а не в нём
+        // (PLAT-003); окна нет, рисовать нечего.
+        if (leavePending_ != Leave::None) { finishLeave(); return; }
         // Устройство потеряно — собрать заново, прежде чем рисовать.
         if (vk.deviceLost()) { recoverFromDeviceLoss(); return; }
 #ifdef VOXEL_TEST_HOOKS
@@ -4649,6 +4779,15 @@ struct Engine final : platform::App {
         // Частота экрана — каждый кадр: окно перенесли на другой
         // монитор, телефон сменил режим экрана — цель кадра другая.
         if (window_.refreshRate() != pacingRefreshHz_) applyFrameRate();
+        // Запас по теплу (PERF-011): нагрелся — предел кадров ниже,
+        // остыл — прежний. Java присылает его раз в 10 с.
+        if (const u32 tc = cfg::thermalFpsCap(window_.thermalHeadroom(), thermalCap_);
+            tc != thermalCap_) {
+            LOGI("Кадры: запас по теплу %.2f — %s", (double)window_.thermalHeadroom(),
+                 tc ? "предел ниже" : "предел по теплу снят");
+            thermalCap_ = tc;
+            applyFrameRate();
+        }
         if (boot_ != Boot::Off) { bootFrame(); return; }
 #ifdef VOXEL_TEST_HOOKS
         settingsSweepTick();

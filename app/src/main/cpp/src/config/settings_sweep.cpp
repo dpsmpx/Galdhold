@@ -171,10 +171,14 @@ std::vector<SettingsSweep::Step> SettingsSweep::plan(const Settings& base) {
 
     std::vector<Step> steps;
     steps.push_back({ base, "исходные", true });
-    for (int p = 0; p < 2; ++p) {
+    static const char* const AFTER[PASSES] = { "исходные после первого прохода",
+                                               "исходные после второго прохода",
+                                               "исходные после третьего прохода",
+                                               "исходные после четвёртого прохода",
+                                               "исходные после пятого прохода" };
+    for (int p = 0; p < PASSES; ++p) {
         steps.insert(steps.end(), pass.begin(), pass.end());
-        steps.push_back({ base, p == 0 ? "исходные после первого прохода" : "исходные после второго прохода",
-                          true });
+        steps.push_back({ base, AFTER[p], true });
     }
     return steps;
 }

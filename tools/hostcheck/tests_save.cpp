@@ -354,7 +354,8 @@ void testSettingsSweepPlan() {
     }
     std::snprintf(m, sizeof(m), "шагов %zu: вне пределов %u, точек замера памяти %u", steps.size(), invalid,
                   checkpoints);
-    check(invalid == 0 && checkpoints == 3 && steps.front().checkpoint && steps.back().checkpoint, m);
+    check(invalid == 0 && checkpoints == (u32)config::SettingsSweep::PASSES + 1 &&
+              config::SettingsSweep::PASSES == 5 && steps.front().checkpoint && steps.back().checkpoint, m);
     bool rowsApplied = true;
     for (usize i = 0; i < rows.size() && i < 3; ++i) {
         const config::Settings s = config::SettingsSweep::applyRow(base, rows[i]);
@@ -1675,6 +1676,30 @@ void testWorldsMenuCreateAndTransfer() {
                       cpp.find("EXPORT_MAX_BYTES = 256ull * 1024ull * 1024ull;") != std::string::npos &&
                       save::EXPORT_MAX_BYTES == 256ull * 1024ull * 1024ull,
                   "предел копии на Android — тот же, что у загрузки");
+            // И копия — не в потоке интерфейса (PLAT-003): документ из
+            // облака читается по сети, и главный поток на нём — ANR.
+            const usize res  = java.find("protected void onActivityResult(");
+            const usize copy = java.find("private static void copyPicked(");
+            const usize loop = java.find("while ((n = in.read(buf)) > 0)");
+            check(res != std::string::npos && copy != std::string::npos && loop != std::string::npos &&
+                      res < copy && copy < loop && java.find("COPY.execute(", res) < copy &&
+                      java.find("newSingleThreadExecutor()") != std::string::npos,
+                  "копия выбранного файла — в своём потоке, а не в onActivityResult");
+            // Копия долгая, игра всё это время на переднем плане: новый
+            // выбор не открывается, пока прошлый не разобран, а отмена
+            // идёт той же очередью, что и копии, — ответы не обгоняют
+            // друг друга (проверяющий PR #225).
+            const usize cancel = java.find("if (result != RESULT_OK || uri == null) {");
+            check(cancel != std::string::npos &&
+                      java.substr(cancel, 300).find("COPY.execute(") != std::string::npos,
+                  "отмена выбора — той же очередью, что и копии");
+            const std::string game = readSource("app/src/main/cpp/src/main.cpp");
+            const usize req = game.find("ui->onImportRequested = [this](u32 p, u32 s) {");
+            const std::string body = req != std::string::npos ? game.substr(req, 1600) : "";
+            const usize busy = body.find("if (importInto.requested && services_.filePickerPending()) {");
+            check(busy != std::string::npos && body.find("Notif_ImportBusy") != std::string::npos &&
+                      busy < body.find("importInto = { p, s, true };"),
+                  "пока прошлый выбор не разобран, новый не открывается — игроку «ещё копируется»");
         }
 
         std::remove(junk.c_str());
@@ -1802,8 +1827,7 @@ void testWorldKeepsItsSlot() {
     check(!m.empty(), "main.cpp прочитан");
     const usize bad = m.find("doSave(save::SaveManager::AUTOSAVE_PROFILE");
     check(bad == std::string::npos, "ни одно сохранение не пишет мимо слота мира в автосохранение");
-    for (const char* at : { "void exitToMenu()", "void leaveWindow()",
-                            "void onFocus(bool gained) override {",
+    for (const char* at : { "void exitToMenu()", "void saveOnLeave(bool preview",
                             "if (autosaveTimer >= s.autosaveInterval) {" }) {
         const usize from = m.find(at);
         char msg[160];
@@ -1811,6 +1835,17 @@ void testWorldKeepsItsSlot() {
         check(from != std::string::npos &&
               m.substr(from, 900).find("saveWorld()") != std::string::npos, msg);
     }
+    // Уход из окна и потеря фокуса пишут через saveOnLeave — сразу или
+    // следующим проходом цикла (finishLeave, PLAT-003).
+    const usize leave = m.find("void leaveWindow(bool deferSave");
+    const usize focus = m.find("void onFocus(bool gained) override {");
+    const usize finish = m.find("void finishLeave() {");
+    check(leave != std::string::npos && m.substr(leave, 900).find("saveOnLeave();") != std::string::npos &&
+              focus != std::string::npos &&
+              m.substr(focus, 900).find("leavePending_ = Leave::Save;") != std::string::npos &&
+              finish != std::string::npos &&
+              m.substr(finish, 400).find("saveOnLeave(") != std::string::npos,
+          "уход из окна и потеря фокуса сохраняют мир в его слот — через saveOnLeave");
 }
 
 // ------------------------------------------------------------

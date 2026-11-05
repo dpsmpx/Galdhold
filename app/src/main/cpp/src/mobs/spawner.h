@@ -104,6 +104,9 @@ public:
     /// хозяин зала злее (mobs::BossWrath). Поселения ведёт игра, а не
     /// спавнер, — она и даёт ответ; не задано — беды нет.
     void setBossWrath(std::function<u8(glm::ivec2 hall)> fn) { wrathAt_ = std::move(fn); }
+    /// Злость босса зала `hall` (блоки, x и z) — по службе setBossWrath;
+    /// без неё — 0.
+    u8 wrathAt(glm::ivec2 hall) const { return wrathAt_ ? wrathAt_(hall) : 0; }
 
     /// ---- «Шире живой мир» (тяжёлая нагрузка, ROADMAP 3.5.3) ----
     ///
