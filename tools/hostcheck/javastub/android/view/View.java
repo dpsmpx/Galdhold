@@ -13,4 +13,12 @@ public class View {
     }
     public void setOnApplyWindowInsetsListener(OnApplyWindowInsetsListener l) {}
     public WindowInsets onApplyWindowInsets(WindowInsets insets) { return insets; }
+    public interface OnLayoutChangeListener {
+        void onLayoutChange(View v, int left, int top, int right, int bottom,
+                            int oldLeft, int oldTop, int oldRight, int oldBottom);
+    }
+    public void addOnLayoutChangeListener(OnLayoutChangeListener l) {}
+    public final int getWidth() { return 0; }
+    public final int getHeight() { return 0; }
+    public void setSystemGestureExclusionRects(java.util.List<android.graphics.Rect> rects) {}
 }

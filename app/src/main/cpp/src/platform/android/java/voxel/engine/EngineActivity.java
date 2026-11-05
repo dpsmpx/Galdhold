@@ -3,6 +3,7 @@ package voxel.engine;
 import android.app.NativeActivity;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
+import android.graphics.Rect;
 import android.hardware.display.DisplayManager;
 import android.hardware.input.InputManager;
 import android.os.Build;
@@ -44,6 +45,14 @@ public class EngineActivity extends NativeActivity {
     private InputManager.InputDeviceListener inputListener;
     /** Геймпады, подключённые сейчас (номера устройств ввода). */
     private final java.util.HashSet<Integer> pads = new java.util.HashSet<>();
+    /**
+     * Высота нижней части боковых полос жестов, которую игра просит
+     * себе (reserveEdgeGestures): Android уважает не больше 200 dp на
+     * край, остальное отбрасывает.
+     */
+    private static final int EDGE_EXCLUSION_DP = 200;
+    /** Ширина полос системных жестов у левого и правого края, пиксели окна. */
+    private int gestureLeft, gestureRight;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -52,6 +61,7 @@ public class EngineActivity extends NativeActivity {
         useWholeScreen();
         hideSystemBars();
         watchCutout();
+        watchEdgeGestures();
         watchRefreshRate();
         watchInputDevices();
         handleBack();
@@ -132,6 +142,12 @@ public class EngineActivity extends NativeActivity {
                                              c.getSafeInsetRight(), c.getSafeInsetBottom());
                         else
                             nativeSafeInsets(0, 0, 0, 0);
+                        if (Build.VERSION.SDK_INT >= 29) {
+                            android.graphics.Insets g = insets.getSystemGestureInsets();
+                            gestureLeft = g.left;
+                            gestureRight = g.right;
+                            reserveEdgeGestures(v);
+                        }
                         return v.onApplyWindowInsets(insets);
                     }
                 });
@@ -244,6 +260,37 @@ public class EngineActivity extends NativeActivity {
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) hideSystemBars();
+    }
+
+    /**
+     * Полосы системных жестов у боковых краёв (GAPANDROID-001): свайп от
+     * края при жестовой навигации — «Назад» системы, а у левого края
+     * лежит кольцо джойстика, у правого — кнопки и обзор камеры. Игра
+     * просит себе нижнюю часть обеих полос — там большие пальцы; верх
+     * полос и нижняя полоса «Домой» остаются системе (обязательные
+     * жесты не исключаются). Окно сменило размер — полосы заново.
+     */
+    private void watchEdgeGestures() {
+        if (Build.VERSION.SDK_INT < 29) return;
+        getWindow().getDecorView().addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(View v, int l, int t, int r, int b,
+                                       int ol, int ot, int or, int ob) {
+                if (r - l != or - ol || b - t != ob - ot) reserveEdgeGestures(v);
+            }
+        });
+    }
+
+    private void reserveEdgeGestures(View v) {
+        if (Build.VERSION.SDK_INT < 29) return;
+        final int w = v.getWidth(), h = v.getHeight();
+        if (w <= 0 || h <= 0) return;
+        final float density = getResources().getDisplayMetrics().density;
+        final int span = Math.min(h, Math.round(EDGE_EXCLUSION_DP * density));
+        java.util.ArrayList<Rect> rects = new java.util.ArrayList<>(2);
+        if (gestureLeft > 0) rects.add(new Rect(0, h - span, gestureLeft, h));
+        if (gestureRight > 0) rects.add(new Rect(w - gestureRight, h - span, w, h));
+        v.setSystemGestureExclusionRects(rects);
     }
 
     /**

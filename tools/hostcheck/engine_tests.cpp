@@ -3745,6 +3745,14 @@ void testDesktopPadAndWindow() {
               act.find("if (pads.remove(deviceId)) nativePadRemoved();") != std::string::npos &&
               act.find("InputDevice.SOURCE_GAMEPAD") != std::string::npos,
           "Android: активность слушает отключение — и только геймпадов, не клавиатуры и гарнитуры");
+    // GAPANDROID-001: свайп от бокового края при жестовой навигации —
+    // «Назад» системы, а у краёв джойстик и кнопки. Нижняя часть обеих
+    // полос жестов — игре; ширина полос — из отступов окна, не числом.
+    check(act.find("insets.getSystemGestureInsets()") != std::string::npos &&
+              act.find("v.setSystemGestureExclusionRects(rects)") != std::string::npos &&
+              act.find("EDGE_EXCLUSION_DP = 200") != std::string::npos &&
+              act.find("addOnLayoutChangeListener(") != std::string::npos,
+          "Android: нижние части боковых полос жестов отданы игре — свайп у джойстика и кнопок не «Назад»");
     check(sdl.find("SDL_SetWindowMinimumSize(w, MIN_WINDOW_W, MIN_WINDOW_H)") != std::string::npos &&
               sdl.find("SDL_GetDisplayUsableBounds") != std::string::npos &&
               sdl.find("fitWindow(") != std::string::npos,

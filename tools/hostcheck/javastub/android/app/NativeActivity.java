@@ -26,4 +26,5 @@ public class NativeActivity {
     public Object getSystemService(String name) { return null; }
     public android.view.WindowManager getWindowManager() { return null; }
     public android.view.Display getDisplay() { return null; }
+    public android.content.res.Resources getResources() { return null; }
 }
