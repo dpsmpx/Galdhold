@@ -306,6 +306,48 @@ void testHollowEncounter() {
         }
     }
 
+    // ---- 8. Стрелок шагнул из хода в зал (проверяющий PR #225) ----
+    //
+    // Недосягаемость из-за привязи места не запоминает: цель, что
+    // шагнула за привязь внутрь, хозяин достаёт сразу, хоть она и в
+    // паре блоков от того места в ходу, откуда стреляла.
+    {
+        ecs::Registry reg;
+        const ecs::Entity boss = mobs::spawnMob(mgr, reg, mobs::MOB_BOSS_HOLLOW, mid + glm::vec3(0.f, 0.05f, 0.f));
+        check(boss.valid(), "Владыка поставлен — стрелок шагнул в зал");
+        if (boss.valid()) {
+            mobs::BossFight f = bf;
+            f.leash = (f32)world::DUNGEON_HALL_HALF + 2.f;
+            reg.add(boss, f);
+            const glm::vec3 axis = L.gateAlongX ? glm::vec3((f32)L.gateSide, 0.f, 0.f)
+                                                : glm::vec3(0.f, 0.f, (f32)L.gateSide);
+            const ecs::Entity t = makeTarget(reg, mid + axis * 10.5f);
+            auto* bh = reg.get<ecs::Health>(boss);
+            bh->current = bh->max * 0.5f;
+            bool rested = false, engaged = false;
+            f32 hpAt = 0.f;
+            for (i32 i = 0; i < 30 * 5; ++i) {
+                // Три стрелы из хода, потом шаг в зал — на 2,5 блока.
+                if (i < 90 && i % 30 == 0) {
+                    reg.get<ecs::Health>(boss)->current -= 6.f;
+                    if (auto* se = reg.get<combat::StatusEffects>(boss)) se->lastAttacker = (u32)t;
+                }
+                if (i == 90) reg.get<ecs::Transform>(t)->position = mid + axis * 8.f;
+                const sim::ParticipantView pv{ t, reg.get<ecs::Transform>(t)->position };
+                mobs::updateMobs(mgr, nextTick(reg), sim::one(pv), 1.f / 30.f);
+                if (i < 90) rested |= reg.get<mobs::MobAI>(boss)->recovering;
+                const auto st = reg.get<ecs::AIAgent>(boss)->state;
+                if (i >= 90 && !engaged && (st == ecs::AIAgent::Chase || st == ecs::AIAgent::Attack)) {
+                    engaged = true;
+                    hpAt = reg.get<ecs::Health>(boss)->current;
+                }
+            }
+            std::snprintf(m, sizeof(m), "стрелок из хода: хозяин отходил %d; шагнул в зал — в бою %d "
+                          "(здоровье %.0f из %.0f)", rested, engaged, (double)hpAt, (double)bh->max);
+            check(rested && engaged && hpAt < bh->max, m);
+        }
+    }
+
     // ---- 5. Хозяин пал: лава зала остывает, весть уходит один раз ----
     {
         auto lavaInHall = [&] {
@@ -5219,12 +5261,151 @@ void testLoseUnseenTarget() {
         check(w3.valid() && rested && end > start, m);
     }
 
-    // Лучник у привязи стреляет из боя — с натяжением и лучом на выпуске,
-    // и цель за привязью ему не повод уходить.
-    const std::string ai = readSource("app/src/main/cpp/src/mobs/mob_ai.cpp");
-    check(ai.find("? (distToPlayer > style.keepMax + 2.f || tooClose || !sees)") != std::string::npos &&
-              ai.find("if (style.role == CombatRole::Archer && distToPlayer <= style.keepMax + 2.f) {") !=
-                  std::string::npos,
-          "лучник у привязи — в бой с натяжением тетивы, а не выстрел сразу");
+    // Целый волк под столбом (проверяющий PR #225): отход не кончается,
+    // пока стрелок там, где был, — иначе полный волк снова бежал бы к
+    // столбу и стоял под стрелами.
+    {
+        const glm::ivec2 col{ 12, 20 };
+        ecs::Registry r4;
+        const ecs::Entity t4 = r4.create();
+        ecs::Transform t4t; t4t.position = { (f32)col.x + 0.5f, (f32)(F + 5), (f32)col.y + 0.5f }; r4.add(t4, t4t);
+        r4.add(t4, ecs::Velocity{});
+        ecs::Health h4; h4.max = 1000.f; h4.current = 1000.f; r4.add(t4, h4);
+        r4.add(t4, ecs::PlayerTag{});
+        r4.add(t4, combat::StatusEffects{});
+        r4.add(t4, combat::Combatant{});
+        const ecs::Entity w4 = mobs::spawnMob(world, r4, mobs::MOB_WOLF, glm::vec3(4.5f, (f32)F, 20.5f), 0);
+        bool rested = false;
+        u32 again = 0;
+        if (w4.valid()) {
+            auto last = r4.get<ecs::AIAgent>(w4)->state;
+            for (i32 i = 0; i < 30 * 24; ++i) {
+                if (i % 45 == 0) {
+                    r4.get<ecs::Health>(w4)->current -= 0.5f;
+                    if (auto* se = r4.get<combat::StatusEffects>(w4)) {
+                        se->lastAttacker = (u32)t4;
+                        se->flashTimer = 0.15f;
+                    }
+                }
+                const sim::ParticipantView pv{ t4, r4.get<ecs::Transform>(t4)->position };
+                mobs::updateMobs(world, nextTick(r4), sim::one(pv), 1.f / 30.f);
+                if (auto* se = r4.get<combat::StatusEffects>(w4))
+                    se->flashTimer = std::max(0.f, se->flashTimer - 1.f / 30.f);
+                const auto st = r4.get<ecs::AIAgent>(w4)->state;
+                if (rested && st == ecs::AIAgent::Chase && last != ecs::AIAgent::Chase) ++again;
+                rested |= r4.get<mobs::MobAI>(w4)->recovering;
+                last = st;
+            }
+        }
+        std::snprintf(m, sizeof(m), "целый волк под стрелком на столбе: отходил %d, снова в погоню — %u раз",
+                      rested, again);
+        check(w4.valid() && rested && again == 0, m);
+    }
+
+    // Лучник под гнездом на столбе (проверяющий PR #225): стрелка за
+    // бортиком не видит — стрелять не во что, и он отходит, а не
+    // мечется между погоней и выстрелом.
+    {
+        const glm::ivec2 nest{ 12, 28 };
+        for (i32 y = F; y < F + 5; ++y) world.setVoxel(nest.x, y, nest.y, world::STONE);
+        for (i32 dz = -1; dz <= 1; ++dz)
+            for (i32 dx = -1; dx <= 1; ++dx) {
+                world.setVoxel(nest.x + dx, F + 7, nest.y + dz, world::STONE);
+                if (dx == 0 && dz == 0) continue;
+                for (i32 y = F + 5; y < F + 7; ++y) world.setVoxel(nest.x + dx, y, nest.y + dz, world::STONE);
+            }
+        ecs::Registry r5;
+        const ecs::Entity t5 = r5.create();
+        ecs::Transform t5t; t5t.position = { (f32)nest.x + 0.5f, (f32)(F + 5), (f32)nest.y + 0.5f }; r5.add(t5, t5t);
+        r5.add(t5, ecs::Velocity{});
+        ecs::Health h5; h5.max = 1000.f; h5.current = 1000.f; r5.add(t5, h5);
+        r5.add(t5, ecs::PlayerTag{});
+        r5.add(t5, combat::StatusEffects{});
+        r5.add(t5, combat::Combatant{});
+        const ecs::Entity s5 = mobs::spawnMob(world, r5, mobs::MOB_SKELETON, glm::vec3(4.5f, (f32)F, 28.5f), 0);
+        bool rested = false;
+        u32 shots = 0;
+        if (s5.valid()) {
+            for (i32 i = 0; i < 30 * 20; ++i) {
+                if (i % 45 == 0) {
+                    r5.get<ecs::Health>(s5)->current -= 0.5f;
+                    if (auto* se = r5.get<combat::StatusEffects>(s5)) {
+                        se->lastAttacker = (u32)t5;
+                        se->flashTimer = 0.15f;
+                    }
+                }
+                const sim::ParticipantView pv{ t5, r5.get<ecs::Transform>(t5)->position };
+                mobs::updateMobs(world, nextTick(r5), sim::one(pv), 1.f / 30.f);
+                if (auto* se = r5.get<combat::StatusEffects>(s5))
+                    se->flashTimer = std::max(0.f, se->flashTimer - 1.f / 30.f);
+                shots += r5.get<ecs::AIAgent>(s5)->state == ecs::AIAgent::Attack;
+                rested |= r5.get<mobs::MobAI>(s5)->recovering;
+            }
+        }
+        std::snprintf(m, sizeof(m), "лучник под гнездом стрелка: отходил %d, тактов в выстреле %u",
+                      rested, shots);
+        check(s5.valid() && rested && shots == 0, m);
+    }
+
+    // Лучник-сторож у привязи (проверяющий PR #225): стрелка за привязью,
+    // что на виду, бьёт из боя — с натяжением тетивы; тот ушёл за стену
+    // — сторож идёт домой восстановиться и не мечется между погоней и
+    // домом.
+    {
+        const mobs::MobRegistry& mr = mobs::mobRegistry();
+        const u8 GUARD = mr.archetypeByKey("guardian");
+        const f32 leash = mr.archetype(GUARD).leash;
+        for (i32 z = -6; z <= -1; ++z)
+            for (i32 y = F; y < F + 4; ++y) world.setVoxel(10, y, z, world::STONE);
+        ecs::Registry r6;
+        const glm::vec3 at{ 0.5f, (f32)F, -8.5f };
+        const glm::vec3 home = at - glm::vec3(4.f, 0.f, 0.f);
+        const ecs::Entity t6 = r6.create();
+        ecs::Transform t6t; t6t.position = at + glm::vec3(12.f, 0.f, 0.f); r6.add(t6, t6t);
+        r6.add(t6, ecs::Velocity{});
+        ecs::Health h6; h6.max = 1000.f; h6.current = 1000.f; r6.add(t6, h6);
+        r6.add(t6, ecs::PlayerTag{});
+        r6.add(t6, combat::StatusEffects{});
+        r6.add(t6, combat::Combatant{});
+        const ecs::Entity s6 = mobs::spawnMob(world, r6, mobs::MOB_SKELETON, at, 0);
+        bool shot = false, restedEarly = false, rested = false;
+        u32 chases = 0;
+        f32 away = 0.f;
+        if (s6.valid() && GUARD != 0) {
+            r6.get<mobs::MobTag>(s6)->archetype = GUARD;
+            r6.get<mobs::MobAI>(s6)->homePos = home;
+            // Ранен — чтобы отходу было что восстанавливать.
+            r6.get<ecs::Health>(s6)->current = r6.get<ecs::Health>(s6)->max * 0.5f;
+            if (auto* se = r6.get<combat::StatusEffects>(s6)) {
+                se->lastAttacker = (u32)t6;
+                se->flashTimer = 0.15f;
+            }
+            auto last = r6.get<ecs::AIAgent>(s6)->state;
+            for (i32 i = 0; i < 30 * 9; ++i) {
+                // Три секунды на виду, потом — за стеной, в дальности
+                // выстрела, но за привязью.
+                if (i == 90) r6.get<ecs::Transform>(t6)->position = at + glm::vec3(12.f, 0.f, 4.f);
+                const sim::ParticipantView pv{ t6, r6.get<ecs::Transform>(t6)->position };
+                mobs::updateMobs(world, nextTick(r6), sim::one(pv), 1.f / 30.f);
+                if (auto* se = r6.get<combat::StatusEffects>(s6))
+                    se->flashTimer = std::max(0.f, se->flashTimer - 1.f / 30.f);
+                const auto st = r6.get<ecs::AIAgent>(s6)->state;
+                if (i < 90) {
+                    shot |= countProjectiles(r6) > 0;
+                    restedEarly |= r6.get<mobs::MobAI>(s6)->recovering;
+                } else {
+                    if (st == ecs::AIAgent::Chase && last != ecs::AIAgent::Chase) ++chases;
+                    rested |= r6.get<mobs::MobAI>(s6)->recovering;
+                }
+                last = st;
+            }
+            away = glm::length(r6.get<ecs::Transform>(s6)->position - home);
+        }
+        std::snprintf(m, sizeof(m), "сторож-лучник: на виду выстрел %d, отход %d; за стеной "
+                      "погонь %u, отход %d, от дома %.1f (привязь %.0f)",
+                      shot, restedEarly, chases, rested, (double)away, (double)leash);
+        check(s6.valid() && GUARD != 0 && shot && !restedEarly && chases <= 1 && rested &&
+                  away <= leash, m);
+    }
     jobs::gJobs.stop();
 }
