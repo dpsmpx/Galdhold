@@ -1129,13 +1129,22 @@ void updateMobs(world::ChunkManager& world,
                 // ранила. Лучник стреляет оттуда, где стоит; остальные —
                 // домой восстановиться. Сменилась цель — путь к ней ищется
                 // сразу, и до поиска застревание не решает.
-                if (targetEntity != ai->searchedFor) ai->repathCooldown = 0.f;
-                const bool jam = ai->pathAge < PATH_FRESH_S && targetEntity != ai->jammedBy;
+                // Откат — только при смене выбранной цели: запасной
+                // «ближайший участник» на равных расстояниях чередуется
+                // каждый такт, и поиск шёл бы каждый такт.
+                if (ai->target.valid() && ai->target != ai->searchedFor) ai->repathCooldown = 0.f;
+                glm::vec3 fromJam = pos - ai->jamAt;
+                fromJam.y = 0.f;
+                const bool sameJam = targetEntity == ai->jammedBy && glm::length(fromJam) < STALL_MOVE;
+                const bool jam = ai->pathAge < PATH_FRESH_S && !sameJam;
                 const f32 stallLimit = jam ? UNREACH_JAM_S : UNREACH_STALL_S;
                 if (leashed || blockedBy(targetEntity) ||
                     (ai->searchedFor == targetEntity && ai->stallTime > stallLimit &&
                      (ai->seesTarget || ai->sinceHit < UNREACH_STALL_S + 1.f))) {
-                    if (!leashed && !blockedBy(targetEntity) && jam) ai->jammedBy = targetEntity;
+                    if (!leashed && !blockedBy(targetEntity) && jam) {
+                        ai->jammedBy = targetEntity;
+                        ai->jamAt = pos;
+                    }
                     ai->stallTime = 0.f;
                     ai->bestDist = 1.0e9f;
                     if (style.role == CombatRole::Archer && ai->seesTarget &&

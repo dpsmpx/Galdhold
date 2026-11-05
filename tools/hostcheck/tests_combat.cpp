@@ -5553,9 +5553,10 @@ void testLoseUnseenTarget() {
                         ++se->hitsBySource;
                     }
                 }
-                // Через 2 с после отхода — три шага вглубь дома.
+                // Через 2 с после отхода — вглубь дома, в угол (4,2 блока:
+                // память о недосягаемом его отпускает).
                 if (firstRest >= 0 && moved < 0 && i >= firstRest + 60) {
-                    r11.get<ecs::Transform>(tin)->position = { (f32)c.x + 0.5f, (f32)F, (f32)c.y - 2.5f };
+                    r11.get<ecs::Transform>(tin)->position = { (f32)c.x - 2.5f, (f32)F, (f32)c.y - 2.5f };
                     moved = i;
                 }
                 const sim::ParticipantView pv{ tin, r11.get<ecs::Transform>(tin)->position };
@@ -5601,7 +5602,8 @@ void testLoseUnseenTarget() {
             i32 hitAt = -1;
             for (i32 i = 0; i < 30 * 16; ++i) {
                 auto* ai = r12.get<mobs::MobAI>(w12);
-                // Удар с земли — в самый последний миг счёта застревания.
+                // Удар с земли — в самый последний миг счёта застревания
+                // (предел без пути — UNREACH_STALL_S, 4 с).
                 if (hitAt < 0 && ai->stallTime > 3.4f) {
                     if (auto* se = r12.get<combat::StatusEffects>(w12)) {
                         se->lastAttacker = (u32)ground;
@@ -5624,6 +5626,64 @@ void testLoseUnseenTarget() {
         std::snprintf(m, sizeof(m), "удар с земли в конце застревания под столбом: был %d, второй в памяти "
                       "недосягаемых %d, волк его укусил %d", late, !groundFree, bit);
         check(w12.valid() && late && groundFree && bit, m);
+    }
+
+    // Сменилась цель, когда счёт застревания уже за пределом
+    // (проверяющий PR #225): стрелок в гнезде не виден и давно не бил —
+    // решать нечего, счёт растёт; бьёт второй, с земли, — до поиска пути
+    // к нему застревание не решает, и в память недосягаемых он не идёт.
+    {
+        const glm::ivec2 nest{ 12, 28 };
+        for (i32 y = F; y < F + 5; ++y) world.setVoxel(nest.x, y, nest.y, world::STONE);
+        for (i32 dz = -1; dz <= 1; ++dz)
+            for (i32 dx = -1; dx <= 1; ++dx) {
+                world.setVoxel(nest.x + dx, F + 7, nest.y + dz, world::STONE);
+                if (dx == 0 && dz == 0) continue;
+                for (i32 y = F + 5; y < F + 7; ++y) world.setVoxel(nest.x + dx, y, nest.y + dz, world::STONE);
+            }
+        ecs::Registry r13;
+        auto body = [&](const glm::vec3& at) {
+            const ecs::Entity b = r13.create();
+            ecs::Transform bt; bt.position = at; r13.add(b, bt);
+            r13.add(b, ecs::Velocity{});
+            ecs::Health bh; bh.max = 1000.f; bh.current = 1000.f; r13.add(b, bh);
+            r13.add(b, ecs::PlayerTag{});
+            r13.add(b, combat::StatusEffects{});
+            r13.add(b, combat::Combatant{});
+            return b;
+        };
+        const ecs::Entity hidden = body({ (f32)nest.x + 0.5f, (f32)(F + 5), (f32)nest.y + 0.5f });
+        const ecs::Entity ground = body({ 4.5f, (f32)F, 31.5f });
+        const ecs::Entity w13 = mobs::spawnMob(world, r13, mobs::MOB_WOLF, glm::vec3(7.5f, (f32)F, 28.5f), 0);
+        bool late = false, groundFree = true, bit = false;
+        if (w13.valid()) {
+            if (auto* se = r13.get<combat::StatusEffects>(w13)) { se->lastAttacker = (u32)hidden; ++se->hitsBySource; }
+            i32 hitAt = -1;
+            for (i32 i = 0; i < 30 * 18; ++i) {
+                auto* ai = r13.get<mobs::MobAI>(w13);
+                if (hitAt < 0 && r13.get<ecs::AIAgent>(w13)->state == ecs::AIAgent::Chase &&
+                    ai->stallTime > 4.5f && ai->sinceHit > 5.5f) {
+                    if (auto* se = r13.get<combat::StatusEffects>(w13)) {
+                        se->lastAttacker = (u32)ground;
+                        ++se->hitsBySource;
+                    }
+                    hitAt = i;
+                    late = true;
+                }
+                const sim::ParticipantView pv[2] = {
+                    { hidden, r13.get<ecs::Transform>(hidden)->position },
+                    { ground, r13.get<ecs::Transform>(ground)->position },
+                };
+                mobs::updateMobs(world, nextTick(r13), sim::Participants(pv, 2), 1.f / 30.f);
+                if (hitAt >= 0) {
+                    groundFree &= !ai->isUnreachable(ground);
+                    bit |= r13.get<ecs::AIAgent>(w13)->state == ecs::AIAgent::Attack && ai->target == ground;
+                }
+            }
+        }
+        std::snprintf(m, sizeof(m), "удар с земли при счёте за пределом (стрелок в гнезде): был %d, второй "
+                      "в памяти недосягаемых %d, укушен %d", late, !groundFree, bit);
+        check(w13.valid() && late && groundFree && bit, m);
     }
 
     // Лучник под гнездом на столбе (проверяющий PR #225): стрелка за
