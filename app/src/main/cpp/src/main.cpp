@@ -273,6 +273,9 @@ struct Engine final : platform::App {
     /// синхронизации после этого — действие игрока.
     bool                                   pacingKnown_ = false;
     f32                                    pacingRefreshHz_ = -1.f;
+    /// Предел кадров по запасу тепла (cfg::thermalFpsCap, PERF-011); 0 —
+    /// нет.
+    u32                                    thermalCap_ = 0;
     /// Часы такта симуляции (DECISIONS Р7): физика, ИИ, бой и мир
     /// идут ровными тактами, кадр — как получится.
     core::FixedStep                        simClock_;
@@ -614,9 +617,11 @@ struct Engine final : platform::App {
     /// цель — бюджет кадра автонастройки и динамического разрешения.
     void applyFrameRate() {
         pacingRefreshHz_ = window_.refreshRate();
+        // Предел игрока и предел по теплу — действует меньший.
+        u32 limit = cfg::settingsConst().graphics.fpsLimit;
+        if (thermalCap_ && (limit == 0 || thermalCap_ < limit)) limit = thermalCap_;
         const cfg::FramePacing p = cfg::framePacing(cfg::settingsConst().graphics.vsync,
-                                                    pacingRefreshHz_,
-                                                    cfg::settingsConst().graphics.fpsLimit);
+                                                    pacingRefreshHz_, limit);
         if (p.vsync != pacing_.vsync || p.capFps != pacing_.capFps ||
             p.targetFps != pacing_.targetFps)
             LOGI("Кадры: синхронизация %s, экран %.0f Гц%s — цель %.0f кадров%s",
@@ -4700,6 +4705,15 @@ struct Engine final : platform::App {
         // Частота экрана — каждый кадр: окно перенесли на другой
         // монитор, телефон сменил режим экрана — цель кадра другая.
         if (window_.refreshRate() != pacingRefreshHz_) applyFrameRate();
+        // Запас по теплу (PERF-011): нагрелся — предел кадров ниже,
+        // остыл — прежний. Java присылает его раз в 10 с.
+        if (const u32 tc = cfg::thermalFpsCap(window_.thermalHeadroom(), thermalCap_);
+            tc != thermalCap_) {
+            LOGI("Кадры: запас по теплу %.2f — %s", (double)window_.thermalHeadroom(),
+                 tc ? "предел ниже" : "предел по теплу снят");
+            thermalCap_ = tc;
+            applyFrameRate();
+        }
         if (boot_ != Boot::Off) { bootFrame(); return; }
 #ifdef VOXEL_TEST_HOOKS
         settingsSweepTick();

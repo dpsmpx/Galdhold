@@ -199,6 +199,10 @@ Java у движка одна — активность во весь экран
   края не уходит в «Назад» системы. Ширина полос — из отступов окна
   (`getSystemGestureInsets`); верх полос и нижняя полоса «Домой»
   остаются системе (GAPANDROID-001);
+- с Android 11 раз в 10 с шлёт запас по теплу
+  (`nativeThermalHeadroom` → `platform::Window::thermalHeadroom`): по
+  нему игра опускает предел кадров (`config::thermalFpsCap`, PERF-011;
+  `docs/GRAPHICS_SETTINGS.md`, «Предел по теплу»);
 - ловит «Назад» обратным вызовом с Android 13 (`nativeBack`): с API 36
   система не шлёт `KEYCODE_BACK`; нажатие уходит в игру клавишей
   `Key::Back` из её потока (`android_runner.cpp` будит цикл);

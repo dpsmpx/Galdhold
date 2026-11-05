@@ -318,6 +318,20 @@ struct FramePacing {
 /// REFRESH_DEFAULT_HZ.
 FramePacing framePacing(bool vsync, f32 refreshHz, u32 fpsLimit = 0);
 
+/// Предел кадров по запасу тепла (PERF-011, ответ автора 5 ноября 2026):
+/// `headroom` — platform::Window::thermalHeadroom (1 — сильный
+/// троттлинг; меньше нуля — неизвестен), `current` — предел, что стоит
+/// сейчас. Близко к перегреву — THERMAL_WARM_FPS, ещё ближе —
+/// THERMAL_HOT_FPS (не ниже 30, Р15); остыл — 0, без предела. Снимается
+/// предел на THERMAL_COOL_GAP ниже порога, на котором встал: у порога он
+/// не дёргается туда-обратно. Баланс не трогается (Р23) — только кадр.
+u32 thermalFpsCap(f32 headroom, u32 current);
+constexpr f32 THERMAL_WARM = 0.80f;
+constexpr f32 THERMAL_HOT = 0.90f;
+constexpr f32 THERMAL_COOL_GAP = 0.10f;
+constexpr u32 THERMAL_WARM_FPS = 45;
+constexpr u32 THERMAL_HOT_FPS = 30;
+
 /// Сказать ли игроку, что графика будет снижена ради частоты экрана
 /// (решение автора 12 октября 2026, Р15): синхронизацию только что
 /// включили (`before` — без неё, `after` — с ней), цель выше

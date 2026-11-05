@@ -30,6 +30,7 @@ public:
     /// Частота экрана: её присылает Java (EngineActivity) — наибольшая
     /// из режимов экрана при нынешнем разрешении.
     f32 refreshRate() const override;
+    f32 thermalHeadroom() const override;
 
 private:
     ANativeWindow* window_ = nullptr;

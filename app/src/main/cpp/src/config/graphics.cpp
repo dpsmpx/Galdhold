@@ -430,6 +430,19 @@ FramePacing framePacing(bool vsync, f32 refreshHz, u32 fpsLimit) {
     return p;
 }
 
+u32 thermalFpsCap(f32 headroom, u32 current) {
+    // Неизвестен (NaN, минус) — предела нет.
+    if (!(headroom >= 0.f)) return 0;
+    u32 want = headroom >= THERMAL_HOT ? THERMAL_HOT_FPS
+             : headroom >= THERMAL_WARM ? THERMAL_WARM_FPS : 0;
+    if (current == THERMAL_HOT_FPS && want != THERMAL_HOT_FPS &&
+        headroom >= THERMAL_HOT - THERMAL_COOL_GAP)
+        want = THERMAL_HOT_FPS;
+    else if (current != 0 && want == 0 && headroom >= THERMAL_WARM - THERMAL_COOL_GAP)
+        want = THERMAL_WARM_FPS;
+    return want;
+}
+
 bool vsyncLowersGraphics(const FramePacing& before, const FramePacing& after,
                          const GraphicsSettings& g) {
     return after.vsync && !before.vsync && after.targetFps > VSYNC_OFF_MIN_FPS &&

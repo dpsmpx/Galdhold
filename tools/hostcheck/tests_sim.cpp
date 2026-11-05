@@ -898,6 +898,47 @@ void testVsyncSetting() {
           "и применяется ещё до создания первой цепочки");
     check(mn.find("window_.refreshRate() != pacingRefreshHz_") != std::string::npos,
           "сменился экран — цель кадра считается заново");
+
+    // Предел по теплу (PERF-011, ответ автора 5 ноября 2026): нагретый
+    // телефон сам снижал частоты, и графика спускалась до конца сессии.
+    // Близко к перегреву игра заранее опускает предел кадров, остывшая —
+    // возвращает; у порога предел не дёргается.
+    {
+        using config::thermalFpsCap;
+        check(thermalFpsCap(-1.f, 0) == 0 && thermalFpsCap(std::nanf(""), 45) == 0,
+              "запас неизвестен (компьютер, старый Android) — предела по теплу нет");
+        check(thermalFpsCap(0.5f, 0) == 0 && thermalFpsCap(0.8f, 0) == 45 && thermalFpsCap(0.9f, 0) == 30 &&
+                  thermalFpsCap(1.4f, 45) == 30,
+              "холодный — без предела; 0,8 — 45 кадров; 0,9 и выше — 30, не ниже (Р15)");
+        check(thermalFpsCap(0.85f, 30) == 30 && thermalFpsCap(0.75f, 30) == 45 &&
+                  thermalFpsCap(0.75f, 45) == 45 && thermalFpsCap(0.69f, 45) == 0 &&
+                  thermalFpsCap(0.69f, 30) == 0,
+              "остывает — на 0,1 ниже порога: 30 держится до 0,8, 45 — до 0,7");
+        // Пила у порога: запас ходит 0,78–0,82 — предел встаёт раз и стоит.
+        u32 cap = 0, changes = 0;
+        for (int i = 0; i < 40; ++i) {
+            const u32 next = thermalFpsCap(i % 2 ? 0.82f : 0.78f, cap);
+            changes += next != cap;
+            cap = next;
+        }
+        check(changes == 1 && cap == 45, "запас пилой у порога — предел встаёт один раз и не дёргается");
+        // Предел по теплу — потолок поверх предела игрока, цель автонастройки
+        // следует ему: графика ради лишних кадров не падает.
+        const config::FramePacing hot = config::framePacing(false, 120.f, 45);
+        check(hot.capFps == 45 && hot.targetFps == 45.f, "предел 45 — и предел кадра, и цель автонастройки");
+        check(mn.find("if (thermalCap_ && (limit == 0 || thermalCap_ < limit)) limit = thermalCap_;") !=
+                      std::string::npos &&
+                  mn.find("cfg::thermalFpsCap(window_.thermalHeadroom(), thermalCap_)") != std::string::npos,
+              "игра берёт меньший из пределов игрока и тепла и пересчитывает кадр при смене");
+        const std::string act = readSource("app/src/main/cpp/src/platform/android/java/voxel/engine/EngineActivity.java");
+        const std::string aw = readSource("app/src/main/cpp/src/platform/android/android_window.cpp");
+        check(act.find("if (Build.VERSION.SDK_INT < 30) return;") != std::string::npos &&
+                  act.find("pm.getThermalHeadroom(THERMAL_FORECAST_S)") != std::string::npos &&
+                  act.find("thermalHandler.postDelayed(this, THERMAL_POLL_MS);") != std::string::npos &&
+                  act.find("thermalHandler.removeCallbacks(thermalPoll);") != std::string::npos &&
+                  aw.find("Java_voxel_engine_EngineActivity_nativeThermalHeadroom") != std::string::npos,
+              "Android 11+: активность раз в 10 с шлёт запас по теплу, при разборке опрос снят");
+    }
 }
 
 // ------------------------------------------------------------

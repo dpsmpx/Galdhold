@@ -37,6 +37,8 @@ public class EngineActivity extends NativeActivity {
     private static native void nativeSafeInsets(int left, int top, int right, int bottom);
     /** Частота экрана, Гц (android_window.cpp): по ней цель частоты кадров. */
     private static native void nativeScreenRefresh(float hz);
+    /** Запас по теплу (android_window.cpp): по нему предел кадров (PERF-011). */
+    private static native void nativeThermalHeadroom(float headroom);
     /** Геймпад отключился (android_runner.cpp): отпустить нажатое, сказать приложению. */
     private static native void nativePadRemoved();
 
@@ -53,6 +55,15 @@ public class EngineActivity extends NativeActivity {
     private static final int EDGE_EXCLUSION_DP = 200;
     /** Ширина полос системных жестов у левого и правого края, пиксели окна. */
     private int gestureLeft, gestureRight;
+    /**
+     * Запас по теплу — раз в THERMAL_POLL_MS, с прогнозом на
+     * THERMAL_FORECAST_S (getThermalHeadroom чаще раза в секунду отвечает
+     * NaN). Опрос — на главном потоке: вызов дешёвый.
+     */
+    private static final long THERMAL_POLL_MS = 10_000L;
+    private static final int THERMAL_FORECAST_S = 10;
+    private android.os.Handler thermalHandler;
+    private Runnable thermalPoll;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -63,6 +74,7 @@ public class EngineActivity extends NativeActivity {
         watchCutout();
         watchEdgeGestures();
         watchRefreshRate();
+        watchThermal();
         watchInputDevices();
         handleBack();
     }
@@ -79,6 +91,7 @@ public class EngineActivity extends NativeActivity {
             InputManager im = (InputManager) getSystemService(INPUT_SERVICE);
             if (im != null) im.unregisterInputDeviceListener(inputListener);
         }
+        if (thermalHandler != null) thermalHandler.removeCallbacks(thermalPoll);
         super.onDestroy();
     }
 
@@ -157,6 +170,29 @@ public class EngineActivity extends NativeActivity {
      * Частота экрана — в нативный код при запуске и при каждой смене
      * режима экрана (другое разрешение, другой экран у складного).
      */
+    /**
+     * Запас по теплу (PERF-011, ответ автора 5 ноября 2026): телефон,
+     * нагретый долгой игрой, сам снижает частоты, и графика спускалась
+     * до конца сессии. По запасу игра заранее опускает предел кадров, а
+     * остывший — возвращает (config::thermalFpsCap). Android 11+.
+     */
+    private void watchThermal() {
+        if (Build.VERSION.SDK_INT < 30) return;
+        final android.os.PowerManager pm =
+                (android.os.PowerManager) getSystemService(POWER_SERVICE);
+        if (pm == null) return;
+        thermalHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+        thermalPoll = new Runnable() {
+            @Override
+            public void run() {
+                final float h = pm.getThermalHeadroom(THERMAL_FORECAST_S);
+                if (!Float.isNaN(h)) nativeThermalHeadroom(h);
+                thermalHandler.postDelayed(this, THERMAL_POLL_MS);
+            }
+        };
+        thermalHandler.post(thermalPoll);
+    }
+
     private void watchRefreshRate() {
         reportRefreshRate();
         DisplayManager dm = (DisplayManager) getSystemService(DISPLAY_SERVICE);
