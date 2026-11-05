@@ -4644,17 +4644,21 @@ struct Engine final : platform::App {
         }
         if (++sweepStep_ >= sweepSteps_.size()) {
             settingsSweepDone = true;
-            const bool measured = sweepRss_.size() == 3 && sweepRss_[1] > 0 && sweepRss_[2] > 0;
-            const i64 growMb = measured ? (sweepRss_[2] - sweepRss_[1]) >> 20 : 0;
+            // Утечка — рост третьего прохода над вторым: к нему куча уже
+            // на полке (VAL-001).
+            constexpr usize POINTS = cfg::SettingsSweep::PASSES + 1;
+            const bool measured = sweepRss_.size() == POINTS &&
+                                  sweepRss_[POINTS - 2] > 0 && sweepRss_[POINTS - 1] > 0;
+            const i64 growMb = measured ? (sweepRss_[POINTS - 1] - sweepRss_[POINTS - 2]) >> 20 : 0;
             // Не измерено — тоже провал: иначе сломанный замер молча
             // выключил бы поиск утечки (проверяющий 24 октября 2026).
             if (!measured)
                 LOGE("развёртка настроек: ПРОВАЛ — память процесса не измерена");
             else if (growMb > cfg::SettingsSweep::LEAK_MB)
-                LOGE("развёртка настроек: ПРОВАЛ — второй проход прибавил %lld МБ памяти (предел %lld)",
+                LOGE("развёртка настроек: ПРОВАЛ — третий проход прибавил %lld МБ памяти (предел %lld)",
                      (long long)growMb, (long long)cfg::SettingsSweep::LEAK_MB);
             else
-                LOGI("развёртка настроек: шагов %zu пройдено, второй проход прибавил %lld МБ памяти "
+                LOGI("развёртка настроек: шагов %zu пройдено, третий проход прибавил %lld МБ памяти "
                      "(предел %lld)", sweepSteps_.size(), (long long)growMb,
                      (long long)cfg::SettingsSweep::LEAK_MB);
             wantQuit = true;
