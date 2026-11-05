@@ -29,6 +29,12 @@ SIM_SLACK: правка одной системы в такте целиком �
 поиск угрозы у жителя — +25 % такта, +45 % такта жителей), а шум по
 системам — до 20 % в одном прогоне, медиана трёх — меньше.
 
+Кадр долгой сессии (PERF-005): `soak` без санитайзеров, две минуты
+ходьбы по живому миру (потоковая загрузка, такт, правки, запись) —
+средний кадр мира без рендера и его p99 в долях эталона, до
+TIME_SLACK. Память сессии судит soak под санитайзерами (шаг hostcheck):
+здесь — только кадр.
+
 Опора — tools/hostcheck/perf_budget.tsv: имя, вид (count | ratio),
 значение. Выросло намеренно (больше растений по задаче, другой мешер) —
 снять заново с --update и сказать в коммите, почему.
@@ -98,6 +104,25 @@ def sim_bench(first):
             'mobs_ms': float(s.group(1)), 'npcs_ms': float(s.group(2))}
 
 
+def soak_frames():
+    """Кадр долгой сессии: средний и p99 кадра мира без рендера, мс.
+    Программа собрана стендом (sim_bench). Свои приговоры soak (память,
+    очередь) печатает в журнал — их судит прогон под санитайзерами."""
+    r = subprocess.run([os.path.join(PROJ, 'build', 'soak', 'soak'), '--minutes', '2', '--quiet'],
+                       cwd=PROJ, capture_output=True, text=True)
+    out = r.stdout + r.stderr
+    f = re.search(r'кадр мира \(без рендера\)\s+p50 ([\d.]+) мс, p99 ([\d.]+) мс', out)
+    m = re.search(r'средний кадр\s+([\d.]+) мс', out)
+    if not f or not m:
+        print(f'✗ пороги производительности: soak — код {r.returncode}, нет строк о кадре')
+        print('\n'.join('    ' + l for l in out.splitlines()[-12:]))
+        sys.exit(1)
+    for l in out.splitlines():
+        if 'ПЛОХО' in l:
+            print(f'  soak (для сведения, судит прогон под санитайзерами): {l.strip()}')
+    return {'mean': float(m.group(1)), 'p99': float(f.group(2))}
+
+
 def calibrate():
     """Эталон скорости машины, мс: медиана пяти прогонов perf_calib.c."""
     out_dir = os.path.join(PROJ, 'build', 'perf')
@@ -137,6 +162,9 @@ def measure():
     vals['save_p50_per_calib'] = ('ratio', round(med('save') / calib, 5) if calib > 0 else 0.0)
     vals['mobs_tick_per_calib'] = ('sim', round(med('mobs_ms') / calib, 6) if calib > 0 else 0.0)
     vals['npcs_tick_per_calib'] = ('sim', round(med('npcs_ms') / calib, 6) if calib > 0 else 0.0)
+    frames = soak_frames()
+    vals['frame_mean_per_calib'] = ('ratio', round(frames['mean'] / calib, 5) if calib > 0 else 0.0)
+    vals['frame_p99_per_calib'] = ('ratio', round(frames['p99'] / calib, 5) if calib > 0 else 0.0)
     vals['stand_mobs'] = ('count', sim[0]['mobs'])
     vals['stand_npcs'] = ('count', sim[0]['npcs'])
     return vals, p50, p99, med('mean'), med('save')

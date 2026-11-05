@@ -5,6 +5,8 @@ chunk_p50_per_calib	ratio	0.0329
 chunk_p99_to_p50	ratio	2.004
 flora_per_chunk	count	77
 flora_per_chunk_p95	count	140
+frame_mean_per_calib	ratio	0.00613
+frame_p99_per_calib	ratio	0.04177
 mesh_quads	count	1039
 mesh_verts	count	4156
 mobs_tick_per_calib	sim	0.001804
