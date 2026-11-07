@@ -34,7 +34,7 @@ struct KV {
 /// Сам движок пишет файл без пробелов, поэтому на своих же файлах
 /// это не всплывало никогда. Всплывало на тех, что правят руками, —
 /// а именно так включают диагностические ключи на устройстве
-/// (docs/GRAPHICS_SETTINGS.md, «Диагностика»).
+/// (docs/SETTINGS.md, «Диагностика — раздел [Render]»).
 void trimSpan(const char*& begin, const char*& end) {
     while (begin < end && (*begin == ' ' || *begin == '\t')) ++begin;
     while (end > begin) {
