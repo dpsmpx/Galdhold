@@ -517,6 +517,43 @@ inline bool loadUntilReady(world::ChunkManager& w, const glm::vec3& at, i32 x, i
     return false;
 }
 
+// То же вокруг нескольких участников сразу (VoxelWorld::update по
+// центрам): готовы точки под каждым и подгрузка кончилась.
+inline bool loadUntilReady(world::ChunkManager& w, std::span<const glm::vec3> at) {
+    u64 done = jobs::gJobs.jobsDone();
+    usize inFlight = w.pendingJobs();
+    for (int still = 0, total = 0; still < 2000 * SLOW_BUILD && total < 24000 * SLOW_BUILD; ++total) {
+        w.update(at);
+        bool here = true;
+        for (const glm::vec3& c : at) here = here && w.isReadyAt((i32)c.x, (i32)c.z);
+        if (here && w.pendingJobs() == 0) return true;
+        const u64 d = jobs::gJobs.jobsDone();
+        const usize f = w.pendingJobs();
+        if (d != done || f != inFlight) { done = d; inFlight = f; still = 0; }
+        else ++still;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return false;
+}
+
+// Дождаться, пока задачи мира (генерация, сетки после правки) кончатся:
+// ждать, пока они идут, — тем же правилом, что loadUntilReady (отказ —
+// когда две тысячи шагов подряд не сделано ни одной задачи, потолок —
+// 24 000 шагов; медленная сборка — в SLOW_BUILD раз дольше).
+inline bool drainWorldJobs(world::ChunkManager& w) {
+    u64 done = jobs::gJobs.jobsDone();
+    usize inFlight = w.pendingJobs();
+    for (int still = 0, total = 0; still < 2000 * SLOW_BUILD && total < 24000 * SLOW_BUILD; ++total) {
+        if (w.pendingJobs() == 0) return true;
+        const u64 d = jobs::gJobs.jobsDone();
+        const usize f = w.pendingJobs();
+        if (d != done || f != inFlight) { done = d; inFlight = f; still = 0; }
+        else ++still;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return false;
+}
+
 // Довести мир до готовности вокруг колодца.
 //
 // Ставить факел в ещё не порождённый чанк бессмысленно: генерация

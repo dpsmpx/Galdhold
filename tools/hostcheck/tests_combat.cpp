@@ -83,12 +83,7 @@ void testHollowEncounter() {
     check(site.exists, "подземелье для встречи нашлось");
     if (!site.exists) { jobs::gJobs.stop(); return; }
     const glm::vec3 mid{ (f32)site.center.x + 0.5f, (f32)site.center.y, (f32)site.center.z + 0.5f };
-    bool ready = false;
-    for (i32 i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
-        mgr.update(mid);
-        ready = mgr.isReadyAt(site.center.x, site.center.z) && mgr.pendingJobs() == 0;
-        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+    bool ready = loadUntilReady(mgr, mid, site.center.x, site.center.z);
     check(ready, "зал построен");
     if (!ready) { jobs::gJobs.stop(); return; }
     const world::DungeonLayout L = world::dungeonLayout(site.center.x, site.center.z, site.seed);
@@ -406,13 +401,7 @@ void testHollowEncounter() {
                     }
         check(hs.exists, "подземелье Полого Владыки нашлось");
         const glm::vec3 hmid{ (f32)hs.center.x + 0.5f, (f32)hs.center.y, (f32)hs.center.z + 0.5f };
-        bool built = hs.exists;
-        for (i32 i = 0; hs.exists && i < 900 * SLOW_BUILD; ++i) {
-            mgr.update(hmid);
-            built = mgr.isReadyAt(hs.center.x, hs.center.z) && mgr.pendingJobs() == 0;
-            if (built) break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
+        const bool built = hs.exists && loadUntilReady(mgr, hmid, hs.center.x, hs.center.z);
         const world::DungeonLayout HL = world::dungeonLayout(hs.center.x, hs.center.z, hs.seed);
         ecs::Registry reg;
         mobs::Spawner sp;
@@ -1094,12 +1083,7 @@ void testBossStaysAndStaysDead() {
 
         const glm::vec3 near{ (f32)castle.center.x + 0.5f, (f32)castle.center.y + 2.f,
                               (f32)castle.center.z + 0.5f };
-        bool ready = false;
-        for (i32 i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
-            mgr.update(near);
-            ready = mgr.isReadyAt(castle.center.x, castle.center.z) && mgr.pendingJobs() == 0;
-            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
+        bool ready = loadUntilReady(mgr, near, castle.center.x, castle.center.z);
         check(ready, "мир вокруг замка построен");
         if (!ready) { jobs::gJobs.stop(); return; }
 
@@ -1233,13 +1217,7 @@ void testBossesAndDaylightMonsters() {
         if (flat.found) {
             const glm::vec3 at{ (f32)flat.point.x + 0.5f, (f32)flat.point.y,
                                 (f32)flat.point.z + 0.5f };
-            bool ready = false;
-            for (i32 i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
-                mgr.update(at);
-                ready = mgr.isReadyAt(flat.point.x, flat.point.z) &&
-                        mgr.pendingJobs() == 0;
-                if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            }
+            bool ready = loadUntilReady(mgr, at, flat.point.x, flat.point.z);
             check(ready, "мир построен");
 
             if (ready) {
@@ -1336,12 +1314,7 @@ void testBossesAndDaylightMonsters() {
 
             const glm::vec3 near{ (f32)p.at.x + 0.5f, (f32)p.at.y + 2.f,
                                   (f32)p.at.z + 0.5f };
-            bool ready = false;
-            for (i32 i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
-                mgr.update(near);
-                ready = mgr.isReadyAt(p.at.x, p.at.z) && mgr.pendingJobs() == 0;
-                if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            }
+            bool ready = loadUntilReady(mgr, near, p.at.x, p.at.z);
             char m[160];
             std::snprintf(m, sizeof(m), "%s: мир вокруг построен", p.what);
             check(ready, m);
@@ -1400,13 +1373,7 @@ void testBossesAndDaylightMonsters() {
                                                              tree.center.z);
             const glm::vec3 at{ (f32)tree.center.x + 0.5f, (f32)ground + 2.f,
                                 (f32)tree.center.z + 0.5f };
-            bool ready = false;
-            for (i32 i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
-                mgr.update(at);
-                ready = mgr.isReadyAt(tree.center.x, tree.center.z) &&
-                        mgr.pendingJobs() == 0;
-                if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            }
+            bool ready = loadUntilReady(mgr, at, tree.center.x, tree.center.z);
             check(ready, "мир вокруг дерева построен");
 
             if (ready) {
@@ -1541,13 +1508,7 @@ void testLairHoldsOneBeast() {
     const glm::vec3 playerPos{ (f32)found.center.x + 0.5f,
                                (f32)found.center.y,
                                (f32)found.center.z + 0.5f };
-    bool ready = false;
-    for (int i = 0; i < 1500 * SLOW_BUILD && !ready; ++i) {
-        world.update(playerPos);
-        ready = world.isReadyAt(found.center.x, found.center.z) &&
-                world.pendingJobs() == 0;
-        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
+    bool ready = loadUntilReady(world, playerPos, found.center.x, found.center.z);
     check(ready, "земля логова построена");
     if (!ready) { jobs::gJobs.stop(); return; }
 
@@ -1712,12 +1673,7 @@ void testMobPlacesAreLiving() {
     check(clean, "место без логова, Чёрного леса и моря в кольце появления нашлось");
     const glm::vec3 P{ (f32)at.x + 0.5f, (f32)gen.surfaceHeight(at.x, at.y) + 1.f, (f32)at.y + 0.5f };
     auto build = [&](const glm::vec3& where) {
-        bool ready = false;
-        for (int i = 0; i < 1500 * SLOW_BUILD && !ready; ++i) {
-            world.update(where);
-            ready = world.isReadyAt((i32)where.x, (i32)where.z) && world.pendingJobs() == 0;
-            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
+        bool ready = loadUntilReady(world, where, (i32)where.x, (i32)where.z);
         return ready;
     };
     check(build(P), "земля вокруг построена");
@@ -1833,12 +1789,7 @@ void testDartFliesAndHits() {
     // метре. Игрока с целью ставим высоко над рельефом — там воздух.
     jobs::gJobs.start(2);
     world::ChunkManager world(0x5417, 2);
-    bool ready = false;
-    for (int i = 0; i < 600 * SLOW_BUILD && !ready; ++i) {
-        world.update({ 8.f, 70.f, 8.f });
-        ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
-        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+    bool ready = loadUntilReady(world, { 8.f, 70.f, 8.f }, 8, 8);
     check(ready, "мир построен");
     if (!ready) { jobs::gJobs.stop(); return; }
     const f32 air = (f32)world.generator().surfaceHeight(8, 8) + 20.f;
@@ -1933,11 +1884,7 @@ namespace {
 
 /// Готовый к колдовству игрок высоко над рельефом и мир под ним.
 bool spellWorldReady(world::ChunkManager& w) {
-    for (int i = 0; i < 600 * SLOW_BUILD; ++i) {
-        w.update({ 8.f, 70.f, 8.f });
-        if (w.isReadyAt(8, 8) && w.pendingJobs() == 0) return true;
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+    if (loadUntilReady(w, { 8.f, 70.f, 8.f }, 8, 8)) return true;
     return false;
 }
 
@@ -2696,12 +2643,7 @@ void testAttacksAnnounceThemselves() {
     {
         constexpr u64 SEED = 0x5717Au;
         world::ChunkManager world(SEED, 2);
-        bool ready = false;
-        for (int i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
-            world.update({ 8.f, 70.f, 8.f });
-            ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
-            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
+        bool ready = loadUntilReady(world, { 8.f, 70.f, 8.f }, 8, 8);
         check(ready, "мир построен");
         if (!ready) { jobs::gJobs.stop(); return; }
 
@@ -3494,12 +3436,7 @@ void testHitsLeaveAMark() {
     {
         constexpr u64 SEED = 0xBEE5Fu;
         world::ChunkManager mgr(SEED, 2);
-        bool ready = false;
-        for (i32 i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
-            mgr.update({ 8.f, 70.f, 8.f });
-            ready = mgr.isReadyAt(8, 8) && mgr.pendingJobs() == 0;
-            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
+        bool ready = loadUntilReady(mgr, { 8.f, 70.f, 8.f }, 8, 8);
         check(ready, "мир построен");
         if (!ready) { jobs::gJobs.stop(); return; }
 
@@ -4152,12 +4089,7 @@ void testGuardBlocksParriesAndBreaks() {
     {
         constexpr u64 SEED = 0xB10Cu;
         world::ChunkManager world(SEED, 2);
-        bool ready = false;
-        for (int i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
-            world.update({ 8.f, 70.f, 8.f });
-            ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
-            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
+        bool ready = loadUntilReady(world, { 8.f, 70.f, 8.f }, 8, 8);
         check(ready, "мир построен");
         if (!ready) { jobs::gJobs.stop(); return; }
 
@@ -4897,12 +4829,7 @@ void testFinisherFormsByWeapon() {
     jobs::gJobs.start(2);
     {
         world::ChunkManager world(0xF1A5, 2);
-        bool ready = false;
-        for (int i = 0; i < 600 * SLOW_BUILD && !ready; ++i) {
-            world.update({ 8.f, 70.f, 8.f });
-            ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
-            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
+        bool ready = loadUntilReady(world, { 8.f, 70.f, 8.f }, 8, 8);
         check(ready, "мир построен");
         if (ready) {
             const i32 surf = world.generator().surfaceHeight(8, 8) + 4;
@@ -5006,12 +4933,7 @@ void testFinisherAndTalkSameTick() {
     jobs::gJobs.start(2);
     {
         world::ChunkManager world(0xF1A7, 2);
-        bool ready = false;
-        for (int i = 0; i < 600 * SLOW_BUILD && !ready; ++i) {
-            world.update({ 8.f, 70.f, 8.f });
-            ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
-            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
+        bool ready = loadUntilReady(world, { 8.f, 70.f, 8.f }, 8, 8);
         check(ready, "мир построен");
         if (ready) {
             const i32 surf = world.generator().surfaceHeight(8, 8) + 4;
@@ -5160,12 +5082,7 @@ void testDangerByPlace() {
     if (!jobs::gJobs.running()) jobs::gJobs.start(2);
     constexpr u64 SEED = 0xA2C4u;
     world::ChunkManager world(SEED, 2);
-    bool ready = false;
-    for (int i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
-        world.update({ 8.f, 70.f, 8.f });
-        ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
-        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+    bool ready = loadUntilReady(world, { 8.f, 70.f, 8.f }, 8, 8);
     check(ready, "мир построен");
     if (!ready) { jobs::gJobs.stop(); return; }
     const i32 F = world.generator().surfaceHeight(8, 8) + 6;
@@ -5256,12 +5173,7 @@ void testLoseUnseenTarget() {
     if (!jobs::gJobs.running()) jobs::gJobs.start(2);
     constexpr u64 SEED = 0xA2C4u;
     world::ChunkManager world(SEED, 2);
-    bool ready = false;
-    for (int i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
-        world.update({ 8.f, 70.f, 8.f });
-        ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
-        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+    bool ready = loadUntilReady(world, { 8.f, 70.f, 8.f }, 8, 8);
     check(ready, "мир построен");
     if (!ready) { jobs::gJobs.stop(); return; }
     const i32 F = world.generator().surfaceHeight(8, 8) + 6;

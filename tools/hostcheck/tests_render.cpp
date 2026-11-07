@@ -3257,12 +3257,7 @@ void testTorchesLightTheDark() {
         // всегда стоит стартовая деревня (world/slice.h), и её фонари
         // попадали бы в обход.
         constexpr i32 OX = -128, OZ = -128;
-        bool ready = false;
-        for (int i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
-            world.update({ (f32)OX + 8.f, 70.f, (f32)OZ + 8.f });
-            ready = world.isReadyAt(OX + 8, OZ + 8) && world.pendingJobs() == 0;
-            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
+        bool ready = loadUntilReady(world, { (f32)OX + 8.f, 70.f, (f32)OZ + 8.f }, OX + 8, OZ + 8);
         check(ready, "мир построен");
         if (!ready) { jobs::gJobs.stop(); return; }
 
@@ -3285,10 +3280,7 @@ void testTorchesLightTheDark() {
         // чанка светит и в соседний, и его сетка — заново. Камень там,
         // куда свет не доходит, — только свой чанк (и соседи у края).
         {
-            auto settle = [&]() {
-                for (int i = 0; i < 2000 * SLOW_BUILD && world.pendingJobs() > 0; ++i)
-                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            };
+            auto settle = [&]() { drainWorldJobs(world); };
             settle();
             const i32 tx = OX + 10, tz = OZ + 8;
             const i32 cx = tx >> 5, cz = tz >> 5;

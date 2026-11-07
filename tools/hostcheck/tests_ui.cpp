@@ -13661,12 +13661,7 @@ void testPickupReadability() {
     jobs::gJobs.start(2);
     {
         world::ChunkManager mgr(0x9ACCULL, 2);
-        bool ready = false;
-        for (int i = 0; i < 500 * SLOW_BUILD && !ready; ++i) {
-            mgr.update({ 8.f, 70.f, 8.f });
-            ready = mgr.isReadyAt(8, 8);
-            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
+        bool ready = loadUntilReady(mgr, { 8.f, 70.f, 8.f }, 8, 8);
         check(ready, "чанк сгенерирован");
         if (ready) {
             ecs::Registry reg;

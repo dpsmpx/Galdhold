@@ -188,12 +188,7 @@ void testBooks() {
             Seen out;
             world::ChunkManager mgr(seed, 3);
             const glm::vec3 at{ (f32)v.center.x + 0.5f, (f32)v.center.y, (f32)v.center.z + 0.5f };
-            bool ready = false;
-            for (int i = 0; i < 3000 * SLOW_BUILD && !ready; ++i) {
-                mgr.update(at);
-                ready = mgr.isReadyAt(v.center.x, v.center.z) && mgr.pendingJobs() == 0;
-                if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            }
+            bool ready = loadUntilReady(mgr, at, v.center.x, v.center.z);
             if (!ready) return out;
             ecs::Registry reg;
             npc::NpcSpawner ns;
