@@ -804,6 +804,14 @@ void updateMobs(world::ChunkManager& world,
             }
         }
         const f32 distToPlayer = glm::length(targetPos - pos);
+        // Цель на одном уровне — разница высот в досягаемости удара. Нет —
+        // (стрелок на столбе, в яме) — ролевые манеры, что держат тварь у
+        // цели без погони, не идут: таран не бросается, гоблин не кружит;
+        // тварь гонится, как все, и недосягаемую считает тот же счёт
+        // застревания (решение автора 5 ноября 2026; находка проверяющего
+        // PR #225: прежде гоблин кружил, а таран разбегался под столбом
+        // без конца, и бросок бил стрелка на столбе любой высоты).
+        const bool levelWith = std::fabs(targetPos.y - pos.y) < def.attackRange;
 
         // ---- Видит ли цель и не потерял ли её ----
         //
@@ -1250,10 +1258,11 @@ void updateMobs(world::ChunkManager& world,
                         }
                         // Попал — цель на линии броска, в досягаемости
                         // и не дальше тела в сторону: шаг вбок уводит.
+                        // И по высоте: со столба бросок не достаёт.
                         const f32 ahead = glm::dot(to, ai->roleDir);
                         const f32 side  = glm::length(to - ai->roleDir * ahead);
                         if (ahead > -0.3f && ahead < def.attackRange &&
-                            side < def.bodyRadius + 0.5f) {
+                            side < def.bodyRadius + 0.5f && levelWith) {
                             mobAttackPlayer(reg, e, targetEntity, def.attackDamage,
                                             0.f, 0.f, /*breaksGuard=*/true);
                             ai->attackCooldown = MOB_ATTACK_COOLDOWN;
@@ -1296,7 +1305,7 @@ void updateMobs(world::ChunkManager& world,
                     // бросок оборвался бы с первого шага, и он рыл бы
                     // землю у берега без конца. Идёт к цели, как все, —
                     // поиском пути (кабан плавает).
-                    if (ai->attackCooldown <= 0.f && flat >= style.chargeMin &&
+                    if (ai->attackCooldown <= 0.f && levelWith && flat >= style.chargeMin &&
                         flat <= style.chargeMax && (!bf || bf->chargeRest <= 0.f) &&
                         ai->phaseRoarTimer <= 0.f && !edgeAhead(world, pos, to / flat, def) &&
                         hasLOS(world, pos + glm::vec3(0, def.eyeHeight, 0),
@@ -1323,7 +1332,7 @@ void updateMobs(world::ChunkManager& world,
                 // Гоблин под взглядом не нападает: кружит на краю
                 // взгляда в circle блоках от цели, уходя из-под него.
                 // Отвернулась — бросок.
-                if (style.role == CombatRole::Stalker && ai->watched &&
+                if (style.role == CombatRole::Stalker && ai->watched && levelWith &&
                     distToPlayer < style.circle + STALKER_ENGAGE_MARGIN) {
                     glm::vec3 radial = pos - targetPos; radial.y = 0.f;
                     const f32 r = glm::length(radial);

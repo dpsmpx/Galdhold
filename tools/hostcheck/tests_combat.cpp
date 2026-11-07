@@ -5816,5 +5816,53 @@ void testLoseUnseenTarget() {
         check(s6.valid() && GUARD != 0 && shot && !restedEarly && chases <= 1 && rested &&
                   away <= leash, m);
     }
+
+    // Гоблин и кабан под стрелком на столбе (находка проверяющего PR #225):
+    // гоблин под взглядом кружил, не копя застревания, а кабан
+    // разбегался без конца и бросок, считанный по горизонтали, бил
+    // стрелка на столбе любой высоты. Теперь цель не на одном уровне —
+    // ролевой манеры нет: погоня, как у волка, и тот же счёт — стрелок
+    // недосягаем, тварь уходит восстановиться, а бросок до него не
+    // достаёт.
+    for (const u16 kind : { mobs::MOB_GOBLIN, mobs::MOB_BOAR }) {
+        const glm::ivec2 col{ 12, 20 };
+        for (i32 y = F; y < F + 5; ++y) world.setVoxel(col.x, y, col.y, world::STONE);
+        ecs::Registry r9;
+        const ecs::Entity top = r9.create();
+        ecs::Transform tp; tp.position = { (f32)col.x + 0.5f, (f32)(F + 5), (f32)col.y + 0.5f }; r9.add(top, tp);
+        r9.add(top, ecs::Velocity{});
+        ecs::Health hp9; hp9.max = 1000.f; hp9.current = 1000.f; r9.add(top, hp9);
+        r9.add(top, ecs::PlayerTag{});
+        r9.add(top, combat::StatusEffects{});
+        r9.add(top, combat::Combatant{});
+        const ecs::Entity mob = mobs::spawnMob(world, r9, kind, glm::vec3(4.5f, (f32)F, 20.5f), 0);
+        bool marked = false, rested = false;
+        f32 hurt = 0.f;
+        if (mob.valid()) {
+            for (i32 i = 0; i < 30 * 14; ++i) {
+                // Стрелок смотрит на тварь и бьёт её раз в полторы секунды.
+                if (i % 45 == 0) {
+                    if (auto* se = r9.get<combat::StatusEffects>(mob)) {
+                        se->lastAttacker = (u32)top;
+                        ++se->hitsBySource;
+                    }
+                }
+                const glm::vec3 at = r9.get<ecs::Transform>(top)->position;
+                glm::vec3 look = r9.get<ecs::Transform>(mob)->position - at;
+                look.y = 0.f;
+                if (glm::length(look) > 1e-3f) look = glm::normalize(look);
+                const sim::ParticipantView pv{ top, at, look };
+                mobs::updateMobs(world, nextTick(r9), sim::one(pv), 1.f / 30.f);
+                const auto* ai = r9.get<mobs::MobAI>(mob);
+                marked |= ai->isUnreachable(top);
+                rested |= ai->recovering;
+            }
+            hurt = 1000.f - r9.get<ecs::Health>(top)->current;
+        }
+        std::snprintf(m, sizeof(m), "%s под стрелком на столбе в 5 блоках: недосягаем %d, отходил %d, "
+                      "урон стрелку %.1f", kind == mobs::MOB_GOBLIN ? "гоблин под взглядом" : "кабан",
+                      marked, rested, (double)hurt);
+        check(mob.valid() && marked && rested && hurt == 0.f, m);
+    }
     jobs::gJobs.stop();
 }
