@@ -23,6 +23,9 @@ constexpr f32 CHEST = 1.1f;
 /// Сколько ближних к месту сценария берётся в толпу: жители у колодца,
 /// стадо. Больше — центр уползает к тем, кто бредёт с краю.
 constexpr u32 CROWD = 4;
+/// Сколько секунд подряд заслонённый со всех высот взгляд держит стрелу
+/// прежней длины, прежде чем она укоротится к цели.
+constexpr f32 BLOCKED_GRACE_S = 1.f;
 /// Заслонённая камера поднимается над целью шагами по столько,
 /// радианы (5°), не больше RISE_STEPS шагов и не выше RISE_TOP.
 constexpr f32 RISE_STEP = 0.0873f;
@@ -293,7 +296,15 @@ void Director::place(world::ChunkManager& world, ecs::Registry& reg, const Cast&
             const f32 goal = need < 0.f ? (f32)RISE_STEPS * RISE_STEP : need;
             rise_ = fresh ? goal : riseToward(rise_, goal, len, dt);
             const glm::vec3 dir = dirAt(rise_);
-            out.eye = out.look + dir * (need < 0.f ? physics::cameraBoom(world, out.look, dir, len) : len);
+            // Чистого вида нет ни на какой высоте — стрела к цели короче
+            // (cameraBoom). Но не сразу: взгляд, что смещается к толпе,
+            // проходит и сквозь дом, и на долю секунды заслонён со всех
+            // сторон, — стрела рывком прыгала к цели и обратно, шаг глаза
+            // в полтора десятка блоков. Короткий заслон камера пережидает
+            // на прежней длине, долгий — подходит ближе.
+            blockedFor_ = need < 0.f ? blockedFor_ + std::max(dt, 0.f) : 0.f;
+            const bool shorten = need < 0.f && (fresh || blockedFor_ > BLOCKED_GRACE_S);
+            out.eye = out.look + dir * (shorten ? physics::cameraBoom(world, out.look, dir, len) : len);
         }
     }
 
