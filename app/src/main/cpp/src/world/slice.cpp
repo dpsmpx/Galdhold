@@ -12,6 +12,7 @@ STRICT_FP_BEGIN
 #include "terrain.h"
 #include <algorithm>
 #include <cstdlib>
+#include <mutex>
 #include <vector>
 
 namespace world {
@@ -405,10 +406,36 @@ SliceRole SlicePlan::roleOf(i32 sx, i32 sz) const {
     return SliceRole::Count;
 }
 
+namespace {
+
+/// Раскладка — одна на процесс. Считает её первый спросивший поток, под
+/// замком, а остальные ждут его ответа: прежде каждый рабочий поток и
+/// главный считали её сами — четыре раза по 340 мс на хосте при
+/// создании мира, почти всё — постройка гидрологии своего рельефа
+/// (`tools/bench`, «раскладка среза»). Ответ тот же: раскладка —
+/// чистая функция зерна. Четыре записи — миры процесса и проверок.
+SlicePlan sharedPlan(u64 worldSeed) {
+    static std::mutex mu;
+    static SlicePlan plans[4];
+    static bool      valid[4] = {};
+    static u32       next = 0;
+    const std::lock_guard<std::mutex> lock(mu);
+    for (u32 i = 0; i < 4; ++i)
+        if (valid[i] && plans[i].worldSeed == worldSeed) return plans[i];
+    const SlicePlan p = computePlan(worldSeed);
+    plans[next] = p;
+    valid[next] = true;
+    next = (next + 1) % 4;
+    return p;
+}
+
+} // namespace
+
 const SlicePlan& slicePlan(u64 worldSeed) {
-    // Память на поток: генератор чанков спрашивает срез из нескольких
-    // потоков сразу, а раскладка — чистая функция зерна. Двух записей
-    // хватает: миров в процессе обычно один, у проверок — два подряд.
+    // Память на поток — без замка: генератор чанков спрашивает срез на
+    // каждом чанке из нескольких потоков сразу. Двух записей хватает:
+    // миров в процессе обычно один, у проверок — два подряд. Промах —
+    // к общей раскладке процесса (sharedPlan).
     struct Memo {
         bool      valid = false;
         SlicePlan plan;
@@ -419,7 +446,7 @@ const SlicePlan& slicePlan(u64 worldSeed) {
         if (m.valid && m.plan.worldSeed == worldSeed) return m.plan;
     Memo& m = memo[next];
     next = (next + 1) % 2;
-    m.plan = computePlan(worldSeed);
+    m.plan = sharedPlan(worldSeed);
     m.valid = true;
     return m.plan;
 }

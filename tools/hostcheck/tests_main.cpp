@@ -219,6 +219,7 @@ void testSettlementCargo();
 void testResidentsMaterializeOnce();
 void testBlightForestAndCastles();
 void testStoryTargetsInEveryWorld();
+void testWorldMemosShared();
 void testSwampsAndWitches();
 void testBodyWaitsForNeighbourChunk();
 void testSpawnSearchFindsGoodGround();
@@ -745,6 +746,7 @@ int main(int argc, char** argv) {
     RUN(testResidentsMaterializeOnce);
     RUN(testBlightForestAndCastles);
     RUN(testStoryTargetsInEveryWorld);
+    RUN(testWorldMemosShared);
     RUN(testSwampsAndWitches);
     RUN(testBodyWaitsForNeighbourChunk);
     RUN(testSpawnSearchFindsGoodGround);
