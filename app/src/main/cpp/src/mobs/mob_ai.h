@@ -62,6 +62,9 @@ struct MobAI {
     std::vector<glm::ivec3> path;
     i32         pathIndex = 0;
     world::ai::MoveParams moveParams{};
+    /// Свой ритм поиска пути (world::ai::PathRhythm): общего предела
+    /// поисков на такт нет.
+    world::ai::PathRhythm pathRhythm{};
 
     /// Замах: удар начинается раньше, чем попадает. Ту же структуру
     /// носят жители — правило одно на всех, кто бьёт.

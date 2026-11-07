@@ -186,6 +186,9 @@ struct NpcAI {
     i32   pathIndex = 0;
     f32   repathCooldown = 0.f;
     world::ai::MoveParams moveParams{};
+    /// Свой ритм поиска пути (world::ai::PathRhythm): общего предела
+    /// поисков на такт нет.
+    world::ai::PathRhythm pathRhythm{};
 
     /// Кого бьём. Не только у стражи: кузнец тоже защитник.
     u32   guardTarget = 0;

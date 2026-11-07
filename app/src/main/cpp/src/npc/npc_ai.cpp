@@ -77,16 +77,24 @@ physics::CreatureBody bodyOf(const NpcDef& def) {
     return b;
 }
 
-/// Бюджет поисков пути на кадр — тот же довод, что у мобов: один A*
-/// это тысячи чтений вокселей. Жителей в деревне два десятка, и если
-/// каждый раз в секунду попросит путь, кадр этого не переживёт.
-i32 g_npcPathBudget = 0;
+/// Ключ ритма поиска пути (world::ai::PathRhythm): у жителя деревни —
+/// его постоянный ключ, у прочих — место дома; не порядок появления,
+/// который зависит от того, где ходил участник.
+u64 rhythmKey(const NpcAI& ai, const NpcTag& tag) {
+    if (tag.persistKey != 0) return tag.persistKey;
+    const glm::ivec3 h{ (i32)std::floor(ai.homePos.x), (i32)std::floor(ai.homePos.y),
+                        (i32)std::floor(ai.homePos.z) };
+    return sim::mix64(((u64)(u32)h.x << 32) ^ ((u64)(u32)h.z << 8) ^ (u64)(u32)h.y);
+}
 
-void repath(world::ChunkManager& world, NpcAI& ai,
+/// Поиск пути — в свой такт жителя (PathRhythm; решение автора 7 ноября
+/// 2026): общего предела на такт нет — один A* это тысячи чтений
+/// вокселей, но два десятка жителей со своими ритмами и откатами
+/// разнесены по тактам. @return шёл ли поиск.
+bool repath(world::ChunkManager& world, NpcAI& ai,
             const glm::vec3& from, const glm::vec3& to)
 {
-    if (g_npcPathBudget <= 0) return;
-    --g_npcPathBudget;
+    if (!ai.pathRhythm.slot()) return false;
 
     world::ai::PathResult r = world::ai::findPath(
         world,
@@ -102,6 +110,7 @@ void repath(world::ChunkManager& world, NpcAI& ai,
         ai.path.clear();
         ai.pathIndex = 0;
     }
+    return true;
 }
 
 /// Направление вдоль пути. Если путь кончился или его нет — ноль, и
@@ -124,10 +133,9 @@ glm::vec3 steerTo(world::ChunkManager& world, NpcAI& ai,
                   const glm::vec3& pos, const glm::vec3& goal,
                   f32 repathEvery)
 {
-    if (ai.repathCooldown <= 0.f) {
-        repath(world, ai, pos, goal);
-        ai.repathCooldown = repathEvery;
-    }
+    // Не свой такт — поиск в свой, через такт-другой, а не через целый
+    // откат; до него — по старому пути или напрямую.
+    if (ai.repathCooldown <= 0.f && repath(world, ai, pos, goal)) ai.repathCooldown = repathEvery;
     glm::vec3 dir = followPath(ai, pos);
     if (glm::dot(dir, dir) < 1e-6f) {
         glm::vec3 d = goal - pos;
@@ -641,10 +649,6 @@ void updateNpcs(world::ChunkManager& world,
                 const world::DayCycle& day,
                 f32 dt)
 {
-    // Два пути на кадр — как у мобов. Защитникам они нужнее всего, и
-    // очередь до них доходит: бой заказывает путь каждые полсекунды,
-    // прогулка — раз в две.
-    g_npcPathBudget = 2;
     // Враги по клеткам — на весь проход (ThreatIndex).
     ThreatIndex threats;
     threats.build(reg);
@@ -749,6 +753,7 @@ void updateNpcs(world::ChunkManager& world,
         ai->stateTime += dt;
 
         if (ai->repathCooldown > 0.f) ai->repathCooldown -= dt;
+        ai->pathRhythm.tick(rhythmKey(*ai, *tag));
         if (ai->scanCooldown > 0.f)   ai->scanCooldown -= dt;
 
         if (ai->jumpCooldown > 0.f)   ai->jumpCooldown -= dt;

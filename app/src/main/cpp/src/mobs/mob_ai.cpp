@@ -107,17 +107,23 @@ constexpr f32 STALL_MOVE      = 2.f;
 /// путём топчется по нескольку секунд, прежде чем обойти.
 constexpr f32 UNREACH_JAM_S   = 12.f;
 
-static i32 g_pathBudget = 0;
+/// Ключ ритма поиска пути (world::ai::PathRhythm): место появления и
+/// номер в группе — своё у твари, а не порядок появления, который
+/// зависит от того, где ходил участник; стая с одного места — со
+/// сдвигом по номеру.
+u64 rhythmKey(const MobAI& ai, const MobTag& tag) {
+    const glm::ivec3 h{ (i32)std::floor(ai.homePos.x), (i32)std::floor(ai.homePos.y),
+                        (i32)std::floor(ai.homePos.z) };
+    return sim::mix64(((u64)(u32)h.x << 32) ^ ((u64)(u32)h.z << 8) ^ (u64)(u32)h.y) + tag.member;
+}
 
-void resetPathBudget(i32 n) { g_pathBudget = n; }
-
-/// @return шёл ли поиск: общий запас на кадр кончился — нет.
+/// @return шёл ли поиск: не свой такт (PathRhythm) — нет; следующий
+/// свой — не дальше чем через PathRhythm::SLOTS − 1 тактов.
 bool repath(world::ChunkManager& world,
             MobAI& ai,
             const glm::vec3& from, const glm::vec3& to)
 {
-    if (g_pathBudget <= 0) return false;
-    --g_pathBudget;
+    if (!ai.pathRhythm.slot()) return false;
 
     world::ai::PathResult r = world::ai::findPath(
         world,
@@ -525,10 +531,6 @@ void updateMobs(world::ChunkManager& world,
                 sim::Participants who,
                 f32 dt)
 {
-    // Два поиска пути на кадр: этого хватает, чтобы стая не замирала,
-    // и не хватает, чтобы уронить кадр.
-    resetPathBudget(2);
-
     auto& pool = reg.pool<MobAI>();
     const usize n = pool.size();
     std::vector<ecs::Entity> toRemove;
@@ -630,6 +632,7 @@ void updateMobs(world::ChunkManager& world,
         if (ai->damageFlash > 0.f) ai->damageFlash = std::max(0.f, ai->damageFlash - dt);
         if (ai->attackCooldown > 0.f) ai->attackCooldown -= dt;
         if (ai->repathCooldown > 0.f) ai->repathCooldown -= dt;
+        ai->pathRhythm.tick(rhythmKey(*ai, *tag));
         if (ai->roleTime > 0.f) ai->roleTime -= dt;
         ai->stateTime += dt;
         const CombatStyle& style = def.style;
@@ -1054,10 +1057,10 @@ void updateMobs(world::ChunkManager& world,
                 break;
             }
             case AIAgent::Patrol: {
-                if (ai->repathCooldown <= 0.f) {
-                    repath(world, *ai, pos, ai->wanderTarget);
+                // Не свой такт — поиск в свой, через такт-другой, а не через
+                // целый откат.
+                if (ai->repathCooldown <= 0.f && repath(world, *ai, pos, ai->wanderTarget))
                     ai->repathCooldown = REPATH_INTERVAL;
-                }
                 bool end = false;
                 glm::vec3 dir = followPath(*ai, pos, end);
                 if (end || ai->stateTime > 8.f) {
@@ -1425,9 +1428,9 @@ void updateMobs(world::ChunkManager& world,
                 } else {
                     ai->stallTime += dt;
                 }
-                // Запаса на кадр не хватило — поиск в следующем кадре, а
-                // не через откат: иначе путь устаревал бы и погоня за
-                // досягаемой целью считалась бы застреванием без пути.
+                // Не свой такт (PathRhythm) — поиск в свой, а не через
+                // откат: иначе путь устаревал бы и погоня за досягаемой
+                // целью считалась бы застреванием без пути.
                 if (ai->repathCooldown <= 0.f && repath(world, *ai, pos, targetPos)) {
                     ai->searchedFor = targetEntity;
                     ai->repathCooldown = REPATH_INTERVAL * 0.6f;

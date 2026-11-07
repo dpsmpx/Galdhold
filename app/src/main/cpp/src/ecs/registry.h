@@ -250,25 +250,32 @@ public:
     template<typename T>
     void add(Entity e, T c) { pool<T>().add(e, std::move(c)); }
 
+    /// Хранилище — из кэша pool<T>(), а не поиском по типу в EnTT:
+    /// try_get и all_of ищут хранилище в хеш-таблице реестра на каждый
+    /// вызов, и в такте ИИ это была половина его цены (аудит
+    /// AA-готовности, PERF-001; профиль стенда soak --bench). Ответ —
+    /// тот же.
     template<typename T>
     T* get(Entity e) {
         const EnttEntity h = e.toEntt();
         if (!reg_.valid(h)) return nullptr;
-        return reg_.try_get<T>(h);
+        return pool<T>().get(e);
     }
 
-    /// Только для чтения: тем, кто мир не меняет (свет кадра).
+    /// Только для чтения: тем, кто мир не меняет (свет кадра). Хранилища,
+    /// которого кэш ещё не видел, не заводит.
     template<typename T>
     const T* get(Entity e) const {
         const EnttEntity h = e.toEntt();
         if (!reg_.valid(h)) return nullptr;
+        if (const ComponentPool<T>* p = cachedPool<T>()) return p->get(e);
         return reg_.try_get<T>(h);
     }
 
     template<typename T>
     bool has(Entity e) {
         const EnttEntity h = e.toEntt();
-        return reg_.valid(h) && reg_.all_of<T>(h);
+        return reg_.valid(h) && pool<T>().has(e);
     }
 
     template<typename T>
@@ -352,6 +359,14 @@ private:
     static u32 componentTypeId() {
         static const u32 id = nextComponentTypeId();
         return id;
+    }
+
+    /// Хранилище из кэша pool<T>(); nullptr — его там ещё нет.
+    template<typename T>
+    const ComponentPool<T>* cachedPool() const {
+        const u32 tid = componentTypeId<T>();
+        if (tid >= poolCache_.size() || !poolCache_[tid]) return nullptr;
+        return &static_cast<const PoolHolder<T>*>(poolCache_[tid].get())->pool;
     }
 
     void bindStable(Entity e, u64 id) {
