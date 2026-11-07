@@ -209,6 +209,7 @@ void testSettlementWork();
 void testEveryWareHasAMaker();
 void testNpcGoesToWork();
 void testVillagersGather();
+void testCatchUpInParts();
 void testGatherWorld();
 void testNpcGathers();
 void testVillagerRoutine();
@@ -734,6 +735,7 @@ int main(int argc, char** argv) {
     RUN(testEveryWareHasAMaker);
     RUN(testNpcGoesToWork);
     RUN(testVillagersGather);
+    RUN(testCatchUpInParts);
     RUN(testGatherWorld);
     RUN(testNpcGathers);
     RUN(testVillagerRoutine);
