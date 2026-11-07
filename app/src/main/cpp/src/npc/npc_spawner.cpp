@@ -364,7 +364,7 @@ void NpcSpawner::update(world::ChunkManager& world,
             // Принял дело погибшего (SETL-004): в мире он ещё прежним
             // видом — уходит, и спавн тут же вселяет его новым (облик,
             // разговор, прилавок).
-            if (const settlement::Settlement* s = settlements_.find(tag->home))
+            if (const settlement::Settlement* s = std::as_const(settlements_).find(tag->home))
                 if (const settlement::Resident* r = s->resident(tag->persistKey);
                     r && r->alive && r->npcType != tag->id)
                     loadedDead.push_back(e);

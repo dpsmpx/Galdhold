@@ -1942,19 +1942,24 @@ void testSettlementPrefetch() {
                   plantsTotal);
     check(plantsSame && plantsTotal > 0, m);
 
-    // Планировщик не чистит очередь при stop(): задача, взятая после
-    // следующего start(), — уже без поселений и без рельефа. Отменённая,
-    // она их не трогает (под ASan полного прогона это видно).
+    // Поселения и рельеф уходят при работающем планировщике, когда одни
+    // заготовки ещё в очереди, а другие идут (заготовок больше, чем
+    // воркеров): не начатые отменены и рельефа не трогают, хотя
+    // планировщик их не выбросит и выполнит позже; начатые поселения
+    // дожидаются. Под ASan полного прогона чтение ушедшего видно.
     {
         auto gone = std::make_unique<world::TerrainGenerator>(SEED + 1);
         auto st = std::make_unique<settlement::Settlements>();
-        st->prefetch(*gone, { glm::ivec2(40, 40), glm::ivec2(-40, 40) }, SEED + 1);
-        jobs::gJobs.stop();
+        std::vector<glm::ivec2> far;
+        for (i32 k = 0; k < 8; ++k) far.push_back(glm::ivec2(40 + 10 * k, -40 - 10 * k));
+        st->prefetch(*gone, far, SEED + 1);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
         st.reset();
         gone.reset();
+        // Очередь дорабатывается: отменённые выходят, ничего не тронув.
+        jobs::gJobs.stop();
         jobs::gJobs.start(2);
-        for (int i = 0; i < 40; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        check(true, "заготовка, пережившая поселения и рельеф, их не трогает");
+        check(true, "заготовки, отменённые уходом поселений, ушедшего рельефа не трогают");
     }
     jobs::gJobs.stop();
     if (hadJobs) jobs::gJobs.start(2);
@@ -4302,13 +4307,27 @@ void testCatchUpInParts() {
         settlement::Settlements st, loaded;
         FakeGather g = proto, gLoaded;
         twin(st, g);
-        bool waits = true, savedMid = false;
-        u64 ticks = 0;
+        bool waits = true, savedMid = false, hidden = true;
+        u64 ticks = 0, onRoad = 0;
         settlement::Settlement* got = nullptr;
+        const settlement::RegionId region = settlement::regionOf(settlement::settlementId(sx, sz));
         while (!got && ticks < 10000) {
             st.catchUp(8);
             got = st.ask(gen, sx, sz, SEED);
             waits = waits && (got != nullptr) != st.catchingUp(sx, sz);
+            // Пока регион догоняет, его караваны и путники — в прошлом и
+            // в мир не выходят.
+            if (!got) {
+                std::vector<settlement::CaravanView> cv;
+                std::vector<settlement::MigrantView> mv;
+                st.caravans(cv);
+                st.migrants(mv);
+                for (const settlement::CaravanView& c : cv) hidden = hidden && settlement::regionOf(c.from) != region;
+                for (const settlement::MigrantView& w : mv) hidden = hidden && settlement::regionOf(w.from) != region;
+                for (const settlement::SettlementId id : st.members(region))
+                    if (const settlement::Settlement* mem = std::as_const(st).find(id))
+                        onRoad += mem->outgoing.size() + mem->leaving.size();
+            }
             ++ticks;
             // Сохранено посреди догона и прочитано — догоняет с того же места.
             if (ticks == 2 && !got) {
@@ -4328,6 +4347,9 @@ void testCatchUpInParts() {
         check(savedMid && fromSave && sameSettlement(*fromSave, *ref) && sameJournal(*fromSave, *ref) &&
                   samePicks(gLoaded, gw),
               "сохранено посреди догона: загруженное догоняет с границы суток к тому же итогу");
+        std::snprintf(m, sizeof(m), "пока регион догоняет, его караваны и путники в мир не выходят "
+                      "(в пути по записи — %llu раз за догон)", (unsigned long long)onRoad);
+        check(hidden, m);
     }
     // Правка извне посреди догона — на поселение, догнавшее время.
     {

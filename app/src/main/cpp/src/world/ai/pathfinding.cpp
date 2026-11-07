@@ -159,7 +159,7 @@ PathResult findPath(world::VoxelWorld& world,
              + std::fabs((f32)(a.z - b.z));
     };
 
-    A.cells.reserve((usize)std::min(maxIterations, 4096) * 4);
+    A.cells.reserve((usize)std::clamp(maxIterations, 0, 4096) * 4);
     A.nodeStore.push_back(start);
     u64 hStart = hashCell(start.x, start.y, start.z);
     A.cells[hStart] = Cell{ 0.f, -1, false };   // у начала родителя нет

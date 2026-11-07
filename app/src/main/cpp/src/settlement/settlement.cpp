@@ -1958,10 +1958,12 @@ void Settlements::finishCatchUp(RegionId region) {
 
 // ---- Заготовка регионов в рабочих потоках (SIM-001) ----
 //
-// Задача держит свою заготовку сама (shared_ptr): планировщик не чистит
-// очередь при stop(), и задача, взятая после следующего start(), не
-// должна встретить освобождённое. Отменённая до начала — рельефа не
-// трогает; начатую деструктор дожидается (она коротка).
+// Задача держит свою заготовку сама (shared_ptr): поселения уходят, а
+// задача остаётся в очереди планировщика (он её не выбрасывает, а при
+// stop() дорабатывает) и выполнится позже — уже без поселений и без
+// рельефа. Поэтому деструктор поселений не начатую отменяет — отменённая
+// рельефа не трогает, — а начатой велит не строить следующих деревень и
+// дожидается её.
 struct Settlements::Prefetch {
     enum : int { QUEUED = 0, RUNNING = 1, DONE = 2, CANCELLED = 3 };
     struct Region {
@@ -2175,7 +2177,11 @@ std::vector<glm::vec3> roadPoints(const Settlement& s, SettlementId to, const gl
 
 void Settlements::caravans(std::vector<CaravanView>& out) const {
     const f64 day = (f64)world::DayCycle::DAY_LENGTH_SEC;
-    for (const auto& [id, s] : built_)
+    for (const auto& [id, s] : built_) {
+        // Регион догоняет (ask): его караваны — дней или лет назад, и в
+        // мир по ним вышел бы караванщик, давно дошедший; выйдут, когда
+        // регион догонит время.
+        if (!catching_.empty() && catching_.count(regionOf(id))) continue;
         for (const Caravan& c : s.outgoing) {
             auto to = built_.find(c.to);
             if (to == built_.end()) continue;
@@ -2193,6 +2199,7 @@ void Settlements::caravans(std::vector<CaravanView>& out) const {
             v.cargo = c.cargo;
             out.push_back(std::move(v));
         }
+    }
 }
 
 bool Settlements::caravanOnRoad(SettlementId from, u64 key) const {
@@ -2229,11 +2236,14 @@ bool migrantView(const std::map<SettlementId, Settlement>& built, SettlementId f
 } // namespace
 
 void Settlements::migrants(std::vector<MigrantView>& out) const {
-    for (const auto& [id, s] : built_)
+    for (const auto& [id, s] : built_) {
+        // Регион догоняет — путники его ещё в прошлом (как у caravans).
+        if (!catching_.empty() && catching_.count(regionOf(id))) continue;
         for (const Migrant& m : s.leaving) {
             MigrantView v;
             if (migrantView(built_, id, s, m, now_, v)) out.push_back(v);
         }
+    }
 }
 
 bool Settlements::migrant(SettlementId from, u64 key, MigrantView& out) const {
