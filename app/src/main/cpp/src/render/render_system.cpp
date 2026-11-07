@@ -493,7 +493,18 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
     const u32 tuneDepth = gs.autoTune ? (u32)gs.tuneDepth : 0u;
     if (judges.floor) {
         const u32 was = floorDepth_;
-        if (floor_.addFrame(interval * 1000.f, FLOOR_BUDGET_MS, interval, false, true, true, uploading)) {
+        // Время GPU — чтобы отличить процессорную нехватку (PERF-002).
+        const f32 gpuMs = ctx.gpuTimingAvailable() && ctx.lastGpuMs() > 0.f ? ctx.lastGpuMs() : 0.f;
+        const u32 cpuWas = floor_.cpuShortWindows();
+        const bool stepped = floor_.addFrame(interval * 1000.f, FLOOR_BUDGET_MS, interval, false, true,
+                                             true, uploading, gpuMs);
+        // Процессорная нехватка — в журнал, первая и раз в минуту: графику
+        // страж за неё не снижает.
+        if (floor_.cpuShortWindows() != cpuWas && floor_.cpuShortWindows() % 30 == 1)
+            LOGI("Графика: меньше %.0f кадров, но упёрся процессор — GPU %.1f мс при кадре %.1f мс; "
+                 "страж графику не снижает (окон таких %u)",
+                 (double)FLOOR_FPS, (double)gpuMs, (double)floor_.lastWindowMs(), floor_.cpuShortWindows());
+        if (stepped) {
             floorDepth_ = floor_.depth();
             ++gfx_.floorChanges;
             // Игроку говорят, только когда страж и правда упростил

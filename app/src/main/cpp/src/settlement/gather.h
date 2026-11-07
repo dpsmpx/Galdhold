@@ -16,6 +16,8 @@
 #include <glm/glm.hpp>
 #include <vector>
 
+namespace world { class TerrainGenerator; }
+
 namespace settlement {
 
 struct Settlement;
@@ -58,7 +60,31 @@ public:
     /// больше не спросит, и память мира о сорванном, отросшем к `t`, ему
     /// не нужна.
     virtual void settle(const Settlement& s, f64 t) { (void)s; (void)t; }
+    /// Растения у колодца, посчитанные заранее (wellPlants в заготовке
+    /// региона, Settlements::prefetch) для этого рельефа и зерна: plantsOf
+    /// их уже не считает. Мир другой или растения деревни уже посчитаны —
+    /// ничего.
+    virtual void adopt(const world::TerrainGenerator& terrain, u64 worldSeed, const Settlement& s,
+                       std::vector<GatherPlant>&& plants) {
+        (void)terrain; (void)worldSeed; (void)s; (void)plants;
+    }
 };
+
+/// У колодца ли клетка: середина клетки от середины колодца не дальше
+/// радиуса сбора. Одно правило у wellPlants и у хранилища мира
+/// (npc::WorldGather::keeps).
+bool nearWell(i32 x, i32 z, const glm::ivec3& well, f32 radius);
+
+/// Растения у колодца поселения, которые рвут жители, — по генерации, в
+/// порядке gatherPlantBefore. Чанки вокруг колодца строятся отдельно,
+/// мимо мира, тем же путём, что строит их TerrainSource::generate, и без
+/// правок: растение — каким его ставит генератор при любом порядке
+/// загрузки. Чистая функция рельефа и зерна, поэтому её зовёт и
+/// заготовка региона в рабочем потоке (Settlements::prefetch): на
+/// главном потоке постройка этих чанков была почти всей ценой первого
+/// вопроса к деревне (аудит AA-готовности, SIM-001, INTEG-010).
+void wellPlants(const world::TerrainGenerator& terrain, u64 worldSeed, const Settlement& s,
+                std::vector<GatherPlant>& out);
 
 /// Час сбора суток `day` (номер, который закроет полночь): утро —
 /// посреди от рассвета до начала работы.

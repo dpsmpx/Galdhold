@@ -8,6 +8,12 @@
 #include "npc/dialogue.h"
 #include "content/identity.h"
 #include "entity/motion.h"
+#include "world/ai/pathfinding.h"
+#include "world/voxel_world.h"
+#include <algorithm>
+#include <queue>
+#include <unordered_map>
+#include <unordered_set>
 
 // ------------------------------------------------------------
 // Твари опасны с первых минут.
@@ -2879,6 +2885,138 @@ void testGaitMatchesAnatomy() {
 }
 
 
+namespace {
+
+// Прежний A* (до аудита AA-готовности, PERF-001) — эталон: новый — та же
+// очередь, одна таблица клеток вместо трёх и столбец, прочитанный раз, —
+// обязан давать тот же путь клетка в клетку и тот же ответ «стоять ли».
+namespace refpath {
+
+bool refColumnFree(world::VoxelReader& rd, i32 x, i32 z, i32 yBase, f32 bodyHeight) {
+    const i32 yTop = yBase + (i32)std::ceil(bodyHeight);
+    for (i32 y = yBase; y < yTop; ++y)
+        if (world::blocks().isSolid(rd.at(x, y, z))) return false;
+    return true;
+}
+
+bool refStandable(world::VoxelReader& rd, i32 x, i32 y, i32 z, const world::ai::MoveParams& mp) {
+    if (y < 1 || y >= world::CHUNK_SIZE_Y - 2) return false;
+    if (!refColumnFree(rd, x, z, y, mp.bodyHeight)) return false;
+    const i32 yTop = y + (i32)std::ceil(mp.bodyHeight);
+    for (i32 yy = y; yy < yTop; ++yy)
+        if (world::blocks().get(rd.at(x, yy, z)).liquid == world::Liquid::Lava) return false;
+    if (world::blocks().isSolid(rd.at(x, y - 1, z))) return true;
+    if (mp.allowWater && world::blocks().get(rd.at(x, y - 1, z)).liquid == world::Liquid::Water) return true;
+    return false;
+}
+
+bool refCanStep(world::VoxelReader& rd, i32 x, i32 y, i32 z, i32 nx, i32 ny, i32 nz,
+             const world::ai::MoveParams& mp, f32& stepCost) {
+    const i32 dx = nx - x, dy = ny - y, dz = nz - z;
+    if (dx == 0 && dz == 0 && dy == 0) return false;
+    if (std::abs(dx) > 1 || std::abs(dz) > 1) return false;
+    if (std::abs(dy) > 1) {
+        if (dy > 0) return false;
+        if (!mp.allowFall) return false;
+    }
+    if (!refStandable(rd, nx, ny, nz, mp)) return false;
+    if (dy == 0) { stepCost = 1.0f; return true; }
+    if (dy == 1) {
+        if (!mp.allowJump) return false;
+        if (!refColumnFree(rd, nx, nz, y + 1, mp.bodyHeight)) return false;
+        stepCost = 1.6f;
+        return true;
+    }
+    if (-dy > mp.maxFallDepth) return false;
+    stepCost = 1.0f + (-dy) * 0.15f;
+    return true;
+}
+
+u64 hashCell(i32 x, i32 y, i32 z) {
+    u64 h = (u64)(u32)x * 0x9E3779B97F4A7C15ULL;
+    h ^= (u64)(u32)y * 0xC4CEB9FE1A85EC53ULL;
+    h ^= (u64)(u32)z * 0xFF51AFD7ED558CCDULL;
+    h ^= h >> 33;
+    return h;
+}
+
+struct Open { f32 g, f; glm::ivec3 pos; i32 selfIdx; };
+struct OpenCmp { bool operator()(const Open& a, const Open& b) const { return a.f > b.f; } };
+
+world::ai::PathResult findPath(world::VoxelWorld& world, const glm::ivec3& start, const glm::ivec3& goal,
+                               const world::ai::MoveParams& mp, i32 maxIterations) {
+    world::ai::PathResult out;
+    if (start == goal) { out.ok = true; return out; }
+    world::VoxelReader rd(world);
+    std::unordered_map<u64, f32> gScore;
+    std::unordered_map<u64, i32> parentIdx;
+    std::unordered_set<u64> closedSet;
+    std::vector<glm::ivec3> nodeStore;
+    std::priority_queue<Open, std::vector<Open>, OpenCmp> open;
+    auto heur = [](const glm::ivec3& a, const glm::ivec3& b) {
+        return std::fabs((f32)(a.x - b.x)) + std::fabs((f32)(a.y - b.y)) * 1.2f + std::fabs((f32)(a.z - b.z));
+    };
+    nodeStore.push_back(start);
+    const u64 hStart = hashCell(start.x, start.y, start.z);
+    gScore[hStart] = 0.f;
+    parentIdx[hStart] = -1;
+    open.push({ 0.f, heur(start, goal), start, 0 });
+    i32 iterations = 0;
+    static constexpr i32 DX[4] = { 1, -1, 0, 0 };
+    static constexpr i32 DZ[4] = { 0, 0, 1, -1 };
+    while (!open.empty() && iterations < maxIterations) {
+        ++iterations;
+        const Open cur = open.top();
+        open.pop();
+        const u64 hCur = hashCell(cur.pos.x, cur.pos.y, cur.pos.z);
+        if (closedSet.count(hCur)) continue;
+        closedSet.insert(hCur);
+        if (cur.pos == goal) {
+            std::vector<glm::ivec3> rev;
+            rev.push_back(cur.pos);
+            u64 h = hCur;
+            const usize limit = nodeStore.size() + 1;
+            while (rev.size() <= limit) {
+                auto it = parentIdx.find(h);
+                if (it == parentIdx.end() || it->second < 0) break;
+                const glm::ivec3 p = nodeStore[(usize)it->second];
+                rev.push_back(p);
+                h = hashCell(p.x, p.y, p.z);
+            }
+            std::reverse(rev.begin(), rev.end());
+            out.waypoints = std::move(rev);
+            out.length = cur.f;
+            out.ok = true;
+            return out;
+        }
+        const i32 cx = cur.pos.x, cy = cur.pos.y, cz = cur.pos.z;
+        auto tryNeighbor = [&](i32 nx, i32 ny, i32 nz) {
+            f32 stepCost;
+            if (!refCanStep(rd, cx, cy, cz, nx, ny, nz, mp, stepCost)) return;
+            const u64 hN = hashCell(nx, ny, nz);
+            if (closedSet.count(hN)) return;
+            const f32 tentative = gScore[hCur] + stepCost;
+            auto it = gScore.find(hN);
+            if (it != gScore.end() && tentative >= it->second) return;
+            gScore[hN] = tentative;
+            const i32 newIdx = (i32)nodeStore.size();
+            nodeStore.push_back({ nx, ny, nz });
+            parentIdx[hN] = cur.selfIdx;
+            open.push({ tentative, tentative + heur({ nx, ny, nz }, goal), { nx, ny, nz }, newIdx });
+        };
+        for (int i = 0; i < 4; ++i) {
+            const i32 nx = cx + DX[i], nz = cz + DZ[i];
+            tryNeighbor(nx, cy, nz);
+            tryNeighbor(nx, cy + 1, nz);
+            for (i32 d = 1; d <= 3; ++d) tryNeighbor(nx, cy - d, nz);
+        }
+    }
+    return out;
+}
+
+} // namespace refpath
+} // namespace
+
 // ------------------------------------------------------------
 // Форма пути.
 //
@@ -2963,6 +3101,45 @@ void testPathShape() {
                 check(r.waypoints.size() < 200,
                       "путь не разрастается в тысячи точек");
             }
+
+            // Тот же путь, что у прежнего A* (PERF-001: одна таблица
+            // клеток, столбец читается раз): клетка в клетку, с той же
+            // длиной, и тот же отказ — у всех пар концов на рельефе, в
+            // том числе недостижимых и упёршихся в предел итераций.
+            world::VoxelReader rd(mgr);
+            u32 pairs = 0, found = 0, cells = 0;
+            bool samePath = true, sameStand = true;
+            for (i32 a = 0; a < 6; ++a)
+                for (i32 b = 0; b < 6; ++b) {
+                    const i32 ax = 2 + a * 5, az = 3 + (a * 7) % 28;
+                    const i32 bx = 4 + b * 5, bz = 30 - (b * 5) % 26;
+                    // Концы — клетки, где стоят (ствол или вода на столбце —
+                    // пары нет).
+                    i32 ay = 0, by = 0;
+                    if (!freeCell(ax, az, ay) || !freeCell(bx, bz, by)) continue;
+                    const glm::ivec3 from{ ax, ay, az };
+                    const glm::ivec3 to{ bx, by, bz };
+                    for (const i32 budget : { 60, 2000 }) {
+                        const auto got = world::ai::findPath(mgr, from, to, mp, budget);
+                        const auto ref = refpath::findPath(mgr, from, to, mp, budget);
+                        samePath = samePath && got.ok == ref.ok && got.length == ref.length &&
+                                   got.waypoints == ref.waypoints;
+                        found += got.ok ? 1u : 0u;
+                        ++pairs;
+                    }
+                }
+            for (i32 x = 0; x < 32; ++x)
+                for (i32 z = 0; z < 32; ++z)
+                    for (i32 y = mgr.generator().surfaceHeight(x, z) - 3;
+                         y <= mgr.generator().surfaceHeight(x, z) + 4; ++y) {
+                        sameStand = sameStand && world::ai::isStandable(rd, x, y, z, mp) ==
+                                                     refpath::refStandable(rd, x, y, z, mp);
+                        ++cells;
+                    }
+            char m[160];
+            std::snprintf(m, sizeof(m), "путь — тот же, что у прежнего A*: пар %u, найдено %u; «стоять ли» — "
+                          "то же в %u клетках", pairs, found, cells);
+            check(samePath && sameStand && pairs >= 20 && found > 0, m);
         }
     }
     jobs::gJobs.stop();

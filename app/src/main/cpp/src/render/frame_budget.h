@@ -114,6 +114,14 @@ public:
     static constexpr f32 SHARE_MIN_SEC = 20.f;
     static constexpr f32 SHARE_DOWN    = 0.30f;
     static constexpr f32 HITCH_CAP_SEC = 1.f;
+    /// Процессор, а не GPU (аудит AA-готовности, PERF-002): стражу
+    /// известно время GPU кадра, и если GPU занят меньше CPU_FRAC
+    /// интервала, нехватка — процессорная (такты симуляции, подготовка
+    /// кадра): ступени лестницы — почти все работа GPU — её не снимают, а
+    /// спуск до смены настроек назад не возвращался. Такое окно графику
+    /// не снижает и в долю медленного времени не идёт; страж его считает
+    /// (cpuShortWindows) — для журнала. Без меток GPU — как прежде.
+    static constexpr f32 CPU_FRAC    = 0.70f;
     static constexpr f32 UP_FRAC     = 0.60f;  ///< ниже — запас
     static constexpr f32 TWO_STEPS   = 1.25f;  ///< медиана выше бюджета во столько — две ступени
     static constexpr f32 THREE_STEPS = 1.6f;   ///< во столько — три
@@ -134,8 +142,9 @@ public:
     /// в кадре догружался мир (у стража долгая догрузка идёт в замер,
     /// LOAD_QUIET_SEC; у автонастройки — никогда). true — глубина
     /// только что сменилась.
+    /// gpuMs — время GPU кадра по меткам, 0 — неизвестно (CPU_FRAC).
     bool addFrame(f32 ms, f32 budgetMs, f32 dt, bool busy, bool canGoUp = true,
-                  bool interval = false, bool loading = false);
+                  bool interval = false, bool loading = false, f32 gpuMs = 0.f);
 
     u32 depth() const { return depth_; }
     u32 maxDepth() const { return maxDepth_; }
@@ -146,6 +155,10 @@ public:
     /// Доля времени ниже 30 кадров за накопленное окно (страж); 0 — пока
     /// не судил.
     f32 lastShare() const { return lastShare_; }
+    /// Окон нехватки, где упёрся процессор (CPU_FRAC), — с reset.
+    u32 cpuShortWindows() const { return cpuShort_; }
+    /// Последнее закрытое окно стража упиралось в процессор.
+    bool lastWindowCpuBound() const { return lastCpu_; }
 
 private:
     u32   depth_ = 0;
@@ -161,6 +174,12 @@ private:
     bool  floorRule_ = false;   ///< страж 30 кадров (FloorRule)
     /// Окон нехватки подряд (страж).
     u32   shortWindows_ = 0;
+    /// Время GPU в текущем окне (страж, CPU_FRAC) и окна процессорной
+    /// нехватки.
+    f64   gpuSum_ = 0.0;
+    u32   gpuFrames_ = 0;
+    u32   cpuShort_ = 0;
+    bool  lastCpu_ = false;
     /// Сколько идёт догрузка (с перерывами короче LOAD_QUIET_SEC) и
     /// сколько её нет.
     f32   loadRun_ = 0.f;
@@ -177,7 +196,7 @@ private:
     f32   lastShare_ = 0.f;
     void  clearShare();
     /// Кадр в долю времени; true — глубина сменилась.
-    bool  shareFrame(f32 ms, f32 budgetMs, f32 dt);
+    bool  shareFrame(f32 ms, f32 budgetMs, f32 dt, f32 gpuMs);
 };
 
 /// Динамическое разрешение: внутренний масштаб между min и max.

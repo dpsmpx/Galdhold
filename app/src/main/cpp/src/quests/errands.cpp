@@ -111,7 +111,10 @@ bool tickErrands(ecs::Registry& reg, world::ChunkManager& world,
                  std::vector<LostQuest>* lost) {
     auto* log = reg.get<QuestLog>(who.entity);
     if (!log) return false;
-    auto* settlements = reg.service<settlement::Settlements>();
+    // Только читает — константно: неконстантный find доводит начатый
+    // догон региона до конца сразу, мимо предела такта (SIM-001), а
+    // поручению хватит записи, которая догонит время в свой черёд.
+    const settlement::Settlements* settlements = reg.service<settlement::Settlements>();
     bool changed = false;
     // Проваленные уходят из журнала после обхода: обход идёт по нему.
     std::vector<ecs::Entity> failed;

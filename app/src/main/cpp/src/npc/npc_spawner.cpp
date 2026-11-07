@@ -239,6 +239,12 @@ ecs::Entity spawnMigrant(world::ChunkManager& world, ecs::Registry& reg,
 
 } // namespace
 
+void NpcSpawner::prefetchAround(const world::ChunkManager& world, sim::Participants who,
+                                u64 worldSeed) {
+    settlements_.prefetch(world.generator(),
+                          sim::cellsAround(who, (f32)SUPER_BLOCKS, ASK_RING + 1), worldSeed);
+}
+
 void NpcSpawner::update(world::ChunkManager& world,
                         ecs::Registry& reg,
                         sim::Participants who,
@@ -256,6 +262,9 @@ void NpcSpawner::update(world::ChunkManager& world,
     gather_.attach(&world, worldDelta_);
     gather_.update();
     settlements_.setGatherWorld(worldDelta_ ? &gather_ : nullptr);
+    // Начатые догоны регионов — частями, в пределе на такт (SIM-001):
+    // старый регион проживает сутки отсутствия не в одном такте.
+    settlements_.catchUp(CATCH_UP_DAYS);
     despawnTimer_ += dt;
 
     // ---- Кто умер, тот больше не появится ----
@@ -355,7 +364,7 @@ void NpcSpawner::update(world::ChunkManager& world,
             // Принял дело погибшего (SETL-004): в мире он ещё прежним
             // видом — уходит, и спавн тут же вселяет его новым (облик,
             // разговор, прилавок).
-            if (const settlement::Settlement* s = settlements_.find(tag->home))
+            if (const settlement::Settlement* s = std::as_const(settlements_).find(tag->home))
                 if (const settlement::Resident* r = s->resident(tag->persistKey);
                     r && r->alive && r->npcType != tag->id)
                     loadedDead.push_back(e);
@@ -382,6 +391,10 @@ void NpcSpawner::update(world::ChunkManager& world,
                 if (const NpcTag* t = tags.get(tags.entityAt((u32)i)); t && t->persistKey)
                     present.insert(t->persistKey);
         }
+        // Регионы на кольцо дальше заготавливаются заранее в рабочих
+        // потоках (Settlements::prefetch): постройка региона на главном
+        // потоке шла рывком кадра при входе в новые места (SIM-001).
+        prefetchAround(world, who, worldSeed);
         for (const glm::ivec2 cell : sim::cellsAround(who, (f32)SUPER_BLOCKS, ASK_RING)) {
             const i32 sx = cell.x;
             const i32 sz = cell.y;
@@ -389,9 +402,10 @@ void NpcSpawner::update(world::ChunkManager& world,
             // Кто живёт в деревне — записи поселения: база и то, что с
             // ней случилось. Вопрос заодно доводит поселение до
             // текущего времени: живут те, что рядом с участниками, в
-            // том числе уже заселённые.
+            // том числе уже заселённые. Догон — частями (ask, SIM-001):
+            // пока регион не догнал время, его деревню не заселяют.
             settlement::Settlement* home =
-                settlements_.at(world.generator(), sx, sz, worldSeed);
+                settlements_.ask(world.generator(), sx, sz, worldSeed);
             if (!home) continue;
 
             // Не заселяем деревню, до которой далеко всем.

@@ -950,6 +950,34 @@ void testFrameBudgetControllers() {
                   t < AutoTune::WARMUP_SEC + AutoTune::WINDOW_SEC * (f32)(AutoTune::FLOOR_CONFIRM_WINDOWS + 1), m);
         for (f32 tt = 0.f; tt < 60.f; tt += 0.04f) slow.addFrame(40.f, floorMs, 0.04f, false, true, true);
         check(slow.depth() > 1, "кадров всё ещё меньше 30 — ниже по лестнице");
+        // Процессор, а не GPU (PERF-002): кадр 40 мс, а GPU занят 12 мс —
+        // ступени лестницы (почти все — GPU) этого не снимут: минута без
+        // спуска, окна отмечены процессорными; затем минута покоя — та же
+        // глубина. GPU 38 мс — спуск, как прежде; без меток GPU — тоже.
+        {
+            AutoTune cpu{FLOOR};
+            cpu.reset(0, 20);
+            for (f32 tt = 0.f; tt < 60.f; tt += 0.04f)
+                cpu.addFrame(40.f, floorMs, 0.04f, false, true, true, false, 12.f);
+            const u32 cpuWins = cpu.cpuShortWindows();
+            for (f32 tt = 0.f; tt < 60.f; tt += 1.f / 60.f)
+                cpu.addFrame(16.7f, floorMs, 1.f / 60.f, false, true, true, false, 8.f);
+            std::snprintf(m, sizeof(m), "кадр 40 мс при GPU 12 мс — минута без спуска (окон процессорной нехватки %u), "
+                          "и после покоя глубина %u", cpuWins, cpu.depth());
+            check(cpu.depth() == 0 && cpu.changes() == 0 && cpuWins >= 20 && cpu.lastShare() < 0.01f, m);
+            AutoTune gpu{FLOOR};
+            gpu.reset(0, 20);
+            bool down = false;
+            for (f32 tt = 0.f; tt < 30.f && !down; tt += 0.04f)
+                down = gpu.addFrame(40.f, floorMs, 0.04f, false, true, true, false, 38.f);
+            AutoTune blind{FLOOR};
+            blind.reset(0, 20);
+            bool blindDown = false;
+            for (f32 tt = 0.f; tt < 30.f && !blindDown; tt += 0.04f)
+                blindDown = blind.addFrame(40.f, floorMs, 0.04f, false, true, true, false, 0.f);
+            check(down && gpu.depth() >= 1 && gpu.cpuShortWindows() == 0 && blindDown && blind.depth() >= 1,
+                  "кадр 40 мс при GPU 38 мс — спуск, как прежде; без меток GPU — тоже");
+        }
         // Экран 60 Гц, кадр то в одно обновление, то в два: доля p кадров
         // по 50 мс, остальные по 33 мс — 1000 / (33,3 + 16,7·p) кадров в
         // секунду. Медиана интервала этого не видела, а Р15 обещает кадры в
@@ -1121,9 +1149,11 @@ void testFrameBudgetControllers() {
                 tuneLoad.addFrame(100.f, 1000.f / 60.f, 0.1f, false, true, false, true);
             check(tuneLoad.depth() == 0, "автонастройка догрузку не судит");
             const std::string rs = readSource("app/src/main/cpp/src/render/render_system.cpp");
-            check(rs.find("floor_.addFrame(interval * 1000.f, FLOOR_BUDGET_MS, interval, false, true, true, uploading)") !=
-                      std::string::npos,
-                  "игра даёт стражу настоящий интервал кадра (с рывками) и догрузку отдельно");
+            check(rs.find("floor_.addFrame(interval * 1000.f, FLOOR_BUDGET_MS, interval, false, true,\n"
+                          "                                             true, uploading, gpuMs)") != std::string::npos &&
+                      rs.find("ctx.gpuTimingAvailable() && ctx.lastGpuMs() > 0.f ? ctx.lastGpuMs() : 0.f") !=
+                          std::string::npos,
+                  "игра даёт стражу настоящий интервал кадра (с рывками), догрузку отдельно и время GPU");
             const std::string ms = readSource("app/src/main/cpp/src/main.cpp");
             check(ms.find("render->setFrameInterval(frameInterval_);") != std::string::npos &&
                       ms.find("frameInterval_ = std::max(dt, 0.f);") != std::string::npos,

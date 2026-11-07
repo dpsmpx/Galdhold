@@ -21,14 +21,6 @@ namespace npc {
 
 namespace {
 
-/// У колодца ли клетка — одно правило у collect и keeps: середина
-/// клетки от середины колодца не дальше радиуса сбора.
-bool nearWell(i32 x, i32 z, const glm::ivec3& well, f32 radius) {
-    const f32 wx = (f32)well.x + 0.5f, wz = (f32)well.z + 0.5f;
-    const f32 dx = (f32)x + 0.5f - wx, dz = (f32)z + 0.5f - wz;
-    return dx * dx + dz * dz <= radius * radius;
-}
-
 /// Виды, что рвут жители (settlement::gatherYield).
 bool gatheredKind(world::FloraKind k) {
     switch (k) {
@@ -75,7 +67,7 @@ bool WorldGather::keeps(i32 wx, i32 wz, u8 kind) const {
     if (!gatheredKind((world::FloraKind)kind)) return false;
     const f32 radius = items::gathering().villagers.radius;
     for (const auto& [id, well] : wells_)
-        if (nearWell(wx, wz, well, radius)) return true;
+        if (settlement::nearWell(wx, wz, well, radius)) return true;
     if (!world_) return false;
     // Деревня, чьих растений в этом сеансе ещё не считали (загрузка,
     // регион ещё не спрошен), — по генератору. Колодец в своём
@@ -85,39 +77,14 @@ bool WorldGather::keeps(i32 wx, i32 wz, u8 kind) const {
     for (i32 dz = -1; dz <= 1; ++dz)
         for (i32 dx = -1; dx <= 1; ++dx) {
             const world::VillageSite v = world::villageAt(sx + dx, sz + dz, world_->seed(), &world_->generator());
-            if (v.exists && nearWell(wx, wz, v.center, radius)) return true;
+            if (v.exists && settlement::nearWell(wx, wz, v.center, radius)) return true;
         }
     return false;
 }
 
 void WorldGather::collect(const world::ChunkManager& world, const settlement::Settlement& s,
                           std::vector<settlement::GatherPlant>& out) {
-    out.clear();
-    const f32 radius = items::gathering().villagers.radius;
-    const f32 wx = (f32)s.site.center.x + 0.5f, wz = (f32)s.site.center.z + 0.5f;
-    const i32 x0 = (i32)std::floor(wx - radius) >> 5, x1 = (i32)std::floor(wx + radius) >> 5;
-    const i32 z0 = (i32)std::floor(wz - radius) >> 5, z1 = (i32)std::floor(wz + radius) >> 5;
-    // Чанк — отдельный, мимо мира: тем же путём, что строит его
-    // TerrainSource::generate, без правок. Растение здесь — каким его
-    // ставит генератор при любом порядке загрузки.
-    std::vector<world::TerrainGenerator::Column> cols;
-    for (i32 cz = z0; cz <= z1; ++cz)
-        for (i32 cx = x0; cx <= x1; ++cx) {
-            auto chunk = std::make_unique<world::Chunk>();
-            chunk->coord = { cx, 0, cz };
-            world::computeChunkColumns(world.generator(), cx, cz, cols);
-            world::generateChunkVoxels(*chunk, world.generator(), cols.data(), world.seed());
-            const i32 bx = cx * world::CHUNK_SIZE, bz = cz * world::CHUNK_SIZE;
-            for (const world::FloraInstance& f : chunk->flora) {
-                u16 item = 0;
-                u32 count = 0;
-                if (!settlement::gatherYield(f.kind, f.variant, item, count)) continue;
-                const glm::ivec3 c{ bx + f.lx, f.y, bz + f.lz };
-                if (!nearWell(c.x, c.z, s.site.center, radius)) continue;
-                out.push_back({ c, f.kind, f.variant });
-            }
-        }
-    std::sort(out.begin(), out.end(), settlement::gatherPlantBefore);
+    settlement::wellPlants(world.generator(), world.seed(), s, out);
 }
 
 const std::vector<settlement::GatherPlant>* WorldGather::plantsOf(const settlement::Settlement& s) {
@@ -131,6 +98,15 @@ const std::vector<settlement::GatherPlant>* WorldGather::plantsOf(const settleme
     }
     // Рвать нечего — и сбора нет: сутки остаются обычными.
     return it->second.empty() ? nullptr : &it->second;
+}
+
+void WorldGather::adopt(const world::TerrainGenerator& terrain, u64 worldSeed,
+                        const settlement::Settlement& s, std::vector<settlement::GatherPlant>&& plants) {
+    // Посчитанное для другого мира — не наше: plantsOf посчитает сам.
+    if (!world_ || !store_ || &world_->generator() != &terrain || world_->seed() != worldSeed) return;
+    if (plants_.count(s.id)) return;
+    plants_.emplace(s.id, std::move(plants));
+    wells_[s.id] = s.site.center;
 }
 
 bool WorldGather::ripeAt(const settlement::GatherPlant& p, f64 t) {

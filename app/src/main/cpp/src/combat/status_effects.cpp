@@ -325,12 +325,15 @@ f32 applyDamage(ecs::Registry& reg, ecs::Entity target, const DamageInstance& dm
 
 void tickStatuses(ecs::Registry& reg, f32 dt) {
     auto& pool = reg.pool<StatusEffects>();
+    // Сущность — из пула, значит жива: здоровье — прямо из его пула, без
+    // проверки сущности на каждом шаге (PERF-001); ответ тот же.
+    auto& health = reg.pool<ecs::Health>();
     const usize n = pool.size();
 
     for (usize i = 0; i < n; ++i) {
         ecs::Entity e = pool.entityAt((u32)i);
         auto* se = pool.get(e);
-        auto* h  = reg.get<ecs::Health>(e);
+        auto* h  = health.get(e);
         if (!se || !h) continue;
 
         // --- Burn DoT ---

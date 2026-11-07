@@ -18,6 +18,23 @@
     бюджет — опора с запасом TIME_SLACK. Машина вдвое медленнее —
     эталон тоже вдвое медленнее, доля та же.
 
+Такт мира и запись (аудит AA-готовности, PERF-005): правка, вдвое
+удорожившая такт ИИ или запись, проходила зелёной — порог видел только
+генерацию. Стенд — `tools/soak/run.sh --bench`: участник у начала пути,
+40 жителей и 60 тварей вокруг (бой у деревни), 600 тактов сеанса и
+пятнадцать записей мира; средний такт, p99 такта и запись — в долях
+эталона, число тварей и жителей на замере — счётные (стенд тот же).
+Такт тварей и жителей по отдельности — вид `sim`, допуск строже, до
+SIM_SLACK: правка одной системы в такте целиком тонет (вдвое дороже
+поиск угрозы у жителя — +25 % такта, +45 % такта жителей), а шум по
+системам — до 20 % в одном прогоне, медиана трёх — меньше.
+
+Кадр долгой сессии (PERF-005): `soak` без санитайзеров, две минуты
+ходьбы по живому миру (потоковая загрузка, такт, правки, запись) —
+средний кадр мира без рендера и его p99 в долях эталона, до
+TIME_SLACK. Память сессии судит soak под санитайзерами (шаг hostcheck):
+здесь — только кадр.
+
 Опора — tools/hostcheck/perf_budget.tsv: имя, вид (count | ratio),
 значение. Выросло намеренно (больше растений по задаче, другой мешер) —
 снять заново с --update и сказать в коммите, почему.
@@ -33,6 +50,7 @@ BUDGET = os.path.join(PROJ, 'tools', 'hostcheck', 'perf_budget.tsv')
 
 COUNT_TOL = 0.05     # счётные величины: ±5 %
 TIME_SLACK = 1.6     # время: до 1.6 × опоры (шум общего сервера)
+SIM_SLACK = 1.35     # такт системы на стенде: до 1.35 × опоры (шум до ~20 % в прогоне)
 RUNS = 3             # замер времени — медиана трёх прогонов
 
 
@@ -69,6 +87,42 @@ def polygon_mesh():
     return {'mesh_quads': int(m.group(1)), 'mesh_verts': int(m.group(2))}
 
 
+def sim_bench(first):
+    """Стенд такта и записи: средний такт, p99, запись p50 (мс) и число
+    тварей и жителей на замере. Первый прогон собирает soak его сценарием."""
+    cmd = ([os.path.join(PROJ, 'tools', 'soak', 'run.sh'), '--bench'] if first
+           else [os.path.join(PROJ, 'build', 'soak', 'soak'), '--bench'])
+    out = run(cmd)
+    c = re.search(r'на замере тварей (\d+), жителей (\d+)', out)
+    t = re.search(r'такт средний ([\d.]+) мс p50 ([\d.]+) мс p99 ([\d.]+) мс; запись p50 ([\d.]+) мс', out)
+    s = re.search(r'на такт твари ([\d.]+) мс, жители ([\d.]+) мс', out)
+    if not c or not t or not s:
+        print('✗ пороги производительности: soak --bench не напечатал строк стенда')
+        sys.exit(1)
+    return {'mobs': int(c.group(1)), 'npcs': int(c.group(2)), 'mean': float(t.group(1)),
+            'p99': float(t.group(3)), 'save': float(t.group(4)),
+            'mobs_ms': float(s.group(1)), 'npcs_ms': float(s.group(2))}
+
+
+def soak_frames():
+    """Кадр долгой сессии: средний и p99 кадра мира без рендера, мс.
+    Программа собрана стендом (sim_bench). Свои приговоры soak (память,
+    очередь) печатает в журнал — их судит прогон под санитайзерами."""
+    r = subprocess.run([os.path.join(PROJ, 'build', 'soak', 'soak'), '--minutes', '2', '--quiet'],
+                       cwd=PROJ, capture_output=True, text=True)
+    out = r.stdout + r.stderr
+    f = re.search(r'кадр мира \(без рендера\)\s+p50 ([\d.]+) мс, p99 ([\d.]+) мс', out)
+    m = re.search(r'средний кадр\s+([\d.]+) мс', out)
+    if not f or not m:
+        print(f'✗ пороги производительности: soak — код {r.returncode}, нет строк о кадре')
+        print('\n'.join('    ' + l for l in out.splitlines()[-12:]))
+        sys.exit(1)
+    for l in out.splitlines():
+        if 'ПЛОХО' in l:
+            print(f'  soak (для сведения, судит прогон под санитайзерами): {l.strip()}')
+    return {'mean': float(m.group(1)), 'p99': float(f.group(2))}
+
+
 def calibrate():
     """Эталон скорости машины, мс: медиана пяти прогонов perf_calib.c."""
     out_dir = os.path.join(PROJ, 'build', 'perf')
@@ -99,7 +153,21 @@ def measure():
     mesh = polygon_mesh()
     vals['mesh_quads'] = ('count', mesh['mesh_quads'])
     vals['mesh_verts'] = ('count', mesh['mesh_verts'])
-    return vals, p50, p99
+    # Такт и запись — в эталонах машины, медиана трёх прогонов стенда:
+    # один прогон на общем сервере бывает в полтора раза медленнее.
+    sim = [sim_bench(i == 0) for i in range(RUNS)]
+    med = lambda k: statistics.median(b[k] for b in sim)
+    vals['tick_mean_per_calib'] = ('ratio', round(med('mean') / calib, 5) if calib > 0 else 0.0)
+    vals['tick_p99_per_calib'] = ('ratio', round(med('p99') / calib, 5) if calib > 0 else 0.0)
+    vals['save_p50_per_calib'] = ('ratio', round(med('save') / calib, 5) if calib > 0 else 0.0)
+    vals['mobs_tick_per_calib'] = ('sim', round(med('mobs_ms') / calib, 6) if calib > 0 else 0.0)
+    vals['npcs_tick_per_calib'] = ('sim', round(med('npcs_ms') / calib, 6) if calib > 0 else 0.0)
+    frames = soak_frames()
+    vals['frame_mean_per_calib'] = ('ratio', round(frames['mean'] / calib, 5) if calib > 0 else 0.0)
+    vals['frame_p99_per_calib'] = ('ratio', round(frames['p99'] / calib, 5) if calib > 0 else 0.0)
+    vals['stand_mobs'] = ('count', sim[0]['mobs'])
+    vals['stand_npcs'] = ('count', sim[0]['npcs'])
+    return vals, p50, p99, med('mean'), med('save')
 
 
 def load():
@@ -115,11 +183,12 @@ def load():
 
 
 def main():
-    vals, p50, p99 = measure()
+    vals, p50, p99, tick, save = measure()
     if '--update' in sys.argv:
         with open(BUDGET, 'w', encoding='utf-8') as f:
             f.write('# Опора порогов производительности (tools/hostcheck/perf_check.py --update):\n'
-                    '# имя, вид (count — точно ±5 %, ratio — доля, до 1.6 × опоры), значение.\n')
+                    '# имя, вид (count — точно ±5 %, ratio — доля, до 1.6 × опоры,\n'
+                    '# sim — такт системы на стенде, до 1.35 × опоры), значение.\n')
             for name, (kind, v) in sorted(vals.items()):
                 f.write(f'{name}\t{kind}\t{v}\n')
         print(f'✓ пороги производительности: опора записана ({len(vals)} величин)')
@@ -135,6 +204,8 @@ def main():
             bad.append(f'{name}: {v} против опоры {r:g} (допуск ±{COUNT_TOL:.0%})')
         if kind == 'ratio' and v > r * TIME_SLACK:
             bad.append(f'{name}: {v} против опоры {r:g} (допуск до ×{TIME_SLACK})')
+        if kind == 'sim' and v > r * SIM_SLACK:
+            bad.append(f'{name}: {v} против опоры {r:g} (допуск до ×{SIM_SLACK})')
     if bad:
         print('✗ пороги производительности:')
         for b in bad:
@@ -142,7 +213,8 @@ def main():
         print('    выросло намеренно — perf_check.py --update и сказать в коммите, почему')
         return 1
     print(f'✓ пороги производительности: {len(vals)} величин в допуске; генерация чанка '
-          f'p50 {p50:.2f} мс, p99 {p99:.2f} мс (на этой машине, для сведения)')
+          f'p50 {p50:.2f} мс, p99 {p99:.2f} мс, такт стенда {tick:.3f} мс, запись {save:.2f} мс '
+          f'(на этой машине, для сведения)')
     return 0
 
 

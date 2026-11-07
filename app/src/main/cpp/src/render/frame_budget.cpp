@@ -32,6 +32,10 @@ void AutoTune::reset(u32 depth, u32 maxDepth) {
     windowLoading_ = false;
     clearShare();
     lastShare_ = 0.f;
+    gpuSum_ = 0.0;
+    gpuFrames_ = 0;
+    cpuShort_ = 0;
+    lastCpu_ = false;
 }
 
 void AutoTune::clearShare() {
@@ -41,10 +45,13 @@ void AutoTune::clearShare() {
     curTotal_ = curSlow_ = 0.f;
 }
 
-bool AutoTune::shareFrame(f32 ms, f32 budgetMs, f32 dt) {
+bool AutoTune::shareFrame(f32 ms, f32 budgetMs, f32 dt, f32 gpuMs) {
     const f32 d = std::min(dt, HITCH_CAP_SEC);
     curTotal_ += d;
-    if (ms > budgetMs * FLOOR_DOWN_FRAC) curSlow_ += d;
+    // Медленный кадр, где GPU занят меньше CPU_FRAC, — процессорный:
+    // графикой его не снять (PERF-002).
+    const bool cpuFrame = gpuMs > 0.f && gpuMs < CPU_FRAC * ms;
+    if (ms > budgetMs * FLOOR_DOWN_FRAC && !cpuFrame) curSlow_ += d;
     if (curTotal_ < 1.f) return false;
     shareTotal_[shareAt_] = curTotal_;
     shareSlow_[shareAt_] = curSlow_;
@@ -74,7 +81,7 @@ bool AutoTune::shareFrame(f32 ms, f32 budgetMs, f32 dt) {
 }
 
 bool AutoTune::addFrame(f32 ms, f32 budgetMs, f32 dt, bool busy, bool canGoUp, bool interval,
-                        bool loading) {
+                        bool loading, f32 gpuMs) {
     if (busy || !(ms > 0.f) || !(budgetMs > 0.f) || !(dt > 0.f)) return false;
     const bool floorJudge = floorRule_ && interval;
 
@@ -100,10 +107,14 @@ bool AutoTune::addFrame(f32 ms, f32 budgetMs, f32 dt, bool busy, bool canGoUp, b
     }
     // Страж: доля времени ниже 30 кадров — с догрузкой любой длины и с
     // рывками (SHARE_DOWN).
-    if (floorJudge && shareFrame(ms, budgetMs, dt)) return true;
+    if (floorJudge && shareFrame(ms, budgetMs, dt, gpuMs)) return true;
     if (pause) return false;
 
     samples_.push_back(ms);
+    if (floorJudge && gpuMs > 0.f) {
+        gpuSum_ += gpuMs;
+        ++gpuFrames_;
+    }
     window_ += dt;
     if (window_ < WINDOW_SEC) return false;
 
@@ -121,6 +132,13 @@ bool AutoTune::addFrame(f32 ms, f32 budgetMs, f32 dt, bool busy, bool canGoUp, b
                          samples_.end());
         lastWindow_ = samples_[mid];
     }
+    // Процессорное окно (CPU_FRAC): метки GPU у большинства кадров, и GPU
+    // в среднем занят меньше доли интервала.
+    const bool cpuBound = floor && gpuFrames_ * 2 > (u32)samples_.size() &&
+                          (f32)(gpuSum_ / (f64)gpuFrames_) < CPU_FRAC * lastWindow_;
+    lastCpu_ = cpuBound;
+    gpuSum_ = 0.0;
+    gpuFrames_ = 0;
     samples_.clear();
     const f32 closed = window_;
     window_ = 0.f;
@@ -128,6 +146,13 @@ bool AutoTune::addFrame(f32 ms, f32 budgetMs, f32 dt, bool busy, bool canGoUp, b
     windowLoading_ = false;
 
     const f32 downFrac = floor ? FLOOR_DOWN_FRAC : interval ? INTERVAL_DOWN_FRAC : DOWN_FRAC;
+    if (lastWindow_ > budgetMs * downFrac && cpuBound) {
+        // Нехватка процессорная: ступень лестницы её не снимет (PERF-002).
+        ++cpuShort_;
+        shortWindows_ = 0;
+        headroom_ = 0.f;
+        return false;
+    }
     if (lastWindow_ > budgetMs * downFrac) {
         headroom_ = 0.f;
         // Страж ждёт, пока нехватка подтвердится окнами подряд: рывок в
