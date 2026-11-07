@@ -447,7 +447,7 @@ void RenderSystem::applyGraphics(vk::Context& ctx, f32 dt, bool uploading) {
     // Развёртки меряют кадр при заданных ими настройках, тяжёлая
     // нагрузка (исключение Р15) держит ровно выбранное: автонастройка и
     // страж на это время молчат (frameJudges; автонастройка при
-    // тяжёлой нагрузке — временный выбор, TODO.md).
+    // тяжёлой нагрузке — решение автора 12 октября 2026, DECISIONS.md, Р15).
     const bool sweeping = passSweep_.active() || ladderSweep_.active() || look_.active();
     const FrameJudges judges = frameJudges(gs, sweeping, floorOn_);
     if (judges.tune) {

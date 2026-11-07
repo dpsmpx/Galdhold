@@ -7,10 +7,13 @@
 > испытания до выпуска, это прежний план.
 > iOS и macOS — в самом конце, после выпуска 1.0, обновлением (ROADMAP,
 > этап 10); «для Playtest» ниже читать как «к выпуску».
+> GitHub Actions не используются (Р12): «CI» и «задание в CI» ниже —
+> прежний план; сборка и проверка Windows идут в сессии —
+> `tools/windows/build.sh` и `tools/windows/check.sh`.
 
 Задача «Финишной прямой» `ROADMAP.md`. Основание — Р2 (платформенный
-слой сейчас; к выпуску — Android и Windows), Р12 (минуты закрытого
-репозитория), Р14 (Steam Playtest первым) в
+слой сейчас; к выпуску — Android и Windows), Р12 (закрытый
+репозиторий, Actions не используются), Р14 (Steam Playtest первым) в
 `docs/direction/DECISIONS.md`; работа по Windows — К5 и К17
 [AAA-ROADMAP](./AAA-ROADMAP.md). iOS и macOS как продукт — после
 выпуска (`DECISIONS.md`, раздел 6), здесь их нет.
