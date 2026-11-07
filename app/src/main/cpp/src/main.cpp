@@ -509,11 +509,10 @@ struct Engine final : platform::App {
     /// движения и взгляда каждый кадр (injectSticks).
     glm::vec2 padMove_{ 0.f }, padLook_{ 0.f };
     /// Select в игре (3.5.6): держат ли его и вели ли при этом стиком —
-    /// тогда отпускание не меняет вид.
-    bool padCameraHeld_ = false, padCameraZoomed_ = false;
-    /// Дальность камеры стиком: во столько e раз за секунду при полном
-    /// наклоне — от метра до десяти за пару секунд.
-    static constexpr f32 PAD_CAMERA_ZOOM_RATE = 1.2f;
+    /// тогда отпускание не меняет вид (controls::PadCamera; дальность —
+    /// во столько e раз за секунду при полном наклоне, ZOOM_RATE: от
+    /// метра до десяти за пару секунд).
+    controls::PadCamera padCamera_;
 
     // ---- Меню клавиатурой и геймпадом (К5, W6) ----
     /// Сторона, которую держат стрелкой или крестовиной; стик — сам.
@@ -4327,11 +4326,11 @@ struct Engine final : platform::App {
         // взгляд: вниз — дальше, вверх — ближе, до глаз (Player::
         // zoomCamera, тем же путём, что щипок).
         glm::vec2 stickLook = padLook_;
-        if (padCameraHeld_) {
-            if (player && std::fabs(padLook_.y) > 0.05f) {
-                player->zoomCamera(std::exp(padLook_.y * PAD_CAMERA_ZOOM_RATE * dt));
+        if (padCamera_.eatsLook()) {
+            const f32 k = padCamera_.zoom(padLook_.y, dt);
+            if (player && k != 1.f) {
+                player->zoomCamera(k);
                 cfg::settings().cameraDistance = player->thirdPersonDistance;
-                padCameraZoomed_ = true;
             }
             stickLook = glm::vec2(0.f);
         }
@@ -4384,7 +4383,7 @@ struct Engine final : platform::App {
     void releaseHeldActions() {
         for (u32 i = 0; i < controls::ACTION_COUNT; ++i)
             if (held_[i]) performAction((controls::Action)i, false);
-        padCameraHeld_ = false;
+        padCamera_.release();
     }
 
     /// Кнопка «Назад» и кнопки геймпада.
@@ -4415,20 +4414,15 @@ struct Engine final : platform::App {
                 // лицо, держать и вести правый стик — дальность, как щипок
                 // и Alt+колесо (injectSticks). Пауза — у Start.
                 if (ui && player && ui->screen == ui::Screen::Hud && !ui->atMainMenu) {
-                    if (down) {
-                        padCameraHeld_ = true;
-                        padCameraZoomed_ = false;
-                    } else if (padCameraHeld_) {
-                        padCameraHeld_ = false;
-                        if (!padCameraZoomed_) {
-                            performAction(controls::Action::CameraView, true);
-                            performAction(controls::Action::CameraView, false);
-                        }
-                        player->pinchEnded();
+                    const controls::PadCamera::Release r = padCamera_.select(down);
+                    if (r.toggleView) {
+                        performAction(controls::Action::CameraView, true);
+                        performAction(controls::Action::CameraView, false);
                     }
+                    if (r.zoomEnded) player->pinchEnded();
                     return true;
                 }
-                padCameraHeld_ = false;
+                padCamera_.release();
                 if (down && ui) ui->onBackPressed();
                 return true;
             case Key::Start:

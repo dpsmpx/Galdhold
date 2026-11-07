@@ -100,7 +100,12 @@ SDL и Android (`platform::PadButtons`, `input.h`): у кнопки два
 Кнопка «выбор» геймпада (Select, View) — своя клавиша `Key::PadSelect`
 (`AKEYCODE_BUTTON_SELECT`, `SDL_GAMEPAD_BUTTON_BACK`), а не «Назад»
 системы: в меню она «назад», в игре — камера (3.5.6, вся игра с
-геймпада), и жест «Назад» на телефоне камеру не трогает.
+геймпада), и жест «Назад» на телефоне камеру не трогает. Что делать с
+Select и правым стиком, решает `controls::PadCamera`: нажать и
+отпустить — вид, держать и вести стик — дальность (`Player::zoomCamera`,
+как щипок), тогда отпускание вид не меняет; делает движок
+(`Engine::onKey`, `injectSticks`). Проверка — поведением, в
+`testGamepadReachesEverything`.
 Мёртвая зона стика (по кругу, с растяжкой) и скорость взгляда стиком в
 секунду — у игры (`controls::stickDeadZone`, `PAD_LOOK_RATE`), инверсия
 обзора — та же, что у пальца и мыши (`TouchInput::injectGamepadLook`);
