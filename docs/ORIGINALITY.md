@@ -52,7 +52,9 @@
   `app/src/main/legal/THIRD_PARTY_NOTICES.txt` и строка в
   `tools/hostcheck/check_notices.py` (иначе hostcheck не пройдёт);
   строка в `docs/PROVENANCE.md`; в следующей редакции лицензии — в
-  перечень п. 1.18; README — «Использованные библиотеки».
+  перечень п. 1.18. README («Использованные библиотеки») меняется
+  только по запросу автора (`CLAUDE.md`, «README.md»): расхождение с
+  уведомлениями — назвать в PR и спросить.
 - **Новый ассет не из кода** (звук, шрифт): строка в
   `docs/PROVENANCE.md` — откуда, кто автор, лицензия, чем
   подтверждается, можно ли продавать. Без строки — не добавляется.
@@ -71,7 +73,8 @@
 
   ```bash
   python3 -m venv /tmp/sc && /tmp/sc/bin/pip install scancode-toolkit-mini
-  git archive HEAD app/src/main/cpp app/src/main/data polygon tools | tar -x -C /tmp/scan
+  mkdir -p /tmp/scan
+  git archive HEAD app/src/main/cpp app/src/main/data app/src/main/java app/src/main/res polygon tools | tar -x -C /tmp/scan
   /tmp/sc/bin/scancode -l -c --json-pp /tmp/scan.json /tmp/scan
   ```
 
