@@ -5800,11 +5800,14 @@ void testThirdPersonCrosshairRaised() {
     jobs::gJobs.start(1);
     // Мир загружен: незагруженное луч камеры считает твёрдым, и камера
     // упёрлась бы в него вплотную.
+    // Ждать всю подгрузку вокруг, а не один чанк: камера на 10 м уходит
+    // в соседний чанк (z < 0), и недогруженный остановил бы её на его
+    // границе — 8,15 м вместо 10 (полный прогон fe56929d).
     world::ChunkManager world(0xC0571ull, 1);
     bool ready = false;
     for (int i = 0; i < 500 * SLOW_BUILD && !ready; ++i) {
         world.update({ 8.f, 70.f, 8.f });
-        ready = world.isReadyAt(8, 8);
+        ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
         if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     check(ready, "чанк сгенерирован");

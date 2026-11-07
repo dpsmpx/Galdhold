@@ -581,11 +581,18 @@ Off — ни света в сетке (мешер его не считает, с
 
 ## settings.cfg
 
-Раздел `[Graphics]`, значения словами:
+Раздел `[Graphics]`, значения словами, в порядке записи
+(`Settings::save`); все ключи файла с умолчаниями —
+[`SETTINGS.md`](./SETTINGS.md):
 
 ```
 graphics_preset=high
 auto_tune=1
+heavy_load=0
+heavy_far_view=1
+heavy_full_detail=1
+heavy_live_water=1
+heavy_wide_world=1
 graphics_tune_depth=2
 fov=70.0000
 render_scale=85

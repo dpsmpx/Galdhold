@@ -28,6 +28,8 @@
 #include "world/features.h"
 #include "world/flora.h"
 #include "world/interiors.h"
+#include "world/slice.h"
+#include "world/story_sites.h"
 #include "world/terrain.h"
 
 #include <algorithm>
@@ -220,6 +222,30 @@ int main(int argc, char** argv) {
             std::printf("    деревня: домов %u, вещей %u; записей моделей в чанке колодца %zu\n",
                         built, props, models.size());
         }
+    }
+
+    // ---- Цели сюжета при создании мира ----
+    //
+    // world::storySeed проверяет новое зерно: встали ли башня среза и
+    // замок Чёрного леса (LOOP-001). Цена — постройка рельефа (поля и
+    // гидрология), раскладка среза и замок; зерно в каждом повторе
+    // новое — раскладку среза помнят поток и процесс (slice.cpp).
+    {
+        std::printf("\nцели сюжета (свежее зерно на повтор)\n");
+        u64 next = 7000000ull;
+        bench("рельеф: TerrainGenerator(зерно)",
+              [&] { world::TerrainGenerator g(next++); (void)g; });
+        bench("раскладка среза: slicePlan",
+              [&] { (void)world::slicePlan(next++); });
+        bench("замок сюжета: рельеф и castleAt",
+              [&] {
+                  const u64 s = next++;
+                  const world::TerrainGenerator g(s);
+                  const world::StoryBlight sb = world::storyBlight(s);
+                  (void)world::castleAt(sb.cell.x, sb.cell.y, s, &g);
+              });
+        bench("storySeed: зерно, где цели встали",
+              [&] { (void)world::storySeed(next++); });
     }
 
     // ---- Звук ----

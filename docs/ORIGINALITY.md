@@ -37,8 +37,10 @@
 ## 2. Можно
 
 - Свой код, свои процедурные генераторы, свои воксельные модели, свой
-  процедурный звук и векторная иконка — так сделано всё нынешнее
-  содержимое игры (`docs/PROVENANCE.md`).
+  процедурный звук и векторная иконка — так сделано нынешнее содержимое
+  игры (`docs/PROVENANCE.md`, §5). Исключения там же: логотип и иконка —
+  вектор по изображению, сделанному инструментом ИИ, тексты — с ИИ
+  (раскрыть в анкете Steam); происхождение шрифта 5×7 — уточнить автору.
 - Сторонние библиотеки под MIT, BSD, zlib, Apache 2.0, шрифты под OFL —
   с уведомлением (раздел 3).
 - ИИ как инструмент, когда решение и выбор — автора, а запрос не
@@ -50,7 +52,9 @@
   `app/src/main/legal/THIRD_PARTY_NOTICES.txt` и строка в
   `tools/hostcheck/check_notices.py` (иначе hostcheck не пройдёт);
   строка в `docs/PROVENANCE.md`; в следующей редакции лицензии — в
-  перечень п. 1.18; README — «Использованные библиотеки».
+  перечень п. 1.18. README («Использованные библиотеки») меняется
+  только по запросу автора (`CLAUDE.md`, «README.md»): расхождение с
+  уведомлениями — назвать в PR и спросить.
 - **Новый ассет не из кода** (звук, шрифт): строка в
   `docs/PROVENANCE.md` — откуда, кто автор, лицензия, чем
   подтверждается, можно ли продавать. Без строки — не добавляется.
@@ -69,9 +73,10 @@
 
   ```bash
   python3 -m venv /tmp/sc && /tmp/sc/bin/pip install scancode-toolkit-mini
-  git archive HEAD app/src/main/cpp app/src/main/data polygon tools | tar -x -C /tmp/scan
+  mkdir -p /tmp/scan
+  git archive HEAD app/src/main/cpp app/src/main/data app/src/main/java app/src/main/res polygon tools | tar -x -C /tmp/scan
   /tmp/sc/bin/scancode -l -c --json-pp /tmp/scan.json /tmp/scan
   ```
 
   Всё, что не наше и не перечислено в уведомлениях, — разобрать.
-  Результат последней проверки — `docs/PROVENANCE.md`, §5.
+  Результат последней проверки — `docs/PROVENANCE.md`, §7.

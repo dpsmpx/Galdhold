@@ -4454,6 +4454,81 @@ void testStoryTargetsInEveryWorld() {
     check(pure == N, "зерно мира с целями — чистая функция набранного зерна");
 }
 
+// ------------------------------------------------------------
+// Память раскладки среза и деревень — общая для потоков (LOOP-001,
+// «Хвост целей сюжета»).
+//
+// Раскладку среза прежде считал каждый поток сам — главный и каждый
+// рабочий, по 340 мс на хосте, — а деревни главный поток считал
+// заново за рабочими: первая цель сюжета спрашивает 7×7 ячеек, и такт
+// с ней стоил 63 мс. Теперь второй поток берёт посчитанное первым.
+// Ответ обязан быть тем же: спросивший первым, взявший из общей
+// памяти и спросивший без рельефа (свой ключ) сходятся с главным.
+// ------------------------------------------------------------
+void testWorldMemosShared() {
+    group("мир: раскладка среза и деревни — общая память потоков, тот же ответ");
+    world::blocks();
+    constexpr u64 SEED = 0x5EED0000ull + 3ull * 7919ull;
+    const world::TerrainGenerator gen(SEED);
+    constexpr i32 R = 2;
+    constexpr usize CELLS = (2 * R + 1) * (2 * R + 1);
+
+    struct Answer {
+        world::SlicePlan plan;
+        std::vector<world::VillageSite> withTerrain, bare;
+    };
+    // Новый поток — с пустой памятью своего потока: его ответ — либо
+    // свой счёт, либо общая память, а не прежний ответ этого потока.
+    auto ask = [&](Answer& out) {
+        out.plan = world::slicePlan(SEED);
+        for (i32 z = -R; z <= R; ++z)
+            for (i32 x = -R; x <= R; ++x) {
+                out.withTerrain.push_back(world::villageAt(x, z, SEED, &gen));
+                out.bare.push_back(world::villageAt(x, z, SEED, nullptr));
+            }
+    };
+    Answer first, second, here;
+    { std::thread a([&] { ask(first); }); a.join(); }
+    { std::thread b([&] { ask(second); }); b.join(); }
+    ask(here);
+
+    auto samePlan = [](const world::SlicePlan& l, const world::SlicePlan& r) {
+        if (l.worldSeed != r.worldSeed || l.dir != r.dir) return false;
+        for (u32 i = 0; i < (u32)world::SliceRole::Count; ++i)
+            if (l.sites[i].exists != r.sites[i].exists || l.sites[i].cell != r.sites[i].cell ||
+                l.sites[i].center != r.sites[i].center) return false;
+        return true;
+    };
+    auto sameVillage = [](const world::VillageSite& l, const world::VillageSite& r) {
+        return l.exists == r.exists && l.center == r.center && l.seed == r.seed &&
+               l.style == r.style && std::memcmp(l.belt, r.belt, sizeof(l.belt)) == 0;
+    };
+    auto sameVillages = [&](const std::vector<world::VillageSite>& l,
+                            const std::vector<world::VillageSite>& r) {
+        if (l.size() != CELLS || r.size() != CELLS) return false;
+        for (usize i = 0; i < CELLS; ++i)
+            if (!sameVillage(l[i], r[i])) return false;
+        return true;
+    };
+    check(samePlan(first.plan, second.plan) && samePlan(second.plan, here.plan),
+          "раскладка среза у трёх потоков одна");
+    check(sameVillages(first.withTerrain, second.withTerrain) &&
+          sameVillages(second.withTerrain, here.withTerrain),
+          "деревни с рельефом у трёх потоков одни");
+    check(sameVillages(first.bare, second.bare) && sameVillages(second.bare, here.bare),
+          "деревни без рельефа — свой ключ, у трёх потоков одни");
+    int villages = 0, differ = 0;
+    for (usize i = 0; i < CELLS; ++i) {
+        villages += here.withTerrain[i].exists;
+        differ += here.withTerrain[i].exists && !sameVillage(here.withTerrain[i], here.bare[i]);
+    }
+    char m[160];
+    std::snprintf(m, sizeof(m), "деревень в %zu ячейках вокруг начала: %d, с поясом рельефа: %d",
+                  CELLS, villages, differ);
+    check(villages > 0, m);
+    check(differ > 0, "ответ с рельефом не подменён ответом без него");
+}
+
 void testBlightForestAndCastles() {
     group("Чёрный лес: густая нечистая земля и замок посреди неё");
 

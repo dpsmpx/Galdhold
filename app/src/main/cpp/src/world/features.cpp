@@ -22,6 +22,8 @@ STRICT_FP_BEGIN
 #include <cmath>
 #include <algorithm>
 #include <limits>
+#include <mutex>
+#include <unordered_map>
 #include <vector>
 
 namespace world {
@@ -3020,6 +3022,61 @@ namespace {
 VillageSite villageAtUncached(i32 superX, i32 superZ, u64 worldSeed,
                               const TerrainGenerator* terrain);
 
+/// Второй уровень памяти деревень — общий для потоков. Рабочие потоки
+/// считают деревни вокруг каждого чанка, а главный поток прежде считал
+/// те же ячейки заново: первая цель сюжета спрашивает 7×7 ячеек вокруг
+/// участника, и такт с ней стоил 63 мс на хосте (`soak`, LOOP-001).
+/// Ответ тот же — деревня чистая функция ключа; считают вне замка,
+/// чтобы поток не ждал чужой долгой деревни. Предел — только цена:
+/// переполненная память забывается целиком и наполняется заново.
+struct VillageKey {
+    u64  worldSeed = 0, terrainSeed = 0;
+    i32  sx = 0, sz = 0;
+    bool withTerrain = false;
+    bool operator==(const VillageKey& o) const {
+        return worldSeed == o.worldSeed && terrainSeed == o.terrainSeed && sx == o.sx &&
+               sz == o.sz && withTerrain == o.withTerrain;
+    }
+};
+
+struct VillageKeyHash {
+    usize operator()(const VillageKey& k) const {
+        u64 h = k.worldSeed * 0x9E3779B97F4A7C15ull ^ k.terrainSeed;
+        h ^= (u64)(u32)k.sx * 0xC2B2AE3D27D4EB4Full;
+        h ^= (u64)(u32)k.sz * 0x165667B19E3779F9ull;
+        return (usize)(h ^ (h >> 29) ^ (k.withTerrain ? 0x5bd1e995ull : 0ull));
+    }
+};
+
+constexpr usize SHARED_VILLAGES_MAX = 8192;
+
+struct SharedVillages {
+    std::mutex mu;
+    std::unordered_map<VillageKey, VillageSite, VillageKeyHash> sites;
+};
+
+SharedVillages& sharedVillages() {
+    static SharedVillages s;
+    return s;
+}
+
+VillageSite villageAtShared(i32 superX, i32 superZ, u64 worldSeed,
+                            const TerrainGenerator* terrain) {
+    const VillageKey key{ worldSeed, terrain ? terrain->seed() : 0, superX, superZ,
+                          terrain != nullptr };
+    SharedVillages& sv = sharedVillages();
+    {
+        const std::lock_guard<std::mutex> lock(sv.mu);
+        const auto it = sv.sites.find(key);
+        if (it != sv.sites.end()) return it->second;
+    }
+    const VillageSite site = villageAtUncached(superX, superZ, worldSeed, terrain);
+    const std::lock_guard<std::mutex> lock(sv.mu);
+    if (sv.sites.size() >= SHARED_VILLAGES_MAX) sv.sites.clear();
+    sv.sites.emplace(key, site);
+    return site;
+}
+
 } // namespace
 
 VillageSite villageAt(i32 superX, i32 superZ, u64 worldSeed,
@@ -3035,7 +3092,8 @@ VillageSite villageAt(i32 superX, i32 superZ, u64 worldSeed,
     //
     // Ключ — клетка, зерно мира и зерно генератора: рельеф полностью
     // задаётся своим зерном, поэтому пересозданный генератор того же
-    // мира отвечает так же.
+    // мира отвечает так же. Промах — к общей памяти потоков
+    // (villageAtShared), и только потом — счёт.
     struct Memo {
         u64 worldSeed = 0, terrainSeed = 0;
         i32 sx = 0, sz = 0;
@@ -3050,7 +3108,7 @@ VillageSite villageAt(i32 superX, i32 superZ, u64 worldSeed,
         m.withTerrain == (terrain != nullptr) && m.terrainSeed == tSeed)
         return m.site;
 
-    const VillageSite site = villageAtUncached(superX, superZ, worldSeed, terrain);
+    const VillageSite site = villageAtShared(superX, superZ, worldSeed, terrain);
     m.worldSeed = worldSeed;
     m.terrainSeed = tSeed;
     m.sx = superX;
