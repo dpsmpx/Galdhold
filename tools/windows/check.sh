@@ -23,6 +23,14 @@ OUT="$PROJ/build/windows/check"
 WINE="$(command -v wine64 || true)"
 [ -z "$WINE" ] && [ -x /usr/lib/wine/wine64 ] && WINE=/usr/lib/wine/wine64
 [ -n "$WINE" ] || { echo "windows/check: нет wine64"; exit 1; }
+# winepath — отдельной командой, а где её нет (Wine только как
+# /usr/lib/wine/wine64), — через сам wine64: иначе проверка значка
+# выходила с кодом 127, не дойдя до остальных (28 октября 2026).
+WINEPATH_CMD="$(command -v winepath || true)"
+winpath() {
+    if [ -n "$WINEPATH_CMD" ]; then "$WINEPATH_CMD" -w "$1"
+    else "$WINE" winepath -w "$1"; fi
+}
 [ -f "$TP/zlib/zlib.h" ] || { echo "windows/check: нет third_party/zlib — сначала tools/windows/build.sh"; exit 1; }
 
 echo "==> Сборка проверки..."
@@ -48,7 +56,7 @@ echo "==> Под Wine..."
 cd "$OUT"
 export WINEPREFIX="$OUT/wineprefix" WINEDEBUG=-all LANG=C.UTF-8 LC_ALL=C.UTF-8
 "$WINE" ./wincheck.exe 2>/dev/null | grep -v '^\['
-EXE_W="$(winepath -w "$PROJ/build/windows/Galdhold/Galdhold.exe" 2>/dev/null)"
+EXE_W="$(winpath "$PROJ/build/windows/Galdhold/Galdhold.exe" 2>/dev/null)"
 "$WINE" ./wincheck.exe --exe-icon "$EXE_W" 2>/dev/null | grep -v '^\['
 
 EXE="$PROJ/build/windows/Galdhold/Galdhold.exe"

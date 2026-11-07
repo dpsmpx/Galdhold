@@ -376,11 +376,20 @@ def self_check():
             problems.append("причина на каталог — хук не молчит о файле в нём")
         if hook(ev("CLAUDE_AGENT_TASKS.md"), scope)[0] != 0:
             problems.append("CLAUDE_AGENT_TASKS.md — хук не молчит")
+    # Разбор start: --from в любом месте, без значения — отказ, а не путь.
+    if parse_start(["start", "задача", "a/", "--from", "abc1234"]) != ("abc1234", "задача", ["a/"]):
+        problems.append("--from после путей не разобран")
+    if parse_start(["start", "--from", "abc1234", "задача", "a/", "b/"]) != ("abc1234", "задача", ["a/", "b/"]):
+        problems.append("--from сразу за start не разобран")
+    if not isinstance(parse_start(["start", "задача", "a/", "--from"]), str):
+        problems.append("--from без коммита не отказан")
+    if not isinstance(parse_start(["start", "задача", "a/", "--frm", "x"]), str):
+        problems.append("неизвестный ключ в start стал путём")
     if problems:
         print("✗ Хук границ задачи: " + "; ".join(problems))
         return 1
     print("✓ Хук границ задачи: молчит без границ, в границах и вне проекта; о постороннем — "
-          "одно напоминание; с причиной — молчит")
+          "одно напоминание; с причиной — молчит; --from в start — в любом месте")
     return 0
 
 
@@ -436,17 +445,41 @@ def check(since, task, patterns):
     return 1
 
 
+def parse_start(args):
+    """Разбор `start`: `--from SHA` — в любом месте после `start`, а не
+    только сразу за ним (прежде после путей ключ и коммит молча уходили
+    в границы строками `allow --from`, `allow <SHA>` — находка
+    проверяющего PR #215). Возвращает (since, задача, пути) или строку
+    ошибки."""
+    rest, since = [], "HEAD"
+    i = 1
+    while i < len(args):
+        if args[i] == "--from":
+            if i + 1 >= len(args) or args[i + 1].startswith("--"):
+                return "scope: --from без коммита — start --from SHA \"<задача>\" <путь>…"
+            if since != "HEAD":
+                return "scope: --from дважды"
+            since = args[i + 1]
+            i += 2
+            continue
+        if args[i].startswith("--"):
+            return f"scope: неизвестный ключ {args[i]} в start (есть --from SHA)"
+        rest.append(args[i])
+        i += 1
+    if len(rest) < 2:
+        return 'scope: start [--from SHA] "<задача>" <путь>… — нужны название и хотя бы один путь'
+    return since, rest[0], rest[1:]
+
+
 def main():
     args = sys.argv[1:]
     if args and args[0] == "start":
-        since = "HEAD"
-        if len(args) > 2 and args[1] == "--from":
-            since = args[2]
-            args = args[:1] + args[3:]
-        if len(args) < 3:
-            print('scope: start [--from SHA] "<задача>" <путь>… — нужны название и хотя бы один путь')
+        parsed = parse_start(args)
+        if isinstance(parsed, str):
+            print(parsed)
             return 2
-        return start(args[1], args[2:], since)
+        since, task, patterns = parsed
+        return start(task, patterns, since)
     if args and args[0] == "add":
         if len(args) != 3:
             print('scope: add <путь> "<почему>"')

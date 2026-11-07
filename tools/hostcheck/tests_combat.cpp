@@ -4639,6 +4639,123 @@ void testFollowUpThroughMelee() {
 }
 
 // ------------------------------------------------------------
+// Добавочный удар снаряда — за основным, как у ближнего (находка
+// проверяющего PR #218): отбитая парированием стрела не морозит и не
+// травит, защитник получает за неё одну прибавку Резонанса, а не две.
+// Прежде добавочный снова проходил resolveGuard: вторая прибавка
+// защитнику, второе оглушение стрелка, и «Яд» с уроном 0 проходил
+// парирование.
+// ------------------------------------------------------------
+void testFollowUpThroughProjectile() {
+    group("бой: добавочный удар снаряда — за основным: отбитый не морозит и не травит");
+
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+    combat::weapons();
+    char m[220];
+
+    jobs::gJobs.start(2);
+    world::ChunkManager wd(0x51A88ULL, 2);
+    if (!spellWorldReady(wd)) {
+        check(false, "мир для выстрела построен");
+        jobs::gJobs.stop();
+        return;
+    }
+    const f32 air = (f32)wd.generator().surfaceHeight(8, 8) + 20.f;
+
+    struct Out { f32 dealt = 0.f; f32 parryGain = 0.f; bool slowed = false; bool poisoned = false; };
+    // Одна стрела по одной твари со свежим реестром; защита — поднята в
+    // последний миг (парирование) или её нет.
+    auto shoot = [&](const combat::DamageInstance& sec, bool parry) {
+        Out o;
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(8.5f, air, 8.5f));
+        const ecs::Entity me = pl.entity();
+        const ecs::Entity t = reg.create();
+        ecs::Transform tf;
+        tf.position = glm::vec3(8.5f, air, 4.5f);
+        reg.add(t, tf);
+        reg.add(t, ecs::Health{ 400.f, 400.f, 0.f, 0.f });
+        reg.add(t, ecs::Collider{ glm::vec3(0.4f, 0.9f, 0.4f) });
+        reg.add(t, ecs::EnemyTag{});
+        reg.add(t, combat::Combatant{});
+        reg.add(t, combat::StatusEffects{});
+        reg.add(t, mobs::MobTag{ mobs::MOB_WOLF });
+        ecs::AIAgent ai;
+        ai.state = ecs::AIAgent::Chase;
+        reg.add(t, ai);
+        reg.add(t, combat::ResonanceState{});
+        reg.add(t, ecs::Stamina{});
+        if (parry) {
+            combat::GuardState g;
+            g.up = true;
+            g.armed = true;
+            g.raisedFor = 0.f;
+            g.facing = glm::vec3(0.f, 0.f, 1.f);
+            reg.add(t, g);
+        }
+        const glm::vec3 origin = pl.controller.state().position + glm::vec3(0.f, 1.3f, 0.f);
+        combat::ProjectileSpawnParams p{};
+        p.weaponId      = combat::WEAPON_ICE_NEEDLES;
+        p.origin        = origin;
+        p.direction     = glm::normalize(tf.position + glm::vec3(0.f, 0.9f, 0.f) - origin);
+        p.ownerEntity   = (u32)me;
+        p.ownerFaction  = combat::Faction::of(reg, me);
+        p.damage.amount = 10.f;
+        p.damage.type   = combat::DamageType::Physical;
+        p.damage.sourceEntity = (u32)me;
+        p.secondary     = sec;
+        p.secondary.sourceEntity = (u32)me;
+        p.speed         = 30.f;
+        combat::spawnProjectile(reg, p);
+        for (int i = 0; i < 60; ++i) combat::updateProjectiles(wd, reg, 1.f / 60.f);
+        if (const auto* h = reg.get<ecs::Health>(t)) o.dealt = h->max - h->current;
+        if (const auto* r = reg.get<combat::ResonanceState>(t)) o.parryGain = r->value;
+        if (const auto* se = reg.get<combat::StatusEffects>(t)) {
+            o.slowed = se->slowTime > 0.f;
+            o.poisoned = se->poisonTime > 0.f;
+        }
+        return o;
+    };
+    combat::DamageInstance frost;
+    frost.amount = 2.f;
+    frost.type = combat::DamageType::Frost;
+    frost.slowAmount = 0.4f;
+    frost.slowDuration = 2.f;
+    combat::DamageInstance venom;
+    venom.type = combat::DamageType::Poison;
+    venom.poisonDps = 2.f;
+    venom.poisonTime = 3.f;
+
+    // ---- 1. Без защиты добавочный действует — проверка видит его ----
+    {
+        const Out cold = shoot(frost, false);
+        const Out sick = shoot(venom, false);
+        std::snprintf(m, sizeof(m), "без защиты: урон %.1f, «Мороз» морозит — %s, «Яд» травит — %s",
+                      (double)cold.dealt, cold.slowed ? "да" : "нет", sick.poisoned ? "да" : "нет");
+        check(cold.dealt > 0.f && cold.slowed && sick.poisoned, m);
+    }
+    // ---- 2. Парирование: один раз, добавочного нет ----
+    {
+        const Out plain = shoot(combat::DamageInstance{}, true);
+        const Out cold  = shoot(frost, true);
+        const Out sick  = shoot(venom, true);
+        std::snprintf(m, sizeof(m), "отбил стрелу: Резонанс защитника за простую %.0f, с «Морозом» %.0f, "
+                      "с «Ядом» %.0f; урон %.1f, %.1f, %.1f", (double)plain.parryGain,
+                      (double)cold.parryGain, (double)sick.parryGain, (double)plain.dealt,
+                      (double)cold.dealt, (double)sick.dealt);
+        check(plain.parryGain > 0.f && cold.parryGain == plain.parryGain &&
+                  sick.parryGain == plain.parryGain && plain.dealt == 0.f && cold.dealt == 0.f &&
+                  sick.dealt == 0.f, m);
+        check(!cold.slowed && !sick.poisoned,
+              "отбитая стрела не морозит и не травит: добавочного за ней нет");
+    }
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
 // Финишер — своя форма у семейства оружия (ROADMAP «Резонанс — главная
 // механика», раздел 9; версия 1 — не меньше трёх форм): меч режет
 // дугой, топор бьёт в точку перед собой, копьё — прямым выбросом,
@@ -5135,7 +5252,7 @@ void testLoseUnseenTarget() {
     world::blocks();
     items::items();
     mobs::mobRegistry();
-    char m[200];
+    char m[320];
     if (!jobs::gJobs.running()) jobs::gJobs.start(2);
     constexpr u64 SEED = 0xA2C4u;
     world::ChunkManager world(SEED, 2);
