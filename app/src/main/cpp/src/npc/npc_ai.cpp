@@ -421,9 +421,11 @@ ecs::Entity threatNear(ecs::Registry& reg, const glm::vec3& pos, f32 radius) {
                 // Пул не тот, что при постройке (ушедший заменён
                 // последним), — перебором.
                 if (hp.entityAt(en.idx) != en.e) return threatNearScan(reg, pos, radius);
-                auto* h = reg.get<ecs::Health>(en.e);
+                // Сущность — на своём месте пула здоровья: здоровье — по
+                // тому же индексу, без поиска.
+                const ecs::Health* h = &hp.at(en.idx);
                 auto* tf = reg.get<ecs::Transform>(en.e);
-                if (!h || !tf || h->current <= 0.f) continue;
+                if (!tf || h->current <= 0.f) continue;
                 glm::vec3 d = tf->position - pos;
                 d.y = 0.f;
                 if (glm::dot(d, d) < r2) {

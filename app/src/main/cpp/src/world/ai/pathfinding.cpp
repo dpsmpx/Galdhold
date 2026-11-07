@@ -5,7 +5,6 @@
 #include "pathfinding.h"
 #include "../block.h"
 #include <unordered_map>
-#include <unordered_set>
 #include <queue>
 #include <cmath>
 #include <algorithm>
@@ -50,38 +49,28 @@ bool columnFree(world::VoxelReader& rd, i32 x, i32 z, i32 yBase, f32 bodyHeight)
     return true;
 }
 
-bool groundSolid(world::VoxelReader& rd, i32 x, i32 z, i32 yBase) {
-    auto& reg = world::blocks();
-    return reg.isSolid(rd.at(x, yBase - 1, z));
-}
-
 } // namespace
 
 bool isStandable(world::VoxelReader& rd, i32 x, i32 y, i32 z, const MoveParams& mp) {
     if (y < 1 || y >= world::CHUNK_SIZE_Y - 2) return false;
 
-    // Тело должно помещаться
-    if (!columnFree(rd, x, z, y, mp.bodyHeight)) return false;
-
-    // В лаву путь не ведёт: она жжёт (hazards::burnInLava), и клетка,
-    // где тело по колено в ней, — не место, где стоят. Мелкая лава на
-    // твёрдом дне иначе была бы для поиска пути обычным полом.
-    {
-        const auto& reg = world::blocks();
-        const i32 yTop = y + (i32)std::ceil(mp.bodyHeight);
-        for (i32 yy = y; yy < yTop; ++yy)
-            if (reg.get(rd.at(x, yy, z)).liquid == world::Liquid::Lava) return false;
+    // Тело должно помещаться, и в лаву путь не ведёт: она жжёт
+    // (hazards::burnInLava), и клетка, где тело по колено в ней, — не
+    // место, где стоят. Мелкая лава на твёрдом дне иначе была бы для
+    // поиска пути обычным полом. Оба условия — одним проходом по
+    // столбцу: каждая клетка читается раз (аудит AA-готовности,
+    // PERF-001), ответ тот же.
+    const auto& reg = world::blocks();
+    const i32 yTop = y + (i32)std::ceil(mp.bodyHeight);
+    for (i32 yy = y; yy < yTop; ++yy) {
+        const u16 b = rd.at(x, yy, z);
+        if (reg.isSolid(b) || reg.get(b).liquid == world::Liquid::Lava) return false;
     }
 
-    // Опора снизу
-    if (groundSolid(rd, x, z, y)) return true;
-
-    // Разрешим "висеть" в воде/лаве
-    if (mp.allowWater) {
-        u16 below = rd.at(x, y - 1, z);
-        if (world::blocks().get(below).liquid == world::Liquid::Water) return true;
-    }
-    return false;
+    // Опора снизу; разрешим "висеть" в воде.
+    const u16 below = rd.at(x, y - 1, z);
+    if (reg.isSolid(below)) return true;
+    return mp.allowWater && reg.get(below).liquid == world::Liquid::Water;
 }
 
 bool canStep(world::VoxelReader& rd,
@@ -128,13 +117,20 @@ bool canStep(world::VoxelReader& rd,
 }
 
 namespace {
+/// Клетка поиска: лучшая известная цена до неё, индекс родителя в
+/// nodeStore (по нему путь разматывается от цели к началу; −1 — у
+/// начала родителя нет) и раскрыта ли она. Одна таблица вместо трёх
+/// (цена, родитель, раскрытые) — один поиск в ней на шаг, а не до
+/// пяти; порядок раскрытия и путь — те же (аудит AA-готовности,
+/// PERF-001).
+struct Cell {
+    f32  g = 0.f;
+    i32  parent = -1;
+    bool closed = false;
+};
 // Внутренняя куча для A* с реконструкцией пути
 struct AStar {
-    std::unordered_map<u64, f32> gScore;
-    /// Клетка -> индекс её родителя в nodeStore. Именно родителя:
-    /// по этой таблице путь и разматывается от цели к началу.
-    std::unordered_map<u64, i32> parentIdx;
-    std::unordered_set<u64>      closedSet;
+    std::unordered_map<u64, Cell> cells;
     std::vector<glm::ivec3> nodeStore;
     std::priority_queue<OpenNode, std::vector<OpenNode>, OpenNodeCmp> open;
 };
@@ -163,10 +159,10 @@ PathResult findPath(world::VoxelWorld& world,
              + std::fabs((f32)(a.z - b.z));
     };
 
+    A.cells.reserve((usize)std::min(maxIterations, 4096) * 4);
     A.nodeStore.push_back(start);
     u64 hStart = hashCell(start.x, start.y, start.z);
-    A.gScore[hStart] = 0.f;
-    A.parentIdx[hStart] = -1;   // у начала родителя нет
+    A.cells[hStart] = Cell{ 0.f, -1, false };   // у начала родителя нет
     A.open.push({ 0.f, heur(start, goal), start, 0 });
 
     i32 iterations = 0;
@@ -177,8 +173,12 @@ PathResult findPath(world::VoxelWorld& world,
         A.open.pop();
 
         u64 hCur = hashCell(cur.pos.x, cur.pos.y, cur.pos.z);
-        if (A.closedSet.count(hCur)) continue;
-        A.closedSet.insert(hCur);
+        Cell& curCell = A.cells[hCur];
+        if (curCell.closed) continue;
+        curCell.closed = true;
+        // Цена до текущей — та, что в таблице сейчас (могла стать лучше
+        // после того, как узел лёг в очередь).
+        const f32 gCur = curCell.g;
 
         if (cur.pos == goal) {
             // Разматываем путь от цели к началу по таблице родителей.
@@ -198,9 +198,9 @@ PathResult findPath(world::VoxelWorld& world,
             // правдой, зацикливаться здесь нельзя.
             const usize limit = A.nodeStore.size() + 1;
             while (rev.size() <= limit) {
-                auto it = A.parentIdx.find(h);
-                if (it == A.parentIdx.end() || it->second < 0) break;
-                const glm::ivec3 p = A.nodeStore[(usize)it->second];
+                auto it = A.cells.find(h);
+                if (it == A.cells.end() || it->second.parent < 0) break;
+                const glm::ivec3 p = A.nodeStore[(usize)it->second.parent];
                 rev.push_back(p);
                 h = hashCell(p.x, p.y, p.z);
             }
@@ -220,18 +220,17 @@ PathResult findPath(world::VoxelWorld& world,
             if (!canStep(rd, cx, cy, cz, nx, ny, nz, mp, stepCost)) return;
 
             u64 hN = hashCell(nx, ny, nz);
-            if (A.closedSet.count(hN)) return;
+            const f32 tentative = gCur + stepCost;
+            auto [it, fresh] = A.cells.try_emplace(hN);
+            Cell& n = it->second;
+            if (!fresh && (n.closed || tentative >= n.g)) return;
 
-            f32 tentative = A.gScore[hCur] + stepCost;
-            auto it = A.gScore.find(hN);
-            if (it != A.gScore.end() && tentative >= it->second) return;
-
-            A.gScore[hN] = tentative;
+            n.g = tentative;
             const i32 newIdx = (i32)A.nodeStore.size();
             A.nodeStore.push_back({ nx, ny, nz });
             // Родитель новой клетки — та, из которой мы в неё шагнули,
             // то есть текущая. Её индекс в nodeStore лежит прямо в узле.
-            A.parentIdx[hN] = cur.selfIdx;
+            n.parent = cur.selfIdx;
 
             f32 f = tentative + heur({nx, ny, nz}, goal);
             A.open.push({ tentative, f, {nx, ny, nz}, newIdx });
