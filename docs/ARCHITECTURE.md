@@ -518,11 +518,11 @@ Galdhold, полигон не слинкуется; включить игров�
   режим показа, дала ли просьба к экрану 90 и 120 Гц). Частоту полигон
   ставит, как игра: режим показа, программный предел
   (`core::FramePacer`; у игры без синхронизации — 0) и просьба к экрану
-  (`PolygonApp::setFrameRate`). Камера, солнце и тела стоят, таблицы —
+  (`PolygonApp::setFrameMode` → `requestFrameRate` окна). Камера, солнце и тела стоят, таблицы —
   в журнал. Сценарий, кончившись, либо закрывает программу, либо
   (телефон) возвращает её человеку.
 - **На телефоне — APK полигона** (`polygon/android`: `build.gradle`,
-  манифест с активностью движка, `src/android_main.cpp`). Свой пакет
+  манифест с активностью движка; точка входа — `polygon/src/android_main.cpp`). Свой пакет
   `com.dpsmpx.galdhold.polygon` рядом с игрой; `libpolygon.so` — ветка
   `ANDROID` той же `polygon/CMakeLists.txt`: движок с платформой
   Android и `polygon/src` без командной строки хоста, с `-O2` и в
@@ -1751,8 +1751,8 @@ Alt — щелчок в `Player::WHEEL_ZOOM` раз (`Player::wheelCamera`), а 
 Резонанс затухает через 3 с без ударов со скоростью 45/с; надетое со
 свойством `resonance_hold` (`EquipBonus::resonanceHold`, 0–10 с)
 добавляет к выдержке до затухания свои секунды
-(`ResonanceState::holdBonus`, ставит `CombatController` из
-`DerivedStats`).
+(`ResonanceState::holdBonus`, ставит `combat::updateCombat`,
+`combat/combat_controller.cpp`, из `DerivedStats`).
 
 Прибавка — одна на действие и только когда удар что-то сделал
 (COMBAT-002; решения автора 31 октября 2026). Замах и удар по площади
@@ -3133,7 +3133,8 @@ Rest / Sleep / Dead. Последние четыре — жизнь жителя
 `docs/WORLD_SIMULATION.md`, §7) спелые растения у колодца берутся в
 порядке ключа суток и рвутся правкой мира. Игра даёт этот мир —
 `npc::WorldGather` (`npc/gather_world.h`), его держит спавнер жителей
-(`NpcSpawner::setWorldDelta`, хранилище — из `main.cpp`):
+(`NpcSpawner::attachWorld` — мир и хранилище его правок, из сеанса
+мира `game::WorldSession`):
 
 - растения у колодца — по генератору, в радиусе `[villagers] radius`
   (`settlement::wellPlants`): чанки строятся отдельно от мира тем же
