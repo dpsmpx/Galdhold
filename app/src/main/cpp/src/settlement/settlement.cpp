@@ -31,6 +31,7 @@ STRICT_FP_BEGIN
 #include <cmath>
 #include <cstddef>
 #include <map>
+#include <memory>
 #include <set>
 #include <vector>
 
