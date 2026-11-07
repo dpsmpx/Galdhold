@@ -128,7 +128,7 @@ ROADMAP 4.2 «Полировка шрифтов и настроек», шаг 2:
 | `flora_far`, `shadow_flora` | `floraFar`, `shadowFlora` | да / нет | нет (да — у «Максимума») |
 | `lod_distance` | `lodDistance` | 16 … 128, шаг 4 | 48 |
 | `heavy_load` | `heavyLoad` | да / нет | нет — тяжёлая нагрузка, с подтверждением |
-| `heavy_far_view`, `heavy_full_detail`, `heavy_live_water` | `heavyFarView`, `heavyFullDetail`, `heavyLiveWater` | да / нет | тумблеры под кнопкой тяжёлой нагрузки |
+| `heavy_far_view`, `heavy_full_detail`, `heavy_live_water` | `heavyFarView`, `heavyFullDetail`, `heavyLiveWater` | да / нет | да — тумблеры под кнопкой тяжёлой нагрузки, действуют только при ней |
 | `heavy_wide_world` | `heavyWideWorld` | да / нет | да — «Шире живой мир»; симуляция, баланс тот же (Р23) |
 | `view_distance_limit`, `world_memory_mb`, `view_distance_far_limit`, `world_memory_far_mb` | итог мини-замера | 0 — замера не было; предел 12 … 32 (64) | пишутся один раз, не в меню |
 
