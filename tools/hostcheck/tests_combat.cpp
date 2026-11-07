@@ -5820,10 +5820,10 @@ void testLoseUnseenTarget() {
     // Гоблин и кабан под стрелком на столбе (находка проверяющего PR #225):
     // гоблин под взглядом кружил, не копя застревания, а кабан
     // разбегался без конца и бросок, считанный по горизонтали, бил
-    // стрелка на столбе любой высоты. Теперь цель не на одном уровне —
-    // ролевой манеры нет: погоня, как у волка, и тот же счёт — стрелок
-    // недосягаем, тварь уходит восстановиться, а бросок до него не
-    // достаёт.
+    // стрелка на столбе любой высоты. Теперь их манеры ищут путь к цели
+    // в свой такт, и пути нет — копят тот же счёт: стрелок недосягаем,
+    // тварь уходит восстановиться, а бросок мерит высоту до земли под
+    // целью и до столба не достаёт.
     for (const u16 kind : { mobs::MOB_GOBLIN, mobs::MOB_BOAR }) {
         const glm::ivec2 col{ 12, 20 };
         for (i32 y = F; y < F + 5; ++y) world.setVoxel(col.x, y, col.y, world::STONE);
@@ -5863,6 +5863,55 @@ void testLoseUnseenTarget() {
                       "урон стрелку %.1f", kind == mobs::MOB_GOBLIN ? "гоблин под взглядом" : "кабан",
                       marked, rested, (double)hurt);
         check(mob.valid() && marked && rested && hurt == 0.f, m);
+    }
+
+    // Та же цель на склоне, куда путь есть (проверяющий PR #229): две
+    // ступени выше твари в семи блоках — кабан бросается, гоблин под
+    // взглядом кружит, и цель недосягаемой не считается. Перепад на
+    // дистанции броска — обычный склон, а не столб.
+    {
+        // Лестница вдоль x: ступень в блок на каждые три блока.
+        auto stepH = [](i32 x) { return std::max(0, (x + 14) / 3); };
+        for (i32 z = 22; z <= 30; ++z)
+            for (i32 x = -14; x <= -2; ++x)
+                for (i32 y = F; y < F + stepH(x); ++y) world.setVoxel(x, y, z, world::STONE);
+        for (const u16 kind : { mobs::MOB_BOAR, mobs::MOB_GOBLIN }) {
+            ecs::Registry r10;
+            const ecs::Entity up = r10.create();
+            ecs::Transform ut; ut.position = { -6.5f, (f32)(F + stepH(-7)), 26.5f }; r10.add(up, ut);
+            r10.add(up, ecs::Velocity{});
+            ecs::Health uh; uh.max = 1000.f; uh.current = 1000.f; r10.add(up, uh);
+            r10.add(up, ecs::PlayerTag{});
+            r10.add(up, combat::StatusEffects{});
+            r10.add(up, combat::Combatant{});
+            const ecs::Entity mob = mobs::spawnMob(world, r10, kind, glm::vec3(-13.5f, (f32)F, 26.5f), 0);
+            bool marked = false, charged = false, circled = false;
+            if (mob.valid()) {
+                if (auto* se = r10.get<combat::StatusEffects>(mob)) {
+                    se->lastAttacker = (u32)up;
+                    ++se->hitsBySource;
+                }
+                for (i32 i = 0; i < 30 * 8; ++i) {
+                    // Цель стоит на месте и смотрит на тварь.
+                    r10.get<ecs::Transform>(up)->position = ut.position;
+                    glm::vec3 look = r10.get<ecs::Transform>(mob)->position - ut.position;
+                    look.y = 0.f;
+                    if (glm::length(look) > 1e-3f) look = glm::normalize(look);
+                    const sim::ParticipantView pv{ up, ut.position, look };
+                    mobs::updateMobs(world, nextTick(r10), sim::one(pv), 1.f / 30.f);
+                    const auto* ai = r10.get<mobs::MobAI>(mob);
+                    marked |= ai->isUnreachable(up);
+                    charged |= ai->rolePhase == mobs::RolePhase::ChargePrep ||
+                               ai->rolePhase == mobs::RolePhase::Charge;
+                    circled |= ai->watched && r10.get<ecs::AIAgent>(mob)->state == ecs::AIAgent::Chase;
+                }
+            }
+            const bool boar = kind == mobs::MOB_BOAR;
+            std::snprintf(m, sizeof(m), "%s, цель на склоне на %d блока выше в 7 блоках: %s %d, недосягаема %d",
+                          boar ? "кабан" : "гоблин под взглядом", stepH(-7), boar ? "бросок" : "кружит",
+                          boar ? charged : circled, marked);
+            check(mob.valid() && (boar ? charged : circled) && !marked, m);
+        }
     }
     jobs::gJobs.stop();
 }

@@ -1666,11 +1666,22 @@ void testWorldStaysWithinMemoryBudget() {
         check(mgr.residentBytes() <= mgr.memoryBudget(), m);
         // Занятое — по настоящим вокселям (Chunk::residentVoxelBytes), и
         // в среднем оно меньше заложенного: потолок считает с запасом.
-        for (int i = 0; i < 600 * SLOW_BUILD && mgr.pendingJobs() > 0; ++i) {   // чанки — построенными
-            mgr.update(pos);
-            auto over = mgr.collectOverBudget(pos);
-            if (!over.empty()) mgr.removeChunks(over);
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        // Чанки — построенными: ждать, пока подгрузка идёт (правило
+        // loadUntilReady), выгружая сверх потолка, как игра.
+        {
+            u64 done = jobs::gJobs.jobsDone();
+            usize inFlight = mgr.pendingJobs();
+            for (int still = 0, total = 0;
+                 mgr.pendingJobs() > 0 && still < 2000 * SLOW_BUILD && total < 24000 * SLOW_BUILD; ++total) {
+                mgr.update(pos);
+                auto over = mgr.collectOverBudget(pos);
+                if (!over.empty()) mgr.removeChunks(over);
+                const u64 d = jobs::gJobs.jobsDone();
+                const usize f = mgr.pendingJobs();
+                if (d != done || f != inFlight) { done = d; inFlight = f; still = 0; }
+                else ++still;
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
         }
         if (mgr.loadedChunks() > 0) {
             const usize avg = mgr.residentBytes() / mgr.loadedChunks();
