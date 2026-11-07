@@ -25,7 +25,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace world { class ChunkManager; }
+namespace world { class ChunkManager; class TerrainGenerator; }
 namespace save  { class WorldDeltaStore; }
 
 namespace npc {
@@ -53,6 +53,8 @@ public:
     bool ripeAt(const settlement::GatherPlant& p, f64 t) override;
     bool pick(const settlement::GatherPlant& p, f64 until) override;
     void settle(const settlement::Settlement& s, f64 t) override;
+    void adopt(const world::TerrainGenerator& terrain, u64 worldSeed, const settlement::Settlement& s,
+               std::vector<settlement::GatherPlant>&& plants) override;
 
     /// Растения у колодца по генерации — без кэша; для проверок.
     static void collect(const world::ChunkManager& world, const settlement::Settlement& s,

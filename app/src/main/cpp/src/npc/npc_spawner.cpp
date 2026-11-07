@@ -262,6 +262,9 @@ void NpcSpawner::update(world::ChunkManager& world,
     gather_.attach(&world, worldDelta_);
     gather_.update();
     settlements_.setGatherWorld(worldDelta_ ? &gather_ : nullptr);
+    // Начатые догоны регионов — частями, в пределе на такт (SIM-001):
+    // старый регион проживает сутки отсутствия не в одном такте.
+    settlements_.catchUp(CATCH_UP_DAYS);
     despawnTimer_ += dt;
 
     // ---- Кто умер, тот больше не появится ----
@@ -399,9 +402,10 @@ void NpcSpawner::update(world::ChunkManager& world,
             // Кто живёт в деревне — записи поселения: база и то, что с
             // ней случилось. Вопрос заодно доводит поселение до
             // текущего времени: живут те, что рядом с участниками, в
-            // том числе уже заселённые.
+            // том числе уже заселённые. Догон — частями (ask, SIM-001):
+            // пока регион не догнал время, его деревню не заселяют.
             settlement::Settlement* home =
-                settlements_.at(world.generator(), sx, sz, worldSeed);
+                settlements_.ask(world.generator(), sx, sz, worldSeed);
             if (!home) continue;
 
             // Не заселяем деревню, до которой далеко всем.

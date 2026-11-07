@@ -19,6 +19,7 @@ STRICT_FP_BEGIN
 #include "../npc/npc_spawner.h"
 #include "../save/save_format.h"
 #include "../sim/keyed_random.h"
+#include "../world/chunk.h"
 #include "../world/day_cycle.h"
 #include "../world/flora.h"
 #include "../world/interiors.h"
@@ -776,6 +777,39 @@ bool gatherYield(world::FloraKind kind, u8 variant, u16& item, u32& count) {
         default:
             return false;
     }
+}
+
+bool nearWell(i32 x, i32 z, const glm::ivec3& well, f32 radius) {
+    const f32 wx = (f32)well.x + 0.5f, wz = (f32)well.z + 0.5f;
+    const f32 dx = (f32)x + 0.5f - wx, dz = (f32)z + 0.5f - wz;
+    return dx * dx + dz * dz <= radius * radius;
+}
+
+void wellPlants(const world::TerrainGenerator& terrain, u64 worldSeed, const Settlement& s,
+                std::vector<GatherPlant>& out) {
+    out.clear();
+    const f32 radius = items::gathering().villagers.radius;
+    const f32 wx = (f32)s.site.center.x + 0.5f, wz = (f32)s.site.center.z + 0.5f;
+    const i32 x0 = (i32)std::floor(wx - radius) >> 5, x1 = (i32)std::floor(wx + radius) >> 5;
+    const i32 z0 = (i32)std::floor(wz - radius) >> 5, z1 = (i32)std::floor(wz + radius) >> 5;
+    std::vector<world::TerrainGenerator::Column> cols;
+    for (i32 cz = z0; cz <= z1; ++cz)
+        for (i32 cx = x0; cx <= x1; ++cx) {
+            auto chunk = std::make_unique<world::Chunk>();
+            chunk->coord = { cx, 0, cz };
+            world::computeChunkColumns(terrain, cx, cz, cols);
+            world::generateChunkVoxels(*chunk, terrain, cols.data(), worldSeed);
+            const i32 bx = cx * world::CHUNK_SIZE, bz = cz * world::CHUNK_SIZE;
+            for (const world::FloraInstance& f : chunk->flora) {
+                u16 item = 0;
+                u32 count = 0;
+                if (!gatherYield(f.kind, f.variant, item, count)) continue;
+                const glm::ivec3 c{ bx + f.lx, f.y, bz + f.lz };
+                if (!nearWell(c.x, c.z, s.site.center, radius)) continue;
+                out.push_back({ c, f.kind, f.variant });
+            }
+        }
+    std::sort(out.begin(), out.end(), gatherPlantBefore);
 }
 
 u64 gatherPlantKey(const Settlement& s, u64 day, const glm::ivec3& cell) {
@@ -1552,49 +1586,122 @@ Report advance(Settlement& s, f64 now, GatherWorld* gather) {
 }
 
 std::vector<Report> advance(const std::vector<Settlement*>& group, f64 now, GatherWorld* gather) {
-    const usize n = group.size();
-    std::vector<Report> rep(n);
-    const u64 to = dayOf(now);
-    // С каких суток живёт каждый; группа — с самых ранних, а в строю
-    // все — с самых поздних.
-    std::vector<u64> from(n);
-    u64 lo = ~0ull, hi = 0;
-    for (usize i = 0; i < n; ++i) {
-        Settlement& s = *group[i];
-        from[i] = dayOf(s.simulatedTo);
-        // Время идёт только вперёд: загруженное поселение, посчитанное
-        // дальше, чем сейчас мир, назад не откатывается.
-        if (now > s.simulatedTo) s.simulatedTo = now;
-        if (to > from[i]) rep[i].days = to - from[i];
-        lo = std::min(lo, from[i]);
-        hi = std::max(hi, from[i]);
-    }
-    if (n == 0 || to <= lo) return rep;
+    CatchUpPtr c = startCatchUp(group, now);
+    runCatchUp(*c, gather, nullptr);
+    return catchUpReports(*c);
+}
 
-    // Прошлые сутки: состояние группы после них и их итог. Первая
-    // запись — состояние до первых суток.
-    struct Past {
-        std::vector<State>  states;
-        std::vector<DayLog> logs;
-        bool quiet = true;
-    };
-    auto statesOf = [&](u64 day) {
-        std::vector<State> v;
-        v.reserve(n);
-        for (const Settlement* s : group) v.push_back(stateOf(*s, day));
-        return v;
-    };
+// ---- Проход догона (advance; частями — SIM-001) ----
+
+namespace {
+/// Прошлые сутки: состояние группы после них и их итог. Первая запись —
+/// состояние до первых суток.
+struct Past {
+    std::vector<State>  states;
+    std::vector<DayLog> logs;
+    bool quiet = true;
+};
+} // namespace
+
+struct CatchUp {
+    std::vector<Settlement*> group;
+    f64 now = 0.0;
+    std::vector<Report> rep;
+    /// С каких суток живёт каждый; группа — с самых ранних (lo), а в
+    /// строю все — с самых поздних (hi).
+    std::vector<u64> from;
+    u64 to = 0, lo = 0, hi = 0;
+    /// Последние прожитые (или пройденные повтором) сутки и сколько
+    /// прожито по одним — с начала догона, а не вызова: предел
+    /// MAX_LIVED_DAYS тот же при любой нарезке.
+    u64 day = 0, lived = 0;
     std::vector<Past> past;
-    past.push_back({ statesOf(lo), std::vector<DayLog>(n) });
+    bool done = false;
 
-    u64 day = lo, lived = 0;
-    bool truncated = false;
+    std::vector<State> statesOf(u64 d) const {
+        std::vector<State> v;
+        v.reserve(group.size());
+        for (const Settlement* s : group) v.push_back(stateOf(*s, d));
+        return v;
+    }
+
+    /// Конец: время идёт только вперёд — загруженное поселение,
+    /// посчитанное дальше, чем сейчас мир, назад не откатывается.
+    void finish(bool truncated) {
+        for (Settlement* s : group)
+            if (now > s->simulatedTo) s->simulatedTo = now;
+        if (truncated) {
+            for (Report& r : rep) r.truncated = true;
+            LOGW("Поселения (%d, %d) и ещё %zu: цикла нет за %llu суток, остальные %llu не посчитаны",
+                 group[0]->sx, group[0]->sz, group.size() - 1, (unsigned long long)MAX_LIVED_DAYS,
+                 (unsigned long long)(to - day));
+        }
+        past.clear();
+        done = true;
+    }
+
+    /// Остановка на границе суток: прожитое до `day` — время поселения
+    /// (dayOf(simulatedTo) == day), с него продолжит и загрузка.
+    void pause() {
+        const f64 at = (f64)day * (f64)world::DayCycle::DAY_LENGTH_SEC;
+        for (Settlement* s : group)
+            if (at > s->simulatedTo) s->simulatedTo = at;
+    }
+
+    bool run(GatherWorld* gather, u64* budget);
+};
+
+void CatchUpDelete::operator()(CatchUp* c) const { delete c; }
+
+CatchUpPtr startCatchUp(const std::vector<Settlement*>& group, f64 now) {
+    CatchUpPtr c(new CatchUp);
+    c->group = group;
+    c->now = now;
+    const usize n = group.size();
+    c->rep.resize(n);
+    c->to = dayOf(now);
+    c->from.resize(n);
+    c->lo = ~0ull;
+    c->hi = 0;
+    for (usize i = 0; i < n; ++i) {
+        c->from[i] = dayOf(group[i]->simulatedTo);
+        if (c->to > c->from[i]) c->rep[i].days = c->to - c->from[i];
+        c->lo = std::min(c->lo, c->from[i]);
+        c->hi = std::max(c->hi, c->from[i]);
+    }
+    if (n == 0 || c->to <= c->lo) {
+        c->day = c->to;
+        c->finish(false);
+        return c;
+    }
+    c->day = c->lo;
+    c->past.push_back({ c->statesOf(c->lo), std::vector<DayLog>(n) });
+    return c;
+}
+
+bool runCatchUp(CatchUp& c, GatherWorld* gather, u64* budget) { return c.run(gather, budget); }
+
+const std::vector<Report>& catchUpReports(const CatchUp& c) { return c.rep; }
+
+bool CatchUp::run(GatherWorld* gather, u64* budget) {
+    if (done) return true;
+    const usize n = group.size();
     while (day < to) {
-        if (lived >= MAX_LIVED_DAYS) { truncated = true; break; }
+        // Предел исчерпан — стоп на границе суток; продолжение — тот же
+        // проход.
+        if (budget && *budget == 0) {
+            pause();
+            return false;
+        }
+        if (lived >= MAX_LIVED_DAYS) {
+            finish(true);
+            return true;
+        }
         ++day;
         ++lived;
         Past today;
         today.logs.resize(n);
+        u64 cost = 0;
         for (usize i = 0; i < n; ++i) {
             if (day <= from[i]) continue;   // эти сутки у него уже прожиты
             const usize before = rep[i].events.size();
@@ -1602,7 +1709,9 @@ std::vector<Report> advance(const std::vector<Settlement*>& group, f64 now, Gath
             today.quiet = today.quiet && rep[i].events.size() == before &&
                           !today.logs[i].skippedWork && !today.logs[i].unrepeatable;
             ++rep[i].livedDays;
+            ++cost;
         }
+        if (budget) *budget -= std::min(*budget, cost);
         // Обмен и переселение — когда все в строю: караван и путник не
         // ждут того, кто стоит. Уход и приход — события: такие сутки в
         // повтор не берутся.
@@ -1667,13 +1776,8 @@ std::vector<Report> advance(const std::vector<Settlement*>& group, f64 now, Gath
         past.push_back(std::move(today));
         if (past.size() > CYCLE_WINDOW + 1) past.erase(past.begin());
     }
-    if (truncated) {
-        for (Report& r : rep) r.truncated = true;
-        LOGW("Поселения (%d, %d) и ещё %zu: цикла нет за %llu суток, остальные %llu не посчитаны",
-             group[0]->sx, group[0]->sz, n - 1, (unsigned long long)MAX_LIVED_DAYS,
-             (unsigned long long)(to - day));
-    }
-    return rep;
+    finish(false);
+    return true;
 }
 
 std::vector<Event> causes(const Settlement& s, EventId id) {
@@ -1792,8 +1896,64 @@ Settlement* Settlements::at(const world::TerrainGenerator& terrain, i32 sx, i32 
     if (!regions_.count(region)) buildRegion(terrain, region, worldSeed);
     auto it = built_.find(id);
     if (it == built_.end()) return nullptr;
+    finishCatchUp(region);
     advanceRegion(region);
     return &it->second;
+}
+
+namespace {
+/// События догона — в журнал программы.
+void logCatchUp(const CatchUp& c) {
+    for (usize i = 0; i < c.group.size(); ++i)
+        for (const Event& e : c.rep[i].events)
+            LOGI("Поселение (%d, %d), сутки %llu: %s", c.group[i]->sx, c.group[i]->sz,
+                 (unsigned long long)e.day, eventName(e.type));
+}
+} // namespace
+
+Settlement* Settlements::ask(const world::TerrainGenerator& terrain, i32 sx, i32 sz,
+                             u64 worldSeed)
+{
+    const SettlementId id = settlementId(sx, sz);
+    const RegionId region = regionOf(id);
+    if (!regions_.count(region)) buildRegion(terrain, region, worldSeed);
+    auto it = built_.find(id);
+    if (it == built_.end()) return nullptr;
+    auto c = catching_.find(region);
+    if (c == catching_.end()) {
+        std::vector<Settlement*> group;
+        for (SettlementId m : members(region)) group.push_back(&built_.at(m));
+        c = catching_.emplace(region, startCatchUp(group, now_)).first;
+    }
+    if (!runCatchUp(*c->second, gather_, &budget_)) return nullptr;
+    logCatchUp(*c->second);
+    catching_.erase(c);
+    return &it->second;
+}
+
+void Settlements::catchUp(u64 days) {
+    budget_ = days;
+    for (auto it = catching_.begin(); it != catching_.end() && budget_ > 0;) {
+        if (runCatchUp(*it->second, gather_, &budget_)) {
+            logCatchUp(*it->second);
+            it = catching_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+bool Settlements::catchingUp(i32 sx, i32 sz) const {
+    return catching_.count(regionOf(settlementId(sx, sz))) > 0;
+}
+
+void Settlements::finishCatchUp(RegionId region) {
+    if (catching_.empty()) return;
+    auto it = catching_.find(region);
+    if (it == catching_.end()) return;
+    runCatchUp(*it->second, gather_, nullptr);
+    logCatchUp(*it->second);
+    catching_.erase(it);
 }
 
 // ---- Заготовка регионов в рабочих потоках (SIM-001) ----
@@ -1808,9 +1968,19 @@ struct Settlements::Prefetch {
         const world::TerrainGenerator* terrain = nullptr;
         u64 seed = 0;
         RegionId region = 0;
-        /// Базы деревень региона — только у тех клеток, где деревня есть.
-        std::vector<std::pair<SettlementId, Settlement>> out;
+        /// Базы деревень региона — только у тех клеток, где деревня есть,
+        /// с растениями у колодца (wellPlants: их чанки — почти вся цена
+        /// первого вопроса к деревне, INTEG-010).
+        struct Village {
+            SettlementId id = 0;
+            Settlement s;
+            std::vector<GatherPlant> plants;
+        };
+        std::vector<Village> out;
         std::atomic<int> state{ QUEUED };
+        /// Поселения уходят — начатой задаче дальше незачем: следующей
+        /// деревни она не строит.
+        std::atomic<bool> stop{ false };
     };
     std::map<RegionId, std::shared_ptr<Region>> regions;
 
@@ -1825,9 +1995,12 @@ struct Settlements::Prefetch {
             const i32 z0 = regionFirstCell(settlementZ(r.region));
             for (i32 sz = z0; sz < z0 + REGION_CELLS; ++sz)
                 for (i32 sx = x0; sx < x0 + REGION_CELLS; ++sx) {
-                    Settlement s;
-                    if (baseline(*r.terrain, sx, sz, r.seed, s))
-                        r.out.emplace_back(settlementId(sx, sz), std::move(s));
+                    if (r.stop.load(std::memory_order_acquire)) break;
+                    Region::Village v;
+                    if (!baseline(*r.terrain, sx, sz, r.seed, v.s)) continue;
+                    v.id = settlementId(sx, sz);
+                    wellPlants(*r.terrain, r.seed, v.s, v.plants);
+                    r.out.push_back(std::move(v));
                 }
             r.state.store(DONE, std::memory_order_release);
         }
@@ -1842,6 +2015,7 @@ Settlements::~Settlements() {
     // Не начатые — отменить: они не тронут рельефа. Начатые — дождаться:
     // они читают рельеф мира, а мир уходит после поселений.
     for (auto& [id, r] : prefetch_->regions) {
+        r->stop.store(true, std::memory_order_release);
         int queued = Prefetch::QUEUED;
         r->state.compare_exchange_strong(queued, Prefetch::CANCELLED, std::memory_order_acq_rel);
     }
@@ -1885,7 +2059,7 @@ void Settlements::buildRegion(const world::TerrainGenerator& terrain, RegionId r
 {
     // Заготовка готова — базы из неё; не готова — строим здесь, как
     // прежде (она дойдёт и уйдёт при следующей уборке в prefetch).
-    std::vector<std::pair<SettlementId, Settlement>> ready;
+    std::vector<Prefetch::Region::Village> ready;
     bool prepared = false;
     if (prefetch_) {
         auto it = prefetch_->regions.find(region);
@@ -1906,9 +2080,12 @@ void Settlements::buildRegion(const world::TerrainGenerator& terrain, RegionId r
             Settlement s;
             if (prepared) {
                 auto r = std::find_if(ready.begin(), ready.end(),
-                                      [id](const auto& p) { return p.first == id; });
+                                      [id](const auto& v) { return v.id == id; });
                 if (r == ready.end()) continue;
-                s = std::move(r->second);
+                s = std::move(r->s);
+                // Растения у колодца — миру сбора: первый день сбора не
+                // строит их чанки на главном потоке.
+                if (gather_) gather_->adopt(terrain, worldSeed, s, std::move(r->plants));
             } else if (!baseline(terrain, sx, sz, worldSeed, s)) {
                 continue;
             }
@@ -1935,14 +2112,13 @@ std::vector<SettlementId> Settlements::members(RegionId region) const {
 void Settlements::advanceRegion(RegionId region) {
     std::vector<Settlement*> group;
     for (SettlementId id : members(region)) group.push_back(&built_.at(id));
-    const std::vector<Report> reps = settlement::advance(group, now_, gather_);
-    for (usize i = 0; i < group.size(); ++i)
-        for (const Event& e : reps[i].events)
-            LOGI("Поселение (%d, %d), сутки %llu: %s", group[i]->sx, group[i]->sz,
-                 (unsigned long long)e.day, eventName(e.type));
+    CatchUpPtr c = startCatchUp(group, now_);
+    runCatchUp(*c, gather_, nullptr);
+    logCatchUp(*c);
 }
 
 Settlement* Settlements::find(SettlementId id) {
+    finishCatchUp(regionOf(id));
     auto it = built_.find(id);
     return it != built_.end() ? &it->second : nullptr;
 }
@@ -2082,6 +2258,7 @@ bool Settlements::movedAway(SettlementId home, u64 key) const {
 }
 
 std::vector<Stock> Settlements::robCaravan(SettlementId from, u64 key, u64 source) {
+    finishCatchUp(regionOf(from));
     auto it = built_.find(from);
     if (it == built_.end()) return {};
     Settlement& s = it->second;
@@ -2099,6 +2276,7 @@ std::vector<Stock> Settlements::robCaravan(SettlementId from, u64 key, u64 sourc
 }
 
 bool Settlements::bossSlain(SettlementId where, u64 source, u64 siteKey) {
+    finishCatchUp(regionOf(where));
     auto it = built_.find(where);
     if (it == built_.end()) return false;
     Settlement& s = it->second;
@@ -2110,6 +2288,7 @@ bool Settlements::bossSlain(SettlementId where, u64 source, u64 siteKey) {
 }
 
 bool Settlements::markAssault(SettlementId home, u64 residentKey, u64 source) {
+    finishCatchUp(regionOf(home));
     auto it = built_.find(home);
     if (it == built_.end() || source == 0) return false;
     Settlement& s = it->second;
@@ -2170,6 +2349,7 @@ bool Settlements::assaultedBy(SettlementId home, u64 source) const {
 }
 
 bool Settlements::atone(SettlementId home, u64 source) {
+    finishCatchUp(regionOf(home));
     auto it = built_.find(home);
     if (it == built_.end() || !assaultedBy(home, source)) return false;
     Settlement& s = it->second;
@@ -2196,6 +2376,7 @@ bool Settlements::atone(SettlementId home, u64 source) {
 }
 
 bool Settlements::answer(SettlementId where, u64 source, u64 causeKey, EventId cause) {
+    finishCatchUp(regionOf(where));
     auto it = built_.find(where);
     if (it == built_.end() || causeKey == 0) return false;
     Settlement& s = it->second;
@@ -2215,6 +2396,7 @@ bool Settlements::answer(SettlementId where, u64 source, u64 causeKey, EventId c
 }
 
 bool Settlements::helped(SettlementId where, u64 source, u64 questId) {
+    finishCatchUp(regionOf(where));
     auto it = built_.find(where);
     if (it == built_.end() || source == 0) return false;
     Settlement& s = it->second;
@@ -2265,6 +2447,7 @@ bool Settlements::remembersHelp(SettlementId where, u64 source) const {
 }
 
 bool Settlements::markFreed(SettlementId where) {
+    finishCatchUp(regionOf(where));
     auto it = built_.find(where);
     if (it == built_.end()) return false;
     Settlement& s = it->second;
@@ -2327,6 +2510,7 @@ bool Settlements::workOrder(SettlementId home, u64 residentKey, glm::vec3& spot,
 }
 
 bool Settlements::pickUp(SettlementId home, u64 residentKey) {
+    finishCatchUp(regionOf(home));
     auto it = built_.find(home);
     if (it == built_.end()) return false;
     Settlement& s = it->second;
@@ -2345,6 +2529,7 @@ bool Settlements::pickUp(SettlementId home, u64 residentKey) {
 }
 
 bool Settlements::deliver(SettlementId home, u64 residentKey) {
+    finishCatchUp(regionOf(home));
     auto it = built_.find(home);
     if (it == built_.end()) return false;
     Settlement& s = it->second;
@@ -2417,6 +2602,7 @@ u32 Settlements::gatherLeft(SettlementId home) const {
 }
 
 bool Settlements::gatherPick(SettlementId home, u64 residentKey, const GatherPlant& p) {
+    finishCatchUp(regionOf(home));
     auto it = built_.find(home);
     if (it == built_.end() || !gather_) return false;
     Settlement& s = it->second;
@@ -2446,6 +2632,7 @@ bool Settlements::gatherPick(SettlementId home, u64 residentKey, const GatherPla
 }
 
 std::vector<Stock> Settlements::dropCarried(SettlementId home, u64 residentKey) {
+    finishCatchUp(regionOf(home));
     std::vector<Stock> out;
     auto it = built_.find(home);
     if (it == built_.end()) return out;
@@ -2462,6 +2649,7 @@ std::vector<Stock> Settlements::dropCarried(SettlementId home, u64 residentKey) 
 }
 
 bool Settlements::apply(const Event& e) {
+    finishCatchUp(regionOf(e.where));
     auto it = built_.find(e.where);
     if (it == built_.end() || e.id == 0) return false;
     Settlement& s = it->second;
@@ -2498,6 +2686,7 @@ bool Settlements::apply(const Event& e) {
 }
 
 bool Settlements::markDead(SettlementId home, u64 residentKey, u64 source) {
+    finishCatchUp(regionOf(home));
     auto it = built_.find(home);
     if (it == built_.end()) return false;
     Event e;
@@ -2517,6 +2706,9 @@ usize Settlements::forgetExcept(const std::vector<glm::ivec2>& keep) {
     usize forgotten = 0;
     for (auto r = regions_.begin(); r != regions_.end();) {
         if (near.count(*r)) { ++r; continue; }
+        // Начатый догон — стоит на границе суток: его время уже у
+        // поселений, и отложенное продолжит с него.
+        catching_.erase(*r);
         // Регион живёт вместе, и время у его поселений одно: тронуто
         // одно — откладывается весь, как и в сохранении (saved()).
         const std::vector<SettlementId> ids = members(*r);
@@ -2533,6 +2725,7 @@ usize Settlements::forgetExcept(const std::vector<glm::ivec2>& keep) {
 }
 
 void Settlements::clear() {
+    catching_.clear();
     built_.clear();
     regions_.clear();
     pending_.clear();
@@ -2705,6 +2898,7 @@ void Settlements::write(save::ByteWriter& w, const std::vector<SettlementId>& id
 }
 
 bool Settlements::read(save::ByteReader& r) {
+    catching_.clear();
     built_.clear();
     regions_.clear();
     pending_.clear();
