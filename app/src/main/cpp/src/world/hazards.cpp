@@ -124,15 +124,20 @@ u32 burnInLava(world::ChunkManager& world, ecs::Registry& reg, f32 dt) {
     // Сперва собрать, потом жечь: урон убивает, а смерть меняет реестр.
     std::vector<std::pair<ecs::Entity, glm::vec3>> burnt;
     auto& pool = reg.pool<combat::StatusEffects>();
+    // Сущность — из пула, значит жива: её компоненты — прямо из их пулов
+    // (PERF-001); ответ тот же.
+    auto& transforms = reg.pool<ecs::Transform>();
+    auto& health = reg.pool<ecs::Health>();
+    auto& colliders = reg.pool<ecs::Collider>();
     for (usize i = 0; i < pool.size(); ++i) {
         const ecs::Entity e = pool.entityAt((u32)i);
         auto* se = pool.get(e);
-        const auto* tf = reg.get<ecs::Transform>(e);
-        const auto* hp = reg.get<ecs::Health>(e);
+        const auto* tf = transforms.get(e);
+        const auto* hp = health.get(e);
         if (!se || !tf || !hp || hp->current <= 0.f) continue;
         if (se->lavaHurt > 0.f) se->lavaHurt -= dt;
 
-        const auto* col = reg.get<ecs::Collider>(e);
+        const auto* col = colliders.get(e);
         const f32 half = col ? col->halfExtents.y : 0.9f;
         if (!bodyInLava(world, tf->position, half)) continue;
         if (se->lavaHurt > 0.f) continue;

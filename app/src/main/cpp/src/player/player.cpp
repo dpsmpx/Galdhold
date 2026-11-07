@@ -295,15 +295,21 @@ void Player::updateLook(world::ChunkManager& world) {
     const physics::RayHit wall = physics::raycastVoxels(world, o, d, LOOK_RANGE);
     f32 best = wall.hit ? wall.distance : LOOK_RANGE;
     auto& cols = reg_->pool<ecs::Collider>();
+    // Сущность — из пула, значит жива: её компоненты — прямо из их пулов,
+    // без проверки сущности на каждом шаге (PERF-001); ответ тот же.
+    auto& ais = reg_->pool<npc::NpcAI>();
+    auto& mobTags = reg_->pool<mobs::MobTag>();
+    auto& health = reg_->pool<ecs::Health>();
+    auto& transforms = reg_->pool<ecs::Transform>();
     for (usize i = 0; i < cols.size(); ++i) {
         const ecs::Entity e = cols.entityAt((u32)i);
         if (e == entity_) continue;
         // Только существа: жители и твари, живые.
-        const auto* ai = reg_->get<npc::NpcAI>(e);
-        if (!ai && !reg_->get<mobs::MobTag>(e)) continue;
+        const auto* ai = ais.get(e);
+        if (!ai && !mobTags.get(e)) continue;
         if (ai && ai->state == npc::NpcAI::Dead) continue;
-        if (const auto* hp = reg_->get<ecs::Health>(e); hp && hp->current <= 0.f) continue;
-        const auto* tf = reg_->get<ecs::Transform>(e);
+        if (const auto* hp = health.get(e); hp && hp->current <= 0.f) continue;
+        const auto* tf = transforms.get(e);
         if (!tf) continue;
         const glm::vec3 h = cols.at((u32)i).halfExtents;
         const glm::vec3 mn = tf->position - glm::vec3(h.x, 0.f, h.z);
