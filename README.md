@@ -1238,7 +1238,10 @@ hostcheck в сессии.
 `--affected` берёт проверки движка, только когда изменение его
 задевает (`docs/PROCESS.md`, «Проверки: что и чем»). Итог на экран
 даёт DP Verify, его журналы — `build/dpv/last/`, hostcheck целиком —
-`build/logs/`. По шагам:
+`build/logs/`. Целиком прогон дольше предела команды сессии (2 ч),
+поэтому перед вливанием его гонят пятью частями на одном коммите —
+`run.sh --ci --part 1…5` (`docs/PROCESS.md`, «Полный прогон по
+частям»); по ходу работы — только сборка. По шагам:
 
 | Шаг | Что ловит |
 |-----|-----------|
@@ -1263,7 +1266,7 @@ hostcheck в сессии.
 | Мёртвый код | объявленное и никем не вызванное (`find_unused.py --strict`) |
 | Тесты логики | все проверки логики — и под ASan и UBSan, и короткая длинная сессия под ними; итог печатает прогон |
 | Генератор рек | реку, которая не доходит до моря через швы плиток (`tools/rivercheck`) |
-| Пороги производительности | горячий участок, ставший дороже своего порога |
+| Пороги производительности | генерацию чанка, меш полигона, такт мира на стенде «бой у деревни» (целиком, тварей, жителей), запись мира и кадр долгой сессии, ставшие дороже своего порога в долях эталона машины (`perf_check.py`) |
 | Java активности | опечатку в Java активностей — иначе она всплыла бы только при сборке APK |
 | Кадры Vulkan | геометрию, небо и погоду, дождь на фоне неба, режимы графики, ночь без факела и с факелом, крапчатость блоков, опорные кадры |
 | Кадр игры без окна | ошибки слоя проверки Vulkan в кадре самой игры (своя картинка сцены, сведение, существа, интерфейс) — игра играет 200 кадров на lavapipe без окна; потерю устройства Vulkan |
@@ -1591,6 +1594,7 @@ Actions не используются (Р12, решение автора 3 ок�
 | [docs/CONSOLE_SESSION.md](docs/CONSOLE_SESSION.md) | как вести работу в консоли своего компьютера и перенести туда облачную сессию |
 | [docs/WINDOWS_BUILD_INSTRUCTION.md](docs/WINDOWS_BUILD_INSTRUCTION.md) | Galdhold для Windows: как собрать и запустить |
 | [docs/ORIGINALITY.md](docs/ORIGINALITY.md), [docs/PROVENANCE.md](docs/PROVENANCE.md) | чего в проекте не бывает никогда; происхождение всего, что в игре, и цепочка прав |
+| [docs/GLOSSARY.md](docs/GLOSSARY.md) | глоссарий строк игры: обращение, род, термины и их переводы |
 | [docs/evidence/](docs/evidence/) | метки времени на состояние репозитория (`tools/evidence/stamp.sh`) |
 | [docs/brand/](docs/brand/) | логотип — вектор монограммы «GH» |
 | [TODO.md](TODO.md) | что сейчас не закончено |
@@ -1599,6 +1603,7 @@ Actions не используются (Р12, решение автора 3 ок�
 
 | Файл | О чём |
 |------|-------|
+| [docs/audits/AA-READINESS-2026-10-28/](docs/audits/AA-READINESS-2026-10-28/00-STATUS.md) | аудит AA-готовности игры и документации 28–30 октября 2026: 368 находок, реестр, карта систем, первопричины; починки — ROADMAP 2.5.1 и `TODO.md` |
 | [docs/audits/DEVICE_BUILDS_REVIEW.md](docs/audits/DEVICE_BUILDS_REVIEW.md) | сборки для телефона: диагностическая и APK полигона |
 | [docs/audits/DEVICE_LOG_REDMI_NOTE_13.md](docs/audits/DEVICE_LOG_REDMI_NOTE_13.md) | замеры Redmi Note 13 по журналу игры на 5 октября 2026: запуск, автонастройка, небо, такт |
 | [docs/audits/COHERENCE_AUDIT_V1.md](docs/audits/COHERENCE_AUDIT_V1.md) | связность систем среза на 18 октября 2026: что с чем связано и что ни на что не влияет |
@@ -1618,22 +1623,24 @@ Actions не используются (Р12, решение автора 3 ок�
 | Файл | О чём |
 |------|-------|
 | [docs/archive/README.md](docs/archive/README.md) | опись: что лежит в архиве, почему и куда перенесена суть каждого документа |
+| [docs/archive/direction/NAME_CANDIDATES.md](docs/archive/direction/NAME_CANDIDATES.md) | название игры: кандидаты и проверка совпадений |
+| [docs/archive/direction/DEFERRED_TASKS_BY_EARLY_EASE.md](docs/archive/direction/DEFERRED_TASKS_BY_EARLY_EASE.md) | отложенные задачи по критерию «раньше сделать проще» |
+| [docs/archive/direction/AGENT_PROCESS_PROPOSALS.md](docs/archive/direction/AGENT_PROCESS_PROPOSALS.md) | предложения автора по процессу работы ИИ-агента — применены |
 
 ### Направление — `docs/direction/`
 
 | Файл | О чём |
 |------|-------|
-| [docs/direction/DECISIONS.md](docs/direction/DECISIONS.md) | архитектурные решения Р0–Р23, модель проекта, порядок этапов, отложенное и история решений |
+| [docs/direction/DECISIONS.md](docs/direction/DECISIONS.md) | действующие решения: Р0–Р23, модель проекта, порядок этапов, отложенное и указатель решений из истории |
+| [docs/direction/DECISIONS_HISTORY.md](docs/direction/DECISIONS_HISTORY.md) | история решений автора — по датам, от новых к старым |
 | [docs/direction/SAVE_COMPATIBILITY.md](docs/direction/SAVE_COMPATIBILITY.md) | совместимость сохранений с выпуска 1.0: минимальный механизм под Р19 |
 | [docs/direction/WORLD_COORDINATES.md](docs/direction/WORLD_COORDINATES.md) | координаты мира: практически бесконечный мир — технический вывод |
-| [docs/archive/direction/NAME_CANDIDATES.md](docs/archive/direction/NAME_CANDIDATES.md) | название игры: кандидаты и проверка совпадений |
 | [docs/direction/PROCEDURAL_VOICE.md](docs/direction/PROCEDURAL_VOICE.md) | процедурная озвучка: варианты, затраты, ценность |
-| [docs/archive/direction/DEFERRED_TASKS_BY_EARLY_EASE.md](docs/archive/direction/DEFERRED_TASKS_BY_EARLY_EASE.md) | отложенные задачи по критерию «раньше сделать проще» |
 | [docs/direction/IDEAS.md](docs/direction/IDEAS.md) | идеи автора, которые ещё не стали задачами |
 | [docs/direction/ENGINE_SEPARATION.md](docs/direction/ENGINE_SEPARATION.md) | выделение движка из игры: движок и Galdhold как его первый потребитель |
 | [docs/direction/COMMERCIAL_STRATEGY.md](docs/direction/COMMERCIAL_STRATEGY.md) | рынок, бюджет разработки и цена — материал к отложенным решениям о выпуске |
 | [docs/direction/PROJECT_COSTS.md](docs/direction/PROJECT_COSTS.md) | деньги, потраченные на проект: подписки, пошлины — по датам, с итогом |
-| [docs/archive/direction/AGENT_PROCESS_PROPOSALS.md](docs/archive/direction/AGENT_PROCESS_PROPOSALS.md) | предложения автора по процессу работы ИИ-агента — изучить и применить до версии 1 |
+| [docs/direction/PUBLISHING_AND_PAYOUTS.md](docs/direction/PUBLISHING_AND_PAYOUTS.md) | выпуск и выплаты из России: Steam Direct без загранпаспорта, другие площадки, как они приводят игроков и платят |
 
 ### Планы — `ROADMAP/`
 
