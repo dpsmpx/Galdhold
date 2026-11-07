@@ -1742,6 +1742,8 @@ Source-Available License 1.1** — она лежит в корне: официа
 - **Vulkan-Headers** — Apache 2.0 или MIT
 - **Android NDK**: `android_native_app_glue` — Apache 2.0; `libc++` —
   Apache 2.0 с исключениями LLVM
+- **MinGW-w64 runtime** — ZPL 2.1 и другие; **winpthreads** — MIT и
+  BSD-3-Clause (только сборка для Windows)
 
 Полные тексты уведомлений — `app/src/main/legal/THIRD_PARTY_NOTICES.txt`;
 этот файл лежит в каждом APK.
