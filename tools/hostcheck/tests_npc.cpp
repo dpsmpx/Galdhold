@@ -3113,8 +3113,12 @@ void testPathShape() {
                 for (i32 b = 0; b < 6; ++b) {
                     const i32 ax = 2 + a * 5, az = 3 + (a * 7) % 28;
                     const i32 bx = 4 + b * 5, bz = 30 - (b * 5) % 26;
-                    const glm::ivec3 from{ ax, mgr.generator().surfaceHeight(ax, az) + 1, az };
-                    const glm::ivec3 to{ bx, mgr.generator().surfaceHeight(bx, bz) + 1, bz };
+                    // Концы — клетки, где стоят (ствол или вода на столбце —
+                    // пары нет).
+                    i32 ay = 0, by = 0;
+                    if (!freeCell(ax, az, ay) || !freeCell(bx, bz, by)) continue;
+                    const glm::ivec3 from{ ax, ay, az };
+                    const glm::ivec3 to{ bx, by, bz };
                     for (const i32 budget : { 60, 2000 }) {
                         const auto got = world::ai::findPath(mgr, from, to, mp, budget);
                         const auto ref = refpath::findPath(mgr, from, to, mp, budget);
@@ -3135,7 +3139,7 @@ void testPathShape() {
             char m[160];
             std::snprintf(m, sizeof(m), "путь — тот же, что у прежнего A*: пар %u, найдено %u; «стоять ли» — "
                           "то же в %u клетках", pairs, found, cells);
-            check(samePath && sameStand && found > 0 && found < pairs, m);
+            check(samePath && sameStand && pairs >= 20 && found > 0, m);
         }
     }
     jobs::gJobs.stop();

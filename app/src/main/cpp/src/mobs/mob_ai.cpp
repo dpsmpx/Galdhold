@@ -1061,9 +1061,14 @@ void updateMobs(world::ChunkManager& world,
                 // целый откат.
                 if (ai->repathCooldown <= 0.f && repath(world, *ai, pos, ai->wanderTarget))
                     ai->repathCooldown = REPATH_INTERVAL;
+                // Поиск ещё впереди (PathRhythm): пути нет не потому, что
+                // дошли, — тварь ждёт своего такта на месте, а не бросает
+                // прогулку и не идёт по прежнему пути.
+                const bool waiting = ai->repathCooldown <= 0.f;
                 bool end = false;
-                glm::vec3 dir = followPath(*ai, pos, end);
-                if (end || ai->stateTime > 8.f) {
+                glm::vec3 dir{ 0.f };
+                if (!waiting) dir = followPath(*ai, pos, end);
+                if (!waiting && (end || ai->stateTime > 8.f)) {
                     agent->state = AIAgent::Idle;
                     ai->stateTime = 0.f;
                     break;
@@ -1089,7 +1094,7 @@ void updateMobs(world::ChunkManager& world,
                     agent->state = AIAgent::Flee;
                     ai->stateTime = 0.f;
                 }
-                if (!ai->path.empty() && ai->pathIndex < (i32)ai->path.size()) {
+                if (!waiting && !ai->path.empty() && ai->pathIndex < (i32)ai->path.size()) {
                     glm::vec3 wp = glm::vec3(ai->path[ai->pathIndex]) + glm::vec3(0.5f,0,0.5f);
                     glm::vec2 d2 { wp.x - pos.x, wp.z - pos.z };
                     if (glm::length(d2) < 0.4f) {
