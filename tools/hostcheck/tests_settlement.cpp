@@ -241,6 +241,45 @@ void testCourierWalksTheRoad() {
               "и идёт к колодцу получателя");
     }
 
+    // ---- Идёт темпом записи, без разворота (SIM-005) ----
+    //
+    // Прежде он шёл своей скоростью, 3,2 блока в секунду, — впятеро
+    // быстрее записи, — доходил до соседа и ходил между колодцами
+    // туда-обратно, пока запись не привезёт груз в полночь.
+    {
+        std::vector<settlement::CaravanView> views;
+        auto recordAt = [&](glm::vec3& at) {
+            views.clear();
+            settlements.caravans(views);
+            for (const auto& v : views)
+                if (v.key == key) { at = v.position(); return true; }
+            return false;
+        };
+        const f32 pace = ai->travelSpeed;
+        const glm::vec3 b0 = ai->travelTarget;
+        f32 worst = 0.f;
+        bool turned = false, seen = true;
+        const f32 dt = 1.f / 30.f;
+        for (int i = 1; i <= 30 * 120; ++i) {
+            settlements.setTime(10.5 * DAY + (f64)i * dt);
+            npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, playerPos }), day, dt);
+            turned |= glm::distance(ai->travelTarget, b0) > 0.01f;
+            if (i % 30 == 0) {
+                glm::vec3 at;
+                seen = seen && recordAt(at);
+                if (seen) worst = std::max(worst, glm::distance(glm::vec2(at.x, at.z),
+                                                                glm::vec2(tf->position.x, tf->position.z)));
+            }
+        }
+        char m[200];
+        std::snprintf(m, sizeof(m), "темп записи %.2f блока/с (своя скорость %.1f); за 2 мин отстал от записи "
+                      "не больше чем на %.1f блока, разворота %s", (double)pace,
+                      (double)npc::npcRegistry().get(npc::NPC_COURIER).moveSpeed, (double)worst,
+                      turned ? "был" : "нет");
+        check(seen && pace > 0.f && pace < npc::npcRegistry().get(npc::NPC_COURIER).moveSpeed &&
+                  worst < 6.f && !turned, m);
+    }
+
     // ---- Убит — груз на землю, каравана больше нет ----
     if (auto* hp = reg.get<ecs::Health>(driver)) hp->current = 0.f;
     spawner.update(world, reg, sim::one({ ecs::Entity{}, playerPos }), SEED);

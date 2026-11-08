@@ -1210,11 +1210,11 @@ void updateNpcs(world::ChunkManager& world,
         }
 
         case NpcAI::Travel: {
-            // Посыльный идёт к цели и, дойдя, меняет её местами с
-            // домом: одного поля хватает на маршрут туда и обратно.
-            // Переселенцу (шаг 4.7) возвращаться некуда — цель у него и
-            // есть дом, колодец соседа: дошёл — ждёт там, пока запись не
-            // поставит его в жители соседа.
+            // Караванщик и переселенец идут к колодцу соседа темпом своей
+            // записи (travelSpeed, SIM-005) и, дойдя, ждут там: цель у
+            // них и есть дом — караван привезёт груз, переселенец станет
+            // жителем соседа в полночь по записи. Цель не дом — дойдя,
+            // меняет её местами с домом и идёт обратно.
             // Сначала — изломы дороги: она обходит широкую воду.
             if (ai->roadNext < ai->road.size()) {
                 glm::vec3 b = ai->road[ai->roadNext] - pos;
@@ -1244,8 +1244,10 @@ void updateNpcs(world::ChunkManager& world,
                 break;
             }
             const glm::vec3 dir = steerTo(world, *ai, pos, aim, 2.5f);
-            vel->linear.x = dir.x * def.moveSpeed;
-            vel->linear.z = dir.z * def.moveSpeed;
+            const f32 speed = ai->travelSpeed > 0.f ? std::min(ai->travelSpeed, def.moveSpeed)
+                                                    : def.moveSpeed;
+            vel->linear.x = dir.x * speed;
+            vel->linear.z = dir.z * speed;
             break;
         }
 

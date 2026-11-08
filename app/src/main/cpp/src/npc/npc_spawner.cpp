@@ -201,8 +201,10 @@ bool keeperSpot(const world::TerrainGenerator& terrain, const world::VillageSite
 /// не будет ни рисоваться, ни двигаться, ни получать урон. Отличия
 /// ровно два — состояние Travel и цель пути.
 /// Караванщик — сущность каравана в пути (шаг 4.5): ключ — ключ
-/// каравана, «дом» — поселение-отправитель. Идёт к колодцу получателя;
-/// груз — в записи каравана, а не на сущности.
+/// каравана, «дом» — поселение-отправитель. Идёт к колодцу получателя
+/// темпом записи и, дойдя, ждёт там, пока запись не привезёт груз в
+/// полночь (SIM-005: прежде шёл впятеро быстрее записи и ходил между
+/// колодцами туда-обратно); груз — в записи каравана, а не на сущности.
 ecs::Entity spawnCaravan(world::ChunkManager& world, ecs::Registry& reg,
                          const glm::vec3& at, const settlement::CaravanView& c)
 {
@@ -211,7 +213,8 @@ ecs::Entity spawnCaravan(world::ChunkManager& world, ecs::Registry& reg,
     if (auto* tag = reg.get<NpcTag>(e)) tag->home = c.from;
     if (auto* ai = reg.get<NpcAI>(e)) {
         ai->travelTarget = c.b;
-        ai->homePos      = c.a;
+        ai->homePos      = c.b;
+        ai->travelSpeed  = c.pace;
         ai->roadNext     = settlement::roadBends(c.path, c.progress, ai->road);
         ai->state        = NpcAI::Travel;
     }
@@ -231,6 +234,7 @@ ecs::Entity spawnMigrant(world::ChunkManager& world, ecs::Registry& reg,
     if (auto* ai = reg.get<NpcAI>(e)) {
         ai->travelTarget = m.b;
         ai->homePos      = m.b;
+        ai->travelSpeed  = m.pace;
         ai->roadNext     = settlement::roadBends(m.path, m.progress, ai->road);
         ai->state        = NpcAI::Travel;
     }
@@ -347,7 +351,10 @@ void NpcSpawner::update(world::ChunkManager& world,
                     settlements_.migrant(tag->home, tag->persistKey, m)) {
                     ai->travelTarget = m.b;
                     ai->homePos      = m.b;
-                    // Он ещё в деревне — дорога для него с начала.
+                    // Он ещё в деревне — дорога для него с начала, а
+                    // запись уже прошла долю progress: догоняет её к
+                    // полуночи прихода (SIM-005).
+                    ai->travelSpeed  = m.pace / std::max(0.05f, 1.f - m.progress);
                     ai->roadNext     = settlement::roadBends(m.path, 0.f, ai->road);
                     ai->state        = NpcAI::Travel;
                     ai->stateTime    = 0.f;

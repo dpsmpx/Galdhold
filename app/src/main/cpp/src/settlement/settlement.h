@@ -136,6 +136,8 @@ struct Link {
 /// Точка ломаной на доле пройденного пути 0..1 — по длине. Высота — y
 /// ломаной: её точки на земле не меряются.
 glm::vec3 alongRoad(const std::vector<glm::vec3>& path, f32 progress);
+/// Длина ломаной — та же мера, что у alongRoad.
+f32 roadLength(const std::vector<glm::vec3>& path);
 /// Изломы ломаной без её концов — в bends; ответ — номер первого из
 /// них впереди доли пройденного progress (bends.size() — все позади).
 /// По ним идёт путник в мире (NpcAI::road): к концу его ведёт
@@ -165,6 +167,10 @@ struct CaravanView {
     glm::vec3 a{ 0.f }, b{ 0.f };
     std::vector<glm::vec3> path; ///< от a до b по дороге
     f32 progress = 0.f;          ///< доля пути, 0..1
+    /// Темп записи, блоков в секунду: дорога на сутки пути. Сущность в
+    /// мире идёт им, а не своей скоростью (SIM-005): впятеро быстрее
+    /// записи она доходила до соседа и ходила туда-обратно до полуночи.
+    f32 pace = 0.f;
     std::vector<Stock> cargo;
     glm::vec3 position() const { return alongRoad(path, progress); }
 };
@@ -188,6 +194,7 @@ struct MigrantView {
     glm::vec3 a{ 0.f }, b{ 0.f };
     std::vector<glm::vec3> path; ///< от a до b по дороге
     f32 progress = 0.f;
+    f32 pace = 0.f;              ///< темп записи, блоков в секунду (как у каравана)
     glm::vec3 position() const { return alongRoad(path, progress); }
 };
 

@@ -2146,6 +2146,12 @@ glm::vec3 alongRoad(const std::vector<glm::vec3>& path, f32 progress) {
     return path.back();
 }
 
+f32 roadLength(const std::vector<glm::vec3>& path) {
+    f32 total = 0.f;
+    for (usize i = 1; i < path.size(); ++i) total += glm::length(path[i] - path[i - 1]);
+    return total;
+}
+
 u32 roadBends(const std::vector<glm::vec3>& path, f32 progress, std::vector<glm::vec3>& bends) {
     bends.clear();
     if (path.size() < 3) return 0;
@@ -2197,6 +2203,7 @@ void Settlements::caravans(std::vector<CaravanView>& out) const {
             v.b = glm::vec3(to->second.site.center) + glm::vec3(0.5f, 0.f, 0.5f);
             v.path = roadPoints(s, c.to, v.a, v.b);
             v.progress = (f32)std::clamp((now_ - leaves) / ((f64)days * day), 0.0, 1.0);
+            v.pace = (f32)(roadLength(v.path) / ((f64)days * day));
             v.cargo = c.cargo;
             out.push_back(std::move(v));
         }
@@ -2231,6 +2238,7 @@ bool migrantView(const std::map<SettlementId, Settlement>& built, SettlementId f
     v.b = glm::vec3(to->second.site.center) + glm::vec3(0.5f, 0.f, 0.5f);
     v.path = roadPoints(s, m.to, v.a, v.b);
     v.progress = (f32)std::clamp((now - leaves) / ((f64)days * day), 0.0, 1.0);
+    v.pace = (f32)(roadLength(v.path) / ((f64)days * day));
     return true;
 }
 
