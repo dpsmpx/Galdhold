@@ -12,6 +12,9 @@
 
 namespace ui {
 
+/// Сколько строк дела вещи-итога пишет панель ремесла (UIC-005).
+constexpr usize CRAFT_STAT_LINES = 2;
+
 namespace {
 /// Клетка сетки ремесла: значок вещи, которую можно сделать.
 constexpr f32 CRAFT_CELL_DP = 64.f;
@@ -353,10 +356,14 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
                               (unsigned)od.maxDurability);
                 paneLine(dur, theme::TextSecondary);
             }
-            // Что вещь-итог даёт в деле — те же строки, что в карточке
-            // сумки (UIC-005): выбирая, что ковать, сравнивают урон и
-            // ступень, а не названия.
-            for (const std::string& s : itemStatLines(od)) paneLine(s.c_str(), theme::TextSecondary);
+            // Что вещь-итог даёт в деле — главное из строк карточки сумки
+            // (UIC-005): выбирая, что ковать, сравнивают урон и ступень, а
+            // не названия. Две первые — урон с темпом и досягаемость,
+            // ступень инструмента, что возвращает; остальное — в карточке:
+            // на 640×360 больше строк вытеснили бы «Создать».
+            const std::vector<std::string> stats = itemStatLines(od);
+            for (usize i = 0; i < stats.size() && i < CRAFT_STAT_LINES; ++i)
+                paneLine(stats[i].c_str(), theme::TextSecondary);
             py += layout_.dp(theme::SPACE_S_DP);
 
             ui_.text(T(StrKey::Craft_Ingredients), px, py, theme::TEXT_LABEL,
