@@ -12364,6 +12364,76 @@ void testButtonLayoutShowsButtons() {
 // «Применить», в пределах экрана; место — в точках холста от места по
 // умолчанию, у левши — отражённое.
 // ------------------------------------------------------------
+// ------------------------------------------------------------
+// Выход из редактора раскладки без «Применить» (GAPUI-001): крестик в
+// правом верхнем углу — на месте кнопки меню HUD (общее место крестика
+// здесь занимает служебная строка, которую перетаскивают), достижим
+// фокусом; без правок закрывает сразу, с правками — вопрос, «Отмена»
+// оставляет в редакторе с черновиком, «Выйти» — без него. Прежде
+// единственный видимый выход был «Применить».
+// ------------------------------------------------------------
+void testButtonLayoutLeaves() {
+    group("раскладка интерфейса: крестик и «назад» — выход без «Применить»");
+    const config::Settings savedCfg = config::settingsConst();
+    for (int mirror = 0; mirror < 2; ++mirror) {
+        config::settings() = config::Settings{};
+        config::settings().joystickLeftHanded = mirror == 0;
+        UiRig rig(2400, 1080, 420);
+        auto& sys = rig.sys;
+        int saved = 0;
+        sys.onSettingsChanged = [&saved]() { ++saved; };
+        sys.enterGame();
+        rig.frame();
+        const char* tag = mirror ? "левша" : "правша";
+        char msg[200];
+        const ui::Rect close = sys.layout().navButton(0);
+        const ui::Rect debugLine = sys.layoutHudItem(config::Hud_DebugLines);
+
+        // ---- Без правок: крестик закрывает сразу ----
+        sys.openButtonLayout();
+        rig.frame();
+        bool zone = false;
+        for (const ui::Rect& r : sys.interactiveRects())
+            zone |= std::fabs(r.x - close.x) < 0.5f && std::fabs(r.y - close.y) < 0.5f &&
+                    std::fabs(r.w - close.w) < 0.5f;
+        std::snprintf(msg, sizeof(msg), "%s: крестик — зона касания в углу у столбца навигации, "
+                      "служебную строку не закрывает", tag);
+        check(zone && !rectsOverlap(close, debugLine), msg);
+        sys.noteNavSource(ui::UiSystem::NavSource::Pad);
+        sys.focusAt(close);
+        rig.frame();
+        check(sys.focusRect().w > 0.f && std::fabs(sys.focusRect().x - close.x) < 0.5f,
+              "фокус геймпада доходит до крестика");
+        rig.tap([&] { return close; });
+        check(sys.screen != ui::Screen::ButtonLayout && !sys.confirm.active && saved == 0,
+              "без правок крестик закрывает сразу, ничего не записав");
+
+        // ---- С правками: вопрос; «Отмена» — остаться, «Выйти» — без черновика ----
+        sys.openButtonLayout();
+        rig.frame();
+        sys.layoutPicked(0, 0, 40.f, -30.f);
+        rig.frame();
+        check(sys.layoutChanged(), "кнопку сдвинули — черновик изменён");
+        rig.tap([&] { return close; });
+        check(sys.confirm.active && sys.screen == ui::Screen::ButtonLayout,
+              "с правками крестик спрашивает, а не закрывает");
+        rig.tap([&] { return sys.confirmButtonRect(0); });
+        check(!sys.confirm.active && sys.screen == ui::Screen::ButtonLayout && sys.layoutChanged(),
+              "«Отмена» — снова в редакторе, черновик цел");
+        rig.tap([&] { return close; });
+        rig.tap([&] { return sys.confirmButtonRect(1); });
+        const auto& st = config::settingsConst();
+        check(sys.screen != ui::Screen::ButtonLayout && saved == 0 && st.buttonOffsetX[0] == 0.f &&
+                  st.buttonOffsetY[0] == 0.f,
+              "«Выйти» — из редактора, раскладка прежняя, ничего не записано");
+        sys.openButtonLayout();
+        rig.frame();
+        check(!sys.layoutChanged(), "редактор снова открывается с сохранённой раскладкой");
+        sys.onBackPressed();
+    }
+    config::settings() = savedCfg;
+}
+
 void testInterfaceLayoutHudItems() {
     group("раскладка интерфейса: миникарта и служебная строка двигаются");
     const config::Settings savedCfg = config::settingsConst();
@@ -12456,10 +12526,16 @@ void testInterfaceLayoutHudItems() {
         check(std::fabs(back.x - home.x) < 0.5f && std::fabs(back.y - home.y) < 0.5f &&
                   std::fabs(back.w - home.w) < 0.5f,
               "«По умолчанию» возвращает миникарту на место");
+        // «Назад» с правками — вопрос (GAPUI-001); «Выйти» отбрасывает
+        // черновик.
         sys.onBackPressed();
         rig.frame();
-        check(std::fabs(sys.layoutHudItem(config::Hud_Minimap).w - inGame.w) < 0.5f,
-              "«назад» без «Применить» оставляет прежнюю раскладку");
+        check(sys.confirm.active && sys.screen == ui::Screen::ButtonLayout,
+              "«назад» с правками — вопрос, редактор открыт");
+        rig.tap([&] { return sys.confirmButtonRect(1); });
+        check(sys.screen != ui::Screen::ButtonLayout &&
+                  std::fabs(sys.layoutHudItem(config::Hud_Minimap).w - inGame.w) < 0.5f,
+              "«Выйти» без «Применить» оставляет прежнюю раскладку");
       }
 
     // ---- Место переживает settings.cfg ----

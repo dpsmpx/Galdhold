@@ -1137,7 +1137,10 @@ void UiSystem::drawKeyboard(Rect area) {
 // норме 48. Совпадение, а не правило: любая из семи могла разъехаться
 // с остальными, и заметить это было бы негде.
 void UiSystem::drawCloseButton(std::function<void()> onClose) {
-    const Rect r = layout_.closeButton();
+    drawCloseButtonAt(layout_.closeButton(), std::move(onClose));
+}
+
+void UiSystem::drawCloseButtonAt(const Rect& r, std::function<void()> onClose) {
     // Открытие экрана щёлкало, закрытие — нет: uiBack() был написан и
     // ни разу не позван. Здесь единственная кнопка закрытия на все
     // экраны, поэтому звук ставится один раз и на все сразу.

@@ -100,6 +100,31 @@ void UiSystem::layoutApply() {
     resetTo(baseScreen());
 }
 
+namespace {
+bool sameDraft(const UiSystem::ButtonLayoutDraft& a, const UiSystem::ButtonLayoutDraft& b) {
+    return a.offX == b.offX && a.offY == b.offY && a.size == b.size &&
+           a.hudX == b.hudX && a.hudY == b.hudY && a.hudSize == b.hudSize;
+}
+} // namespace
+
+bool UiSystem::layoutChanged() const { return !sameDraft(layoutEdit, layoutOrig); }
+
+void UiSystem::layoutLeave() {
+    auto leave = [this]() {
+        layoutRevert();
+        layoutSelSlot = -1;
+        layoutSelId = 0;
+        layoutSelHud = -1;
+        layoutGrab_ = false;
+        closeToPrevious();
+        // Миникарта и служебная строка — снова по настройкам, а не по
+        // брошенному черновику.
+        syncHudItems();
+    };
+    if (!layoutChanged()) { leave(); return; }
+    askConfirm(T(StrKey::Layout_LeaveAsk), T(StrKey::Layout_Leave), leave);
+}
+
 void UiSystem::layoutRevert() {
     layoutEdit = layoutOrig;
     ++layoutVersion;
@@ -465,16 +490,12 @@ void UiSystem::drawButtonLayoutEditor() {
     ui_.cutRectOutline(L.panel.x, L.panel.y, L.panel.w, L.panel.h, layout_.dp(theme::CHAMFER_PANEL_DP),
                     layout_.dp(theme::STROKE_DP), theme::Stroke);
 
-    auto same = [](const ButtonLayoutDraft& a, const ButtonLayoutDraft& b) {
-        return a.offX == b.offX && a.offY == b.offY && a.size == b.size &&
-               a.hudX == b.hudX && a.hudY == b.hudY && a.hudSize == b.hudSize;
-    };
     const ButtonLayoutDraft factory;
 
     drawButton(L.reset, T(StrKey::Layout_UndoChanges), ButtonTone::Normal,
-               !same(layoutEdit, layoutOrig), [this]() { layoutRevert(); });
+               layoutChanged(), [this]() { layoutRevert(); });
     drawButton(L.defaults, T(StrKey::Settings_ResetLayout), ButtonTone::Normal,
-               !same(layoutEdit, factory), [this]() { layoutDefaults(); });
+               !sameDraft(layoutEdit, factory), [this]() { layoutDefaults(); });
 
     const bool sel = layoutSelSlot >= 0 || layoutSelHud >= 0;
     const f32 size = layoutSelHud >= 0  ? layoutEdit.hudSize[(u32)layoutSelHud]
@@ -504,6 +525,12 @@ void UiSystem::drawButtonLayoutEditor() {
 
     drawButton(L.apply, T(StrKey::Apply), ButtonTone::Primary, true,
                [this]() { layoutApply(); });
+    // Выход без «Применить» (GAPUI-001) — крестиком в правом верхнем
+    // углу, как у экранов меню (Р16), но на месте кнопки меню HUD: под
+    // редактором она только предпросмотр и не нажимается, а общее место
+    // крестика здесь занимает служебная строка, которую тут же и
+    // перетаскивают. В зеркальной раскладке — тоже в углу у столбца.
+    drawCloseButtonAt(layout_.navButton(0), [this]() { layoutLeave(); });
 
     // Подсказка снаружи — пока ни одной кнопки не взяли: дальше она
     // мешает смотреть на кнопки. Внутри панели она не мешает и стоит

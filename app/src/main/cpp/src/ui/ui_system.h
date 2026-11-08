@@ -1494,7 +1494,8 @@ public:
     // мышью и меняет размер выбранного. Пока экран открыт, раскладка
     // живёт в черновике, а не в настройках: в settings.cfg она
     // попадает только по «Применить», и после этого игрок сразу
-    // возвращается в игру. «Назад» — отказ.
+    // возвращается в игру. Крестик и «назад» — отказ: с правками —
+    // после вопроса (layoutLeave).
     struct ButtonLayoutDraft {
         std::array<f32, config::Settings::BUTTON_SLOTS> offX{};
         std::array<f32, config::Settings::BUTTON_SLOTS> offY{};
@@ -1534,6 +1535,13 @@ public:
     void layoutRevert();
     /// «По умолчанию»: все кнопки на штатных местах и штатного размера.
     void layoutDefaults();
+    /// Выйти без «Применить» — крестиком в общем месте закрытия (Р16)
+    /// или «назад» (GAPUI-001): черновик не менялся — сразу; менялся —
+    /// вопрос, правки пропадут. Прежде единственный видимый выход был
+    /// «Применить», а «назад» молча выбрасывал перетаскивание.
+    void layoutLeave();
+    /// Черновик отличается от раскладки, с которой редактор открыли.
+    bool layoutChanged() const;
     /// Взят ли элемент HUD с клавиатуры или геймпада (3.5.6): тогда
     /// стрелки и крестовина двигают его, а не фокус; A или «назад» —
     /// положить.
@@ -1718,7 +1726,7 @@ public:
             case Screen::ButtonLayout:
                 // Взятый с геймпада элемент кладётся первым.
                 if (layoutGrab_) layoutGrab_ = false;
-                else closeToPrevious();
+                else layoutLeave();
                 break;
             case Screen::Inventory:
                 // Несомое с геймпада кладётся обратно первым.
@@ -2180,8 +2188,10 @@ private:
     void drawWindowStatus();
     /// Служебная строка HUD: частота кадров, координаты.
     void drawDebugLine(u32 line, const char* text, f32 scale, UiColor c);
-    /// Кнопка закрытия одного вида на всю игру.
+    /// Кнопка закрытия одного вида на всю игру — в общем месте
+    /// (layout_.closeButton(), Р16) или, где оно занято, — в своём.
     void drawCloseButton(std::function<void()> onClose);
+    void drawCloseButtonAt(const Rect& r, std::function<void()> onClose);
     /// Правый край текста в строке заголовка — левее кнопки закрытия.
     f32 titleTextRight() const {
         return layout_.closeButton().x - layout_.dp(theme::SPACE_M_DP);
