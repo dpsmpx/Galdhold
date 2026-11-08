@@ -221,6 +221,17 @@ const char* startMarkerKindName(StartMarkerKind k) {
     }
 }
 
+ReturnPlace returnPlaceFor(const StartMarker& marker, const glm::vec3& respawn) {
+    if (marker.kind == StartMarkerKind::None) return ReturnPlace::Well;
+    // Та же мера «у начала пути», что у подсказки знака: по горизонтали,
+    // в квадратах, в полтора раза дальше межи от начала.
+    const f32 dx = (f32)marker.at.x + 0.5f - respawn.x;
+    const f32 dz = (f32)marker.at.z + 0.5f - respawn.z;
+    const f32 startDist = (f32)CAIRN_DIST_MAX * 1.5f;
+    if (dx * dx + dz * dz > startDist * startDist) return ReturnPlace::Well;
+    return marker.kind == StartMarkerKind::Cairn ? ReturnPlace::StartCairn : ReturnPlace::StartWell;
+}
+
 StartHint startHintFor(const StartMarker& marker, const glm::vec3& respawn, const glm::vec3& feet) {
     if (marker.kind == StartMarkerKind::None) return StartHint::None;
     // По горизонтали и в квадратах: генератор мира — без libm.

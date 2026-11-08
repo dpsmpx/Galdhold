@@ -69,7 +69,9 @@ void UiSystem::drawHud(player::Player& player,
     }
 
     drawXpBar(player);
-    drawTargetBar();
+    // Мёртвому целиться не во что: полоса цели, прицел и отметки ударов
+    // уходят на время кадра смерти (UXF-002) — по центру его слова.
+    if (!player.dead) drawTargetBar();
     drawHudResources(player);
     drawResonanceBar(player);
     drawStatusIcons(player);
@@ -96,9 +98,9 @@ void UiSystem::drawHud(player::Player& player,
     }
 
     // Прицел — только на чистом HUD: под меню целиться не во что.
-    if (screen == Screen::Hud) drawCrosshair(player);
+    if (screen == Screen::Hud && !player.dead) drawCrosshair(player);
 
-    drawHurtMarks(player);
+    if (!player.dead) drawHurtMarks(player);
     drawLostGoldMark(player);
 
     // Строка задания — только на чистом HUD: под меню её место
@@ -643,6 +645,74 @@ void UiSystem::drawXpBar(player::Player& player) {
     }
     ui_.text(lv, x, y, sc, theme::TextPrimary);
     ui_.text(xpText, x + lw + gap, y, sc, theme::TextSecondary);
+}
+
+std::vector<std::string> UiSystem::deathLines(const player::DeathNote& n) {
+    std::vector<std::string> out;
+    out.emplace_back(T(StrKey::Notif_Died));
+    using C = player::DeathNote::Cause;
+    const char* what = nullptr;
+    switch (n.cause) {
+        case C::Creature:  break;
+        case C::Fall:      what = cfg::tr("a fall"); break;
+        case C::Drowning:  what = cfg::tr("drowning"); break;
+        case C::Fire:      what = cfg::tr("fire"); break;
+        case C::Frost:     what = cfg::tr("frost"); break;
+        case C::Lightning: what = cfg::tr("lightning"); break;
+        case C::Poison:    what = cfg::tr("poison"); break;
+        case C::Arcane:    what = cfg::tr("magic"); break;
+        case C::Unknown:   break;
+    }
+    if (n.cause == C::Creature && !n.who.empty()) what = n.who.c_str();
+    if (what) out.push_back(cfg::trf("Cause: %s", what));
+    // Цена — те же слова, что в журнале: молча отнятое читается
+    // поломкой, а не правилом игры.
+    const auto gold = (unsigned long long)n.gold, xp = (unsigned long long)n.xp;
+    if (gold > 0 && xp > 0)
+        out.push_back(cfg::trf("Lost %llu gold and %llu XP — the gold waits where you fell", gold, xp));
+    else if (gold > 0)
+        out.push_back(cfg::trf("Lost %llu gold — it waits where you fell", gold));
+    else if (xp > 0)
+        out.push_back(cfg::trf("Lost %llu XP", xp));
+    else
+        out.emplace_back(cfg::tr("Nothing lost"));
+    if (n.burned > 0)
+        out.push_back(cfg::trf("The %llu gold left at your last death is gone", (unsigned long long)n.burned));
+    // Куда вернёт — по точке возвращения, а не всегда «колодец» (UXF-004).
+    out.emplace_back(n.back == world::ReturnPlace::StartCairn ? cfg::tr("You will return to the cairn where the path began")
+                     : n.back == world::ReturnPlace::StartWell ? cfg::tr("You will return to the well where the path began")
+                                                               : cfg::tr("You will return to the well"));
+    return out;
+}
+
+void UiSystem::drawDeathLayer(const player::Player& player) {
+    if (!player.dead) return;
+    // Проявляется за ANIM_TOAST_IN_S от смерти, а не вспыхивает: первый
+    // кадр — тот же мир, что был, с телом, которое падает.
+    const f32 since = player::DEATH_DELAY - player.deathTimer;
+    const f32 k = std::clamp(since / std::max(0.01f, theme::ANIM_TOAST_IN_S), 0.f, 1.f);
+    const u8 a = (u8)(255.f * k);
+    const f32 sw = (f32)screenW_, sh = (f32)screenH_;
+    // Затемнение — во весь экран, но не чёрное: мир идёт, и его видно.
+    ui_.rect(0.f, 0.f, sw, sh, withAlpha(theme::Ink, (u8)(160.f * k)));
+
+    const std::vector<std::string> lines = deathLines(player.deathNote);
+    const f32 maxW = sw * 0.8f;
+    const f32 gap = layout_.dp(theme::SPACE_S_DP);
+    // Высота блока — заголовок, промежуток и строки: по центру экрана,
+    // чуть выше середины (свободный центр открыт временному, §6).
+    f32 total = ui_.textHeight(theme::TEXT_TITLE) + gap * 2.f;
+    for (usize i = 1; i < lines.size(); ++i) total += ui_.textHeight(theme::TEXT_BODY) + gap;
+    f32 y = std::max(gap, sh * 0.42f - total * 0.5f);
+    for (usize i = 0; i < lines.size(); ++i) {
+        const bool title = i == 0;
+        const f32 scale = title ? theme::TEXT_TITLE : theme::TEXT_BODY;
+        const std::string s = fitText(lines[i], maxW, scale);
+        const f32 x = (sw - ui_.textWidth(s, scale)) * 0.5f;
+        const UiColor c = title ? theme::Danger : (i + 1 == lines.size() ? theme::TextPrimary : theme::TextSecondary);
+        ui_.text(s, x, y, scale, withAlpha(c, a));
+        y += ui_.textHeight(scale) + (title ? gap * 2.f : gap);
+    }
 }
 
 void UiSystem::drawTargetBar() {

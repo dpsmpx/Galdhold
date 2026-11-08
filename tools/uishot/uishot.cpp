@@ -312,6 +312,9 @@ struct Opts {
     /// Снимок в оттенках серого (по светлоте, Rec. 709): различимы ли
     /// виды строк журнала, метки и признаки без цвета (UXF-005, §7.8).
     bool gray = false;
+    /// Кадр смерти (UXF-002): тело мёртвое, причина — `wolf` (убит
+    /// волком), `fall`, `drown`, `fire`; с ценой и возвращением к меже.
+    std::string dead;
     /// Вкладка настроек: 0 управление … 4 графика.
     int settingsTab = 0;
     /// Меню с геймпада (--nav pad) или клавишами (--nav keys): фокус на
@@ -568,6 +571,7 @@ int main(int argc, char** argv) {
         else if (k == "--preview") o.preview = next();
         else if (k == "--iso-saved") o.isoSaved = next();
         else if (k == "--gray")   o.gray = true;
+        else if (k == "--dead")   o.dead = next();
         else if (k == "--tab")    o.settingsTab = std::atoi(next());
         else if (k == "--load")   o.debugLoad = (f32)std::atof(next());
         else if (k == "--tune")   o.tuneDepth = std::atoi(next());
@@ -593,6 +597,22 @@ int main(int argc, char** argv) {
     pl.init(reg, { 0.f, 40.f, 0.f });
     if (o.hp >= 0.f)
         if (auto* h = reg.get<ecs::Health>(pl.entity())) h->current = h->max * std::min(o.hp, 1.f);
+    // Кадр смерти — проявившийся целиком: тело мёртвое, лежать осталось 0.
+    if (!o.dead.empty()) {
+        if (auto* h = reg.get<ecs::Health>(pl.entity())) h->current = 0.f;
+        pl.dead = true;
+        pl.deathTimer = 0.f;
+        player::DeathNote n;
+        using C = player::DeathNote::Cause;
+        n.cause = o.dead == "fall" ? C::Fall : o.dead == "drown" ? C::Drowning : o.dead == "fire" ? C::Fire
+                                                                               : C::Creature;
+        if (n.cause == C::Creature) n.who = config::tr("Wolf");
+        n.gold = 37;
+        n.xp = 12;
+        n.burned = o.dead == "fall" ? 20 : 0;
+        n.back = world::ReturnPlace::StartCairn;
+        pl.deathNote = n;
+    }
     constexpr u64 WORLD_SEED = 0x5150Bull;
     world::ChunkManager wd(WORLD_SEED, 1);
 

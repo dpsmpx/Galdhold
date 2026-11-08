@@ -236,6 +236,83 @@ void testDeathCostsGold() {
 // от падения повторяла «Падение» каждый такт все две с половиной
 // секунды, и строку почти не было видно (находка проверяющего PR #189).
 // ------------------------------------------------------------
+// Кадр смерти говорит, отчего, чего стоило и куда вернёт (аудит
+// AA-готовности, UXF-002, UXF-004): прежде — одна строка в углу, а
+// возвращение всегда звалось «колодцем», и у межи это учило неверному.
+// ------------------------------------------------------------
+void testDeathNoteSaysWhyAndWhere() {
+    group("смерть: кадр смерти — причина, цена, куда вернёт (UXF-002, UXF-004)");
+
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+    world::ChunkManager wd(0xDEA75ull, 1);
+
+    // Падение — по флагу тела прошлого такта.
+    {
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(0.5f, 80.f, 0.5f));
+        pl.lastFallDamage = 30.f;
+        reg.get<ecs::Health>(pl.entity())->current = 0.f;
+        pl.update(wd, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+        check(pl.dead && pl.deathNote.cause == player::DeathNote::Cause::Fall, "убился о землю — причина «падение»");
+    }
+    // Тварь — по последнему бьющему, его именем.
+    {
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(0.5f, 80.f, 0.5f));
+        const ecs::Entity wolf = mobs::spawnMob(wd, reg, mobs::MOB_WOLF, glm::vec3(2.5f, 80.f, 0.5f), 0);
+        combat::DamageInstance bite;
+        bite.amount = 10000.f;
+        bite.sourceEntity = (u32)wolf;
+        combat::applyDamage(reg, pl.entity(), bite);
+        pl.update(wd, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+        const std::string name = wolf.valid() ? entity::creatureName(reg, wolf) : std::string();
+        check(pl.dead && pl.deathNote.cause == player::DeathNote::Cause::Creature && !name.empty() &&
+                  pl.deathNote.who == name,
+              "загрызла тварь — причина — она, по имени");
+        // Строки кадра: заголовок, причина с её именем, цена, возвращение.
+        const std::vector<std::string> lines = ui::UiSystem::deathLines(pl.deathNote);
+        check(lines.size() >= 4 && lines.front() == config::T(config::StrKey::Notif_Died) &&
+                  lines[1].find(name) != std::string::npos,
+              "кадр смерти: заголовок, причина по имени, цена, куда вернёт");
+    }
+    // Бьющего нет — вид урона, а не выдуманный бьющий.
+    {
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(0.5f, 80.f, 0.5f));
+        combat::DamageInstance burn;
+        burn.amount = 10000.f;
+        burn.type = combat::DamageType::Fire;
+        combat::applyDamage(reg, pl.entity(), burn);
+        pl.update(wd, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+        check(pl.dead && pl.deathNote.cause == player::DeathNote::Cause::Fire && pl.deathNote.who.empty(),
+              "лава без бьющего — причина «огонь», бьющего нет");
+    }
+
+    // Куда вернёт — по точке возвращения у знака начала пути.
+    world::StartMarker cairn;
+    cairn.kind = world::StartMarkerKind::Cairn;
+    cairn.at = { 10, 70, 10 };
+    world::StartMarker field = cairn;
+    field.kind = world::StartMarkerKind::FieldWell;
+    const glm::vec3 near{ 12.5f, 71.f, 10.5f }, far{ 90.5f, 71.f, 10.5f };
+    check(world::returnPlaceFor(cairn, near) == world::ReturnPlace::StartCairn &&
+              world::returnPlaceFor(field, near) == world::ReturnPlace::StartWell &&
+              world::returnPlaceFor(cairn, far) == world::ReturnPlace::Well &&
+              world::returnPlaceFor(world::StartMarker{}, near) == world::ReturnPlace::Well,
+          "у межи — межа, у полевого колодца — он, колодец деревни — колодец");
+    player::DeathNote n;
+    n.back = world::ReturnPlace::StartCairn;
+    const std::vector<std::string> atCairn = ui::UiSystem::deathLines(n);
+    check(!atCairn.empty() && atCairn.back() == config::tr("You will return to the cairn where the path began"),
+          "кадр смерти у межи о колодце не говорит");
+}
+
+// ------------------------------------------------------------
 void testDeadPlayerDropsTickFlags() {
     group("смерть: флаги такта мёртвый сбрасывает");
 

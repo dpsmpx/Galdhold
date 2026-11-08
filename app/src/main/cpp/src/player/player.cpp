@@ -3,6 +3,7 @@
  * @brief Игрок: ввод, движение, взаимодействие с миром и NPC.
  */
 #include "player.h"
+#include "../entity/creature_info.h"
 #include "player_rig.h"
 #include "gesture.h"
 #include "../combat/projectile.h"
@@ -1722,6 +1723,42 @@ void Player::noticeVillage(world::ChunkManager& world) {
     enteredVillage = true;
 }
 
+void Player::noteDeath() {
+    DeathNote n;
+    n.gold = lostGold;
+    n.xp = lostXp;
+    n.burned = burnedGold;
+    // Причина — по тому, что уже известно телу, без новой игровой
+    // логики: удушье и удар о землю прошлого такта — его же флаги
+    // (сброс — после этой проверки), удар — последний бьющий; бьющего
+    // нет — вид урона, а не выдуманный бьющий.
+    const auto* se = reg_->get<combat::StatusEffects>(entity_);
+    using C = DeathNote::Cause;
+    if (justDrowned) {
+        n.cause = C::Drowning;
+    } else if (lastFallDamage > 0.f) {
+        n.cause = C::Fall;
+    } else if (se && se->lastHitSource != 0 && reg_->fromId(se->lastHitSource).valid() &&
+               reg_->alive(reg_->fromId(se->lastHitSource))) {
+        n.cause = C::Creature;
+        n.who = entity::creatureName(*reg_, reg_->fromId(se->lastHitSource));
+        if (n.who.empty()) n.cause = C::Unknown;
+    } else if (se) {
+        switch (se->lastHitType) {
+            case combat::DamageType::Fire:      n.cause = C::Fire; break;
+            case combat::DamageType::Frost:     n.cause = C::Frost; break;
+            case combat::DamageType::Lightning: n.cause = C::Lightning; break;
+            case combat::DamageType::Poison:    n.cause = C::Poison; break;
+            case combat::DamageType::Arcane:    n.cause = C::Arcane; break;
+            default:                            n.cause = C::Unknown; break;
+        }
+    }
+    const auto* sm = reg_->service<world::StartMarker>();
+    const auto* rp = reg_->get<ecs::Respawn>(entity_);
+    if (sm && rp) n.back = world::returnPlaceFor(*sm, rp->point);
+    deathNote = std::move(n);
+}
+
 void Player::tickDeath(world::ChunkManager& world, f32 dt) {
     if (!reg_) return;
     auto* hp = reg_->get<ecs::Health>(entity_);
@@ -1803,6 +1840,7 @@ void Player::tickDeath(world::ChunkManager& world, f32 dt) {
             prog->xp -= cost.xp;
             lostXp = cost.xp;
         }
+        noteDeath();
         return;
     }
 

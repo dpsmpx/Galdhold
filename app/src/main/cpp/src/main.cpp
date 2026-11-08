@@ -3343,8 +3343,12 @@ struct Engine final : platform::App {
                                ui::theme::NoticeKind::Danger);
                 player->lostGold = player->lostXp = player->burnedGold = 0;
             }
+            // Где снова — по точке возвращения: у межи начала пути
+            // колодца нет, и «снова у колодца» учило бы неверному (UXF-004).
             if (player->justRespawned)
-                ui->notify(cfg::T(cfg::StrKey::Notif_Respawned),
+                ui->notify(player->deathNote.back == world::ReturnPlace::StartCairn
+                               ? cfg::tr("Back at the cairn where the path began")
+                               : cfg::T(cfg::StrKey::Notif_Respawned),
                            ui::theme::NoticeKind::Info);
             if (player->newRespawnPoint)
                 ui->notify(cfg::T(cfg::StrKey::Notif_WellBound),

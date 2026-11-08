@@ -630,8 +630,14 @@ void UiSystem::buildFrame(player::Player& player,
         case Screen::Hud:
             drawHud(player, world, fps);
             drawJournal();
-            drawTouchControls();
-            drawHudHints();
+            // Мёртвый не управляет телом: вместо кнопок боя — кадр смерти
+            // (UXF-002), поверх всего HUD.
+            if (player.dead) {
+                drawDeathLayer(player);
+            } else {
+                drawTouchControls();
+                drawHudHints();
+            }
             if (loading()) drawLoadingOverlay();
             break;
         case Screen::PauseMenu:

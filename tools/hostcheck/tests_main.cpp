@@ -80,6 +80,7 @@ void testDeathBurnsOnlyOwnBundle();
 void testSlainStaysDeadAndActsNot();
 void testDeathPenalty();
 void testDeadPlayerDropsTickFlags();
+void testDeathNoteSaysWhyAndWhere();
 void testFinisherWindupCancels();
 void testSkillPointsFromLevel();
 void testHealthRegenWaitsForCalm();
@@ -590,6 +591,7 @@ int main(int argc, char** argv) {
     RUN(testSlainStaysDeadAndActsNot);
     RUN(testDeathPenalty);
     RUN(testDeadPlayerDropsTickFlags);
+    RUN(testDeathNoteSaysWhyAndWhere);
     RUN(testFinisherWindupCancels);
     RUN(testSkillPointsFromLevel);
     RUN(testHealthRegenWaitsForCalm);
