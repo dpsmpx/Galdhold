@@ -161,6 +161,10 @@ private:
     bool wide_ = false;
 
     f32 caravanTimer_ = 0.f;
+    /// Как часто караванщик и переселенец сверяют темп с записью
+    /// (settlement::travelPace, SIM-005), секунд.
+    static constexpr f32 PACE_EVERY = 1.f;
+    f32 paceTimer_ = 0.f;
     f32 spawnTimer_ = 0.f;
     f32 despawnTimer_ = 0.f;
     u32 activeCount_ = 0;

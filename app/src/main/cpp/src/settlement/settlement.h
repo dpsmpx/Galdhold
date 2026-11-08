@@ -138,6 +138,19 @@ struct Link {
 glm::vec3 alongRoad(const std::vector<glm::vec3>& path, f32 progress);
 /// Длина ломаной — та же мера, что у alongRoad.
 f32 roadLength(const std::vector<glm::vec3>& path);
+/// Сколько идти от точки `at` до конца ломаной: до ближайшей её точки
+/// (по горизонтали) и дальше по ней. Кто ещё не вышел на дорогу —
+/// путь до неё тоже в счёт.
+f32 roadLeft(const std::vector<glm::vec3>& path, const glm::vec3& at);
+/// За сколько секунд путник в мире выбирает отставание от своей записи.
+constexpr f32 TRAVEL_CATCH_UP_S = 10.f;
+/// Темп путника в мире, блоков в секунду (SIM-005): темп записи `pace`
+/// и отставание от неё (доля `progress`), выбираемое за
+/// TRAVEL_CATCH_UP_S. Отстал — постоял, обходил воду, говорил с игроком,
+/// ещё не вышел из деревни — идёт быстрее; ушёл вперёд — тише. Предел —
+/// своя скорость сущности, её ставит ИИ. Не меньше сотой блока в
+/// секунду: ноль в NpcAI::travelSpeed — «своей скоростью».
+f32 travelPace(const std::vector<glm::vec3>& path, f32 progress, f32 pace, const glm::vec3& at);
 /// Изломы ломаной без её концов — в bends; ответ — номер первого из
 /// них впереди доли пройденного progress (bends.size() — все позади).
 /// По ним идёт путник в мире (NpcAI::road): к концу его ведёт
@@ -758,6 +771,9 @@ public:
     bool migrantOnRoad(SettlementId from, u64 key) const;
     /// Он же — где сейчас; false — не в пути или соседа нет в памяти.
     bool migrant(SettlementId from, u64 key, MigrantView& out) const;
+    /// Караван с этим ключом (caravanKey) — где сейчас; false — не в
+    /// пути, получателя нет в памяти или регион догоняет.
+    bool caravan(SettlementId from, u64 key, CaravanView& out) const;
     /// Житель ушёл из построенного поселения `home` насовсем: его нет
     /// ни среди жителей, ни в пути — он теперь живёт у соседа.
     bool movedAway(SettlementId home, u64 key) const;

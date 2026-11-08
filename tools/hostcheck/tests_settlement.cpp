@@ -278,6 +278,32 @@ void testCourierWalksTheRoad() {
                       turned ? "был" : "нет");
         check(seen && pace > 0.f && pace < npc::npcRegistry().get(npc::NPC_COURIER).moveSpeed &&
                   worst < 6.f && !turned, m);
+
+        // Постоял полминуты — разговор, обход воды: запись ушла вперёд.
+        // Спавнер раз в секунду сверяет темп с отставанием, и он
+        // догоняет её за десятки секунд, а не к концу дороги
+        // (settlement::travelPace; проверяющий PR #231).
+        const f64 t0 = 10.5 * DAY + 120.0 + 30.0;
+        settlements.setTime(t0);
+        glm::vec3 at0;
+        const bool had = recordAt(at0);
+        const f32 lag0 = had ? glm::distance(glm::vec2(at0.x, at0.z), glm::vec2(tf->position.x, tf->position.z))
+                             : 0.f;
+        f32 lag = lag0;
+        for (int i = 1; i <= 30 * 40; ++i) {
+            settlements.setTime(t0 + (f64)i * dt);
+            npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, playerPos }), day, dt);
+            if (i % 8 == 0) spawner.update(world, reg, sim::one({ ecs::Entity{}, playerPos }), SEED, 8.f * dt);
+        }
+        // Спавнер мог завести новых — указатели на составные части
+        // берутся заново.
+        tf = reg.alive(driver) ? reg.get<ecs::Transform>(driver) : nullptr;
+        glm::vec3 at1;
+        if (tf && recordAt(at1))
+            lag = glm::distance(glm::vec2(at1.x, at1.z), glm::vec2(tf->position.x, tf->position.z));
+        std::snprintf(m, sizeof(m), "постоял 30 с — отстал на %.1f блока; через 40 с — на %.1f", (double)lag0,
+                      (double)lag);
+        check(had && tf && lag0 > 12.f && lag < 6.f, m);
     }
 
     // ---- Убит — груз на землю, каравана больше нет ----
@@ -4298,7 +4324,14 @@ void testWorkAtCapacity() {
         settlement::Settlement copy = twin;
         settlement::advance(*s, MIDNIGHT);
         settlement::advance(copy, MIDNIGHT);
-        check(sameSettlement(*s, copy), "к утру склад и поле те же, что у деревни, где работу не видели");
+        // Хлеб и поле, а не весь склад: яблоки, сданные днём, знахарь
+        // пускает в настой в ту же полночь, а у двойника они печены после
+        // него — это порядок суток (SIM-003, б; решение автора), а не
+        // ёмкость.
+        const settlement::Site* fa = s->siteOf(settlement::SiteKind::Field);
+        const settlement::Site* fb = copy.siteOf(settlement::SiteKind::Field);
+        check(s->stockOf(BREAD) == copy.stockOf(BREAD) && fa && fb && fa->amount == fb->amount,
+              "к утру хлеб и поле те же, что у деревни, где работу не видели");
     }
 
     // ---- Сбор: место ровно под одно растение ----
@@ -7146,8 +7179,9 @@ void testQuestsFromCircumstances() {
             std::snprintf(m, sizeof(m), "%s от участника: угроза — %s; ему поручений о ней %u, другому — %u из 40",
                           ev.type == settlement::EventType::ResidentKilled ? "убит житель" : "пропал караван",
                           settlement::threatName(threat), mine, theirs);
-            check((threat == settlement::Threat::Violence || threat == settlement::Threat::Roads) && mine == 0 &&
-                      theirs > 0, m);
+            const settlement::Threat want = ev.type == settlement::EventType::ResidentKilled
+                                          ? settlement::Threat::Violence : settlement::Threat::Roads;
+            check(threat == want && mine == 0 && theirs > 0, m);
             live->journal.resize(mark);
         }
     }
