@@ -71,6 +71,13 @@ u32 Settlement::stockOf(u16 itemId) const {
     return 0;
 }
 
+u32 Settlement::heldOf(u16 itemId) const {
+    u32 n = stockOf(itemId);
+    for (const Resident& r : residents)
+        for (const Stock& c : r.carrying) if (c.itemId == itemId) n += c.count;
+    return n;
+}
+
 const Resident* Settlement::resident(u64 key) const {
     for (const Resident& r : residents) if (r.key == key) return &r;
     return nullptr;
@@ -630,8 +637,10 @@ u32 workWith(Settlement& s, Resident& r, const std::vector<Stock>& inputs,
              std::vector<Event>& events, std::vector<Stock>* into) {
     if (outputs.empty()) return 0;
 
+    // Место — по занятому (Settlement::heldOf): несомое другими
+    // работниками его уже заняло.
     bool room = false;
-    for (const Stock& o : outputs) room = room || s.stockOf(o.itemId) < s.capacityOf(o.itemId);
+    for (const Stock& o : outputs) room = room || s.heldOf(o.itemId) < s.capacityOf(o.itemId);
     if (!room) return 0;
     // Вход — сперва своё (3.2.8): принесённое мастеру по «доставь» идёт
     // в дело, а не лежит без толку; остальное — со склада.
@@ -650,7 +659,7 @@ u32 workWith(Settlement& s, Resident& r, const std::vector<Stock>& inputs,
     u32 avail = site ? site->amount : ~0u;
     u32 used = 0;
     for (const Stock& o : outputs) {
-        const u32 have = s.stockOf(o.itemId);
+        const u32 have = s.heldOf(o.itemId);
         const u32 cap  = s.capacityOf(o.itemId);
         const u32 n = std::min({ o.count, have < cap ? cap - have : 0u, avail - used });
         if (n == 0) continue;
@@ -681,11 +690,12 @@ u32 workWith(Settlement& s, Resident& r, const std::vector<Stock>& inputs,
 }
 
 /// Насколько складу нужен выход работы: наибольшая нужда (needPermille)
-/// по её выходам.
+/// по её выходам. Несомое домой уже сделано — нужда по занятому
+/// (Settlement::heldOf), как у полуночи, где оно уже на складе.
 u32 needOf(const Settlement& s, const std::vector<Stock>& outputs) {
     u32 need = 0;
     for (const Stock& o : outputs)
-        need = std::max(need, needPermille(s.stockOf(o.itemId), wantedOf(s, o.itemId)));
+        need = std::max(need, needPermille(s.heldOf(o.itemId), wantedOf(s, o.itemId)));
     return need;
 }
 
@@ -866,7 +876,7 @@ bool roomForYield(const Settlement& s, GatherWorld& w) {
     for (const GatherPlant& p : *plants) {
         u16 item = 0;
         u32 count = 0;
-        if (gatherYield(p.kind, p.variant, item, count) && s.stockOf(item) + count <= s.capacityOf(item))
+        if (gatherYield(p.kind, p.variant, item, count) && s.heldOf(item) + count <= s.capacityOf(item))
             return true;
     }
     return false;
@@ -900,7 +910,7 @@ void gatherPicks(Settlement& s, u64 day, DayLog& log, GatherWorld* w) {
         u32 count = 0;
         if (!gatherYield(p->kind, p->variant, item, count)) continue;
         // На полный склад не рвут: растение остаётся спелым.
-        const u32 have = s.stockOf(item), cap = s.capacityOf(item);
+        const u32 have = s.heldOf(item), cap = s.capacityOf(item);
         if (have + count > cap) continue;
         if (!w->pick(*p, gatherRegrowUntil(s, day, *p, t))) continue;
         addStock(s.stock, item, count);
@@ -2597,12 +2607,13 @@ bool Settlements::gatherTarget(SettlementId home, GatherPlant& out) const {
     const Settlement& s = it->second;
     std::vector<const GatherPlant*> queue;
     gatherQueue(s, *gather_, dayOf(now_) + 1, now_, queue);
-    // Первое, которое примет склад, — как у полуночи.
+    // Первое, которое примет склад, — как у полуночи; сорванное другими
+    // сборщиками и ещё несомое место уже заняло (Settlement::heldOf).
     for (const GatherPlant* p : queue) {
         u16 item = 0;
         u32 count = 0;
         if (!gatherYield(p->kind, p->variant, item, count)) continue;
-        if (s.stockOf(item) + count > s.capacityOf(item)) continue;
+        if (s.heldOf(item) + count > s.capacityOf(item)) continue;
         out = *p;
         return true;
     }
@@ -2639,6 +2650,9 @@ bool Settlements::gatherPick(SettlementId home, u64 residentKey, const GatherPla
     if (at == plants->end() || at->cell != p.cell || at->kind != p.kind || at->variant != p.variant ||
         !gather_->ripeAt(p, now_))
         return false;
+    // На полный склад не рвут, как и полночь: пока сборщик шёл, место
+    // могли занять другие — растение остаётся спелым.
+    if (s.heldOf(item) + count > s.capacityOf(item)) return false;
     const u64 day = dayOf(now_) + 1;
     if (!gather_->pick(p, gatherRegrowUntil(s, day, p, now_))) return false;
     addStock(r->carrying, item, count);

@@ -4226,6 +4226,148 @@ void testVillagersGather() {
 }
 
 // ------------------------------------------------------------
+// Склад у ёмкости — с грузом в руках (аудит AA-готовности, SIM-003)
+// ------------------------------------------------------------
+//
+// Работа и сбор на глазах кладут сделанное в руки, а не на склад:
+// второй работник видел тот же склад и занимал то же место — трое
+// земледельцев при месте на 4 хлеба несли 12. Теперь место меряется
+// по занятому (Settlement::heldOf): склад плюс несомое. Итог суток —
+// тот же, что у деревни, где работу и сбор не видели.
+void testWorkAtCapacity() {
+    group("поселение: у ёмкости несомое занимает место — на глазах и вне один итог (SIM-003)");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    using settlement::Profession;
+    constexpr u64 SEED = 0x71A6E;
+    constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    const f64 MIDNIGHT = 4.0 * DAY + 1.0;
+    world::TerrainGenerator gen(SEED);
+    char m[220];
+
+    // ---- Работа: два и три земледельца, хлеба почти по ёмкость ----
+    const u16 BREAD = items::ITEM_BREAD;
+    constexpr u32 ROOM = 4;   // меньше, чем печёт один (6)
+    for (const u32 most : { 2u, 3u }) {
+        settlement::Settlements store;
+        store.setTime(3.0 * DAY + 0.45 * DAY);   // полдень четвёртых суток
+        settlement::Settlement* s = nullptr;
+        for (i32 sz = -8; sz <= 8 && !s; ++sz)
+            for (i32 sx = -8; sx <= 8 && !s; ++sx)
+                if (settlement::Settlement* t = store.at(gen, sx, sz, SEED);
+                    t && t->count(Profession::Farmer) == most) s = t;
+        std::snprintf(m, sizeof(m), "деревня, где земледельцев %u, нашлась", most);
+        check(s != nullptr, m);
+        if (!s) continue;
+        const u32 cap = s->capacityOf(BREAD);
+        setStock(*s, BREAD, cap - ROOM);
+        setStock(*s, items::ITEM_APPLE, 0);
+        // Мяса больше любого запаса: хлеб не едят, и порядок суток (еда
+        // раньше работы) в счёт не идёт.
+        setStock(*s, items::ITEM_MEAT_RAW, cap + 500);
+        const settlement::Settlement twin = *s;   // та же деревня без видимой работы
+
+        std::vector<u64> keys;
+        for (const auto& r : s->residents)
+            if (r.alive && r.job == Profession::Farmer) keys.push_back(r.key);
+        u32 worked = 0;
+        for (u64 k : keys) worked += store.pickUp(s->id, k) ? 1u : 0u;
+        u32 carried = 0;
+        for (u64 k : keys)
+            for (const auto& c : s->resident(k)->carrying) carried += c.itemId == BREAD ? c.count : 0u;
+        std::snprintf(m, sizeof(m), "земледельцев %u ушли на поле — в руках %u хлеба при месте на %u", most,
+                      carried, ROOM);
+        check(worked == most && carried == ROOM && s->heldOf(BREAD) == cap && s->stockOf(BREAD) == cap - ROOM,
+              m);
+        for (u64 k : keys) store.deliver(s->id, k);
+        check(s->stockOf(BREAD) == cap, "после сдачи — по ёмкость, не выше");
+        settlement::Settlement copy = twin;
+        settlement::advance(*s, MIDNIGHT);
+        settlement::advance(copy, MIDNIGHT);
+        check(sameSettlement(*s, copy), "к утру склад и поле те же, что у деревни, где работу не видели");
+    }
+
+    // ---- Сбор: место ровно под одно растение ----
+    {
+        const f64 MORNING = (3.0 + 0.5 * ((f64)world::DayCycle::DAWN + (f64)settlement::WORK_FROM)) * DAY;
+        settlement::Settlements store;
+        store.setTime(MORNING);
+        settlement::Settlement* s = gatherVillage(store, gen, SEED);
+        check(s != nullptr, "деревня со сборщиками нашлась");
+        if (!s) return;
+        clearGathered(*s);
+        FakeGather fake = fakeAround(*s);
+        const FakeGather fresh = fake;
+        store.setGatherWorld(&fake);
+
+        std::vector<u64> pickers;
+        glm::vec3 well{ 0.f };
+        u64 gday = 0;
+        for (const auto& r : s->residents)
+            if (r.alive && store.gatherOrder(s->id, r.key, well, gday)) pickers.push_back(r.key);
+        settlement::GatherPlant first;
+        check(pickers.size() >= 2 && store.gatherTarget(s->id, first), "сборщиков двое и больше, цель есть");
+        if (pickers.size() < 2) return;
+        u16 item = 0;
+        u32 count = 0;
+        settlement::gatherYield(first.kind, first.variant, item, count);
+        const u32 cap = s->capacityOf(item);
+        setStock(*s, item, cap - count);
+        // Такое же растение — того же плода: ему места уже не будет.
+        const settlement::GatherPlant* same = nullptr;
+        for (const auto& p : fake.plants) {
+            u16 i2 = 0;
+            u32 c2 = 0;
+            if (!same && p.cell != first.cell && settlement::gatherYield(p.kind, p.variant, i2, c2) && i2 == item)
+                same = &p;
+        }
+        const settlement::Settlement twin = *s;   // та же деревня, где сбора не видели
+
+        check(same && store.gatherPick(s->id, pickers[0], first) && s->heldOf(item) == cap,
+              "первый сборщик сорвал — место занято тем, что у него в руках");
+        settlement::GatherPlant next;
+        bool other = true;
+        if (store.gatherTarget(s->id, next)) {
+            u16 i3 = 0;
+            u32 c3 = 0;
+            settlement::gatherYield(next.kind, next.variant, i3, c3);
+            other = i3 != item;
+        }
+        check(same && other && store.gatherLeft(s->id) > 0 && !store.gatherPick(s->id, pickers[1], *same),
+              "второму — цель другого плода, а то же растение склад не примет");
+
+        // Остальное — по очереди сборщиков, пока норма и место есть.
+        for (u32 i = 0; i < 64 && store.gatherLeft(s->id) > 0 && store.gatherTarget(s->id, next); ++i)
+            store.gatherPick(s->id, pickers[i % pickers.size()], next);
+        bool fits = true;
+        for (const auto& p : fake.plants) {
+            u16 i4 = 0;
+            u32 c4 = 0;
+            if (settlement::gatherYield(p.kind, p.variant, i4, c4))
+                fits = fits && s->heldOf(i4) <= std::max(s->capacityOf(i4), twin.stockOf(i4));
+        }
+        check(fits, "несомое и лежащее вместе — не выше ёмкости");
+        for (u64 k : pickers) store.deliver(s->id, k);
+        settlement::advance(*s, MIDNIGHT, &fake);
+        settlement::Settlement b = twin;
+        FakeGather fb = fresh;
+        settlement::advance(b, MIDNIGHT, &fb);
+        bool sameSet = fake.picked.size() == fb.picked.size();
+        for (const auto& p : fb.picked) {
+            bool in = false;
+            for (const auto& q : fake.picked) in = in || samePlant(p, q);
+            sameSet = sameSet && in;
+        }
+        std::snprintf(m, sizeof(m), "сорвано на глазах и в полночь %zu, без видимого сбора — %zu",
+                      fake.picked.size(), fb.picked.size());
+        check(sameSet && sameSettlement(*s, b), m);
+    }
+}
+
+// ------------------------------------------------------------
 // Догон частями (аудит AA-готовности, SIM-001)
 // ------------------------------------------------------------
 void testCatchUpInParts() {
