@@ -2669,15 +2669,24 @@ std::vector<Stock> Settlements::dropCarried(SettlementId home, u64 residentKey) 
     std::vector<Stock> out;
     auto it = built_.find(home);
     if (it == built_.end()) return out;
-    for (Resident& r : it->second.residents) {
-        if (r.key != residentKey) continue;
-        // Груз и личный запас (3.2.9) — одной кучей на землю.
+    // Груз и личный запас (3.2.9) — одной кучей на землю. Переселенец в
+    // пути уже не житель, а запись дороги (`leaving`): его запас — тоже
+    // на землю, а не в никуда (аудит AA-готовности, SIM-004).
+    auto drop = [&](Resident& r) {
         out.swap(r.carrying);
         for (const Stock& s : r.own) addStock(out, s.itemId, s.count);
         r.own.clear();
         if (!out.empty()) it->second.touched = true;
-        break;
+    };
+    if (Resident* r = it->second.resident(residentKey)) {
+        drop(*r);
+        return out;
     }
+    for (Migrant& m : it->second.leaving)
+        if (m.who.key == residentKey) {
+            drop(m.who);
+            break;
+        }
     return out;
 }
 

@@ -3264,7 +3264,7 @@ void testMigration() {
 
     // ---- 4. Путник в пути переживает сохранение; убитый в пути не дойдёт ----
     {
-        bool tested = false, same = true, killed = false;
+        bool tested = false, same = true, killed = false, dropped = false;
         for (const R& r : regions) {
             const auto v = regionOf(gen, r.rx, r.rz, SEED);
             usize i = 0;
@@ -3314,6 +3314,16 @@ void testMigration() {
             if (s2 && !s2->leaving.empty()) {
                 const u64 key = s2->leaving.front().who.key;
                 const settlement::SettlementId to = s2->leaving.front().to;
+                // Что уносил к соседу — на землю, как у жителя (SIM-004):
+                // в записи запаса больше нет, и пропасть ему некуда.
+                std::vector<settlement::Stock>& own = s2->leaving.front().who.own;
+                if (own.empty()) own.push_back({ items::ITEM_GOLD_COIN, 7 });
+                const std::vector<settlement::Stock> had = own;
+                const std::vector<settlement::Stock> fell = again.dropCarried(s2->id, key);
+                bool sameOwn = fell.size() == had.size();
+                for (usize k = 0; sameOwn && k < had.size(); ++k)
+                    sameOwn = fell[k].itemId == had[k].itemId && fell[k].count == had[k].count;
+                dropped = sameOwn && s2->leaving.front().who.own.empty();
                 const bool first = again.markDead(s2->id, key, 9);
                 const bool second = again.markDead(s2->id, key, 9);
                 again.setTime(t + 20.0 * DAY);
@@ -3327,6 +3337,7 @@ void testMigration() {
         }
         check(tested && same, "путник в пути — в сохранении: после загрузки регион живёт тем же");
         check(killed, "убитый в пути не дойдёт, и второй раз его не убить");
+        check(dropped, "убитый в пути роняет личный запас; у записи его больше нет");
     }
 
     // ---- 5. Уход и приход — ход жизни поселений: извне не применяются ----
