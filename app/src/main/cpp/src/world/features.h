@@ -117,7 +117,7 @@ void applyRivers(Chunk& chunk, const FeatureContext& ctx,
                  i16* groundOut, u8* wetOut, u8* nearOut);
 /// Пустота пещеры у воды — заделана: ниже земли своей колонки (`ground`
 /// — после рек, по колонкам чанка), рядом сбоку с водой на той же
-/// высоте — у моря камнем, у реки землёй, через шов чанка тоже (аудит
+/// высоте — ниже уровня моря камнем, выше землёй, через шов чанка тоже (аудит
 /// AA-готовности, WGEN-004). Зовёт applyRivers последним шагом.
 void sealCavesAtWater(Chunk& chunk, const FeatureContext& ctx, const i16* ground);
 

@@ -6531,6 +6531,7 @@ void testYardsByRole() {
     TerrainGenerator gen(SEED);
     const FeatureContext fc{ &gen, SEED };
     i32 yards = 0, matched = 0, racks = 0, rails = 0, grounded = 0, standing = 0;
+    i32 valleyYards = 0, valleyMatched = 0;
     std::unordered_map<u64, std::unique_ptr<Chunk>> chunks;
     std::vector<TerrainGenerator::Column> cols;
     auto blockAt = [&](i32 x, i32 y, i32 z) -> u16 {
@@ -6603,6 +6604,14 @@ void testYardsByRole() {
                         case YardItem::Fence: ok = true; break;   // изгородь ставится не на всякой земле
                     }
                     matched += ok;
+                    // Двор в речной долине (земля после рек ниже рельефа
+                    // больше чем на блок): утварь — там, на земле. Прежде она
+                    // вставала на высоту до рек и висела; допуск в десятую
+                    // часть дворов её прятал.
+                    if (y.item != YardItem::Fence && gen.reliefHeight(wx, wz) - g > 1) {
+                        ++valleyYards;
+                        valleyMatched += ok ? 1 : 0;
+                    }
                     // Стоит на твёрдом, а не висит: под ней не воздух и не вода.
                     if (ok && y.item != YardItem::Fence) {
                         const u16 under = blockAt(wx, g - 1, wz);
@@ -6612,8 +6621,9 @@ void testYardsByRole() {
                 }
             }
     std::snprintf(m, sizeof(m), "дворов %d: первая вещь двора стоит в мире у %d (сушилен %d, коновязей %d), "
-                  "на твёрдом %d из %d", yards, matched, racks, rails, grounded, standing);
-    check(yards > 10 && matched * 10 >= yards * 9 && grounded == standing, m);
+                  "на твёрдом %d из %d; в речной долине %d из %d", yards, matched, racks, rails, grounded, standing,
+                  valleyMatched, valleyYards);
+    check(yards > 10 && matched * 10 >= yards * 9 && grounded == standing && valleyMatched == valleyYards, m);
 }
 
 void testVillageHousesAreBuildings() {
@@ -10154,15 +10164,19 @@ void testVillagePlacesOnGround() {
     world::blocks();
     items::items();
     npc::npcRegistry();
+    // Каждое место — не мокрое по генератору; места у врезки реки (земля
+    // после рек ниже рельефа больше чем на блок) — ещё и по вокселям: на
+    // твёрдом и не в воде. Прежде точка там стояла на высоте до рек — в
+    // воздухе над долиной. Деревни — пока таких мест не наберётся.
     u32 points = 0, wet = 0, hanging = 0, cut = 0, villages = 0;
     char first[160] = "";
     for (const u64 seed : { 0x71A6Eull, 0xC0FFEEull, 0x5EED1ull }) {
         world::TerrainGenerator gen(seed);
         slicecheck::Voxels v{ gen, seed, {}, {} };
         u32 here = 0;
-        for (i32 r = 0; r <= 6 && here < 8; ++r)
-            for (i32 sz = -r; sz <= r && here < 8; ++sz)
-                for (i32 sx = -r; sx <= r && here < 8; ++sx) {
+        for (i32 r = 0; r <= 8 && here < 40 && (here < 6 || cut < 3); ++r)
+            for (i32 sz = -r; sz <= r && here < 40 && (here < 6 || cut < 3); ++sz)
+                for (i32 sx = -r; sx <= r && here < 40 && (here < 6 || cut < 3); ++sx) {
                     if (std::max(std::abs(sx), std::abs(sz)) != r) continue;
                     settlement::Settlement s;
                     if (!settlement::baseline(gen, sx, sz, seed, s)) continue;
@@ -10172,14 +10186,18 @@ void testVillagePlacesOnGround() {
                         const i32 x = (i32)std::floor(p.x), y = (i32)std::floor(p.y), z = (i32)std::floor(p.z);
                         bool w = false;
                         const i32 g = gen.groundHeight(x, z, &w);
-                        cut += std::abs(gen.reliefHeight(x, z) - g) > 1 ? 1u : 0u;
-                        const bool isWet = w || v.at(x, y, z) == world::WATER;
-                        const bool air = !isWet && !v.solid(x, y - 1, z);
-                        wet += isWet ? 1u : 0u;
+                        bool bad = w || y != g;
+                        bool air = false;
+                        if (gen.reliefHeight(x, z) - g > 1) {
+                            ++cut;
+                            bad = bad || v.at(x, y, z) == world::WATER;
+                            air = !bad && !v.solid(x, y - 1, z);
+                        }
+                        wet += bad ? 1u : 0u;
                         hanging += air ? 1u : 0u;
-                        if ((isWet || air) && !first[0])
+                        if ((bad || air) && !first[0])
                             std::snprintf(first, sizeof(first), " — первое: %s у (%d, %d, %d), зерно %llx, %s", what,
-                                          x, y, z, (unsigned long long)seed, isWet ? "мокро" : "под ногами пусто");
+                                          x, y, z, (unsigned long long)seed, bad ? "мокро" : "под ногами пусто");
                     };
                     for (const settlement::Site& st : s.sites) probe(st.at, "угодье");
                     for (const settlement::Resident& rs : s.residents) probe(rs.home, "житель");
@@ -10187,9 +10205,9 @@ void testVillagePlacesOnGround() {
         villages += here;
     }
     char m[320];
-    std::snprintf(m, sizeof(m), "деревень %u, мест %u (из них у врезки реки %u): мокрых %u, над пустотой %u%s",
+    std::snprintf(m, sizeof(m), "деревень %u, мест %u (у врезки реки %u): мокрых %u, над пустотой %u%s",
                   villages, points, cut, wet, hanging, first);
-    check(villages >= 12 && points > 100 && wet == 0 && hanging == 0, m);
+    check(villages >= 12 && points > 100 && cut > 0 && wet == 0 && hanging == 0, m);
 }
 
 // ------------------------------------------------------------

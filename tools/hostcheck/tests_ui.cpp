@@ -5654,7 +5654,7 @@ void testItemCardSaysWhatItDoes() {
     const items::ItemDef& sword = items::items().get(items::ITEM_IRON_SWORD);
     const combat::WeaponDef& w = combat::weapons().get(sword.payload.weaponId);
     char want[96];
-    std::snprintf(want, sizeof(want), config::tr("Damage %.0f, %.1f per second"), (double)w.baseDamage,
+    std::snprintf(want, sizeof(want), config::tr("Damage %.0f, %.1f hits per second"), (double)w.baseDamage,
                   (double)combat::attacksPerSecond(w));
     const std::vector<std::string> sl = ui::itemStatLines(sword);
     check(!sl.empty() && sl.front() == want && combat::attacksPerSecond(w) > 0.5f &&
@@ -5662,6 +5662,24 @@ void testItemCardSaysWhatItDoes() {
           "меч: первая строка — урон и ударов в секунду по таблице оружия");
     // Броня, материал — без строк дела: их сведения — свои.
     check(ui::itemStatLines(items::items().get(items::ITEM_STONE)).empty(), "у камня строк дела нет");
+
+    // По-русски — каждая строка переведена: латиницы в них нет (числа и
+    // «x» множителя — не слова, их не считаем).
+    config::L().setLanguage(config::Language::Russian);
+    u32 latin = 0;
+    std::string firstLatin;
+    for (u16 id = 1; id < items::ITEM_COUNT; ++id) {
+        const items::ItemDef& def = items::items().get(id);
+        if (!def.name) continue;
+        for (std::string s : ui::itemStatLines(def)) {
+            for (char& c : s)
+                if (c == 'x') c = ' ';
+            if (hasLatin(s.c_str()) && latin++ == 0) firstLatin = s;
+        }
+    }
+    config::L().setLanguage(config::Language::English);
+    check(latin == 0, latin ? ("по-русски строка с латиницей: " + firstLatin).c_str()
+                            : "по-русски все строки дела переведены");
 }
 
 void testItemCardBesideItsCell() {

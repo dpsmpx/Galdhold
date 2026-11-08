@@ -3222,7 +3222,7 @@ public:
     explicit HeldPrefetchSource(std::atomic<int>& stage) : stage_(&stage) {}
     u64 seed() const override { return 1; }
     void generate(world::Chunk&) const override {}
-    i32 reliefHeight(i32, i32) const override { return 0; }
+    i32 surfaceHeight(i32, i32) const override { return 0; }
     u16 boundaryBlock() const override { return 1; }
     void prefetch(const glm::vec3&, i32, std::vector<std::function<void()>>& tasks) override {
         if (asked_) return;
@@ -3257,7 +3257,7 @@ class EmptySource final : public world::WorldSource {
 public:
     u64 seed() const override { return 7; }
     void generate(world::Chunk&) const override {}
-    i32 reliefHeight(i32, i32) const override { return 0; }
+    i32 surfaceHeight(i32, i32) const override { return 0; }
     u16 boundaryBlock() const override { return 1; }
 };
 } // namespace
@@ -5433,7 +5433,7 @@ public:
         for (const world::FloraInstance& f : c.flora)
             if (f.variant != world::FLORA_GONE) out.push_back(f);
     }
-    i32 reliefHeight(i32, i32) const override { return 10; }
+    i32 surfaceHeight(i32, i32) const override { return 10; }
     u16 boundaryBlock() const override { return 1; }
 };
 

@@ -615,26 +615,30 @@ std::vector<std::string> itemStatLines(const items::ItemDef& def) {
     if (def.category == items::ItemCategory::Weapon && def.payload.weaponId != 0) {
         const combat::WeaponDef& w = combat::weapons().get(def.payload.weaponId);
         using combat::AttackStyle;
+        // Струя бьёт, пока держат кнопку: урон и мана у неё — в секунду
+        // (weapons.toml), ударов нет.
+        const bool stream = w.style == AttackStyle::Stream;
         if (w.style != AttackStyle::Buff && w.baseDamage > 0.f) {
-            // Струя бьёт, пока держат кнопку, — ударов у неё нет.
-            if (w.style == AttackStyle::Stream)
-                std::snprintf(line, sizeof(line), cfg::tr("Damage %.0f"), (double)w.baseDamage);
+            if (stream)
+                std::snprintf(line, sizeof(line), cfg::tr("Damage %.0f per second"), (double)w.baseDamage);
             else
-                std::snprintf(line, sizeof(line), cfg::tr("Damage %.0f, %.1f per second"), (double)w.baseDamage,
-                              (double)combat::attacksPerSecond(w));
+                std::snprintf(line, sizeof(line), cfg::tr("Damage %.0f, %.1f hits per second"),
+                              (double)w.baseDamage, (double)combat::attacksPerSecond(w));
             add();
         }
-        // Чем достаёт: клинок — досягаемостью, выстрел — скоростью полёта.
+        // Чем достаёт: клинок — досягаемостью, выстрел — скоростью полёта;
+        // у усиления досягаемости нет.
         if (w.projectileSpeed > 0.f &&
             (w.style == AttackStyle::Ranged || w.style == AttackStyle::Magic)) {
             std::snprintf(line, sizeof(line), cfg::tr("Shot flies %.0f m/s"), (double)w.projectileSpeed);
             add();
-        } else if (w.reach > 0.f) {
+        } else if (w.reach > 0.f && w.style != AttackStyle::Buff) {
             std::snprintf(line, sizeof(line), cfg::tr("Reach %.1f m"), (double)w.reach);
             add();
         }
         if (w.manaCost > 0.f) {
-            std::snprintf(line, sizeof(line), cfg::tr("Costs %.0f mana"), (double)w.manaCost);
+            std::snprintf(line, sizeof(line), cfg::tr(stream ? "Costs %.0f mana per second" : "Costs %.0f mana"),
+                          (double)w.manaCost);
             add();
         }
         if (w.staminaCost > 0.f) {
@@ -646,8 +650,9 @@ std::vector<std::string> itemStatLines(const items::ItemDef& def) {
             add();
         }
         // Третья грань оружия после урона и дуги: кинжалом отбиваться
-        // нечем, меч держит лучше всех клинков.
-        if (w.style == AttackStyle::Melee && w.guardFraction > 0.f) {
+        // нечем, меч держит лучше всех клинков, наруч — для того и есть.
+        // Держит поднятая защита с любым оружием в руке (guard.cpp).
+        if (w.guardFraction > 0.f) {
             std::snprintf(line, sizeof(line), cfg::tr("Guard holds %.0f%% of a blow"),
                           (double)(w.guardFraction * 100.f));
             add();

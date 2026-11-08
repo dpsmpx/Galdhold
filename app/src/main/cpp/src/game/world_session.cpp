@@ -288,8 +288,10 @@ bool finiteAt(const glm::vec3& v) {
 void rescueToSurface(world::ChunkManager& w, player::Player& p, glm::vec3 pos) {
     const bool finite = finiteAt(pos);
     if (!finite) pos = p.haveFinitePos ? p.lastFinitePos : glm::vec3(0.f);
-    // Земля после рек: на береговом валу высота до рек — внутри насыпи.
-    const i32 surf = w.generator().groundHeight((i32)std::floor(pos.x), (i32)std::floor(pos.z));
+    // Где тело встанет (standHeight): земля после рек — на береговом
+    // валу высота до рек внутри насыпи, — а над рекой и морем — над
+    // водой, не на дне.
+    const i32 surf = w.generator().standHeight((i32)std::floor(pos.x), (i32)std::floor(pos.z));
     const glm::vec3 rescued{ pos.x, (f32)surf + 1.5f, pos.z };
     LOGW("Игрок вне мира (%s) — возвращён на поверхность y=%.1f",
          finite ? "за высотой мира" : "место не число", (double)rescued.y);

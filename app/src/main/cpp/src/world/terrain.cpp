@@ -128,17 +128,38 @@ i32 TerrainGenerator::reliefHeight(i32 x, i32 z) const {
     return column(x, z).surface;
 }
 
-i32 TerrainGenerator::groundHeight(i32 x, i32 z, bool* wet, bool* lava) const {
-    const Column col = column(x, z);
+namespace {
+/// Земля после рек и верх воды над ней (-1 — воды нет): одно правило
+/// для groundHeight и standHeight.
+i32 groundAndWater(const TerrainGenerator& t, i32 x, i32 z, bool* wet, bool* lava, i32& waterTop) {
+    const TerrainGenerator::Column col = t.column(x, z);
     if (lava) *lava = col.lavaTop > 0;
+    waterTop = -1;
     // Кратер вулкана реки не трогают (applyRivers) — и здесь ответ тот же.
     if (col.lavaTop > 0) {
         if (wet) *wet = false;
         return col.surface;
     }
-    const hydro::ColumnWater r = hydrology().column(x, z, col.surface);
-    if (wet) *wet = r.waterTop >= 0 || r.bank || r.bar;
-    return r.kind == hydro::ColumnWater::None ? col.surface : r.surface;
+    const hydro::ColumnWater r = t.hydrology().column(x, z, col.surface);
+    const i32 ground = r.kind == hydro::ColumnWater::None ? col.surface : r.surface;
+    waterTop = r.waterTop;
+    // Море — налито до своего уровня над всем, что ниже (applyLiquids).
+    if (ground <= TerrainGenerator::SEA_LEVEL)
+        waterTop = std::max(waterTop, (i32)TerrainGenerator::SEA_LEVEL);
+    if (wet) *wet = waterTop >= ground || r.bank || r.bar;
+    return ground;
+}
+} // namespace
+
+i32 TerrainGenerator::groundHeight(i32 x, i32 z, bool* wet, bool* lava) const {
+    i32 water = -1;
+    return groundAndWater(*this, x, z, wet, lava, water);
+}
+
+i32 TerrainGenerator::standHeight(i32 x, i32 z) const {
+    i32 water = -1;
+    const i32 ground = groundAndWater(*this, x, z, nullptr, nullptr, water);
+    return std::max(ground, water + 1);
 }
 
 i32 TerrainGenerator::naturalSurfaceHeight(i32 x, i32 z) const {

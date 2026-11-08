@@ -1701,7 +1701,8 @@ void UiSystem::drawJournal() {
             const f32 mw = n.kind == theme::NoticeKind::Danger ? mark * 2.f : mark;
             ui_.rect(right ? x + w - mw : x, y, mw, h, withAlpha(tone, a));
             if (n.kind == theme::NoticeKind::Good) {
-                const f32 thin = mark * 0.5f, off = mark * 1.5f;
+                // Не тоньше двух пикселей: на 160 dpi половина метки — 1,5 px.
+                const f32 thin = std::max(2.f, mark * 0.5f), off = mark + thin;
                 ui_.rect(right ? x + w - off - thin : x + off, y, thin, h, withAlpha(tone, a));
             }
         }
