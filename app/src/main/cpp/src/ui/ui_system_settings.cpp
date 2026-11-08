@@ -64,7 +64,7 @@ u32 settingsRowCount(SettingsTab tab, bool desktop) {
         case SettingsTab::Audio:  return 3u;
         // Язык, автосейв, его интервал, журнал; снимок мира и слои
         // генерации — кнопками. Правовая информация — в главном меню.
-        case SettingsTab::Game:   return 6u;
+        case SettingsTab::Game:   return 7u;
         case SettingsTab::Render: return (u32)GfxRow::Count;
         default:                  return 0u;
     }
@@ -451,6 +451,14 @@ void UiSystem::drawSettingsScreen(player::Player& /*player*/) {
                 });
                 cycleWidget(ui_, r, idx, T(StrKey::Settings_Language), opts,
                             (u32)cfg::Language::Count, &cur);
+            }
+            // Тряска камеры от ударов — ослабить или убрать (доступность
+            // версии 1, ответ автора В4; UXF-005).
+            if (Rect r; nextRow(r)) {
+                sliderRows.push_back(r);
+                sliderWidget(ui_, r, &s.cameraShake, 0.f, 1.f,
+                             T(StrKey::Settings_CameraShake), 0.1f,
+                             [this](float v){ cfg::settings().cameraShake = v; notifySettingsChanged(); }, SliderUnit::Percent);
             }
             if (Rect r; nextRow(r)) {
                 int idx = ui_.pushInteractiveRect(r, [this]() {

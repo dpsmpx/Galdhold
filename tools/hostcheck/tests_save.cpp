@@ -245,7 +245,7 @@ void testSettingsEveryKey() {
     for (u32 i = 0; i < config::Settings::HUD_ITEMS; ++i) {
         s.hudItemX[i] = 12.5f + (f32)i; s.hudItemY[i] = -7.25f - (f32)i; s.hudItemSize[i] = 0.8f;
     }
-    s.uiScale = 1.2f; s.uiOpacity = 0.7f; s.showFps = true; s.showCoordinates = true;
+    s.uiScale = 1.2f; s.uiOpacity = 0.7f; s.cameraShake = 0.3f; s.showFps = true; s.showCoordinates = true;
     s.showMinimap = false; s.showTargetOutline = false; s.fullscreen = true;
     s.windowW = 1600; s.windowH = 900; s.hudHintsSeen = 5;
     s.masterVolume = 0.5f; s.musicVolume = 0.3f; s.sfxVolume = 0.4f;

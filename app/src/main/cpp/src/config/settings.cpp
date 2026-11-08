@@ -130,6 +130,7 @@ struct FloatRange {
 constexpr FloatRange FLOAT_RANGES[] = {
     { &Settings::cameraSensitivity, 0.1f,  5.0f },
     { &Settings::cameraDistance,    1.f,   10.f },
+    { &Settings::cameraShake,       0.f,   1.f },
     { &Settings::joystickRadius,    80.f,  220.f },
     { &Settings::joystickDeadzone,  0.05f, 0.40f },
     { &Settings::joystickOpacity,   0.2f,  1.0f },
@@ -304,6 +305,7 @@ bool Settings::save(const std::string& path) const {
 
     std::fprintf(f, "\n[Game]\n");
     w("language",            languageCode(language));
+    wf("camera_shake",       cameraShake);
     wb("autosave_enabled",   autosaveEnabled);
     wi("last_profile",       lastProfile);
     wi("last_slot",          lastSlot);
@@ -438,6 +440,8 @@ bool Settings::load(const std::string& path) {
             uiScale = readF32(kv.value, uiScale);
         else if (std::strcmp(kv.key, "ui_opacity") == 0)
             uiOpacity = readF32(kv.value, uiOpacity);
+        else if (std::strcmp(kv.key, "camera_shake") == 0)
+            cameraShake = readF32(kv.value, cameraShake);
         else if (std::strcmp(kv.key, "show_fps") == 0)
             showFps = readBool(kv.value, showFps);
         else if (std::strcmp(kv.key, "show_minimap") == 0)

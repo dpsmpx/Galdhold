@@ -8988,6 +8988,35 @@ void testRussianTextIsActuallyDrawn() {
 // слайдера, uiScale и uiOpacity, двигались и сохранялись, но не
 // читались НИГДЕ — ровно то, что §10 задания запрещает оставлять.
 // ------------------------------------------------------------
+// ------------------------------------------------------------
+// Тряска камеры — настройкой (минимум доступности версии 1, ответ
+// автора В4, 30 октября 2026; аудит AA-готовности, UXF-005): от ударов
+// глаз трясся всегда, и ослабить это было нечем.
+// ------------------------------------------------------------
+void testCameraShakeSetting() {
+    group("доступность: тряска камеры — настройкой, 0 — без тряски (В4, UXF-005)");
+    config::Settings s;
+    check(s.cameraShake == 1.f && s.isValid(), "по умолчанию — полная, как была");
+    s.cameraShake = 3.f;
+    s.clamp();
+    const bool hi = s.cameraShake == 1.f;
+    s.cameraShake = -1.f;
+    s.clamp();
+    check(hi && s.cameraShake == 0.f, "вне 0..1 — к пределу");
+    // Удар при силе 0 глаз не сдвигает, при полной — сдвигает.
+    render::Camera off, full;
+    off.addShake(0.8f * 0.f);
+    full.addShake(0.8f * 1.f);
+    off.tickShake(0.1f);
+    full.tickShake(0.1f);
+    check(glm::length(off.shakeOffset()) == 0.f && glm::length(full.shakeOffset()) > 0.f,
+          "сила 0 — глаз не трясётся, полная — трясётся");
+    // Сила настройки — на каждом ударе, который несёт тело.
+    const std::string mainSrc = readSource("app/src/main/cpp/src/main.cpp");
+    check(mainSrc.find("takeCameraShake() * cfg::settingsConst().cameraShake") != std::string::npos,
+          "удар трясёт камеру с силой из настроек");
+}
+
 void testSettingsFitAndDoSomething() {
     group("настройки: помещаются и работают");
 

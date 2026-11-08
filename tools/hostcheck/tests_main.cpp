@@ -173,6 +173,7 @@ void testInventoryTapDoesOneThing();
 void testRussianTextIsActuallyDrawn();
 void testCurrencyMarkIsNotALetter();
 void testSettingsFitAndDoSomething();
+void testCameraShakeSetting();
 void testDialogueReadsAsAConversation();
 void testQuestLogAnswersWhatToDoNow();
 void testNoticesQueueAndPrioritise();
@@ -682,6 +683,7 @@ int main(int argc, char** argv) {
     RUN(testRussianTextIsActuallyDrawn);
     RUN(testCurrencyMarkIsNotALetter);
     RUN(testSettingsFitAndDoSomething);
+    RUN(testCameraShakeSetting);
     RUN(testDialogueReadsAsAConversation);
     RUN(testQuestLogAnswersWhatToDoNow);
     RUN(testNoticesQueueAndPrioritise);

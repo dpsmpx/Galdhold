@@ -3724,7 +3724,9 @@ struct Engine final : platform::App {
         cam.setHeadBob(player->bobPhase, player->bobAmount);
         // Отдача камеры: игрок за кадр уже узнал и о своём попадании,
         // и о своей боли — камере остаётся забрать накопленное.
-        cam.addShake(player->takeCameraShake());
+        // Сила тряски — настройка игрока (доступность, ответ автора В4):
+        // 0 — глаз не трясётся вовсе.
+        cam.addShake(player->takeCameraShake() * cfg::settingsConst().cameraShake);
         cam.tickShake(dt);
         cam.setYawPitch(cameraYawPitch.x, cameraYawPitch.y);
         cam.setSunDir(session_->dayCycle.sunDirection());
