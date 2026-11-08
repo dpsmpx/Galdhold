@@ -282,17 +282,34 @@ bool chargeBlocked(world::ChunkManager& world, const glm::vec3& pos, const glm::
                                          (i32)std::floor(p.z)));
 }
 
-/// Верх земли под точкой: первый твёрдый блок вниз не дальше четырёх;
-/// нет — сама точка. Прыжок над землёй — не высота: бросок тарана
-/// мерит до земли под целью (подпрыгнувший — на ней, стоящий на столбе —
-/// на столбе).
-f32 groundUnder(world::ChunkManager& world, const glm::vec3& p) {
+/// Верх земли под телом: по середине и углам опоры (полуширина r) —
+/// первый твёрдый блок вниз не дальше четырёх, выше из найденных; нет
+/// нигде — сама точка. Прыжок над землёй — не высота: бросок тарана и
+/// поиск пути мерят до земли под целью (подпрыгнувший — на ней,
+/// стоящий на столбе — на столбе, и на самом его краю тоже).
+f32 groundUnder(world::ChunkManager& world, const glm::vec3& p, f32 r = 0.3f) {
     world::VoxelReader rd(world);
-    const i32 x = (i32)std::floor(p.x), z = (i32)std::floor(p.z);
-    i32 y = (i32)std::floor(p.y + 0.01f) - 1;
-    for (i32 k = 0; k < 4; ++k, --y)
-        if (world::blocks().isSolid(rd.at(x, y, z))) return (f32)(y + 1);
-    return p.y;
+    const i32 top = (i32)std::floor(p.y + 0.01f) - 1;
+    f32 best = -1.0e9f;
+    const glm::vec2 at[5] = { { p.x, p.z }, { p.x - r, p.z - r }, { p.x + r, p.z - r },
+                              { p.x - r, p.z + r }, { p.x + r, p.z + r } };
+    for (const glm::vec2& c : at) {
+        const i32 x = (i32)std::floor(c.x), z = (i32)std::floor(c.y);
+        i32 y = top;
+        for (i32 k = 0; k < 4; ++k, --y)
+            if (world::blocks().isSolid(rd.at(x, y, z))) {
+                best = std::max(best, (f32)(y + 1));
+                break;
+            }
+    }
+    return best > -1.0e8f ? best : p.y;
+}
+
+/// Куда искать путь к цели: клетка земли под ней. Путь к клетке ног
+/// подпрыгнувшей цели срывался — на воздухе стоять нельзя, — и погоня
+/// считала досягаемую цель недосягаемой (проверяющий PR #229).
+glm::vec3 pathGoal(world::ChunkManager& world, const glm::vec3& target) {
+    return { target.x, groundUnder(world, target), target.z };
 }
 
 /// Сколько блоков твари падать не страшно; глубже — обрыв.
@@ -1194,11 +1211,12 @@ void updateMobs(world::ChunkManager& world,
                 // стрелок на столбе не держит их у себя бесконечно, а цель
                 // на склоне, куда путь есть, — досягаема (решение автора
                 // 5 ноября 2026; находка проверяющего PR #225).
-                bool stallCounted = false;
+                bool stallCounted = false, searchedNow = false;
                 if (style.role == CombatRole::Charger || style.role == CombatRole::Stalker) {
-                    if (ai->repathCooldown <= 0.f && repath(world, *ai, pos, targetPos)) {
+                    if (ai->repathCooldown <= 0.f && repath(world, *ai, pos, pathGoal(world, targetPos))) {
                         ai->searchedFor = targetEntity;
                         ai->repathCooldown = REPATH_INTERVAL * 0.6f;
+                        searchedNow = true;
                     }
                     if (ai->pathAge >= PATH_FRESH_S) {
                         ai->stallTime += dt;
@@ -1471,7 +1489,10 @@ void updateMobs(world::ChunkManager& world,
                 // Не свой такт (PathRhythm) — поиск в свой, а не через
                 // откат: иначе путь устаревал бы и погоня за досягаемой
                 // целью считалась бы застреванием без пути.
-                if (ai->repathCooldown <= 0.f && repath(world, *ai, pos, targetPos)) {
+                // Уже искали в этом такте (манеры роли, выше; их конец
+                // обнуляет откат) — второй A* не нужен.
+                if (!searchedNow && ai->repathCooldown <= 0.f &&
+                    repath(world, *ai, pos, pathGoal(world, targetPos))) {
                     ai->searchedFor = targetEntity;
                     ai->repathCooldown = REPATH_INTERVAL * 0.6f;
                 }

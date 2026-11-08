@@ -5902,11 +5902,14 @@ void testLoseUnseenTarget() {
                     if (glm::length(look) > 1e-3f) look = glm::normalize(look);
                     const sim::ParticipantView pv{ up, ut.position, look };
                     mobs::updateMobs(world, nextTick(r10), sim::one(pv), 1.f / 30.f);
+                    combat::tickStatuses(r10, 1.f / 30.f);
                     const auto* ai = r10.get<mobs::MobAI>(mob);
                     marked |= ai->isUnreachable(up);
                     charged |= ai->rolePhase == mobs::RolePhase::ChargePrep ||
                                ai->rolePhase == mobs::RolePhase::Charge;
-                    circled |= ai->watched && r10.get<ecs::AIAgent>(mob)->state == ecs::AIAgent::Chase;
+                    // Сторону кружения гоблину ставит только ветка
+                    // кружения под взглядом.
+                    circled |= kind == mobs::MOB_GOBLIN && ai->roleDir.x != 0.f;
                 }
             }
             const bool boar = kind == mobs::MOB_BOAR;
@@ -5915,6 +5918,46 @@ void testLoseUnseenTarget() {
                           boar ? charged : circled, marked);
             check(mob.valid() && (boar ? charged : circled) && !marked, m);
         }
+    }
+
+    // Цель в прыжке над ровным местом (проверяющий PR #229): путь ищется
+    // к земле под ней, а не к клетке ног в воздухе, — досягаемая цель не
+    // становится недосягаемой ни у гоблина под взглядом, ни у кабана.
+    for (const u16 kind : { mobs::MOB_GOBLIN, mobs::MOB_BOAR }) {
+        ecs::Registry r12;
+        const glm::vec3 base{ -6.5f, (f32)F, 15.5f };
+        const ecs::Entity hop = r12.create();
+        ecs::Transform ht; ht.position = base; r12.add(hop, ht);
+        r12.add(hop, ecs::Velocity{});
+        ecs::Health hh; hh.max = 100000.f; hh.current = 100000.f; r12.add(hop, hh);
+        r12.add(hop, ecs::PlayerTag{});
+        r12.add(hop, combat::StatusEffects{});
+        r12.add(hop, combat::Combatant{});
+        const ecs::Entity mob = mobs::spawnMob(world, r12, kind, glm::vec3(-13.5f, (f32)F, 15.5f), 0);
+        bool marked = false;
+        if (mob.valid()) {
+            if (auto* se = r12.get<combat::StatusEffects>(mob)) {
+                se->lastAttacker = (u32)hop;
+                ++se->hitsBySource;
+            }
+            for (i32 i = 0; i < 30 * 10; ++i) {
+                // Вершина прыжка — выше блока над землёй: клетка ног в
+                // воздухе, стоять в ней нельзя. Держится всё время —
+                // худший случай прыжка за прыжком.
+                const glm::vec3 at = base + glm::vec3(0.f, 1.3f, 0.f);
+                r12.get<ecs::Transform>(hop)->position = at;
+                glm::vec3 look = r12.get<ecs::Transform>(mob)->position - at;
+                look.y = 0.f;
+                if (glm::length(look) > 1e-3f) look = glm::normalize(look);
+                const sim::ParticipantView pv{ hop, at, look };
+                mobs::updateMobs(world, nextTick(r12), sim::one(pv), 1.f / 30.f);
+                combat::tickStatuses(r12, 1.f / 30.f);
+                marked |= r12.get<mobs::MobAI>(mob)->isUnreachable(hop);
+            }
+        }
+        std::snprintf(m, sizeof(m), "%s, цель на вершине прыжка над ровным местом 10 с: недосягаема %d",
+                      kind == mobs::MOB_GOBLIN ? "гоблин под взглядом" : "кабан", marked);
+        check(mob.valid() && !marked, m);
     }
     jobs::gJobs.stop();
 }
