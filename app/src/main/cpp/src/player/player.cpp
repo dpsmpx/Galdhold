@@ -377,10 +377,13 @@ void Player::tryInteract(ecs::Registry& reg, world::ChunkManager& world) {
         // Phase 14: звук открытия диалога (используем UI-click).
         world::soundFor(reg_, selfId(), world::Sound::UiClick);
     } else {
-        // Отказ тоже надо услышать. Житель, который не станет
-        // говорить с врагом деревни, иначе неотличим от промаха
-        // пальцем: экран не меняется, звука нет.
+        // Отказ тоже надо услышать — и прочесть почему (UXF-008):
+        // житель, который не станет говорить с врагом деревни, иначе
+        // неотличим от промаха пальцем.
         world::soundFor(reg_, selfId(), world::Sound::UiError);
+        factions::ReputationTier tier = factions::ReputationTier::Neutral;
+        pendingTalkRefusal = npc::talkRefusal(reg, (u32)entity_, (u32)npcE, &tier);
+        refusalTier = tier;
     }
 }
 

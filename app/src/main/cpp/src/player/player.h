@@ -565,6 +565,10 @@ public:
     /// Кадр смерти: причина, цена, куда вернёт (UXF-002). Верен, пока
     /// dead; после возвращения — прошлой смерти.
     DeathNote deathNote;
+    /// Житель отказался говорить (UXF-008): почему и при каком
+    /// отношении — для строки журнала; main читает и снимает.
+    npc::TalkRefusal pendingTalkRefusal = npc::TalkRefusal::None;
+    factions::ReputationTier refusalTier = factions::ReputationTier::Neutral;
 
     /// Тир репутации сменился на этом такте — строкой журнала (main,
     /// 3.3.5): какая фракция, какой тир и в лучшую ли сторону.

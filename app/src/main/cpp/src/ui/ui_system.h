@@ -905,6 +905,10 @@ public:
     /// Житель под прицелом и в досягаемости — его имя; пусто — никого.
     /// Подсказка «Говорить» (решение автора 13 октября 2026).
     std::string lookTalk;
+    /// Житель под прицелом не станет говорить (npc::talkRefusal,
+    /// UXF-008): вместо «Поговорить» — подпись без нажатия, имя и
+    /// причина («Не станет говорить: Враждебны»). Пусто — не так.
+    std::string lookTalkName, lookTalkRefused;
     /// Растение под прицелом, которое рвут рукой, — что с него будет
     /// (ягоды, цветок, волокно); пусто — нечего. Подсказка «Сорвать»
     /// (ROADMAP 3.4.14).
@@ -1426,6 +1430,8 @@ public:
     /// заголовок, причина (если известна), цена, пропавший узелок, куда
     /// вернёт.
     static std::vector<std::string> deathLines(const player::DeathNote& n);
+    /// Почему житель не станет говорить — словами (UXF-008); пусто — станет.
+    static std::string talkRefusalText(npc::TalkRefusal r, factions::ReputationTier tier);
 
     /// Игрок сменил размер или сторону: пересобрать предпросмотр.
     std::function<void()> onIsoParamsChanged;
@@ -1988,6 +1994,9 @@ private:
     void drawQuestTracker(player::Player& player);
     /// Подпись указателя под прицелом (lookSign) — без нажатия.
     void drawSignCaption();
+    /// Подпись на месте подсказки взаимодействия, без нажатия: сверху —
+    /// `head`, снизу — `body` (указатель у дороги, отказ разговора).
+    void drawPromptCaption(const char* head, const std::string& body);
     /// Строка цели на HUD после названия: счёт и сторона к месту
     /// (3.3.4, шаг 6); нечего сказать — пусто.
     std::string questTrackerLine(player::Player& player, const quests::Quest& q) const;

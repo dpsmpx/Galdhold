@@ -380,6 +380,30 @@ bool turnsInHere(ecs::Registry& reg, const quests::Quest& q, u32 npcEntity, u64 
 
 } // namespace
 
+TalkRefusal talkRefusal(ecs::Registry& reg, u32 playerEntity, u32 npcEntity, factions::ReputationTier* tierOut) {
+    auto* tag = reg.get<NpcTag>(npcEntity);
+    if (!tag) return TalkRefusal::None;
+    const NpcDef& ndef = npcRegistry().get(tag->id);
+    if (ndef.faction != FactionId::None) {
+        if (auto* rep = reg.get<Reputation>(playerEntity)) {
+            const factions::ReputationTier tier = rep->tier(ndef.faction);
+            if (tierOut) *tierOut = tier;
+            const auto mods = factions::modifiersFor(tier);
+            // Раздатчик при «Враждебны» говорит — ради искупления
+            // (SETL-001): у репутации есть путь вверх. При «Ненависти»
+            // фракция нападает, и говорить не с кем.
+            if (!mods.talksToPlayer) {
+                if (mods.hostile) return TalkRefusal::Attacks;
+                if (!givesQuests(tag->id)) return TalkRefusal::Relation;
+            }
+        }
+    }
+    // Ударившего жителя деревня эти сутки не слушает — кроме старосты:
+    // у него вину заглаживают (NPC-008).
+    if (tag->id != NPC_QUEST_GIVER && assaultMarked(reg, *tag, playerEntity)) return TalkRefusal::Assault;
+    return TalkRefusal::None;
+}
+
 // ============================================================
 // startDialogue
 // ============================================================
@@ -392,28 +416,17 @@ bool startDialogue(ecs::Registry& reg,
     auto* active = reg.get<ActiveDialogue>(playerEntity);
     if (!active) return false;
 
-    // Заговорит ли он вообще. RelationModifiers::talksToPlayer
-    // существовал с самого начала и не читался нигде: вырезав
-    // полдеревни, игрок подходил к следующему жителю и спокойно брал
-    // у него квест.
+    // Заговорит ли он вообще (talkRefusal). RelationModifiers::
+    // talksToPlayer существовал с самого начала и не читался нигде:
+    // вырезав полдеревни, игрок подходил к следующему жителю и спокойно
+    // брал у него квест.
+    if (talkRefusal(reg, playerEntity, npcEntity) != TalkRefusal::None) return false;
     bool redemption = false;
     if (auto* tag = reg.get<NpcTag>(npcEntity)) {
         const NpcDef& ndef = npcRegistry().get(tag->id);
-        if (ndef.faction != FactionId::None) {
-            if (auto* rep = reg.get<Reputation>(playerEntity)) {
-                const auto mods = factions::modifiersFor(rep->tier(ndef.faction));
-                // Раздатчик при «Враждебны» говорит — ради искупления
-                // (SETL-001): у репутации есть путь вверх. При «Ненависти»
-                // фракция нападает, и говорить не с кем.
-                if (!mods.talksToPlayer) {
-                    if (givesQuests(tag->id) && !mods.hostile) redemption = true;
-                    else return false;
-                }
-            }
-        }
-        // Ударившего жителя деревня эти сутки не слушает — кроме
-        // старосты: у него вину заглаживают (NPC-008).
-        if (tag->id != NPC_QUEST_GIVER && assaultMarked(reg, *tag, playerEntity)) return false;
+        if (ndef.faction != FactionId::None)
+            if (auto* rep = reg.get<Reputation>(playerEntity))
+                redemption = !factions::modifiersFor(rep->tier(ndef.faction)).talksToPlayer;
     }
 
     // ---- Страж учит («Первые пять минут») ----

@@ -317,6 +317,11 @@ struct Opts {
     std::string dead;
     /// Знак полной сумки у её кнопки (UXF-009).
     bool bagFull = false;
+    /// Житель под прицелом не станет говорить (UXF-008): его имя.
+    std::string talkRefused;
+    /// Отношение всех фракций к герою, очки (UXF-008): −600 —
+    /// «Враждебны», −300 — «Неприязнь». 0 — как есть.
+    i32 relation = 0;
     /// Вкладка настроек: 0 управление … 4 графика.
     int settingsTab = 0;
     /// Меню с геймпада (--nav pad) или клавишами (--nav keys): фокус на
@@ -575,6 +580,8 @@ int main(int argc, char** argv) {
         else if (k == "--gray")   o.gray = true;
         else if (k == "--dead")   o.dead = next();
         else if (k == "--bag-full") o.bagFull = true;
+        else if (k == "--talk-refused") o.talkRefused = next();
+        else if (k == "--relation") o.relation = std::atoi(next());
         else if (k == "--tab")    o.settingsTab = std::atoi(next());
         else if (k == "--load")   o.debugLoad = (f32)std::atof(next());
         else if (k == "--tune")   o.tuneDepth = std::atoi(next());
@@ -899,6 +906,14 @@ int main(int argc, char** argv) {
     if (o.quest >= 0) sys.selectedQuest = o.quest;
     if (o.station > 0) sys.nearbyStation = (crafting::StationType)o.station;
     if (!o.talk.empty()) sys.lookTalk = o.talk;
+    if (!o.talkRefused.empty()) {
+        sys.lookTalkName = o.talkRefused;
+        sys.lookTalkRefused = ui::UiSystem::talkRefusalText(npc::TalkRefusal::Relation,
+                                                            factions::ReputationTier::Hostile);
+    }
+    if (o.relation != 0)
+        if (auto* rp = reg.get<factions::Reputation>(pl.entity()))
+            for (auto& v : rp->values) v = o.relation;
     if (o.shelf) {
         if (!reg.get<books::Library>(pl.entity())) reg.add(pl.entity(), books::Library{});
         reg.get<books::Library>(pl.entity())->add(o.book);

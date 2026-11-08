@@ -455,12 +455,34 @@ void UiSystem::drawTradeScreen(player::Player& player) {
         }
     }
 
-    const Rect listArea = layout_.menuBelowTabs();
+    Rect listArea = layout_.menuBelowTabs();
 
     auto* reg = player.registryHandle();
     auto* tinv = reg
         ? reg->get<trade::TradeInventory>(reg->fromId(tradeCtx.traderEntity))
         : nullptr;
+
+    // Отношение — там, где оно действует (UXF-008): наценка за неприязнь
+    // без причины читалась как «дорогой торговец». Строкой над товаром,
+    // когда цены из-за него выше.
+    if (reg) {
+        const auto* tag = reg->get<npc::NpcTag>(reg->fromId(tradeCtx.traderEntity));
+        const auto* rep = reg->get<factions::Reputation>(player.entity());
+        const factions::FactionId f = tag ? npc::npcRegistry().get(tag->id).faction : factions::FactionId::None;
+        if (rep && f != factions::FactionId::None) {
+            const factions::ReputationTier tier = rep->tier(f);
+            const f32 mult = factions::modifiersFor(tier).priceMult;
+            if (mult > 1.001f) {
+                const std::string line = cfg::trf("Relation: %s — prices %.0f%% higher", factions::tierName(tier),
+                                                  (double)((mult - 1.f) * 100.f));
+                const f32 s = ui_.fitScale(line, listArea.w, theme::TEXT_LABEL);
+                ui_.text(line, listArea.x, listArea.y, s, theme::Danger);
+                const f32 used = ui_.textHeight(s) + layout_.dp(theme::SPACE_S_DP);
+                listArea.y += used;
+                listArea.h -= used;
+            }
+        }
+    }
 
     // Одна сетка на обе вкладки.
     //

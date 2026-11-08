@@ -842,6 +842,27 @@ void testReputationHasAWayUp() {
           "после резни торговцы — на полу «Враждебны», и торговец всё ещё говорит");
     npc::endDialogue(reg, who);
 
+    // Отказ — одним правилом и с причиной (UXF-008): подсказка у прицела,
+    // разговор и строка журнала спрашивают npc::talkRefusal.
+    {
+        const ecs::Entity plain = villager(npc::NPC_VILLAGER, { 12.5f, (f32)F, 8.5f }, 1);
+        const factions::FactionId vf = npc::npcRegistry().get(npc::NPC_VILLAGER).faction;
+        factions::ReputationTier tier = factions::ReputationTier::Neutral;
+        const npc::TalkRefusal calm = npc::talkRefusal(reg, who, (u32)plain, &tier);
+        rep->values[(u8)vf] = factions::REP_HOSTILE_MAX;
+        const npc::TalkRefusal cold = npc::talkRefusal(reg, who, (u32)plain, &tier);
+        const bool coldTier = tier == factions::ReputationTier::Hostile;
+        const std::string why = ui::UiSystem::talkRefusalText(cold, tier);
+        rep->values[(u8)vf] = factions::REP_HATED_MAX;
+        const npc::TalkRefusal hate = npc::talkRefusal(reg, who, (u32)plain, &tier);
+        rep->values[(u8)vf] = 0;
+        check(plain.valid() && calm == npc::TalkRefusal::None && cold == npc::TalkRefusal::Relation && coldTier &&
+                  hate == npc::TalkRefusal::Attacks && !why.empty() &&
+                  npc::talkRefusal(reg, who, (u32)trader) == npc::TalkRefusal::None,
+              "отказ по отношению: житель при «Враждебны» — с причиной, при «Ненависти» — нападает, "
+              "торговец говорит ради искупления");
+    }
+
     // Цена у прилавка — по фракции торгующего.
     trade::TradeInventory counter{};
     counter.home = v->id;

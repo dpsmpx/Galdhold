@@ -3522,6 +3522,12 @@ struct Engine final : platform::App {
         if (rep.treasure)
             ui->notify(cfg::T(cfg::StrKey::Notif_Treasure), ui::theme::NoticeKind::Good);
         for (const items::PickedUp& pk : rep.pickups) ui->notePickup(pk.itemId, pk.count);
+        // Отказ разговора — строкой с причиной (UXF-008).
+        if (player->pendingTalkRefusal != npc::TalkRefusal::None) {
+            ui->notify(ui::UiSystem::talkRefusalText(player->pendingTalkRefusal, player->refusalTier),
+                       ui::theme::NoticeKind::Danger);
+            player->pendingTalkRefusal = npc::TalkRefusal::None;
+        }
         // Полная сумка (UXF-009): добытое лежит рядом и к игроку не летит.
         // Строкой — не чаще раза в BAG_FULL_NOTICE_S, знаком у кнопки
         // сумки — пока так.
@@ -3637,6 +3643,8 @@ struct Engine final : platform::App {
                                               : crafting::StationType::None;
                 ui->nearbyAltar = blockNear && look.block.blockType == world::ENCHANT_ALTAR;
                 ui->lookTalk.clear();
+                ui->lookTalkName.clear();
+                ui->lookTalkRefused.clear();
                 ui->lookGather.clear();
                 if (with == With::Plant) {
                     const u16 item = items::plantPickItem(look.plant.kind, look.plant.variant);
@@ -3646,8 +3654,19 @@ struct Engine final : platform::App {
                     const auto* tag = session_->registry.get<npc::NpcTag>(look.entity);
                     const auto* nai = session_->registry.get<npc::NpcAI>(look.entity);
                     if (tag && nai && nai->state != npc::NpcAI::Dead &&
-                        npc::npcRegistry().get(tag->id).name)
-                        ui->lookTalk = npc::npcRegistry().name(tag->id);
+                        npc::npcRegistry().get(tag->id).name) {
+                        // Не станет говорить — не «Поговорить», а причина
+                        // (UXF-008); нападающий — без подсказки вовсе.
+                        factions::ReputationTier tier = factions::ReputationTier::Neutral;
+                        const npc::TalkRefusal no = npc::talkRefusal(
+                            session_->registry, (u32)player->entity(), (u32)look.entity, &tier);
+                        if (no == npc::TalkRefusal::None) {
+                            ui->lookTalk = npc::npcRegistry().name(tag->id);
+                        } else if (no != npc::TalkRefusal::Attacks) {
+                            ui->lookTalkName = npc::npcRegistry().name(tag->id);
+                            ui->lookTalkRefused = ui::UiSystem::talkRefusalText(no, tier);
+                        }
+                    }
                 }
                 // Указатель у дороги под прицелом — куда он и далеко ли
                 // (3.3.4, шаг 7.1): читают его издали, а не вплотную. Луч

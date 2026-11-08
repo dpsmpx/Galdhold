@@ -574,6 +574,12 @@ void UiSystem::drawInteractPrompt() {
     const bool altar   = nearbyAltar;
     const bool talk    = !station && !altar && !lookTalk.empty();
     const bool gather  = !station && !altar && !talk && !lookGather.empty();
+    // Житель не станет говорить (UXF-008) — его имя и причина, без
+    // нажатия: «Поговорить» у того, кто не станет, читалось поломкой.
+    if (!station && !altar && !talk && !gather && !lookTalkRefused.empty()) {
+        drawPromptCaption(lookTalkName.c_str(), lookTalkRefused);
+        return;
+    }
     // Указатель у дороги — подпись без нажатия (3.3.4, шаг 7.1).
     if (!station && !altar && !talk && !gather && !lookSign.empty()) { drawSignCaption(); return; }
     if (!station && !altar && !talk && !gather) return;
@@ -693,6 +699,19 @@ std::vector<std::string> UiSystem::deathLines(const player::DeathNote& n) {
                      : n.back == world::ReturnPlace::StartWell ? cfg::tr("You will return to the well where the path began")
                                                                : cfg::tr("You will return to the well"));
     return out;
+}
+
+std::string UiSystem::talkRefusalText(npc::TalkRefusal r, factions::ReputationTier tier) {
+    switch (r) {
+        case npc::TalkRefusal::Relation:
+        case npc::TalkRefusal::Attacks:
+            return cfg::trf("Won't talk: %s", factions::tierName(tier));
+        case npc::TalkRefusal::Assault:
+            return cfg::tr("Won't talk today: a villager here was struck by you");
+        case npc::TalkRefusal::None:
+            break;
+    }
+    return {};
 }
 
 void UiSystem::drawDeathLayer(const player::Player& player) {
@@ -1350,17 +1369,37 @@ void UiSystem::drawQuestTracker(player::Player& player) {
 void UiSystem::drawSignCaption() {
     // Тем же местом, что подсказка, но без нажатия: указатель читают,
     // с ним ничего не делают, и касание идёт в игру (3.3.4, шаг 7.1).
+    drawPromptCaption(cfg::tr("Signpost"), lookSign);
+}
+
+void UiSystem::drawPromptCaption(const char* head, const std::string& body) {
     const Rect r = layout_.interactPrompt();
     ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                 withAlpha(theme::Panel, theme::ALPHA_HUD));
-    const char* head = cfg::tr("Signpost");
-    const f32 lw = ui_.textWidth(head, theme::TEXT_LABEL);
+    const f32 hs = ui_.fitScale(head, r.w - layout_.dp(theme::SPACE_S_DP) * 2.f, theme::TEXT_LABEL);
+    const f32 lw = ui_.textWidth(head, hs);
     ui_.text(head, r.x + (r.w - lw) * 0.5f, r.y + layout_.dp(theme::SPACE_S_DP),
-             theme::TEXT_LABEL, theme::TextSecondary);
-    const f32 ns = ui_.fitScale(lookSign, r.w - layout_.dp(theme::SPACE_S_DP) * 2.f, theme::TEXT_BODY);
-    const f32 nw = ui_.textWidth(lookSign, ns);
-    ui_.text(lookSign, r.x + (r.w - nw) * 0.5f,
-             r.y + r.h - layout_.dp(theme::SPACE_S_DP) - ui_.textHeight(ns), ns, theme::TextPrimary);
+             hs, theme::TextSecondary);
+    // Влезает основным кеглем — одной строкой; нет — переносом кеглем
+    // Label, не мельче (§9: что обязан прочесть — не мельче Label):
+    // причина отказа длиннее названия указателя.
+    const f32 avail = r.w - layout_.dp(theme::SPACE_S_DP) * 2.f;
+    const f32 bottom = r.y + r.h - layout_.dp(theme::SPACE_S_DP);
+    if (ui_.textWidth(body, theme::TEXT_BODY) <= avail) {
+        const f32 nw = ui_.textWidth(body, theme::TEXT_BODY);
+        ui_.text(body, r.x + (r.w - nw) * 0.5f, bottom - ui_.textHeight(theme::TEXT_BODY), theme::TEXT_BODY,
+                 theme::TextPrimary);
+        return;
+    }
+    std::vector<std::string> lines = ui_.wrappedLines(body, avail, theme::TEXT_LABEL);
+    if (lines.size() > 2) lines.resize(2);
+    const f32 step = ui_.textHeight(theme::TEXT_LABEL) + layout_.dp(2.f);
+    f32 y = bottom - step * (f32)lines.size() + layout_.dp(2.f);
+    for (const std::string& l : lines) {
+        const f32 lw2 = ui_.textWidth(l, theme::TEXT_LABEL);
+        ui_.text(l, r.x + (r.w - lw2) * 0.5f, y, theme::TEXT_LABEL, theme::TextPrimary);
+        y += step;
+    }
 }
 
 std::string UiSystem::questTrackerLine(player::Player& player, const quests::Quest& q) const {
