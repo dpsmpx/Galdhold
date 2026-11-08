@@ -5853,6 +5853,9 @@ void testLoseUnseenTarget() {
                 if (glm::length(look) > 1e-3f) look = glm::normalize(look);
                 const sim::ParticipantView pv{ top, at, look };
                 mobs::updateMobs(world, nextTick(r9), sim::one(pv), 1.f / 30.f);
+                // Статусы — как в такте сеанса: кабан, врезавшийся в
+                // столб, оглушён, и оглушение проходит.
+                combat::tickStatuses(r9, 1.f / 30.f);
                 const auto* ai = r9.get<mobs::MobAI>(mob);
                 marked |= ai->isUnreachable(top);
                 rested |= ai->recovering;
