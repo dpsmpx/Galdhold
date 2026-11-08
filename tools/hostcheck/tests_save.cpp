@@ -805,11 +805,7 @@ void testNewWorldEveryLaunch() {
         if (!jobs::gJobs.running()) jobs::gJobs.start(2);
         world::ChunkManager mgr(0x7E5Du, 1);
         const glm::vec3 here{ 8.f, 40.f, 8.f };
-        for (i32 i = 0; i < 400 * SLOW_BUILD; ++i) {
-            mgr.update(here);
-            if (mgr.isReadyAt(8, 8) && mgr.pendingJobs() == 0) break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
+        loadUntilReady(mgr, here, 8, 8);
         const auto coords = mgr.loadedCoords();
         check(!coords.empty(), "загруженные чанки перечислены");
         check(coords.size() == mgr.loadedChunks(),
@@ -2645,11 +2641,7 @@ void testWorldDeltaOnlyChanges() {
     jobs::gJobs.start(2);
 
     auto waitReady = [](world::ChunkManager& w, const glm::vec3& at) {
-        for (int i = 0; i < 900 * SLOW_BUILD; ++i) {
-            w.update(at);
-            if (w.isReadyAt((i32)at.x, (i32)at.z) && w.pendingJobs() == 0) return true;
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
+        if (loadUntilReady(w, at, (i32)at.x, (i32)at.z)) return true;
         check(false, "чанк так и не построился");
         return false;
     };

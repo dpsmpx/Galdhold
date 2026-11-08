@@ -517,6 +517,43 @@ inline bool loadUntilReady(world::ChunkManager& w, const glm::vec3& at, i32 x, i
     return false;
 }
 
+// То же вокруг нескольких участников сразу (VoxelWorld::update по
+// центрам): готовы точки под каждым и подгрузка кончилась.
+inline bool loadUntilReady(world::ChunkManager& w, std::span<const glm::vec3> at) {
+    u64 done = jobs::gJobs.jobsDone();
+    usize inFlight = w.pendingJobs();
+    for (int still = 0, total = 0; still < 2000 * SLOW_BUILD && total < 24000 * SLOW_BUILD; ++total) {
+        w.update(at);
+        bool here = true;
+        for (const glm::vec3& c : at) here = here && w.isReadyAt((i32)c.x, (i32)c.z);
+        if (here && w.pendingJobs() == 0) return true;
+        const u64 d = jobs::gJobs.jobsDone();
+        const usize f = w.pendingJobs();
+        if (d != done || f != inFlight) { done = d; inFlight = f; still = 0; }
+        else ++still;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return false;
+}
+
+// Дождаться, пока задачи мира (генерация, сетки после правки) кончатся:
+// ждать, пока они идут, — тем же правилом, что loadUntilReady (отказ —
+// когда две тысячи шагов подряд не сделано ни одной задачи, потолок —
+// 24 000 шагов; медленная сборка — в SLOW_BUILD раз дольше).
+inline bool drainWorldJobs(world::ChunkManager& w) {
+    u64 done = jobs::gJobs.jobsDone();
+    usize inFlight = w.pendingJobs();
+    for (int still = 0, total = 0; still < 2000 * SLOW_BUILD && total < 24000 * SLOW_BUILD; ++total) {
+        if (w.pendingJobs() == 0) return true;
+        const u64 d = jobs::gJobs.jobsDone();
+        const usize f = w.pendingJobs();
+        if (d != done || f != inFlight) { done = d; inFlight = f; still = 0; }
+        else ++still;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return false;
+}
+
 // Довести мир до готовности вокруг колодца.
 //
 // Ставить факел в ещё не порождённый чанк бессмысленно: генерация
@@ -701,13 +738,18 @@ struct Arena {
                 got.push_back(mgr->getChunk(cx, cz));
 
         // Ждём генерацию: писать в чанк до неё бессмысленно — задача
-        // перезапишет всё своим рельефом.
-        for (int spin = 0; spin < 20000 * SLOW_BUILD; ++spin) {
+        // перезапишет всё своим рельефом. Ждём, пока она идёт (правило
+        // loadUntilReady): отказ — 10 с без единой сделанной задачи.
+        u64 done = jobs::gJobs.jobsDone();
+        for (int still = 0, total = 0; still < 2000 * SLOW_BUILD && total < 24000 * SLOW_BUILD; ++total) {
             bool all = true;
             for (auto& c : got)
                 if (!c->generated.load(std::memory_order_acquire)) all = false;
             if (all) break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            const u64 d = jobs::gJobs.jobsDone();
+            if (d != done) { done = d; still = 0; }
+            else ++still;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
         for (auto& c : got)
             if (!c->generated.load(std::memory_order_acquire)) return false;
@@ -848,13 +890,7 @@ u32 frontCount(const render::VoxelModel& m, u32 color) {
 
 /// Площадка: ровный камень, над ним воздух.
 bool flatArena(world::ChunkManager& wd, i32& floorY) {
-    bool ready = false;
-    for (int i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
-        wd.update({ 8.f, 70.f, 8.f });
-        ready = wd.isReadyAt(8, 8) && wd.pendingJobs() == 0;
-        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    if (!ready) return false;
+    if (!loadUntilReady(wd, { 8.f, 70.f, 8.f }, 8, 8)) return false;
     floorY = wd.generator().surfaceHeight(8, 8) + 4;
     for (i32 z = -12; z <= 28; ++z)
         for (i32 x = -12; x <= 28; ++x) {

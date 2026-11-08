@@ -12953,14 +12953,49 @@ void testGamepadReachesEverything() {
               ain.find("case AKEYCODE_BACK:          out = Key::Back;") != std::string::npos &&
               sdl.find("case SDL_GAMEPAD_BUTTON_BACK:           out = Key::PadSelect;") != std::string::npos,
           "Select геймпада — своей клавишей: жест «Назад» на телефоне камеру не трогает");
+    // Select в игре — поведением (controls::PadCamera; прежде — поиском
+    // строк в main.cpp, находка проверяющего PR #215): нажать и
+    // отпустить — сменить вид; держать и вести правый стик — дальность
+    // тем же путём, что щипок (Player::zoomCamera), и тогда отпускание
+    // вид не меняет; пока держат, стик не ведёт взгляд.
+    {
+        controls::PadCamera pc;
+        check(!pc.eatsLook() && pc.zoom(0.9f, 1.f / 60.f) == 1.f,
+              "Select не держат — стик ведёт взгляд, дальность не трогает");
+        pc.select(true);
+        const controls::PadCamera::Release tap = pc.select(false);
+        check(tap.toggleView && tap.zoomEnded && !pc.eatsLook(),
+              "нажал и отпустил Select — вид камеры меняется");
+
+        player::Player& p = rig.pl;
+        p.cameraMode = player::CameraMode::ThirdPerson;
+        p.thirdPersonDistance = 4.f;
+        pc.select(true);
+        check(pc.eatsLook() && pc.zoom(0.03f, 1.f / 60.f) == 1.f,
+              "держат Select — стик ведёт дальность, дрожь стика её не трогает");
+        for (int i = 0; i < 60; ++i) p.zoomCamera(pc.zoom(1.f, 1.f / 60.f));
+        const f32 farther = p.thirdPersonDistance;
+        for (int i = 0; i < 30; ++i) p.zoomCamera(pc.zoom(-1.f, 1.f / 60.f));
+        const f32 nearer = p.thirdPersonDistance;
+        const controls::PadCamera::Release held = pc.select(false);
+        p.pinchEnded();
+        char m[200];
+        std::snprintf(m, sizeof(m), "держал Select: стик вниз — %.2f м, вверх — %.2f м (было 4); отпустил — "
+                      "вид %s", (double)farther, (double)nearer, held.toggleView ? "сменился" : "тот же");
+        check(farther > 4.5f && nearer < farther && !held.toggleView && held.zoomEnded &&
+                  p.cameraMode == player::CameraMode::ThirdPerson, m);
+        pc.select(true);
+        pc.release();
+        check(!pc.eatsLook() && !pc.select(false).toggleView,
+              "ушёл в меню, держа Select, — отпускание вида не меняет");
+    }
+    // Проводка: Select платформ — к PadCamera в игре, «назад» в меню.
     const std::string game = readSource("app/src/main/cpp/src/main.cpp");
     const usize sel = game.find("case Key::PadSelect:");
-    check(sel != std::string::npos &&
-              game.find("performAction(controls::Action::CameraView, true);", sel) != std::string::npos &&
-              game.find("player->zoomCamera(std::exp(padLook_.y * PAD_CAMERA_ZOOM_RATE * dt));") !=
-                  std::string::npos &&
+    check(sel != std::string::npos && game.find("padCamera_.select(down)", sel) != std::string::npos &&
+              game.find("padCamera_.zoom(padLook_.y, dt)") != std::string::npos &&
               game.find("case P::PadSelect:") != std::string::npos,
-          "в игре Select — вид камеры, с правым стиком — дальность; в меню — «назад»");
+          "движок ведёт Select через PadCamera; в меню — «назад»");
     config::settings() = savedCfg;
 }
 
@@ -13626,12 +13661,7 @@ void testPickupReadability() {
     jobs::gJobs.start(2);
     {
         world::ChunkManager mgr(0x9ACCULL, 2);
-        bool ready = false;
-        for (int i = 0; i < 500 * SLOW_BUILD && !ready; ++i) {
-            mgr.update({ 8.f, 70.f, 8.f });
-            ready = mgr.isReadyAt(8, 8);
-            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
+        bool ready = loadUntilReady(mgr, { 8.f, 70.f, 8.f }, 8, 8);
         check(ready, "чанк сгенерирован");
         if (ready) {
             ecs::Registry reg;

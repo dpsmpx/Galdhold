@@ -1345,12 +1345,7 @@ void testMusicPlaceFromWorld() {
     jobs::gJobs.start(2);
     {
         world::ChunkManager world(0x40F5, 2);
-        bool ready = false;
-        for (int i = 0; i < 600 * SLOW_BUILD && !ready; ++i) {
-            world.update({ 8.f, 70.f, 8.f });
-            ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
-            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
+        bool ready = loadUntilReady(world, { 8.f, 70.f, 8.f }, 8, 8);
         check(ready, "мир построен");
         if (ready) {
             const i32 s = world.generator().surfaceHeight(8, 8);

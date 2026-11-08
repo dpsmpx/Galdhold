@@ -282,6 +282,36 @@ bool chargeBlocked(world::ChunkManager& world, const glm::vec3& pos, const glm::
                                          (i32)std::floor(p.z)));
 }
 
+/// Верх земли под телом: по середине и углам опоры (полуширина r) —
+/// первый твёрдый блок вниз не дальше четырёх, выше из найденных; нет
+/// нигде — сама точка. Прыжок над землёй — не высота: бросок тарана и
+/// поиск пути мерят до земли под целью (подпрыгнувший — на ней,
+/// стоящий на столбе — на столбе, и на самом его краю тоже).
+f32 groundUnder(world::ChunkManager& world, const glm::vec3& p, f32 r = 0.3f) {
+    world::VoxelReader rd(world);
+    const i32 top = (i32)std::floor(p.y + 0.01f) - 1;
+    f32 best = -1.0e9f;
+    const glm::vec2 at[5] = { { p.x, p.z }, { p.x - r, p.z - r }, { p.x + r, p.z - r },
+                              { p.x - r, p.z + r }, { p.x + r, p.z + r } };
+    for (const glm::vec2& c : at) {
+        const i32 x = (i32)std::floor(c.x), z = (i32)std::floor(c.y);
+        i32 y = top;
+        for (i32 k = 0; k < 4; ++k, --y)
+            if (world::blocks().isSolid(rd.at(x, y, z))) {
+                best = std::max(best, (f32)(y + 1));
+                break;
+            }
+    }
+    return best > -1.0e8f ? best : p.y;
+}
+
+/// Куда искать путь к цели: клетка земли под ней. Путь к клетке ног
+/// подпрыгнувшей цели срывался — на воздухе стоять нельзя, — и погоня
+/// считала досягаемую цель недосягаемой (проверяющий PR #229).
+glm::vec3 pathGoal(world::ChunkManager& world, const glm::vec3& target) {
+    return { target.x, groundUnder(world, target), target.z };
+}
+
 /// Сколько блоков твари падать не страшно; глубже — обрыв.
 constexpr i32 SAFE_DROP = 3;
 
@@ -1174,6 +1204,25 @@ void updateMobs(world::ChunkManager& world,
                     ai->repathCooldown = 0.f;
                     break;
                 }
+                // Ролевые манеры, что держат тварь у цели без погони, —
+                // бросок тарана и кружение гоблина под взглядом — путь к
+                // цели ищут так же, в свой такт, и пути нет — копят тот
+                // же счёт застревания (выше решает недосягаемость):
+                // стрелок на столбе не держит их у себя бесконечно, а цель
+                // на склоне, куда путь есть, — досягаема (решение автора
+                // 5 ноября 2026; находка проверяющего PR #225).
+                bool stallCounted = false, searchedNow = false;
+                if (style.role == CombatRole::Charger || style.role == CombatRole::Stalker) {
+                    if (ai->repathCooldown <= 0.f && repath(world, *ai, pos, pathGoal(world, targetPos))) {
+                        ai->searchedFor = targetEntity;
+                        ai->repathCooldown = REPATH_INTERVAL * 0.6f;
+                        searchedNow = true;
+                    }
+                    if (ai->pathAge >= PATH_FRESH_S) {
+                        ai->stallTime += dt;
+                        stallCounted = true;
+                    }
+                }
                 // Загонщик после укуса отскакивает: бежит от цели, пока
                 // не отойдёт на retreat блоков от места укуса или не
                 // выйдет срок, — и снова в наскок. Бить его — пока он в
@@ -1250,10 +1299,14 @@ void updateMobs(world::ChunkManager& world,
                         }
                         // Попал — цель на линии броска, в досягаемости
                         // и не дальше тела в сторону: шаг вбок уводит.
+                        // И по высоте — земли под целью: стоящего на столбе
+                        // бросок не достаёт, а подпрыгнувшего над ним —
+                        // достаёт (прыжок из-под броска не уводит).
                         const f32 ahead = glm::dot(to, ai->roleDir);
                         const f32 side  = glm::length(to - ai->roleDir * ahead);
                         if (ahead > -0.3f && ahead < def.attackRange &&
-                            side < def.bodyRadius + 0.5f) {
+                            side < def.bodyRadius + 0.5f &&
+                            std::fabs(groundUnder(world, targetPos) - pos.y) < def.attackRange) {
                             mobAttackPlayer(reg, e, targetEntity, def.attackDamage,
                                             0.f, 0.f, /*breaksGuard=*/true);
                             ai->attackCooldown = MOB_ATTACK_COOLDOWN;
@@ -1430,13 +1483,16 @@ void updateMobs(world::ChunkManager& world,
                 } else if (ai->pathAge < PATH_FRESH_S && glm::length(shift) > STALL_MOVE) {
                     ai->stallTime = 0.f;
                     ai->stallFrom = pos;
-                } else {
+                } else if (!stallCounted) {
                     ai->stallTime += dt;
                 }
                 // Не свой такт (PathRhythm) — поиск в свой, а не через
                 // откат: иначе путь устаревал бы и погоня за досягаемой
                 // целью считалась бы застреванием без пути.
-                if (ai->repathCooldown <= 0.f && repath(world, *ai, pos, targetPos)) {
+                // Уже искали в этом такте (манеры роли, выше; их конец
+                // обнуляет откат) — второй A* не нужен.
+                if (!searchedNow && ai->repathCooldown <= 0.f &&
+                    repath(world, *ai, pos, pathGoal(world, targetPos))) {
                     ai->searchedFor = targetEntity;
                     ai->repathCooldown = REPATH_INTERVAL * 0.6f;
                 }

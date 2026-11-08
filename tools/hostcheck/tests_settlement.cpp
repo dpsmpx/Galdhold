@@ -3618,12 +3618,7 @@ void testNpcGoesToWork() {
 
     jobs::gJobs.start(2);
     world::ChunkManager world(SEED, 2);
-    bool ready = false;
-    for (int i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
-        world.update({ 8.f, 70.f, 8.f });
-        ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
-        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+    bool ready = loadUntilReady(world, { 8.f, 70.f, 8.f }, 8, 8);
     check(ready, "мир построен");
     if (!ready) { jobs::gJobs.stop(); return; }
 
@@ -3816,11 +3811,7 @@ std::map<u16, u64> yieldOf(const std::vector<settlement::GatherPlant>& ps, usize
 
 /// Мир вокруг (x, z), построенный радиусом 2 чанка.
 bool buildWorldAt(world::ChunkManager& world, f32 x, f32 z) {
-    for (int i = 0; i < 900 * SLOW_BUILD; ++i) {
-        world.update({ x, 70.f, z });
-        if (world.isReadyAt((i32)x, (i32)z) && world.pendingJobs() == 0) return true;
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+    if (loadUntilReady(world, { x, 70.f, z }, (i32)x, (i32)z)) return true;
     return false;
 }
 
@@ -4844,12 +4835,7 @@ void testVillagerRoutine() {
 
     jobs::gJobs.start(2);
     world::ChunkManager world(SEED, 2);
-    bool ready = false;
-    for (int i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
-        world.update({ 8.f, 70.f, 8.f });
-        ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
-        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+    bool ready = loadUntilReady(world, { 8.f, 70.f, 8.f }, 8, 8);
     check(ready, "мир построен");
     if (!ready) { jobs::gJobs.stop(); return; }
 

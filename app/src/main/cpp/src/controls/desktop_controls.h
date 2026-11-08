@@ -12,6 +12,8 @@
 #include "../core/types.h"
 #include "../platform/input.h"
 
+#include <cmath>
+
 namespace controls {
 
 /// Что видно на экране, когда решается, захватить ли курсор.
@@ -110,6 +112,53 @@ struct MenuNavRepeat {
     /// held — сторона, которую держат сейчас; dt — сколько прошло.
     /// Возвращает сторону шага или NAV_NONE.
     i32 update(i32 held, f32 dt);
+};
+
+/// Select геймпада в игре — камера (ROADMAP 3.5.6; ответ автора
+/// 28 октября 2026 — вся игра с геймпада): нажать и отпустить — первое
+/// или третье лицо; держать и вести правый стик — дальность, как щипок
+/// и Alt+колесо: вниз — дальше, вверх — ближе, до глаз. Пока Select
+/// держат, правый стик ведёт дальность, а не взгляд. Здесь — решение,
+/// что делать; делает его движок (main.cpp: onKey, injectSticks).
+struct PadCamera {
+    /// Скорость дальности при полном наклоне — во столько e раз в секунду.
+    static constexpr f32 ZOOM_RATE = 1.2f;
+    /// Меньше этого наклона стик дальность не трогает (дрожь).
+    static constexpr f32 ZOOM_DEAD = 0.05f;
+
+    struct Release {
+        bool toggleView = false;   ///< отпустили, не тронув дальность, — сменить вид
+        bool zoomEnded  = false;   ///< держали — щипок кончился (Player::pinchEnded)
+    };
+
+    bool held   = false;
+    bool zoomed = false;
+
+    /// Select нажат (down) или отпущен в игре.
+    Release select(bool down) {
+        Release r;
+        if (down) {
+            held = true;
+            zoomed = false;
+            return r;
+        }
+        if (!held) return r;
+        held = false;
+        r.toggleView = !zoomed;
+        r.zoomEnded = true;
+        return r;
+    }
+    /// Множитель дальности за кадр от правого стика по вертикали
+    /// (Player::zoomCamera); 1 — дальность не трогать.
+    f32 zoom(f32 stickY, f32 dt) {
+        if (!held || !(stickY > ZOOM_DEAD || stickY < -ZOOM_DEAD)) return 1.f;
+        zoomed = true;
+        return std::exp(stickY * ZOOM_RATE * dt);
+    }
+    /// Правый стик сейчас ведёт дальность, взгляду — ноль.
+    bool eatsLook() const { return held; }
+    /// Вне игры (меню) или окно ушло из фокуса: Select не держат.
+    void release() { held = false; }
 };
 
 } // namespace controls

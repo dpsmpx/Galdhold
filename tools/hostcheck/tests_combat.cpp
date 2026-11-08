@@ -83,12 +83,7 @@ void testHollowEncounter() {
     check(site.exists, "подземелье для встречи нашлось");
     if (!site.exists) { jobs::gJobs.stop(); return; }
     const glm::vec3 mid{ (f32)site.center.x + 0.5f, (f32)site.center.y, (f32)site.center.z + 0.5f };
-    bool ready = false;
-    for (i32 i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
-        mgr.update(mid);
-        ready = mgr.isReadyAt(site.center.x, site.center.z) && mgr.pendingJobs() == 0;
-        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+    bool ready = loadUntilReady(mgr, mid, site.center.x, site.center.z);
     check(ready, "зал построен");
     if (!ready) { jobs::gJobs.stop(); return; }
     const world::DungeonLayout L = world::dungeonLayout(site.center.x, site.center.z, site.seed);
@@ -406,13 +401,7 @@ void testHollowEncounter() {
                     }
         check(hs.exists, "подземелье Полого Владыки нашлось");
         const glm::vec3 hmid{ (f32)hs.center.x + 0.5f, (f32)hs.center.y, (f32)hs.center.z + 0.5f };
-        bool built = hs.exists;
-        for (i32 i = 0; hs.exists && i < 900 * SLOW_BUILD; ++i) {
-            mgr.update(hmid);
-            built = mgr.isReadyAt(hs.center.x, hs.center.z) && mgr.pendingJobs() == 0;
-            if (built) break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
+        const bool built = hs.exists && loadUntilReady(mgr, hmid, hs.center.x, hs.center.z);
         const world::DungeonLayout HL = world::dungeonLayout(hs.center.x, hs.center.z, hs.seed);
         ecs::Registry reg;
         mobs::Spawner sp;
@@ -1094,12 +1083,7 @@ void testBossStaysAndStaysDead() {
 
         const glm::vec3 near{ (f32)castle.center.x + 0.5f, (f32)castle.center.y + 2.f,
                               (f32)castle.center.z + 0.5f };
-        bool ready = false;
-        for (i32 i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
-            mgr.update(near);
-            ready = mgr.isReadyAt(castle.center.x, castle.center.z) && mgr.pendingJobs() == 0;
-            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
+        bool ready = loadUntilReady(mgr, near, castle.center.x, castle.center.z);
         check(ready, "мир вокруг замка построен");
         if (!ready) { jobs::gJobs.stop(); return; }
 
@@ -1233,13 +1217,7 @@ void testBossesAndDaylightMonsters() {
         if (flat.found) {
             const glm::vec3 at{ (f32)flat.point.x + 0.5f, (f32)flat.point.y,
                                 (f32)flat.point.z + 0.5f };
-            bool ready = false;
-            for (i32 i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
-                mgr.update(at);
-                ready = mgr.isReadyAt(flat.point.x, flat.point.z) &&
-                        mgr.pendingJobs() == 0;
-                if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            }
+            bool ready = loadUntilReady(mgr, at, flat.point.x, flat.point.z);
             check(ready, "мир построен");
 
             if (ready) {
@@ -1336,12 +1314,7 @@ void testBossesAndDaylightMonsters() {
 
             const glm::vec3 near{ (f32)p.at.x + 0.5f, (f32)p.at.y + 2.f,
                                   (f32)p.at.z + 0.5f };
-            bool ready = false;
-            for (i32 i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
-                mgr.update(near);
-                ready = mgr.isReadyAt(p.at.x, p.at.z) && mgr.pendingJobs() == 0;
-                if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            }
+            bool ready = loadUntilReady(mgr, near, p.at.x, p.at.z);
             char m[160];
             std::snprintf(m, sizeof(m), "%s: мир вокруг построен", p.what);
             check(ready, m);
@@ -1400,13 +1373,7 @@ void testBossesAndDaylightMonsters() {
                                                              tree.center.z);
             const glm::vec3 at{ (f32)tree.center.x + 0.5f, (f32)ground + 2.f,
                                 (f32)tree.center.z + 0.5f };
-            bool ready = false;
-            for (i32 i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
-                mgr.update(at);
-                ready = mgr.isReadyAt(tree.center.x, tree.center.z) &&
-                        mgr.pendingJobs() == 0;
-                if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            }
+            bool ready = loadUntilReady(mgr, at, tree.center.x, tree.center.z);
             check(ready, "мир вокруг дерева построен");
 
             if (ready) {
@@ -1541,13 +1508,7 @@ void testLairHoldsOneBeast() {
     const glm::vec3 playerPos{ (f32)found.center.x + 0.5f,
                                (f32)found.center.y,
                                (f32)found.center.z + 0.5f };
-    bool ready = false;
-    for (int i = 0; i < 1500 * SLOW_BUILD && !ready; ++i) {
-        world.update(playerPos);
-        ready = world.isReadyAt(found.center.x, found.center.z) &&
-                world.pendingJobs() == 0;
-        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
+    bool ready = loadUntilReady(world, playerPos, found.center.x, found.center.z);
     check(ready, "земля логова построена");
     if (!ready) { jobs::gJobs.stop(); return; }
 
@@ -1712,12 +1673,7 @@ void testMobPlacesAreLiving() {
     check(clean, "место без логова, Чёрного леса и моря в кольце появления нашлось");
     const glm::vec3 P{ (f32)at.x + 0.5f, (f32)gen.surfaceHeight(at.x, at.y) + 1.f, (f32)at.y + 0.5f };
     auto build = [&](const glm::vec3& where) {
-        bool ready = false;
-        for (int i = 0; i < 1500 * SLOW_BUILD && !ready; ++i) {
-            world.update(where);
-            ready = world.isReadyAt((i32)where.x, (i32)where.z) && world.pendingJobs() == 0;
-            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
+        bool ready = loadUntilReady(world, where, (i32)where.x, (i32)where.z);
         return ready;
     };
     check(build(P), "земля вокруг построена");
@@ -1833,12 +1789,7 @@ void testDartFliesAndHits() {
     // метре. Игрока с целью ставим высоко над рельефом — там воздух.
     jobs::gJobs.start(2);
     world::ChunkManager world(0x5417, 2);
-    bool ready = false;
-    for (int i = 0; i < 600 * SLOW_BUILD && !ready; ++i) {
-        world.update({ 8.f, 70.f, 8.f });
-        ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
-        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+    bool ready = loadUntilReady(world, { 8.f, 70.f, 8.f }, 8, 8);
     check(ready, "мир построен");
     if (!ready) { jobs::gJobs.stop(); return; }
     const f32 air = (f32)world.generator().surfaceHeight(8, 8) + 20.f;
@@ -1933,11 +1884,7 @@ namespace {
 
 /// Готовый к колдовству игрок высоко над рельефом и мир под ним.
 bool spellWorldReady(world::ChunkManager& w) {
-    for (int i = 0; i < 600 * SLOW_BUILD; ++i) {
-        w.update({ 8.f, 70.f, 8.f });
-        if (w.isReadyAt(8, 8) && w.pendingJobs() == 0) return true;
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+    if (loadUntilReady(w, { 8.f, 70.f, 8.f }, 8, 8)) return true;
     return false;
 }
 
@@ -2696,12 +2643,7 @@ void testAttacksAnnounceThemselves() {
     {
         constexpr u64 SEED = 0x5717Au;
         world::ChunkManager world(SEED, 2);
-        bool ready = false;
-        for (int i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
-            world.update({ 8.f, 70.f, 8.f });
-            ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
-            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
+        bool ready = loadUntilReady(world, { 8.f, 70.f, 8.f }, 8, 8);
         check(ready, "мир построен");
         if (!ready) { jobs::gJobs.stop(); return; }
 
@@ -3494,12 +3436,7 @@ void testHitsLeaveAMark() {
     {
         constexpr u64 SEED = 0xBEE5Fu;
         world::ChunkManager mgr(SEED, 2);
-        bool ready = false;
-        for (i32 i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
-            mgr.update({ 8.f, 70.f, 8.f });
-            ready = mgr.isReadyAt(8, 8) && mgr.pendingJobs() == 0;
-            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
+        bool ready = loadUntilReady(mgr, { 8.f, 70.f, 8.f }, 8, 8);
         check(ready, "мир построен");
         if (!ready) { jobs::gJobs.stop(); return; }
 
@@ -4152,12 +4089,7 @@ void testGuardBlocksParriesAndBreaks() {
     {
         constexpr u64 SEED = 0xB10Cu;
         world::ChunkManager world(SEED, 2);
-        bool ready = false;
-        for (int i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
-            world.update({ 8.f, 70.f, 8.f });
-            ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
-            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
+        bool ready = loadUntilReady(world, { 8.f, 70.f, 8.f }, 8, 8);
         check(ready, "мир построен");
         if (!ready) { jobs::gJobs.stop(); return; }
 
@@ -4639,6 +4571,123 @@ void testFollowUpThroughMelee() {
 }
 
 // ------------------------------------------------------------
+// Добавочный удар снаряда — за основным, как у ближнего (находка
+// проверяющего PR #218): отбитая парированием стрела не морозит и не
+// травит, защитник получает за неё одну прибавку Резонанса, а не две.
+// Прежде добавочный снова проходил resolveGuard: вторая прибавка
+// защитнику, второе оглушение стрелка, и «Яд» с уроном 0 проходил
+// парирование.
+// ------------------------------------------------------------
+void testFollowUpThroughProjectile() {
+    group("бой: добавочный удар снаряда — за основным: отбитый не морозит и не травит");
+
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+    combat::weapons();
+    char m[220];
+
+    jobs::gJobs.start(2);
+    world::ChunkManager wd(0x51A88ULL, 2);
+    if (!spellWorldReady(wd)) {
+        check(false, "мир для выстрела построен");
+        jobs::gJobs.stop();
+        return;
+    }
+    const f32 air = (f32)wd.generator().surfaceHeight(8, 8) + 20.f;
+
+    struct Out { f32 dealt = 0.f; f32 parryGain = 0.f; bool slowed = false; bool poisoned = false; };
+    // Одна стрела по одной твари со свежим реестром; защита — поднята в
+    // последний миг (парирование) или её нет.
+    auto shoot = [&](const combat::DamageInstance& sec, bool parry) {
+        Out o;
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(8.5f, air, 8.5f));
+        const ecs::Entity me = pl.entity();
+        const ecs::Entity t = reg.create();
+        ecs::Transform tf;
+        tf.position = glm::vec3(8.5f, air, 4.5f);
+        reg.add(t, tf);
+        reg.add(t, ecs::Health{ 400.f, 400.f, 0.f, 0.f });
+        reg.add(t, ecs::Collider{ glm::vec3(0.4f, 0.9f, 0.4f) });
+        reg.add(t, ecs::EnemyTag{});
+        reg.add(t, combat::Combatant{});
+        reg.add(t, combat::StatusEffects{});
+        reg.add(t, mobs::MobTag{ mobs::MOB_WOLF });
+        ecs::AIAgent ai;
+        ai.state = ecs::AIAgent::Chase;
+        reg.add(t, ai);
+        reg.add(t, combat::ResonanceState{});
+        reg.add(t, ecs::Stamina{});
+        if (parry) {
+            combat::GuardState g;
+            g.up = true;
+            g.armed = true;
+            g.raisedFor = 0.f;
+            g.facing = glm::vec3(0.f, 0.f, 1.f);
+            reg.add(t, g);
+        }
+        const glm::vec3 origin = pl.controller.state().position + glm::vec3(0.f, 1.3f, 0.f);
+        combat::ProjectileSpawnParams p{};
+        p.weaponId      = combat::WEAPON_ICE_NEEDLES;
+        p.origin        = origin;
+        p.direction     = glm::normalize(tf.position + glm::vec3(0.f, 0.9f, 0.f) - origin);
+        p.ownerEntity   = (u32)me;
+        p.ownerFaction  = combat::Faction::of(reg, me);
+        p.damage.amount = 10.f;
+        p.damage.type   = combat::DamageType::Physical;
+        p.damage.sourceEntity = (u32)me;
+        p.secondary     = sec;
+        p.secondary.sourceEntity = (u32)me;
+        p.speed         = 30.f;
+        combat::spawnProjectile(reg, p);
+        for (int i = 0; i < 60; ++i) combat::updateProjectiles(wd, reg, 1.f / 60.f);
+        if (const auto* h = reg.get<ecs::Health>(t)) o.dealt = h->max - h->current;
+        if (const auto* r = reg.get<combat::ResonanceState>(t)) o.parryGain = r->value;
+        if (const auto* se = reg.get<combat::StatusEffects>(t)) {
+            o.slowed = se->slowTime > 0.f;
+            o.poisoned = se->poisonTime > 0.f;
+        }
+        return o;
+    };
+    combat::DamageInstance frost;
+    frost.amount = 2.f;
+    frost.type = combat::DamageType::Frost;
+    frost.slowAmount = 0.4f;
+    frost.slowDuration = 2.f;
+    combat::DamageInstance venom;
+    venom.type = combat::DamageType::Poison;
+    venom.poisonDps = 2.f;
+    venom.poisonTime = 3.f;
+
+    // ---- 1. Без защиты добавочный действует — проверка видит его ----
+    {
+        const Out cold = shoot(frost, false);
+        const Out sick = shoot(venom, false);
+        std::snprintf(m, sizeof(m), "без защиты: урон %.1f, «Мороз» морозит — %s, «Яд» травит — %s",
+                      (double)cold.dealt, cold.slowed ? "да" : "нет", sick.poisoned ? "да" : "нет");
+        check(cold.dealt > 0.f && cold.slowed && sick.poisoned, m);
+    }
+    // ---- 2. Парирование: один раз, добавочного нет ----
+    {
+        const Out plain = shoot(combat::DamageInstance{}, true);
+        const Out cold  = shoot(frost, true);
+        const Out sick  = shoot(venom, true);
+        std::snprintf(m, sizeof(m), "отбил стрелу: Резонанс защитника за простую %.0f, с «Морозом» %.0f, "
+                      "с «Ядом» %.0f; урон %.1f, %.1f, %.1f", (double)plain.parryGain,
+                      (double)cold.parryGain, (double)sick.parryGain, (double)plain.dealt,
+                      (double)cold.dealt, (double)sick.dealt);
+        check(plain.parryGain > 0.f && cold.parryGain == plain.parryGain &&
+                  sick.parryGain == plain.parryGain && plain.dealt == 0.f && cold.dealt == 0.f &&
+                  sick.dealt == 0.f, m);
+        check(!cold.slowed && !sick.poisoned,
+              "отбитая стрела не морозит и не травит: добавочного за ней нет");
+    }
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
 // Финишер — своя форма у семейства оружия (ROADMAP «Резонанс — главная
 // механика», раздел 9; версия 1 — не меньше трёх форм): меч режет
 // дугой, топор бьёт в точку перед собой, копьё — прямым выбросом,
@@ -4780,12 +4829,7 @@ void testFinisherFormsByWeapon() {
     jobs::gJobs.start(2);
     {
         world::ChunkManager world(0xF1A5, 2);
-        bool ready = false;
-        for (int i = 0; i < 600 * SLOW_BUILD && !ready; ++i) {
-            world.update({ 8.f, 70.f, 8.f });
-            ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
-            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
+        bool ready = loadUntilReady(world, { 8.f, 70.f, 8.f }, 8, 8);
         check(ready, "мир построен");
         if (ready) {
             const i32 surf = world.generator().surfaceHeight(8, 8) + 4;
@@ -4889,12 +4933,7 @@ void testFinisherAndTalkSameTick() {
     jobs::gJobs.start(2);
     {
         world::ChunkManager world(0xF1A7, 2);
-        bool ready = false;
-        for (int i = 0; i < 600 * SLOW_BUILD && !ready; ++i) {
-            world.update({ 8.f, 70.f, 8.f });
-            ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
-            if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
+        bool ready = loadUntilReady(world, { 8.f, 70.f, 8.f }, 8, 8);
         check(ready, "мир построен");
         if (ready) {
             const i32 surf = world.generator().surfaceHeight(8, 8) + 4;
@@ -5043,12 +5082,7 @@ void testDangerByPlace() {
     if (!jobs::gJobs.running()) jobs::gJobs.start(2);
     constexpr u64 SEED = 0xA2C4u;
     world::ChunkManager world(SEED, 2);
-    bool ready = false;
-    for (int i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
-        world.update({ 8.f, 70.f, 8.f });
-        ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
-        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+    bool ready = loadUntilReady(world, { 8.f, 70.f, 8.f }, 8, 8);
     check(ready, "мир построен");
     if (!ready) { jobs::gJobs.stop(); return; }
     const i32 F = world.generator().surfaceHeight(8, 8) + 6;
@@ -5135,16 +5169,11 @@ void testLoseUnseenTarget() {
     world::blocks();
     items::items();
     mobs::mobRegistry();
-    char m[200];
+    char m[320];
     if (!jobs::gJobs.running()) jobs::gJobs.start(2);
     constexpr u64 SEED = 0xA2C4u;
     world::ChunkManager world(SEED, 2);
-    bool ready = false;
-    for (int i = 0; i < 900 * SLOW_BUILD && !ready; ++i) {
-        world.update({ 8.f, 70.f, 8.f });
-        ready = world.isReadyAt(8, 8) && world.pendingJobs() == 0;
-        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+    bool ready = loadUntilReady(world, { 8.f, 70.f, 8.f }, 8, 8);
     check(ready, "мир построен");
     if (!ready) { jobs::gJobs.stop(); return; }
     const i32 F = world.generator().surfaceHeight(8, 8) + 6;
@@ -5786,6 +5815,149 @@ void testLoseUnseenTarget() {
                       shot, restedEarly, chases, rested, (double)away, (double)leash);
         check(s6.valid() && GUARD != 0 && shot && !restedEarly && chases <= 1 && rested &&
                   away <= leash, m);
+    }
+
+    // Гоблин и кабан под стрелком на столбе (находка проверяющего PR #225):
+    // гоблин под взглядом кружил, не копя застревания, а кабан
+    // разбегался без конца и бросок, считанный по горизонтали, бил
+    // стрелка на столбе любой высоты. Теперь их манеры ищут путь к цели
+    // в свой такт, и пути нет — копят тот же счёт: стрелок недосягаем,
+    // тварь уходит восстановиться, а бросок мерит высоту до земли под
+    // целью и до столба не достаёт.
+    for (const u16 kind : { mobs::MOB_GOBLIN, mobs::MOB_BOAR }) {
+        const glm::ivec2 col{ 12, 20 };
+        for (i32 y = F; y < F + 5; ++y) world.setVoxel(col.x, y, col.y, world::STONE);
+        ecs::Registry r9;
+        const ecs::Entity top = r9.create();
+        ecs::Transform tp; tp.position = { (f32)col.x + 0.5f, (f32)(F + 5), (f32)col.y + 0.5f }; r9.add(top, tp);
+        r9.add(top, ecs::Velocity{});
+        ecs::Health hp9; hp9.max = 1000.f; hp9.current = 1000.f; r9.add(top, hp9);
+        r9.add(top, ecs::PlayerTag{});
+        r9.add(top, combat::StatusEffects{});
+        r9.add(top, combat::Combatant{});
+        const ecs::Entity mob = mobs::spawnMob(world, r9, kind, glm::vec3(4.5f, (f32)F, 20.5f), 0);
+        bool marked = false, rested = false;
+        f32 hurt = 0.f;
+        if (mob.valid()) {
+            for (i32 i = 0; i < 30 * 14; ++i) {
+                // Стрелок смотрит на тварь и бьёт её раз в полторы секунды.
+                if (i % 45 == 0) {
+                    if (auto* se = r9.get<combat::StatusEffects>(mob)) {
+                        se->lastAttacker = (u32)top;
+                        ++se->hitsBySource;
+                    }
+                }
+                const glm::vec3 at = r9.get<ecs::Transform>(top)->position;
+                glm::vec3 look = r9.get<ecs::Transform>(mob)->position - at;
+                look.y = 0.f;
+                if (glm::length(look) > 1e-3f) look = glm::normalize(look);
+                const sim::ParticipantView pv{ top, at, look };
+                mobs::updateMobs(world, nextTick(r9), sim::one(pv), 1.f / 30.f);
+                // Статусы — как в такте сеанса: кабан, врезавшийся в
+                // столб, оглушён, и оглушение проходит.
+                combat::tickStatuses(r9, 1.f / 30.f);
+                const auto* ai = r9.get<mobs::MobAI>(mob);
+                marked |= ai->isUnreachable(top);
+                rested |= ai->recovering;
+            }
+            hurt = 1000.f - r9.get<ecs::Health>(top)->current;
+        }
+        std::snprintf(m, sizeof(m), "%s под стрелком на столбе в 5 блоках: недосягаем %d, отходил %d, "
+                      "урон стрелку %.1f", kind == mobs::MOB_GOBLIN ? "гоблин под взглядом" : "кабан",
+                      marked, rested, (double)hurt);
+        check(mob.valid() && marked && rested && hurt == 0.f, m);
+    }
+
+    // Та же цель на склоне, куда путь есть (проверяющий PR #229): две
+    // ступени выше твари в семи блоках — кабан бросается, гоблин под
+    // взглядом кружит, и цель недосягаемой не считается. Перепад на
+    // дистанции броска — обычный склон, а не столб.
+    {
+        // Лестница вдоль x: ступень в блок на каждые три блока.
+        auto stepH = [](i32 x) { return std::max(0, (x + 14) / 3); };
+        for (i32 z = 22; z <= 30; ++z)
+            for (i32 x = -14; x <= -2; ++x)
+                for (i32 y = F; y < F + stepH(x); ++y) world.setVoxel(x, y, z, world::STONE);
+        for (const u16 kind : { mobs::MOB_BOAR, mobs::MOB_GOBLIN }) {
+            ecs::Registry r10;
+            const ecs::Entity up = r10.create();
+            ecs::Transform ut; ut.position = { -6.5f, (f32)(F + stepH(-7)), 26.5f }; r10.add(up, ut);
+            r10.add(up, ecs::Velocity{});
+            ecs::Health uh; uh.max = 1000.f; uh.current = 1000.f; r10.add(up, uh);
+            r10.add(up, ecs::PlayerTag{});
+            r10.add(up, combat::StatusEffects{});
+            r10.add(up, combat::Combatant{});
+            const ecs::Entity mob = mobs::spawnMob(world, r10, kind, glm::vec3(-13.5f, (f32)F, 26.5f), 0);
+            bool marked = false, charged = false, circled = false;
+            if (mob.valid()) {
+                if (auto* se = r10.get<combat::StatusEffects>(mob)) {
+                    se->lastAttacker = (u32)up;
+                    ++se->hitsBySource;
+                }
+                for (i32 i = 0; i < 30 * 8; ++i) {
+                    // Цель стоит на месте и смотрит на тварь.
+                    r10.get<ecs::Transform>(up)->position = ut.position;
+                    glm::vec3 look = r10.get<ecs::Transform>(mob)->position - ut.position;
+                    look.y = 0.f;
+                    if (glm::length(look) > 1e-3f) look = glm::normalize(look);
+                    const sim::ParticipantView pv{ up, ut.position, look };
+                    mobs::updateMobs(world, nextTick(r10), sim::one(pv), 1.f / 30.f);
+                    combat::tickStatuses(r10, 1.f / 30.f);
+                    const auto* ai = r10.get<mobs::MobAI>(mob);
+                    marked |= ai->isUnreachable(up);
+                    charged |= ai->rolePhase == mobs::RolePhase::ChargePrep ||
+                               ai->rolePhase == mobs::RolePhase::Charge;
+                    // Сторону кружения гоблину ставит только ветка
+                    // кружения под взглядом.
+                    circled |= kind == mobs::MOB_GOBLIN && ai->roleDir.x != 0.f;
+                }
+            }
+            const bool boar = kind == mobs::MOB_BOAR;
+            std::snprintf(m, sizeof(m), "%s, цель на склоне на %d блока выше в 7 блоках: %s %d, недосягаема %d",
+                          boar ? "кабан" : "гоблин под взглядом", stepH(-7), boar ? "бросок" : "кружит",
+                          boar ? charged : circled, marked);
+            check(mob.valid() && (boar ? charged : circled) && !marked, m);
+        }
+    }
+
+    // Цель в прыжке над ровным местом (проверяющий PR #229): путь ищется
+    // к земле под ней, а не к клетке ног в воздухе, — досягаемая цель не
+    // становится недосягаемой ни у гоблина под взглядом, ни у кабана.
+    for (const u16 kind : { mobs::MOB_GOBLIN, mobs::MOB_BOAR }) {
+        ecs::Registry r12;
+        const glm::vec3 base{ -6.5f, (f32)F, 15.5f };
+        const ecs::Entity hop = r12.create();
+        ecs::Transform ht; ht.position = base; r12.add(hop, ht);
+        r12.add(hop, ecs::Velocity{});
+        ecs::Health hh; hh.max = 100000.f; hh.current = 100000.f; r12.add(hop, hh);
+        r12.add(hop, ecs::PlayerTag{});
+        r12.add(hop, combat::StatusEffects{});
+        r12.add(hop, combat::Combatant{});
+        const ecs::Entity mob = mobs::spawnMob(world, r12, kind, glm::vec3(-13.5f, (f32)F, 15.5f), 0);
+        bool marked = false;
+        if (mob.valid()) {
+            if (auto* se = r12.get<combat::StatusEffects>(mob)) {
+                se->lastAttacker = (u32)hop;
+                ++se->hitsBySource;
+            }
+            for (i32 i = 0; i < 30 * 10; ++i) {
+                // Вершина прыжка — выше блока над землёй: клетка ног в
+                // воздухе, стоять в ней нельзя. Держится всё время —
+                // худший случай прыжка за прыжком.
+                const glm::vec3 at = base + glm::vec3(0.f, 1.3f, 0.f);
+                r12.get<ecs::Transform>(hop)->position = at;
+                glm::vec3 look = r12.get<ecs::Transform>(mob)->position - at;
+                look.y = 0.f;
+                if (glm::length(look) > 1e-3f) look = glm::normalize(look);
+                const sim::ParticipantView pv{ hop, at, look };
+                mobs::updateMobs(world, nextTick(r12), sim::one(pv), 1.f / 30.f);
+                combat::tickStatuses(r12, 1.f / 30.f);
+                marked |= r12.get<mobs::MobAI>(mob)->isUnreachable(hop);
+            }
+        }
+        std::snprintf(m, sizeof(m), "%s, цель на вершине прыжка над ровным местом 10 с: недосягаема %d",
+                      kind == mobs::MOB_GOBLIN ? "гоблин под взглядом" : "кабан", marked);
+        check(mob.valid() && !marked, m);
     }
     jobs::gJobs.stop();
 }

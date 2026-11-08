@@ -219,18 +219,29 @@ void updateProjectiles(world::ChunkManager& world,
             tf->position = startPos + step * entityT;
             ecs::Entity target = entityTarget;
 
-            const f32 dmgMain = applyDamage(reg, target, proj->damage);
+            DamageOutcome mainOutcome;
+            const f32 dmgMain = applyDamage(reg, target, proj->damage, &mainOutcome);
 
-            if (proj->secondary.amount > 0.f ||
-                proj->secondary.burnTime > 0.f ||
-                proj->secondary.poisonTime > 0.f ||
-                proj->secondary.slowDuration > 0.f ||
-                proj->secondary.stunDuration > 0.f)
+            // Как у ближнего удара (combat_controller): отбитая
+            // парированием или пролетевшая мимо стрела добавочного не
+            // несёт — защиту и уворот решает основной, один раз (прежде
+            // добавочный решал их второй раз: вторая прибавка Резонанса
+            // защитнику, второе оглушение стрелка, а «Яд» с уроном 0
+            // проходил парирование).
+            if (!mainOutcome.parried && !mainOutcome.dodged &&
+                (proj->secondary.amount > 0.f ||
+                 proj->secondary.burnTime > 0.f ||
+                 proj->secondary.poisonTime > 0.f ||
+                 proj->secondary.slowDuration > 0.f ||
+                 proj->secondary.stunDuration > 0.f))
             {
-                // Как у ближнего удара (COMBAT-013): попала стрела —
-                // добавочный удар мимо её неуязвимости.
+                // Попала стрела — добавочный удар мимо её неуязвимости
+                // (COMBAT-013); дошла до защиты — второй раз её не
+                // решают; остановила её неуязвимость раньше защиты —
+                // добавочный решает защиту и уворот сам, один раз.
                 DamageInstance sec = proj->secondary;
                 sec.followUp = dmgMain > 0.f;
+                sec.defended = mainOutcome.guarded;
                 applyDamage(reg, target, sec);
             }
 
