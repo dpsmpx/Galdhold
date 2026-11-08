@@ -318,6 +318,24 @@ void UiSystem::notePickup(u16 itemId, u32 count) {
 
 void UiSystem::tickUi(f32 dt) {
     motionAge_ += dt;
+    // Сердце при малом здоровье (UXF-003): в игре и живому — в меню и в
+    // ролике его нет; пауза мир не останавливает, и сердце бьётся.
+    {
+        const f32 level = lowHealthLevel(cachedHpPct);
+        const bool inGame = !atMainMenu && screen != Screen::MainMenu && screen != Screen::Presentation &&
+                            screen != Screen::Worlds && screen != Screen::NewWorld;
+        if (inGame && level > 0.f && cachedHpPct > 0.f) {
+            heartTimer_ -= dt;
+            if (heartTimer_ <= 0.f) {
+                audio::events().heartbeat(level);
+                ++heartbeats_;
+                const f32 k = (level - 0.4f) / 0.6f;
+                heartTimer_ = HEART_SLOW_S + (HEART_FAST_S - HEART_SLOW_S) * std::clamp(k, 0.f, 1.f);
+            }
+        } else {
+            heartTimer_ = 0.f;
+        }
+    }
     // Подпись метки карты гаснет сама, описание — позже (ROADMAP 3.3.9).
     if (mapPick_.on) {
         mapPick_.age += dt;

@@ -2518,7 +2518,16 @@ public:
         const f32 k = (LOW_HP - (hpPct < 0.f ? 0.f : hpPct)) / LOW_HP;
         return 0.4f + 0.6f * (k > 1.f ? 1.f : k);
     }
+    /// Сердце при малом здоровье (UXF-003): удар раз в столько секунд у
+    /// порога LOW_HP, к нулю здоровья — чаще (до HEART_FAST_S). Звук —
+    /// третий признак после рамки полосы и краёв экрана, не цветом.
+    static constexpr f32 HEART_SLOW_S = 1.05f;
+    static constexpr f32 HEART_FAST_S = 0.62f;
+    /// Сколько ударов сердца сыграно (проверки).
+    u32 heartbeatsPlayed() const { return heartbeats_; }
 private:
+    f32 heartTimer_ = 0.f;
+    u32 heartbeats_ = 0;
     /// Края экрана темнеют при малом здоровье (UXF-003): признак не цветом
     /// полосы, а светлотой всего кадра, свободный центр не тронут.
     void drawLowHealthEdges();

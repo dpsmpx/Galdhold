@@ -14247,4 +14247,44 @@ void testLowHealthIsSeen() {
     const usize fn = hud.find("void UiSystem::drawLowHealthEdges() {");
     check(fn != std::string::npos && hud.find("std::min(W, H) * 0.125f", fn) != std::string::npos,
           "затемнение — не шире восьмой части меньшей стороны: центр свободен");
+
+    // ---- Сердце: третий признак, не цветом ----
+    {
+        audio::SoundRegistry::instance().init(48000);
+        const audio::Sound& s = audio::sounds().get(audio::SOUND_HEARTBEAT);
+        f32 peak = 0.f;
+        usize crossings = 0;
+        for (usize i = 0; i < s.samples.size(); ++i) {
+            peak = std::max(peak, std::fabs(s.samples[i]));
+            if (i > 0 && (s.samples[i - 1] < 0.f) != (s.samples[i] < 0.f)) ++crossings;
+        }
+        const f32 secs = s.valid() ? (f32)s.frames / (f32)s.sampleRate : 0.f;
+        const f32 hz = secs > 0.f ? (f32)crossings / 2.f / secs : 0.f;
+        char m[180];
+        std::snprintf(m, sizeof(m), "удар сердца: %.2f с, пик %.2f, в среднем %.0f Гц", (double)secs,
+                      (double)peak, (double)hz);
+        check(s.valid() && secs > 0.3f && secs < 0.6f && peak > 0.3f && peak < 1.f && hz < 200.f, m);
+    }
+    {
+        UiRig rig(2400, 1080, 400);
+        auto& sys = rig.sys;
+        sys.enterGame();
+        auto beats = [&](f32 hpPct, f32 seconds) {
+            auto* h = rig.reg.get<ecs::Health>(rig.pl.entity());
+            h->current = h->max * hpPct;
+            rig.frame();
+            const u32 before = sys.heartbeatsPlayed();
+            for (f32 t = 0.f; t < seconds; t += 1.f / 60.f) sys.tickUi(1.f / 60.f);
+            return sys.heartbeatsPlayed() - before;
+        };
+        const u32 full = beats(0.8f, 6.f), edge = beats(0.25f, 6.f), near = beats(0.03f, 6.f);
+        char m[180];
+        std::snprintf(m, sizeof(m), "за 6 с: здоровье 80 %% — ударов %u, 25 %% — %u, 3 %% — %u", full, edge, near);
+        check(full == 0 && edge >= 4 && near > edge && near <= 11, m);
+        sys.enterMainMenu();
+        rig.frame();
+        u32 before = sys.heartbeatsPlayed();
+        for (int i = 0; i < 360; ++i) sys.tickUi(1.f / 60.f);
+        check(sys.heartbeatsPlayed() == before, "в главном меню сердце молчит");
+    }
 }
