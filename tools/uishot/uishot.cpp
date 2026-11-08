@@ -305,6 +305,13 @@ struct Opts {
     std::string under;
     /// Превью мира для карточек на экране миров (PNG из isocheck).
     std::string preview;
+    /// Экран изометрии после сохранения (--screen iso): путь готового
+    /// снимка, как его печатает экран (GAP-UI §7.3: путь на телефоне —
+    /// сотня знаков). Пусто — снимка ещё нет.
+    std::string isoSaved;
+    /// Снимок в оттенках серого (по светлоте, Rec. 709): различимы ли
+    /// виды строк журнала, метки и признаки без цвета (UXF-005, §7.8).
+    bool gray = false;
     /// Вкладка настроек: 0 управление … 4 графика.
     int settingsTab = 0;
     /// Меню с геймпада (--nav pad) или клавишами (--nav keys): фокус на
@@ -559,6 +566,8 @@ int main(int argc, char** argv) {
         else if (k == "--out")    o.out = next();
         else if (k == "--under")  o.under = next();
         else if (k == "--preview") o.preview = next();
+        else if (k == "--iso-saved") o.isoSaved = next();
+        else if (k == "--gray")   o.gray = true;
         else if (k == "--tab")    o.settingsTab = std::atoi(next());
         else if (k == "--load")   o.debugLoad = (f32)std::atof(next());
         else if (k == "--tune")   o.tuneDepth = std::atoi(next());
@@ -616,6 +625,14 @@ int main(int argc, char** argv) {
     sys.setSafeInsets({ (f32)o.cutout[0], (f32)o.cutout[1], (f32)o.cutout[2], (f32)o.cutout[3] });
     sys.screen = o.screen;
     sys.settingsTab = (ui::SettingsTab)std::clamp(o.settingsTab, 0, (int)ui::SettingsTab::Count - 1);
+    // Снимок изометрии сохранён: готово, размер и путь — как после «Готово».
+    if (!o.isoSaved.empty()) {
+        sys.iso.stage = 4;
+        sys.iso.progress = 1.f;
+        sys.iso.outW = 4096;
+        sys.iso.outH = 2304;
+        sys.iso.savedPath = o.isoSaved;
+    }
     // Уведомления лицензий — с диска, из того каталога, который сборка
     // кладёт в ассеты APK.
     sys.loadLegalNotices(platform::DirAssets({ "app/src/main/legal" }));
@@ -1262,14 +1279,20 @@ int main(int argc, char** argv) {
             u8* px = &rgb[((usize)y * (usize)o.w + (usize)x) * 3];
             for (int k = 0; k < 3; ++k) px[k] = (u8)(px[k] / 4);
         }
+    if (o.gray)
+        for (usize i = 0; i + 2 < rgb.size(); i += 3) {
+            const u32 l = (2126u * rgb[i] + 7152u * rgb[i + 1] + 722u * rgb[i + 2] + 5000u) / 10000u;
+            rgb[i] = rgb[i + 1] = rgb[i + 2] = (u8)std::min(255u, l);
+        }
     if (!render::writePngFile(o.out.c_str(), rgb.data(), (u32)o.w, (u32)o.h)) {
         std::printf("uishot: не записался %s\n", o.out.c_str());
         return 1;
     }
-    std::printf("uishot: %dx%d @%d%s%s%s -> %s (треугольников %u)\n",
+    std::printf("uishot: %dx%d @%d%s%s%s%s -> %s (треугольников %u)\n",
                 o.w, o.h, o.dpi, o.mirror ? ", левша" : "",
                 o.target ? ", с полосой цели" : "",
                 o.screen == ui::Screen::QuestLog ? ", журнал заданий" : "",
+                o.gray ? ", в сером" : "",
                 o.out.c_str(), (u32)(v.size() / 3));
     return 0;
 }
