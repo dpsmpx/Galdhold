@@ -282,11 +282,11 @@ void testDeathPenalty() {
         check(ready, "мир вокруг игрока порождён");
         if (!ready) { jobs::gJobs.stop(); return; }
 
-        const f32 groundY = (f32)wd.generator().surfaceHeight(0, 0) + 1.f;
+        const f32 groundY = (f32)wd.generator().reliefHeight(0, 0) + 1.f;
         pl.controller.setPosition({ 0.5f, groundY, 0.5f });
         // Колодец — в стороне: иначе вернувшийся сразу стоит на узелке.
         if (auto* rp = reg.get<ecs::Respawn>(pl.entity())) {
-            rp->point = { 12.5f, (f32)wd.generator().surfaceHeight(12, 12) + 1.f, 12.5f };
+            rp->point = { 12.5f, (f32)wd.generator().reliefHeight(12, 12) + 1.f, 12.5f };
             rp->set = true;
         }
 
@@ -462,7 +462,7 @@ void testCoinsGoToTheWallet() {
         bool ready = loadUntilReady(wd, tf->position, (i32)tf->position.x, (i32)tf->position.z);
         check(ready, "мир вокруг игрока порождён");
         if (!ready) { jobs::gJobs.stop(); return; }
-        tf->position.y = (f32)wd.generator().surfaceHeight(
+        tf->position.y = (f32)wd.generator().reliefHeight(
                              (i32)tf->position.x, (i32)tf->position.z) + 1.f;
     }
 
@@ -586,7 +586,7 @@ void testBlockEconomy() {
         if (ready) {
             ecs::Registry reg;
             player::Player pl;
-            const i32 surf = mgr.generator().surfaceHeight(8, 8);
+            const i32 surf = mgr.generator().reliefHeight(8, 8);
             pl.init(reg, glm::vec3(8.5f, (f32)surf + 4.f, 8.5f));
 
             // Прицел по умолчанию смотрит на север (0,0,-1). Ставим
@@ -1730,7 +1730,7 @@ void testSoftLandings() {
         if (!ready) { jobs::gJobs.stop(); return; }
 
         // Площадка: камень под ногами, над ним — чистый воздух.
-        const i32 surf = world.generator().surfaceHeight(8, 8) + 4;
+        const i32 surf = world.generator().reliefHeight(8, 8) + 4;
         auto clear = [&]() {
             for (i32 z = -2; z <= 10; ++z)
                 for (i32 x = -2; x <= 10; ++x) {
@@ -1986,7 +1986,7 @@ void testDashMovesForward() {
         if (!ready) { jobs::gJobs.stop(); return; }
 
         // Ровная площадка: рельеф не должен решать, докуда дорвёшь.
-        const i32 surf = world.generator().surfaceHeight(8, 8) + 4;
+        const i32 surf = world.generator().reliefHeight(8, 8) + 4;
         for (i32 z = -4; z <= 24; ++z)
             for (i32 x = -4; x <= 12; ++x) {
                 world.setVoxel(x, surf - 1, z, world::STONE);
@@ -2229,7 +2229,7 @@ void testSwimmingAndDiving() {
         if (!ready) { jobs::gJobs.stop(); return; }
 
         // Озеро: каменная чаша, двенадцать блоков воды, над ней воздух.
-        const i32 floorY = world.generator().surfaceHeight(8, 8) + 4;
+        const i32 floorY = world.generator().reliefHeight(8, 8) + 4;
         const i32 topY   = floorY + 12;
         for (i32 z = -8; z <= 12; ++z)
             for (i32 x = -8; x <= 12; ++x) {
@@ -2577,7 +2577,7 @@ void testRunningAndFightingTire() {
         // склона и не упираться в холм — иначе «бежит ли он» решал бы
         // рельеф. Восемь блоков воздуха над ней: трёх не хватало, и
         // на первом же пригорке бегун вставал.
-        const i32 surf = world.generator().surfaceHeight(8, 8) + 4;
+        const i32 surf = world.generator().reliefHeight(8, 8) + 4;
         for (i32 z = -8; z <= 56; ++z)
             for (i32 x = -8; x <= 24; ++x) {
                 world.setVoxel(x, surf - 1, z, world::STONE);
@@ -4343,7 +4343,7 @@ void testMiningTakesTime() {
 
         ecs::Registry reg;
         player::Player pl;
-        const i32 surf = mgr.generator().surfaceHeight(8, 8);
+        const i32 surf = mgr.generator().reliefHeight(8, 8);
         pl.init(reg, glm::vec3(8.5f, (f32)surf + 4.f, 8.5f));
         pl.cameraMode = player::CameraMode::FirstPerson;
         const glm::vec3 eye = pl.aimOrigin();
@@ -4476,7 +4476,7 @@ void testBranchesByHand() {
 
         ecs::Registry reg;
         player::Player pl;
-        const i32 surf = mgr.generator().surfaceHeight(8, 8);
+        const i32 surf = mgr.generator().reliefHeight(8, 8);
         pl.init(reg, glm::vec3(8.5f, (f32)surf + 4.f, 8.5f));
         pl.cameraMode = player::CameraMode::FirstPerson;
         const glm::vec3 eye = pl.aimOrigin();
@@ -5425,7 +5425,7 @@ void testAbilitiesAreEarned() {
         bool ready = loadUntilReady(world, { 8.f, 70.f, 8.f }, 8, 8);
         check(ready, "мир построен");
         if (!ready) { jobs::gJobs.stop(); return; }
-        const i32 surf = world.generator().surfaceHeight(8, 8) + 4;
+        const i32 surf = world.generator().reliefHeight(8, 8) + 4;
         for (i32 z = -4; z <= 24; ++z)
             for (i32 x = -4; x <= 12; ++x) {
                 world.setVoxel(x, surf - 1, z, world::STONE);
@@ -5717,7 +5717,7 @@ void testThirdPersonCrosshairRaised() {
     bool ready = loadUntilReady(world, { 8.f, 70.f, 8.f }, 8, 8);
     check(ready, "чанк сгенерирован");
     if (!ready) { jobs::gJobs.stop(); return; }
-    const f32 top = (f32)world.generator().surfaceHeight(8, 8) + 30.f;
+    const f32 top = (f32)world.generator().reliefHeight(8, 8) + 30.f;
     {
         ecs::Registry reg;
         player::Player pl;

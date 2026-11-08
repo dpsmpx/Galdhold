@@ -286,7 +286,10 @@ glm::ivec3 TreasureKeeper::remainsSpot(world::ChunkManager& world, i32 x, i32 z)
     // лежат на земле — вместо травинки или цветка, но не в воде и не на
     // кроне дерева над ней.
     auto& blocks = world::blocks();
-    const i32 sh = world.generator().surfaceHeight(x, z);
+    // Земля после рек (WGEN-002): у ручья, врезанного глубже двух
+    // блоков, поиск по высоте до рек не находил опоры, и кости ложились
+    // на дно мира.
+    const i32 sh = world.generator().groundHeight(x, z);
     for (i32 y = std::max(1, sh - 2); y < sh + 6 && y < world::CHUNK_SIZE_Y - 1; ++y) {
         const world::BlockDef& here = blocks.get(world.getVoxel(x, y, z));
         if (here.isSolid || here.isLiquid()) continue;

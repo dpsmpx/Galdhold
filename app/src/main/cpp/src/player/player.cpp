@@ -1833,7 +1833,7 @@ void Player::respawn(world::ChunkManager& world) {
     if (rd.at((i32)std::floor(to.x), (i32)std::floor(to.y) - 1,
               (i32)std::floor(to.z)) == world::UNKNOWN)
     {
-        to.y = (f32)world.generator().surfaceHeight((i32)std::floor(to.x),
+        to.y = (f32)world.generator().groundHeight((i32)std::floor(to.x),
                                                     (i32)std::floor(to.z)) + 1.f;
     }
 

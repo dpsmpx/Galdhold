@@ -10,6 +10,7 @@ STRICT_FP_BEGIN
 #include "block_types.h"
 #include "earthworks.h"
 #include "chunk.h"
+#include "hydrology.h"
 #include <algorithm>
 #include <cmath>
 #include <memory>
@@ -123,8 +124,21 @@ TerrainGenerator::Column TerrainGenerator::columnOf(i32 x, i32 z, bool shaped) c
     return col;
 }
 
-i32 TerrainGenerator::surfaceHeight(i32 x, i32 z) const {
+i32 TerrainGenerator::reliefHeight(i32 x, i32 z) const {
     return column(x, z).surface;
+}
+
+i32 TerrainGenerator::groundHeight(i32 x, i32 z, bool* wet, bool* lava) const {
+    const Column col = column(x, z);
+    if (lava) *lava = col.lavaTop > 0;
+    // Кратер вулкана реки не трогают (applyRivers) — и здесь ответ тот же.
+    if (col.lavaTop > 0) {
+        if (wet) *wet = false;
+        return col.surface;
+    }
+    const hydro::ColumnWater r = hydrology().column(x, z, col.surface);
+    if (wet) *wet = r.waterTop >= 0 || r.bank || r.bar;
+    return r.kind == hydro::ColumnWater::None ? col.surface : r.surface;
 }
 
 i32 TerrainGenerator::naturalSurfaceHeight(i32 x, i32 z) const {

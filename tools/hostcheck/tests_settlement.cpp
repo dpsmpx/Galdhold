@@ -179,7 +179,7 @@ void testCourierWalksTheRoad() {
     const glm::ivec3 A = pair.a.center, B = pair.b.center;
     const i32 mx = (A.x + B.x) / 2, mz = (A.z + B.z) / 2;
     const glm::vec3 playerPos{ (f32)mx + 0.5f,
-                               (f32)world.generator().surfaceHeight(mx, mz),
+                               (f32)world.generator().reliefHeight(mx, mz),
                                (f32)mz + 0.5f };
 
     const bool ready = loadUntilReady(world, playerPos, mx, mz);
@@ -371,7 +371,7 @@ void testMigrantWalksTheRoad() {
 
     const glm::ivec3 A = from->site.center, B = to->site.center;
     const i32 mx = (A.x + B.x) / 2, mz = (A.z + B.z) / 2;
-    const glm::vec3 playerPos{ (f32)mx + 0.5f, (f32)world.generator().surfaceHeight(mx, mz),
+    const glm::vec3 playerPos{ (f32)mx + 0.5f, (f32)world.generator().reliefHeight(mx, mz),
                                (f32)mz + 0.5f };
     const bool ready = loadUntilReady(world, playerPos, mx, mz);
     check(ready, "середина дороги построена");
@@ -619,7 +619,7 @@ void testDeadNpcStaysDead() {
 
     const glm::vec3 home{
         (f32)site.center.x,
-        (f32)mgr.generator().surfaceHeight(site.center.x, site.center.z),
+        (f32)mgr.generator().reliefHeight(site.center.x, site.center.z),
         (f32)site.center.z };
 
     ecs::Registry reg;
@@ -876,7 +876,7 @@ void testResidentKeyIsNeverZero() {
 
     const glm::vec3 home{
         (f32)site.center.x,
-        (f32)mgr.generator().surfaceHeight(site.center.x, site.center.z),
+        (f32)mgr.generator().reliefHeight(site.center.x, site.center.z),
         (f32)site.center.z };
 
     ecs::Registry reg;
@@ -3702,7 +3702,7 @@ void testNpcGoesToWork() {
     check(ready, "мир построен");
     if (!ready) { jobs::gJobs.stop(); return; }
 
-    const i32 F = world.generator().surfaceHeight(8, 8) + 6;
+    const i32 F = world.generator().reliefHeight(8, 8) + 6;
     for (i32 z = -30; z <= 30; ++z)
         for (i32 x = -30; x <= 30; ++x) {
             world.setVoxel(x, F - 1, z, world::STONE);
@@ -4620,7 +4620,7 @@ void testGatherWorld() {
     check(s != nullptr, "деревня нашлась");
     if (!s) { jobs::gJobs.stop(); return; }
     // Колодец — посреди построенного мира: растения вокруг настоящие.
-    s->site.center = { 8, world.generator().surfaceHeight(8, 8), 8 };
+    s->site.center = { 8, world.generator().reliefHeight(8, 8), 8 };
     clearGathered(*s);
     const glm::vec2 well{ 8.5f, 8.5f };
 
@@ -4894,7 +4894,7 @@ void testGatherWorld() {
         for (i32 k = 0; k < 16 && !fp; ++k) {
             at = { 4000 + k * 96, 4000 };
             far.id = settlement::settlementId(s->sx + 40 + k, s->sz + 40);
-            far.site.center = { at.x, world.generator().surfaceHeight(at.x, at.y), at.y };
+            far.site.center = { at.x, world.generator().reliefHeight(at.x, at.y), at.y };
             fp = g.plantsOf(far);
         }
         check(fp && !world.isReadyAt(at.x, at.y), "у дальнего колодца растения есть, а мир там не построен");
@@ -4943,7 +4943,7 @@ void testNpcGathers() {
     check(s != nullptr, "деревня нашлась");
     if (!s) { jobs::gJobs.stop(); return; }
     clearGathered(*s);
-    s->site.center = { 8, world.generator().surfaceHeight(8, 8), 8 };
+    s->site.center = { 8, world.generator().reliefHeight(8, 8), 8 };
     npc::WorldGather g;
     g.attach(&world, &deltas);
     store.setGatherWorld(&g);
@@ -4961,7 +4961,7 @@ void testNpcGathers() {
     check(picker != nullptr && store.gatherTarget(s->id, target), "утром сборщик есть, и цель для него");
     if (!picker) { jobs::gJobs.stop(); return; }
 
-    const glm::vec3 home{ 12.5f, (f32)world.generator().surfaceHeight(12, 8) + 1.f, 8.5f };
+    const glm::vec3 home{ 12.5f, (f32)world.generator().reliefHeight(12, 8) + 1.f, 8.5f };
     ecs::Registry reg;
     reg.setService(&store);
     const ecs::Entity e = npc::spawnNpc(world, reg, picker->npcType, home, picker->key);
@@ -5068,7 +5068,7 @@ void testVillagerRoutine() {
     check(ready, "мир построен");
     if (!ready) { jobs::gJobs.stop(); return; }
 
-    const i32 F = world.generator().surfaceHeight(8, 8) + 6;
+    const i32 F = world.generator().reliefHeight(8, 8) + 6;
     for (i32 z = -30; z <= 30; ++z)
         for (i32 x = -30; x <= 30; ++x) {
             world.setVoxel(x, F - 1, z, world::STONE);
@@ -5536,7 +5536,7 @@ void testResidentsMaterializeOnce() {
     if (!jobs::gJobs.running()) jobs::gJobs.start(2);
     if (!loadAroundWell(mgr, site)) { jobs::gJobs.stop(); return; }
     const glm::vec3 home{ (f32)site.center.x,
-                          (f32)mgr.generator().surfaceHeight(site.center.x, site.center.z),
+                          (f32)mgr.generator().reliefHeight(site.center.x, site.center.z),
                           (f32)site.center.z };
 
     ecs::Registry reg;
@@ -8073,7 +8073,7 @@ void testErrandsToVillagers() {
     }
 
     const glm::ivec3 site = q->tmpl.targetLocation;
-    const glm::vec3 siteAt{ (f32)site.x + 0.5f, (f32)gen.surfaceHeight(site.x, site.z) + 1.f,
+    const glm::vec3 siteAt{ (f32)site.x + 0.5f, (f32)gen.reliefHeight(site.x, site.z) + 1.f,
                             (f32)site.z + 0.5f };
     if (!loadUntilReady(wd, siteAt, site.x, site.z)) {
         check(false, "место работы так и не построилось");

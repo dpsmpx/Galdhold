@@ -529,9 +529,9 @@ void NpcSpawner::update(world::ChunkManager& world,
             if (sim::nearestParticipantDist2(who, p) > spawnDist() * spawnDist()) continue;
             const i32 bx = (i32)std::floor(p.x), bz = (i32)std::floor(p.z);
             if (!builtAt(world, p.x, p.z)) continue;
-            // Земля — настоящая, а не расчётная: у реки и в ложбине она
-            // ниже поверхности рельефа.
-            i32 gy = world.generator().surfaceHeight(bx, bz);
+            // Земля — после рек (groundHeight) и сверена по вокселям:
+            // в ложбине без реки она тоже бывает ниже рельефа.
+            i32 gy = world.generator().groundHeight(bx, bz);
             for (i32 k = 0; k < 16 && gy > 1 && world.getVoxel(bx, gy - 1, bz) == world::AIR; ++k) --gy;
             if (world.getVoxel(bx, gy - 1, bz) == world::AIR) continue;
             if (spawnCaravan(world, reg, { (f32)bx + 0.5f, (f32)gy, (f32)bz + 0.5f }, c).valid())
@@ -548,7 +548,7 @@ void NpcSpawner::update(world::ChunkManager& world,
             if (sim::nearestParticipantDist2(who, p) > spawnDist() * spawnDist()) continue;
             const i32 bx = (i32)std::floor(p.x), bz = (i32)std::floor(p.z);
             if (!builtAt(world, p.x, p.z)) continue;
-            i32 gy = world.generator().surfaceHeight(bx, bz);
+            i32 gy = world.generator().groundHeight(bx, bz);
             for (i32 k = 0; k < 16 && gy > 1 && world.getVoxel(bx, gy - 1, bz) == world::AIR; ++k) --gy;
             if (world.getVoxel(bx, gy - 1, bz) == world::AIR) continue;
             if (spawnMigrant(world, reg, { (f32)bx + 0.5f, (f32)gy, (f32)bz + 0.5f }, m).valid())

@@ -1348,7 +1348,7 @@ void testMusicPlaceFromWorld() {
         bool ready = loadUntilReady(world, { 8.f, 70.f, 8.f }, 8, 8);
         check(ready, "мир построен");
         if (ready) {
-            const i32 s = world.generator().surfaceHeight(8, 8);
+            const i32 s = world.generator().reliefHeight(8, 8);
             // Под открытым небом — не под землёй.
             // Столб над точкой — пустой до потолка мира: дом деревни или
             // крона над ним решали бы за проверку.

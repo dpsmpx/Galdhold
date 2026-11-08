@@ -379,7 +379,7 @@ void Spawner::updateGarrison(world::ChunkManager& world, ecs::Registry& reg,
             continue;
         if (!world.findChunk(at.x >> 5, at.z >> 5)) continue;
 
-        const i32 ground = world.generator().surfaceHeight(at.x, at.z);
+        const i32 ground = world.generator().reliefHeight(at.x, at.z);
 
         // Места ищем ПО ВОКСЕЛЯМ, а не по числам постройки:
         // этажи дерева и залы замка — это и есть «воздух над
@@ -564,7 +564,7 @@ void Spawner::updateAmbushes(world::ChunkManager& world, ecs::Registry& reg,
                     const i32 bx = (i32)(playerPos.x + std::cos(ang) * 7.f);
                     const i32 bz = (i32)(playerPos.z + std::sin(ang) * 7.f);
                     if (!world.findChunk(bx >> 5, bz >> 5)) continue;
-                    const i32 gy = world.generator().surfaceHeight(bx, bz);
+                    const i32 gy = world.generator().groundHeight(bx, bz);   // после рек
                     if (world.getVoxel(bx, gy - 1, bz) == world::AIR) continue;
 
                     const u16 id = ((h >> (i * 2)) & 1) ? MOB_GOBLIN : MOB_SKELETON;
@@ -659,7 +659,7 @@ void Spawner::updateRaid(world::ChunkManager& world, ecs::Registry& reg,
         const glm::vec2 at2 = c + d / dist * RAID_EDGE;
         const i32 bx = (i32)std::floor(at2.x), bz = (i32)std::floor(at2.y);
         if (!world.findChunk(bx >> 5, bz >> 5)) return;
-        const i32 gy = world.generator().surfaceHeight(bx, bz);
+        const i32 gy = world.generator().groundHeight(bx, bz);   // после рек
         std::vector<ecs::Entity> placed;
         const u32 n = spawnGroup(world, reg, MOB_WOLF,
                                  glm::vec3((f32)bx + 0.5f, (f32)gy, (f32)bz + 0.5f),

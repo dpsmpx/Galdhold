@@ -36,7 +36,7 @@ const char* spawnRejectName(SpawnReject r);
 /// Годится ли точка, чтобы в ней появиться.
 ///
 /// outY — уровень, на котором встанут ноги (тот самый первый
-/// воздушный блок над землёй, который возвращает surfaceHeight).
+/// воздушный блок над землёй, который возвращает reliefHeight).
 /// Заполняется и при отказе: по нему видно, ГДЕ именно не годится.
 SpawnReject spawnPointCheck(const TerrainGenerator& terrain, u64 worldSeed,
                             i32 wx, i32 wz, i32& outY);

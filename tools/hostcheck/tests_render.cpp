@@ -3261,7 +3261,7 @@ void testTorchesLightTheDark() {
         check(ready, "мир построен");
         if (!ready) { jobs::gJobs.stop(); return; }
 
-        const i32 F = world.generator().surfaceHeight(OX + 8, OZ + 8) + 6;
+        const i32 F = world.generator().reliefHeight(OX + 8, OZ + 8) + 6;
         for (i32 z = -40; z <= 40; ++z)
             for (i32 x = -40; x <= 40; ++x) {
                 world.setVoxel(OX + x, F - 1, OZ + z, world::STONE);

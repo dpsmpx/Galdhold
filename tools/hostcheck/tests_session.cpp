@@ -831,7 +831,7 @@ void testSeamsHoldInLiveWorld() {
         // чем держаться (провал уже сказан выше).
         auto scenario = [&]() {
             const glm::vec3 well{ (f32)site.center.x + 2.5f,
-                                  (f32)ws.world->generator().surfaceHeight(site.center.x + 2, site.center.z + 2) + 1.2f,
+                                  (f32)ws.world->generator().reliefHeight(site.center.x + 2, site.center.z + 2) + 1.2f,
                                   (f32)site.center.z + 2.5f };
             // Участник — дорогой сеанса (WorldSession::enter), потом — к колодцу.
             ws.enter(hero);
@@ -843,7 +843,7 @@ void testSeamsHoldInLiveWorld() {
             if (auto* w = hero.wallet()) w->receive(200);
             {
                 const i32 hx = site.center.x + 12, hz = site.center.z + 12;
-                const glm::vec3 home{ (f32)hx + 0.5f, (f32)ws.world->generator().surfaceHeight(hx, hz) + 1.05f,
+                const glm::vec3 home{ (f32)hx + 0.5f, (f32)ws.world->generator().reliefHeight(hx, hz) + 1.05f,
                                       (f32)hz + 0.5f };
                 if (!ws.registry.get<ecs::Respawn>(hero.entity())) ws.registry.add(hero.entity(), ecs::Respawn{});
                 ws.registry.get<ecs::Respawn>(hero.entity())->point = home;
@@ -935,7 +935,7 @@ void testSeamsHoldInLiveWorld() {
             // поставить их мог кто угодно (INTEG-003).
             {
                 const i32 tx = site.center.x + 3, tz = site.center.z;
-                const i32 ty = ws.world->generator().surfaceHeight(tx, tz) + 1;
+                const i32 ty = ws.world->generator().reliefHeight(tx, tz) + 1;
                 const u16 was = ws.world->getVoxel(tx, ty, tz);
                 ws.world->setVoxel(tx, ty, tz, world::TORCH);
                 ws.worldDelta.recordBlock(tx, ty, tz, world::TORCH, was);
@@ -1064,7 +1064,7 @@ void testSeamsHoldInLiveWorld() {
             ecs::Entity bossLoot{}, othersBundle{};
             {
                 const i32 lx = site.center.x - 14, lz = site.center.z - 14;
-                const glm::vec3 at{ (f32)lx + 0.5f, (f32)ws.world->generator().surfaceHeight(lx, lz) + 1.2f,
+                const glm::vec3 at{ (f32)lx + 0.5f, (f32)ws.world->generator().reliefHeight(lx, lz) + 1.2f,
                                     (f32)lz + 0.5f };
                 items::ItemStack loot{};
                 loot.itemId = items::ITEM_IRON_INGOT;
@@ -1196,7 +1196,7 @@ void testDeathPauseReloadOnSession() {
         // вернувшийся стоял бы на своём узелке и подобрал бы его.
         {
             const i32 hx = (i32)std::floor(a.playerSpawn.x) + 12, hz = (i32)std::floor(a.playerSpawn.z) + 12;
-            const glm::vec3 home{ (f32)hx + 0.5f, (f32)a.world->generator().surfaceHeight(hx, hz) + 1.05f,
+            const glm::vec3 home{ (f32)hx + 0.5f, (f32)a.world->generator().reliefHeight(hx, hz) + 1.05f,
                                   (f32)hz + 0.5f };
             if (!a.registry.get<ecs::Respawn>(hero.entity())) a.registry.add(hero.entity(), ecs::Respawn{});
             a.registry.get<ecs::Respawn>(hero.entity())->point = home;
@@ -1542,7 +1542,7 @@ void testBodyRescuedIntoWorld() {
                 rig.run(who, 1, rep);
                 const glm::vec3 at = hero.controller.state().position;
                 const auto* tf = ws.registry.get<ecs::Transform>(hero.entity());
-                const f32 surf = (f32)ws.world->generator().surfaceHeight((i32)std::floor(at.x),
+                const f32 surf = (f32)ws.world->generator().reliefHeight((i32)std::floor(at.x),
                                                                           (i32)std::floor(at.z));
                 const bool onTop = std::isfinite(at.y) && std::fabs(at.y - (surf + 1.5f)) < 1e-3f &&
                                    std::fabs(at.x - from.x) < 1.f && std::fabs(at.z - from.z) < 1.f;
@@ -1571,7 +1571,7 @@ void testBodyRescuedIntoWorld() {
             rig.run(who, 1, rep);
             const glm::vec3 at = hero.controller.state().position;
             const auto* tf = ws.registry.get<ecs::Transform>(hero.entity());
-            const f32 surf = (f32)ws.world->generator().surfaceHeight((i32)std::floor(last.x),
+            const f32 surf = (f32)ws.world->generator().reliefHeight((i32)std::floor(last.x),
                                                                       (i32)std::floor(last.z));
             const bool back = std::isfinite(at.x) && std::isfinite(at.y) && std::isfinite(at.z) &&
                               std::fabs(at.x - last.x) < 1.f && std::fabs(at.z - last.z) < 1.f &&

@@ -874,7 +874,7 @@ int main(int argc, char** argv) {
     // Положение глаз и пиксели на единицу нужны траве раньше, чем
     // настраивается камера: порог по экранному размеру считается при
     // наборе инстансов, как и в игре.
-    const float eyeY = (float)gen.surfaceHeight((i32)px, (i32)pz) + height;
+    const float eyeY = (float)gen.reliefHeight((i32)px, (i32)pz) + height;
     const float pxPerUnit = (float)H * 0.5f / std::tan(glm::radians(70.f) * 0.5f);
 
     // ---- камера: тот же класс, что в игре ----

@@ -4532,7 +4532,7 @@ struct Engine final : platform::App {
                     const i32 x = (i32)std::lround(lookHome_.x + std::cos(a) * (f32)r);
                     const i32 z = (i32)std::lround(lookHome_.z + std::sin(a) * (f32)r);
                     if (terrain.biomeAt(x, z) != world::BiomeId::Forest) continue;
-                    at = { (f32)x + 0.5f, (f32)terrain.surfaceHeight(x, z) + 1.f, (f32)z + 0.5f };
+                    at = { (f32)x + 0.5f, (f32)terrain.reliefHeight(x, z) + 1.f, (f32)z + 0.5f };
                     found = true;
                 }
             if (!found) LOGW("заметность лестницы: леса у деревни нет — сцена леса у деревни");

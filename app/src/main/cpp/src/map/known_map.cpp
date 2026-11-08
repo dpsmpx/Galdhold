@@ -147,7 +147,7 @@ const std::vector<Place>& placesIn(i32 sx, i32 sz, u64 seed,
     if (auto it = cache.cells.find(key); it != cache.cells.end()) return it->second;
 
     std::vector<Place> out;
-    auto surface = [&](i32 x, i32 z) { return glm::ivec3{ x, terrain.surfaceHeight(x, z), z }; };
+    auto surface = [&](i32 x, i32 z) { return glm::ivec3{ x, terrain.groundHeight(x, z), z }; };
     if (const auto v = world::villageAt(sx, sz, seed, &terrain); v.exists)
         out.push_back({ PlaceKind::Village, (u8)v.style, v.center });
     // У подземелья наверху — только вход (подземелье без входа на суше

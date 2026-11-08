@@ -245,8 +245,9 @@ void Presentation::callFoe(const glm::vec3& at) {
     const i32 x = (i32)std::floor(at.x), z = (i32)std::floor(at.z);
     world::ChunkManager& wd = *session_.world;
     if (!wd.isReadyAt(x, z)) return;
-    world::VoxelReader rd(wd);
-    const i32 y = rd.surfaceAt(x, z);
+    // Земля после рек (WGEN-002): поверхность чанка — рельеф до рек, и у
+    // реки тварь появлялась бы в воздухе над долиной.
+    const i32 y = wd.generator().groundHeight(x, z);
     // Разбойник, а не скелет: скелет с ролей тварей (3.2.7) — лучник,
     // держится вдали и отходит, и «закрывается на замах» из кадра
     // пропадало бы; у разбойника замах вблизи и защита спереди

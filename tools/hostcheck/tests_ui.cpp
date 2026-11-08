@@ -13824,7 +13824,7 @@ void testPickupReadability() {
         if (ready) {
             ecs::Registry reg;
             player::Player pl;
-            const i32 surf = mgr.generator().surfaceHeight(8, 8);
+            const i32 surf = mgr.generator().reliefHeight(8, 8);
             const glm::vec3 feet{ 8.5f, (f32)surf + 1.f, 8.5f };
             pl.init(reg, feet);
 

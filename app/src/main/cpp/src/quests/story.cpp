@@ -415,7 +415,7 @@ ecs::Entity offerStoryChapter(ecs::Registry& reg,
                     const i64 d2 = ddx * ddx + ddz * ddz;
                     if (d2 < best) {
                         best = d2;
-                        q.tmpl.targetLocation = { wx, gen.surfaceHeight(wx, wz), wz };
+                        q.tmpl.targetLocation = { wx, gen.groundHeight(wx, wz), wz };
                         targeted = true;
                     }
                 }

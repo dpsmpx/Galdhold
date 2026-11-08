@@ -416,7 +416,7 @@ void testVillageAnswersAssault() {
     bool ready = loadUntilReady(world, { 8.f, 70.f, 8.f }, 8, 8);
     check(ready, "мир построен");
     if (!ready) { jobs::gJobs.stop(); return; }
-    const i32 F = world.generator().surfaceHeight(8, 8) + 6;
+    const i32 F = world.generator().reliefHeight(8, 8) + 6;
     for (i32 z = -30; z <= 30; ++z)
         for (i32 x = -30; x <= 30; ++x) {
             world.setVoxel(x, F - 1, z, world::STONE);
@@ -761,7 +761,7 @@ void testReputationHasAWayUp() {
     bool ready = loadUntilReady(world, { 8.f, 70.f, 8.f }, 8, 8);
     check(ready, "мир построен");
     if (!ready) { jobs::gJobs.stop(); return; }
-    const i32 F = world.generator().surfaceHeight(8, 8) + 6;
+    const i32 F = world.generator().reliefHeight(8, 8) + 6;
     for (i32 z = -20; z <= 20; ++z)
         for (i32 x = -20; x <= 20; ++x) {
             world.setVoxel(x, F - 1, z, world::STONE);
@@ -930,7 +930,7 @@ void testGuardsDefendTheVillage() {
         check(ready, "мир построен");
         if (!ready) { jobs::gJobs.stop(); return; }
 
-        const i32 F = world.generator().surfaceHeight(8, 8) + 6;
+        const i32 F = world.generator().reliefHeight(8, 8) + 6;
         auto clearArena = [&]() {
             for (i32 z = -40; z <= 40; ++z)
                 for (i32 x = -40; x <= 40; ++x) {
@@ -1299,7 +1299,7 @@ void testCreaturesWalkClimbAndDrop() {
         if (!ready) { jobs::gJobs.stop(); return; }
 
         // ---- Площадка: ровный каменный пол, воздух над ним ----
-        const i32 F = world.generator().surfaceHeight(8, 8) + 6;   // пол
+        const i32 F = world.generator().reliefHeight(8, 8) + 6;   // пол
         for (i32 z = -8; z <= 24; ++z)
             for (i32 x = -8; x <= 24; ++x) {
                 world.setVoxel(x, F - 1, z, world::STONE);
@@ -1972,7 +1972,7 @@ void testSpawnsStandOnGround() {
         check(ready, "мир построен");
         if (ready) {
             // Каменный пол и чистое небо над ним до самого верха мира.
-            const i32 F = world.generator().surfaceHeight(8, 8) + 6;
+            const i32 F = world.generator().reliefHeight(8, 8) + 6;
             for (i32 z = -8; z <= 24; ++z)
                 for (i32 x = -8; x <= 24; ++x) {
                     world.setVoxel(x, F - 1, z, world::STONE);
@@ -2134,7 +2134,7 @@ void testSpawnsStandOnGround() {
         check(found, "лес нашёлся");
         if (found) {
             const glm::vec3 at{ (f32)forest.x + 0.5f,
-                                (f32)wd.generator().surfaceHeight(forest.x, forest.y) + 1.f,
+                                (f32)wd.generator().reliefHeight(forest.x, forest.y) + 1.f,
                                 (f32)forest.y + 0.5f };
             bool ready = loadUntilReady(wd, at, forest.x, forest.y);
             check(ready, "лес построен");
@@ -3027,7 +3027,7 @@ void testPathShape() {
                        !world::blocks().isSolid(mgr.getVoxel(x, y + 1, z));
             };
             auto freeCell = [&](i32 x, i32 z, i32& outY) {
-                const i32 s = mgr.generator().surfaceHeight(x, z);
+                const i32 s = mgr.generator().reliefHeight(x, z);
                 for (i32 dy = 0; dy <= 2; ++dy)
                     if (standable(x, s + dy, z)) { outY = s + dy; return true; }
                 return false;
@@ -3096,8 +3096,8 @@ void testPathShape() {
                 }
             for (i32 x = 0; x < 32; ++x)
                 for (i32 z = 0; z < 32; ++z)
-                    for (i32 y = mgr.generator().surfaceHeight(x, z) - 3;
-                         y <= mgr.generator().surfaceHeight(x, z) + 4; ++y) {
+                    for (i32 y = mgr.generator().reliefHeight(x, z) - 3;
+                         y <= mgr.generator().reliefHeight(x, z) + 4; ++y) {
                         sameStand = sameStand && world::ai::isStandable(rd, x, y, z, mp) ==
                                                      refpath::refStandable(rd, x, y, z, mp);
                         ++cells;
@@ -3175,7 +3175,7 @@ void testMobArchetypes() {
     bool ready = loadUntilReady(world, { 8.f, 70.f, 8.f }, 8, 8);
     check(ready, "мир построен");
     if (!ready) { jobs::gJobs.stop(); return; }
-    const i32 F = world.generator().surfaceHeight(8, 8) + 6;
+    const i32 F = world.generator().reliefHeight(8, 8) + 6;
     for (i32 z = -40; z <= 40; ++z)
         for (i32 x = -40; x <= 40; ++x) {
             world.setVoxel(x, F - 1, z, world::STONE);
@@ -3372,7 +3372,7 @@ void testMobGroups() {
     bool ready = loadUntilReady(world, { 8.f, 70.f, 8.f }, 8, 8);
     check(ready, "мир построен");
     if (!ready) { jobs::gJobs.stop(); return; }
-    const i32 F = world.generator().surfaceHeight(8, 8) + 6;
+    const i32 F = world.generator().reliefHeight(8, 8) + 6;
     for (i32 z = -40; z <= 40; ++z)
         for (i32 x = -40; x <= 40; ++x) {
             world.setVoxel(x, F - 1, z, world::STONE);
@@ -3540,7 +3540,7 @@ void testMobRoles() {
     bool ready = loadUntilReady(world, { 8.f, 70.f, 8.f }, 8, 8);
     check(ready, "мир для боёв построен");
     if (!ready) { jobs::gJobs.stop(); return; }
-    const i32 F = world.generator().surfaceHeight(8, 8) + 6;
+    const i32 F = world.generator().reliefHeight(8, 8) + 6;
     for (i32 z = -40; z <= 40; ++z)
         for (i32 x = -40; x <= 40; ++x) {
             world.setVoxel(x, F - 1, z, world::STONE);
