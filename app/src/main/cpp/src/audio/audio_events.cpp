@@ -153,6 +153,11 @@ void AudioEvents::playerHurt() {
     say(SOUND_PLAYER_HURT, 0.9f);
 }
 
+void AudioEvents::heartbeat(f32 level) {
+    if (!engine_) return;
+    say(SOUND_HEARTBEAT, 0.55f + 0.4f * std::clamp(level, 0.f, 1.f));
+}
+
 void AudioEvents::playerDeath() {
     if (!engine_) return;
     say(SOUND_PLAYER_DEATH, 1.0f);

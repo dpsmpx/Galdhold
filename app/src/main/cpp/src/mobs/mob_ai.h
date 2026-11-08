@@ -262,6 +262,9 @@ void tickBossEncounter(ecs::Registry& reg, sim::Participants who, ecs::Entity bo
 /// следующего замаха. Полный такт удара — откат плюс замах
 /// (MobDef::windupTime); по нему и считается, насколько тварь опасна.
 constexpr f32 MOB_ATTACK_COOLDOWN = 1.2f;
+/// На столько секунд попадание зажигает вспышку (MobAI::damageFlash) —
+/// и отшатывание модели (ART-006).
+constexpr f32 HIT_FLASH_S = 0.15f;
 
 /// Фаза боя с боссом по доле оставшегося здоровья.
 /// Например, при phaseCount = 3: >2/3 — фаза 0, >1/3 — фаза 1,

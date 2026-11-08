@@ -728,7 +728,7 @@ void updateMobs(world::ChunkManager& world,
             speedMult = se->speedMult();
             stunned = se->stunned();
             if (se->flashTimer > 0.f) {
-                ai->damageFlash = std::max(ai->damageFlash, 0.15f);
+                ai->damageFlash = std::max(ai->damageFlash, HIT_FLASH_S);
             }
         }
 

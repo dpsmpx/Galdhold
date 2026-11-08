@@ -639,6 +639,35 @@ void UiSystem::drawTradeScreen(player::Player& player) {
 // ============================================================
 // Enchant Altar
 // ============================================================
+void UiSystem::askEnchant(i32 idx) {
+    const auto& recipes = world::enchantRecipes().all();
+    if (idx < 0 || (usize)idx >= recipes.size()) return;
+    const auto& r = recipes[(usize)idx];
+    // Зачарование необратимо: тратит предмет и золото и насовсем меняет
+    // оружие. Вопрос — что будет и почём (GAPUI-002): имя, цена и
+    // состав, как в строке списка; кнопка — глагол. Прежде окно
+    // повторяло имя рецепта и в вопросе, и на кнопке.
+    char mats[192] = {};
+    for (usize k = 0; k < r.materials.size() && k < 8; ++k) {
+        char piece[64];
+        std::snprintf(piece, sizeof(piece), "%s%s x%u", k ? ", " : "",
+                      items::items().name(r.materials[k].itemId), (unsigned)r.materials[k].count);
+        std::strncat(mats, piece, sizeof(mats) - std::strlen(mats) - 1);
+    }
+    char question[320];
+    const char* nm = r.name ? cfg::tr(r.name) : "?";
+    if (mats[0])
+        std::snprintf(question, sizeof(question), cfg::tr("Enchant: %s? %u gold, %s"), nm, r.goldCost, mats);
+    else
+        std::snprintf(question, sizeof(question), cfg::tr("Enchant: %s? %u gold"), nm, r.goldCost);
+    askConfirm(question, cfg::tr("ENCHANT"), [this, idx]() {
+        player::ScreenAction a;
+        a.kind = player::ScreenActionKind::Enchant;
+        a.recipe = (u32)idx;
+        act(a);
+    });
+}
+
 void UiSystem::drawEnchantScreen(player::Player& player) {
     drawMenuBackdrop(cfg::tr("ENCHANT ALTAR"));
 
@@ -777,15 +806,8 @@ void UiSystem::drawEnchantScreen(player::Player& player) {
             // Зачарование необратимо: оно тратит предмет и золото и
             // насовсем меняет оружие. Такое спрашивает.
             const Rect cr = layout_.primaryActionIn(pane);
-            const char* label = r.name ? cfg::tr(r.name) : cfg::tr("ENCHANT");
             drawButton(cr, cfg::tr("ENCHANT"), ButtonTone::Primary, true,
-                       [this, i = enchantCtx.selectedIdx, label]() {
-                           askConfirm(label, label, [this, i]() {
-                               player::ScreenAction a;
-                               a.kind = player::ScreenActionKind::Enchant; a.recipe = (u32)i;
-                               act(a);
-                           });
-                       });
+                       [this, i = enchantCtx.selectedIdx]() { askEnchant(i); });
         } else {
             // Подсказка — в ширину панели: «Выберите зачарование» длиннее
             // прежнего «рецепта», и на 640x360 уходила за край.

@@ -57,6 +57,7 @@ enum SoundId : u16 {
     // Игрок
     SOUND_PLAYER_HURT,
     SOUND_PLAYER_DEATH,
+    SOUND_HEARTBEAT,       ///< сердце при малом здоровье (UXF-003)
     SOUND_LEVEL_UP,
 
     // Мобы

@@ -25,7 +25,7 @@ enum class StrKey : u16 {
     Volume, Sensitivity, Language_, Enabled, Disabled,
 
     // --- Меню ---
-    Menu_NewGame, Menu_Continue, Menu_Settings, Menu_Quit,
+    Menu_NewGame, Menu_Continue, Menu_Settings, Menu_Quit, Menu_QuitAsk, Menu_QuitYes,
     Menu_Pause, Menu_PauseWorldGoesOn, Menu_Resume, Menu_Inventory, Menu_Skills,
     Menu_Attributes, Menu_Quests, Menu_Reputation, Menu_SaveLoad,
     Menu_Crafting, Menu_Trade, Menu_Worlds,
@@ -84,6 +84,7 @@ enum class StrKey : u16 {
     Settings_JoystickRadius, Settings_JoystickDeadzone,
     Settings_JoystickOpacity, Settings_ButtonScale, Settings_ButtonOpacity,
     Settings_ButtonLayout, Settings_LayoutHint, Settings_ResetLayout, Layout_UndoChanges,
+    Layout_LeaveAsk, Layout_Leave,
     Settings_LayoutSize,
     Settings_UiScale, Settings_UiOpacity, Settings_ShowFps, Settings_Minimap, Map_North, Map_Title,
     Map_Markers, Map_MarkersHint, Map_MarkerNew, Map_MarkerCreate, Map_MarkerSave, Map_MarkerDelete,

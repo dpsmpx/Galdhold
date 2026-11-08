@@ -262,6 +262,10 @@ struct Opts {
     /// дважды: описание, а не подпись.
     i32  pick = -1;
     bool details = false;
+    /// Окно подтверждения поверх экрана (GAPUI-002): зачарование —
+    /// рецептом --select (по умолчанию первым), сумка — выбросить вещь из
+    /// выбранной ячейки, пауза и главное меню — выход из игры.
+    bool ask = false;
     /// Карта крупно: щелчков колеса к середине (от себя — ближе) и
     /// перетаскивание мышью на (dragX, dragY) точек — после первого кадра.
     f32  wheel = 0.f;
@@ -531,6 +535,7 @@ int main(int argc, char** argv) {
         else if (k == "--marker-new")  { o.markerMode = true; o.markerNew = true; }
         else if (k == "--pick")   o.pick = std::atoi(next());
         else if (k == "--details") o.details = true;
+        else if (k == "--ask")     o.ask = true;
         else if (k == "--wheel")  o.wheel = (f32)std::atof(next());
         else if (k == "--drag")   { o.dragX = (f32)std::atof(next()); o.dragY = (f32)std::atof(next()); }
         else if (k == "--villager") o.villagerShop = true;
@@ -1112,6 +1117,18 @@ int main(int argc, char** argv) {
     }
     if (o.screen == ui::Screen::NewWorld) {
         sys.newWorldKeyboard = o.keyboard;
+        sys.buildFrame(pl, wd, 60.f);
+    }
+    if (o.ask) {
+        if (o.screen == ui::Screen::Enchant) {
+            sys.askEnchant(o.select >= 0 ? o.select : 0);
+        } else if (o.screen == ui::Screen::Inventory) {
+            const u32 slot = o.select >= 0 ? (u32)o.select : 0u;
+            if (auto* inv = pl.inventory(); inv && slot < items::INV_MAIN_SLOTS && !inv->at(slot).empty())
+                sys.askDrop(slot, inv->at(slot));
+        } else {
+            sys.askQuit();
+        }
         sys.buildFrame(pl, wd, 60.f);
     }
     // Фокус ищет зоны прошлого кадра — шаг после первого кадра.

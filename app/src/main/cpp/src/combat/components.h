@@ -104,6 +104,10 @@ struct StatusEffects {
     f32 poisonDps   = 0.f;
 
     f32 flashTimer  = 0.f;
+    /// Вспышку зажёг удар с источником (у ожога лавой и ловушки его
+    /// нет): только тогда модель отшатывается от lastAttacker (ART-006),
+    /// а не от того, кто бил когда-то прежде.
+    bool flashFromSource = false;
 
     /// Сколько до следующего ожога лавой (hazards::burnInLava): пока
     /// тело в лаве, ожог — раз в LavaRules::interval, а не каждый такт.

@@ -4,6 +4,7 @@
  */
 #include "mob_renderer.h"
 #include "../combat/guard.h"
+#include "../combat/components.h"
 #include "../mobs/mob_def.h"
 #include "../mobs/mob_ai.h"
 #include "../ecs/components.h"
@@ -115,6 +116,29 @@ void MobRenderer::rebuild(ecs::Registry& reg, f32 timeSec, f32 alpha) {
             st.attackShape = anim::AttackShape::Cast;
         }
         st.death     = dying ? ai->deathTimer : 0.f;
+        // Состояния, по которым игрок решает (ART-006): спит ли хозяин
+        // зала, оглушена ли тварь, откуда пришёл удар.
+        if (!dying) {
+            const auto* bf = reg.get<mobs::BossFight>(e);
+            st.sleep = bf && bf->asleep ? 1.f : 0.f;
+            const auto* se = reg.get<combat::StatusEffects>(e);
+            if (se && se->stunTime > 0.f) st.stun = std::min(1.f, se->stunTime / 0.25f);
+            if (ai->damageFlash > 0.f) {
+                // damageFlash ставится на HIT_FLASH_S и убывает: доля
+                // отшатывания — от полной к нулю.
+                st.hit = ai->damageFlash / mobs::HIT_FLASH_S;
+                // Откуда — от ударившего, в осях модели (обратный
+                // поворот на её yaw и смещение оснастки). Удар без
+                // источника (лава, ловушка) — без направления.
+                if (se && se->flashFromSource && se->lastAttacker != 0) {
+                    if (const auto* atf = reg.get<ecs::Transform>(reg.fromId(se->lastAttacker))) {
+                        const glm::vec3 d = orient::rotateY(atf->position - at, -(yaw + rig.modelYawOffset));
+                        const f32 len = std::sqrt(d.x * d.x + d.z * d.z);
+                        if (len > 1e-3f) st.hitDir = { d.x / len, d.z / len };
+                    }
+                }
+            }
+        }
 
         entity::Pose pose;
         anim::poseFor(rig, pose, st);

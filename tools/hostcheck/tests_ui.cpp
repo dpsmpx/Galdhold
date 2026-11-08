@@ -8651,9 +8651,14 @@ void testInventoryTapDoesOneThing() {
     const std::string dbody = src.substr(dt, dend - dt);
 
     check(dbody.find("ScreenActionKind::UseItem") != NONE, "использовать — отдельной кнопкой");
-    check(dbody.find("ScreenActionKind::DropItem") != NONE, "выбросить — отдельной кнопкой");
-    // Выброс необратим.
-    check(dbody.find("askConfirm(") != NONE,
+    // Выбросить — своей кнопкой, через вопрос (askDrop, GAPUI-002).
+    const usize ad = src.find("void UiSystem::askDrop(");
+    const std::string abody = ad == NONE ? std::string() : src.substr(ad, src.find("\n}\n", ad) - ad);
+    check(dbody.find("askDrop(") != NONE && abody.find("ScreenActionKind::DropItem") != NONE,
+          "выбросить — отдельной кнопкой");
+    // Выброс необратим: вопрос раньше действия.
+    check(abody.find("askConfirm(") != NONE &&
+              abody.find("askConfirm(") < abody.find("ScreenActionKind::DropItem"),
           "выброс предмета требует подтверждения");
 }
 
@@ -9773,11 +9778,16 @@ void testCraftTradeEnchantShareOneLook() {
     if (en != NONE) {
         const usize end = src.find("\n}\n", en);
         const std::string body = src.substr(en, end - en);
-        check(body.find("askConfirm(") != NONE,
+        // Кнопка экрана — только вопрос (askEnchant, GAPUI-002); действие
+        // — в его «да».
+        const usize ae = src.find("void UiSystem::askEnchant(");
+        const std::string abody = ae == NONE ? std::string() : src.substr(ae, src.find("\n}\n", ae) - ae);
+        check(body.find("askEnchant(") != NONE && body.find("ScreenActionKind::Enchant") == NONE &&
+                  abody.find("askConfirm(") != NONE,
               "зачарование требует подтверждения: оно тратит предмет и меняет оружие");
         // И не выполняется помимо вопроса.
-        const usize ask = body.find("askConfirm(");
-        const usize act = body.find("ScreenActionKind::Enchant");
+        const usize ask = abody.find("askConfirm(");
+        const usize act = abody.find("ScreenActionKind::Enchant");
         check(ask != NONE && act != NONE && ask < act,
               "вопрос задаётся раньше действия");
         check(body.find("layout_.primaryAction") != NONE,
@@ -12359,6 +12369,139 @@ void testButtonLayoutShowsButtons() {
 }
 
 // ------------------------------------------------------------
+// Подтверждение спрашивает, а не повторяет имя действия (GAPUI-002):
+// окно зачарования показывало крупно «Огонь I» и кнопки «Отмена» /
+// «Огонь I», выход — «Выход» / «Выход», выброс — «Выбросить» /
+// «Выбросить». Теперь вопрос называет, что будет (и почём), а кнопка
+// — глагол.
+// ------------------------------------------------------------
+void testConfirmAsksAQuestion() {
+    group("подтверждение: вопрос словами, кнопка — глагол");
+    const config::Settings savedCfg = config::settingsConst();
+    config::settings() = config::Settings{};
+    // Ни один вызов askConfirm в интерфейсе не повторяет вопрос в кнопке.
+    int same = 0, calls = 0;
+    for (const char* f : { "ui_system.cpp", "ui_system_craft.cpp", "ui_system_inventory.cpp",
+                           "ui_system_menu.cpp", "ui_system_settings.cpp", "settings_graphics.cpp",
+                           "ui_system_button_layout.cpp" }) {
+        const std::string path = std::string("app/src/main/cpp/src/ui/") + f;
+        const std::string src = readSource(path.c_str());
+        for (usize at = src.find("askConfirm("); at != std::string::npos; at = src.find("askConfirm(", at + 1)) {
+            const usize open = at + 11, comma = src.find(", ", open);
+            if (comma == std::string::npos) break;
+            const usize comma2 = src.find(", ", comma + 2);
+            if (comma2 == std::string::npos) break;
+            const std::string q = src.substr(open, comma - open), yes = src.substr(comma + 2, comma2 - comma - 2);
+            if (q.find("const char*") != std::string::npos) continue;   // объявление
+            ++calls;
+            same += q == yes;
+        }
+    }
+    char m[200];
+    std::snprintf(m, sizeof(m), "вызовов askConfirm %d, с вопросом, равным кнопке, — %d", calls, same);
+    check(calls >= 8 && same == 0, m);
+
+    UiRig rig(2400, 1080, 400);
+    auto& sys = rig.sys;
+    sys.askQuit();
+    check(sys.confirm.active && sys.confirm.question.find('?') != std::string::npos &&
+              sys.confirm.question != std::string(sys.confirm.yesLabel ? sys.confirm.yesLabel : ""),
+          "выход из игры — вопросом, кнопка — глагол");
+    sys.confirm = ui::UiSystem::Confirm{};
+
+    // Выбросить: вопрос называет вещь и сколько.
+    auto* inv = rig.pl.inventory();
+    if (inv) {
+        inv->at(0) = items::ItemStack{};
+        inv->at(0).itemId = items::ITEM_STONE;
+        inv->at(0).count = 7;
+        sys.enterGame();
+        sys.openScreen(ui::Screen::Inventory);
+        rig.frame();
+        rig.tap([&] { return sys.inventoryLayout().bag.at(0); });
+        ui::Rect drop{};
+        for (const auto& b : sys.inventoryCardButtons())
+            if (b.label == config::T(config::StrKey::Inv_Drop)) drop = b.r;
+        if (drop.w > 0.f) rig.tap([&] { return drop; });
+        const std::string name = items::items().name(items::ITEM_STONE);
+        std::snprintf(m, sizeof(m), "выбросить: вопрос «%s»", sys.confirm.question.c_str());
+        check(drop.w > 0.f && sys.confirm.active && sys.confirm.question.find(name) != std::string::npos &&
+                  sys.confirm.question.find("7") != std::string::npos, m);
+    }
+    config::settings() = savedCfg;
+}
+
+// ------------------------------------------------------------
+// Выход из редактора раскладки без «Применить» (GAPUI-001): крестик в
+// правом верхнем углу — на месте кнопки меню HUD (общее место крестика
+// здесь занимает служебная строка, которую перетаскивают), достижим
+// фокусом; без правок закрывает сразу, с правками — вопрос, «Отмена»
+// оставляет в редакторе с черновиком, «Выйти» — без него. Прежде
+// единственный видимый выход был «Применить».
+// ------------------------------------------------------------
+void testButtonLayoutLeaves() {
+    group("раскладка интерфейса: крестик и «назад» — выход без «Применить»");
+    const config::Settings savedCfg = config::settingsConst();
+    for (int mirror = 0; mirror < 2; ++mirror) {
+        config::settings() = config::Settings{};
+        config::settings().joystickLeftHanded = mirror == 0;
+        UiRig rig(2400, 1080, 420);
+        auto& sys = rig.sys;
+        int saved = 0;
+        sys.onSettingsChanged = [&saved]() { ++saved; };
+        sys.enterGame();
+        rig.frame();
+        const char* tag = mirror ? "левша" : "правша";
+        char msg[200];
+        const ui::Rect close = sys.layout().navButton(0);
+        const ui::Rect debugLine = sys.layoutHudItem(config::Hud_DebugLines);
+
+        // ---- Без правок: крестик закрывает сразу ----
+        sys.openButtonLayout();
+        rig.frame();
+        bool zone = false;
+        for (const ui::Rect& r : sys.interactiveRects())
+            zone |= std::fabs(r.x - close.x) < 0.5f && std::fabs(r.y - close.y) < 0.5f &&
+                    std::fabs(r.w - close.w) < 0.5f;
+        std::snprintf(msg, sizeof(msg), "%s: крестик — зона касания в углу у столбца навигации, "
+                      "служебную строку не закрывает", tag);
+        check(zone && !rectsOverlap(close, debugLine), msg);
+        sys.noteNavSource(ui::UiSystem::NavSource::Pad);
+        sys.focusAt(close);
+        rig.frame();
+        check(sys.focusRect().w > 0.f && std::fabs(sys.focusRect().x - close.x) < 0.5f,
+              "фокус геймпада доходит до крестика");
+        rig.tap([&] { return close; });
+        check(sys.screen != ui::Screen::ButtonLayout && !sys.confirm.active && saved == 0,
+              "без правок крестик закрывает сразу, ничего не записав");
+
+        // ---- С правками: вопрос; «Отмена» — остаться, «Выйти» — без черновика ----
+        sys.openButtonLayout();
+        rig.frame();
+        sys.layoutPicked(0, 0, 40.f, -30.f);
+        rig.frame();
+        check(sys.layoutChanged(), "кнопку сдвинули — черновик изменён");
+        rig.tap([&] { return close; });
+        check(sys.confirm.active && sys.screen == ui::Screen::ButtonLayout,
+              "с правками крестик спрашивает, а не закрывает");
+        rig.tap([&] { return sys.confirmButtonRect(0); });
+        check(!sys.confirm.active && sys.screen == ui::Screen::ButtonLayout && sys.layoutChanged(),
+              "«Отмена» — снова в редакторе, черновик цел");
+        rig.tap([&] { return close; });
+        rig.tap([&] { return sys.confirmButtonRect(1); });
+        const auto& st = config::settingsConst();
+        check(sys.screen != ui::Screen::ButtonLayout && saved == 0 && st.buttonOffsetX[0] == 0.f &&
+                  st.buttonOffsetY[0] == 0.f,
+              "«Выйти» — из редактора, раскладка прежняя, ничего не записано");
+        sys.openButtonLayout();
+        rig.frame();
+        check(!sys.layoutChanged(), "редактор снова открывается с сохранённой раскладкой");
+        sys.onBackPressed();
+    }
+    config::settings() = savedCfg;
+}
+
+// ------------------------------------------------------------
 // Раскладка интерфейса (ROADMAP 3.3.9): кроме кнопок двигаются и меняют
 // размер миникарта и служебная строка — пальцем и мышью, в черновике до
 // «Применить», в пределах экрана; место — в точках холста от места по
@@ -12456,10 +12599,16 @@ void testInterfaceLayoutHudItems() {
         check(std::fabs(back.x - home.x) < 0.5f && std::fabs(back.y - home.y) < 0.5f &&
                   std::fabs(back.w - home.w) < 0.5f,
               "«По умолчанию» возвращает миникарту на место");
+        // «Назад» с правками — вопрос (GAPUI-001); «Выйти» отбрасывает
+        // черновик.
         sys.onBackPressed();
         rig.frame();
-        check(std::fabs(sys.layoutHudItem(config::Hud_Minimap).w - inGame.w) < 0.5f,
-              "«назад» без «Применить» оставляет прежнюю раскладку");
+        check(sys.confirm.active && sys.screen == ui::Screen::ButtonLayout,
+              "«назад» с правками — вопрос, редактор открыт");
+        rig.tap([&] { return sys.confirmButtonRect(1); });
+        check(sys.screen != ui::Screen::ButtonLayout &&
+                  std::fabs(sys.layoutHudItem(config::Hud_Minimap).w - inGame.w) < 0.5f,
+              "«Выйти» без «Применить» оставляет прежнюю раскладку");
       }
 
     // ---- Место переживает settings.cfg ----
@@ -13475,16 +13624,21 @@ void testButtonLayoutEditor() {
     };
     bool onlyPanel = !hits.empty();
     u32 hudItemsHit = 0;
+    u32 closeHit = 0;
     for (const ui::Rect& r : hits) {
         bool hudItem = false;
         for (u32 k = 0; k < ui::HudLayout::ITEMS; ++k)
             hudItem |= same(r, sys.layout().item(k));
         if (hudItem) { ++hudItemsHit; continue; }
+        // Крестик выхода без «Применить» — на месте кнопки меню HUD
+        // (GAPUI-001); экранные кнопки он не задевает.
+        if (same(r, sys.layout().navButton(0))) { ++closeHit; continue; }
         onlyPanel &= r.x >= L.panel.x - 0.5f && r.y >= L.panel.y - 0.5f &&
                      r.x + r.w <= L.panel.x + L.panel.w + 0.5f &&
                      r.y + r.h <= L.panel.y + L.panel.h + 0.5f;
     }
-    check(onlyPanel, "нажимается только панель: касания кнопок идут вводу");
+    check(onlyPanel && closeHit == 1,
+          "нажимаются только панель и крестик в углу: касания кнопок идут вводу");
     check(hudItemsHit == ui::HudLayout::ITEMS,
           "и элементы HUD из раскладки — каждый своей зоной");
     check(!sys.layout().hudCompact(), "HUD не сжат — такой же, как в игре");
@@ -13515,12 +13669,16 @@ void testButtonLayoutEditor() {
     check(sys.layoutEdit.offY[5] == 0.3f && sys.layoutEdit.size[5] == 1.4f,
           "а «Отменить правки» возвращает то, что было до «По умолчанию»");
 
-    // ---- «Назад» — отказ ----
+    // ---- «Назад» — отказ: с правками — после вопроса (GAPUI-001) ----
     sys.layoutPicked(1, ids[1], -0.4f, 0.2f);
     sys.onBackPressed();
+    frame();
+    check(sys.confirm.active && sys.screen == ui::Screen::ButtonLayout,
+          "«Назад» с правками — вопрос, а не молчаливый отказ");
+    tap(sys.confirmButtonRect(1));
     check(sys.screen == ui::Screen::Settings &&
           config::settingsConst().buttonOffsetX[1] == 0.f && saved == 0,
-          "«Назад» — в настройки, и раскладка прежняя");
+          "«Выйти» — в настройки, и раскладка прежняя");
 
     // ---- «Применить» — в настройки, в файл и сразу в игру ----
     sys.openButtonLayout();
@@ -14171,4 +14329,44 @@ void testLowHealthIsSeen() {
     const usize fn = hud.find("void UiSystem::drawLowHealthEdges() {");
     check(fn != std::string::npos && hud.find("std::min(W, H) * 0.125f", fn) != std::string::npos,
           "затемнение — не шире восьмой части меньшей стороны: центр свободен");
+
+    // ---- Сердце: третий признак, не цветом ----
+    {
+        audio::SoundRegistry::instance().init(48000);
+        const audio::Sound& s = audio::sounds().get(audio::SOUND_HEARTBEAT);
+        f32 peak = 0.f;
+        usize crossings = 0;
+        for (usize i = 0; i < s.samples.size(); ++i) {
+            peak = std::max(peak, std::fabs(s.samples[i]));
+            if (i > 0 && (s.samples[i - 1] < 0.f) != (s.samples[i] < 0.f)) ++crossings;
+        }
+        const f32 secs = s.valid() ? (f32)s.frames / (f32)s.sampleRate : 0.f;
+        const f32 hz = secs > 0.f ? (f32)crossings / 2.f / secs : 0.f;
+        char m[180];
+        std::snprintf(m, sizeof(m), "удар сердца: %.2f с, пик %.2f, в среднем %.0f Гц", (double)secs,
+                      (double)peak, (double)hz);
+        check(s.valid() && secs > 0.3f && secs < 0.6f && peak > 0.3f && peak < 1.f && hz < 200.f, m);
+    }
+    {
+        UiRig rig(2400, 1080, 400);
+        auto& sys = rig.sys;
+        sys.enterGame();
+        auto beats = [&](f32 hpPct, f32 seconds) {
+            auto* h = rig.reg.get<ecs::Health>(rig.pl.entity());
+            h->current = h->max * hpPct;
+            rig.frame();
+            const u32 before = sys.heartbeatsPlayed();
+            for (f32 t = 0.f; t < seconds; t += 1.f / 60.f) sys.tickUi(1.f / 60.f);
+            return sys.heartbeatsPlayed() - before;
+        };
+        const u32 full = beats(0.8f, 6.f), edge = beats(0.25f, 6.f), near = beats(0.03f, 6.f);
+        char m[180];
+        std::snprintf(m, sizeof(m), "за 6 с: здоровье 80 %% — ударов %u, 25 %% — %u, 3 %% — %u", full, edge, near);
+        check(full == 0 && edge >= 4 && near > edge && near <= 11, m);
+        sys.enterMainMenu();
+        rig.frame();
+        u32 before = sys.heartbeatsPlayed();
+        for (int i = 0; i < 360; ++i) sys.tickUi(1.f / 60.f);
+        check(sys.heartbeatsPlayed() == before, "в главном меню сердце молчит");
+    }
 }

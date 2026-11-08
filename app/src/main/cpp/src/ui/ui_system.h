@@ -1494,7 +1494,8 @@ public:
     // мышью и меняет размер выбранного. Пока экран открыт, раскладка
     // живёт в черновике, а не в настройках: в settings.cfg она
     // попадает только по «Применить», и после этого игрок сразу
-    // возвращается в игру. «Назад» — отказ.
+    // возвращается в игру. Крестик и «назад» — отказ: с правками —
+    // после вопроса (layoutLeave).
     struct ButtonLayoutDraft {
         std::array<f32, config::Settings::BUTTON_SLOTS> offX{};
         std::array<f32, config::Settings::BUTTON_SLOTS> offY{};
@@ -1534,6 +1535,14 @@ public:
     void layoutRevert();
     /// «По умолчанию»: все кнопки на штатных местах и штатного размера.
     void layoutDefaults();
+    /// Выйти без «Применить» — крестиком в правом верхнем углу, на месте
+    /// кнопки меню HUD (общее место крестика здесь занимает служебная
+    /// строка), или «назад» (GAPUI-001): черновик не менялся — сразу; менялся —
+    /// вопрос, правки пропадут. Прежде единственный видимый выход был
+    /// «Применить», а «назад» молча выбрасывал перетаскивание.
+    void layoutLeave();
+    /// Черновик отличается от раскладки, с которой редактор открыли.
+    bool layoutChanged() const;
     /// Взят ли элемент HUD с клавиатуры или геймпада (3.5.6): тогда
     /// стрелки и крестовина двигают его, а не фокус; A или «назад» —
     /// положить.
@@ -1718,7 +1727,7 @@ public:
             case Screen::ButtonLayout:
                 // Взятый с геймпада элемент кладётся первым.
                 if (layoutGrab_) layoutGrab_ = false;
-                else closeToPrevious();
+                else layoutLeave();
                 break;
             case Screen::Inventory:
                 // Несомое с геймпада кладётся обратно первым.
@@ -1750,6 +1759,10 @@ public:
 
     /// Выход из приложения — с вопросом.
     void askQuit();
+    /// Подтверждения с вопросом (GAPUI-002): зачаровать рецептом idx —
+    /// имя, цена и состав; выбросить вещь из ячейки — что и сколько.
+    void askEnchant(i32 idx);
+    void askDrop(u32 slot, const items::ItemStack& st);
 
     /// Кнопка Start на геймпаде.
     void togglePause() {
@@ -2180,8 +2193,10 @@ private:
     void drawWindowStatus();
     /// Служебная строка HUD: частота кадров, координаты.
     void drawDebugLine(u32 line, const char* text, f32 scale, UiColor c);
-    /// Кнопка закрытия одного вида на всю игру.
+    /// Кнопка закрытия одного вида на всю игру — в общем месте
+    /// (layout_.closeButton(), Р16) или, где оно занято, — в своём.
     void drawCloseButton(std::function<void()> onClose);
+    void drawCloseButtonAt(const Rect& r, std::function<void()> onClose);
     /// Правый край текста в строке заголовка — левее кнопки закрытия.
     f32 titleTextRight() const {
         return layout_.closeButton().x - layout_.dp(theme::SPACE_M_DP);
@@ -2508,7 +2523,16 @@ public:
         const f32 k = (LOW_HP - (hpPct < 0.f ? 0.f : hpPct)) / LOW_HP;
         return 0.4f + 0.6f * (k > 1.f ? 1.f : k);
     }
+    /// Сердце при малом здоровье (UXF-003): удар раз в столько секунд у
+    /// порога LOW_HP, к нулю здоровья — чаще (до HEART_FAST_S). Звук —
+    /// третий признак после рамки полосы и краёв экрана, не цветом.
+    static constexpr f32 HEART_SLOW_S = 1.05f;
+    static constexpr f32 HEART_FAST_S = 0.62f;
+    /// Сколько ударов сердца сыграно (проверки).
+    u32 heartbeatsPlayed() const { return heartbeats_; }
 private:
+    f32 heartTimer_ = 0.f;
+    u32 heartbeats_ = 0;
     /// Края экрана темнеют при малом здоровье (UXF-003): признак не цветом
     /// полосы, а светлотой всего кадра, свободный центр не тронут.
     void drawLowHealthEdges();

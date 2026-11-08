@@ -318,6 +318,25 @@ void UiSystem::notePickup(u16 itemId, u32 count) {
 
 void UiSystem::tickUi(f32 dt) {
     motionAge_ += dt;
+    // Сердце при малом здоровье (UXF-003): в игре и живому — в меню и в
+    // ролике его нет; пауза мир не останавливает, и сердце бьётся.
+    {
+        const f32 level = lowHealthLevel(cachedHpPct);
+        const bool inGame = !atMainMenu && !bootScreen.active() && screen != Screen::MainMenu &&
+                            screen != Screen::Presentation && screen != Screen::Worlds &&
+                            screen != Screen::NewWorld;
+        if (inGame && level > 0.f && cachedHpPct > 0.f) {
+            heartTimer_ -= dt;
+            if (heartTimer_ <= 0.f) {
+                audio::events().heartbeat(level);
+                ++heartbeats_;
+                const f32 k = (level - 0.4f) / 0.6f;
+                heartTimer_ = HEART_SLOW_S + (HEART_FAST_S - HEART_SLOW_S) * std::clamp(k, 0.f, 1.f);
+            }
+        } else {
+            heartTimer_ = 0.f;
+        }
+    }
     // Подпись метки карты гаснет сама, описание — позже (ROADMAP 3.3.9).
     if (mapPick_.on) {
         mapPick_.age += dt;
@@ -1137,7 +1156,10 @@ void UiSystem::drawKeyboard(Rect area) {
 // норме 48. Совпадение, а не правило: любая из семи могла разъехаться
 // с остальными, и заметить это было бы негде.
 void UiSystem::drawCloseButton(std::function<void()> onClose) {
-    const Rect r = layout_.closeButton();
+    drawCloseButtonAt(layout_.closeButton(), std::move(onClose));
+}
+
+void UiSystem::drawCloseButtonAt(const Rect& r, std::function<void()> onClose) {
     // Открытие экрана щёлкало, закрытие — нет: uiBack() был написан и
     // ни разу не позван. Здесь единственная кнопка закрытия на все
     // экраны, поэтому звук ставится один раз и на все сразу.
@@ -1174,7 +1196,9 @@ void UiSystem::drawCloseButton(std::function<void()> onClose) {
 // касание МИМО окна нашло бы кнопку под ним. Поэтому первым кладём
 // прямоугольник во весь экран — он глушит всё, что снаружи.
 void UiSystem::askQuit() {
-    askConfirm(T(StrKey::Menu_Quit), T(StrKey::Menu_Quit),
+    // Вопросом, а кнопка — глаголом (GAPUI-002): прежде окно повторяло
+    // «Выход» и в вопросе, и на кнопке.
+    askConfirm(T(StrKey::Menu_QuitAsk), T(StrKey::Menu_QuitYes),
                [this]() { if (onQuit) onQuit(); });
 }
 

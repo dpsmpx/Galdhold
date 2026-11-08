@@ -49,6 +49,7 @@ void applyStatuses(StatusEffects& se, const DamageInstance& dmg) {
     }
 
     se.flashTimer = std::max(se.flashTimer, 0.15f);
+    se.flashFromSource = dmg.sourceEntity != 0;
 }
 
 // Внутренний хелпер: награда XP при смерти.

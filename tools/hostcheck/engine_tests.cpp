@@ -89,6 +89,27 @@
 #include <vector>
 #include <sys/stat.h>
 
+// Дождаться, пока задачи мира кончатся: ждать, пока они идут, а не
+// дедлайном по часам (то же правило, что loadUntilReady и drainWorldJobs
+// у проверок игры, tests_common.h, — их проверки движка не видят, Р1).
+// Отказ — две тысячи шагов по 5 мс подряд (10 с) без единой сделанной
+// задачи планировщика и без сдвига числа задач мира; потолок — 24 000
+// шагов (2 мин). Под санитайзерами задачи медленнее, но идут — окно не
+// кончается раньше них, как прежний дедлайн в 5 с.
+static bool settleJobs(const world::VoxelWorld& w) {
+    u64 done = jobs::gJobs.jobsDone();
+    usize inFlight = w.pendingJobs();
+    for (int still = 0, total = 0; still < 2000 && total < 24000; ++total) {
+        if (w.pendingJobs() == 0) return true;
+        const u64 d = jobs::gJobs.jobsDone();
+        const usize f = w.pendingJobs();
+        if (d != done || f != inFlight) { done = d; inFlight = f; still = 0; }
+        else ++still;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return false;
+}
+
 // ------------------------------------------------------------
 // Шум: диапазон, детерминированность, зависимость от seed
 // ------------------------------------------------------------
@@ -923,7 +944,7 @@ void testFrameBudgetControllers() {
         using render::AutoTune;
         const f32 floorMs = render::FLOOR_BUDGET_MS;
         check(std::fabs(floorMs - 1000.f / 30.f) < 1e-3f, "бюджет стража — 33 мс");
-        char m[160];
+        char m[256];
         // Экран, который сам держит кадр на 30: интервал ровно 33 мс с
         // дрожью — минута без единой смены.
         const AutoTune::FloorRule FLOOR{};
@@ -3597,11 +3618,7 @@ void testChunkPool() {
     {
         std::atomic<int> stage{ 2 };
         world::VoxelWorld w(std::make_unique<HeldPrefetchSource>(stage), 2);
-        auto settle = [&] {
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-            while (w.pendingJobs() > 0 && std::chrono::steady_clock::now() < deadline)
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        };
+        auto settle = [&] { (void)settleJobs(w); };
         std::vector<world::ChunkCoord> coords;
         for (i32 x = 0; x < 6; ++x) {
             w.getChunk(x, 0);
@@ -5430,11 +5447,7 @@ i32 floraVariantAt(const world::VoxelWorld& w, i32 lx, world::FloraKind k) {
     return -2;
 }
 
-void settleWorld(const world::VoxelWorld& w) {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    while (w.pendingJobs() > 0 && std::chrono::steady_clock::now() < deadline)
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-}
+void settleWorld(const world::VoxelWorld& w) { (void)settleJobs(w); }
 } // namespace
 
 void testFloraEdits() {

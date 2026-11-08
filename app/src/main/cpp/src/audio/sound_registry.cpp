@@ -64,6 +64,32 @@ void genNoiseBurst(Sound& s, u32 sr, f32 dur, f32 amp,
     }
 }
 
+// Удар сердца: «тук-тук» — два низких глухих удара, второй тише.
+// Синус с падением высоты от f0 и быстрым затуханием, чуть шума для
+// мягкости; без верхов — сквозь шум боя слышен, а не режет.
+void genHeartbeat(Sound& s, u32 sr) {
+    const f32 dur = 0.46f;
+    const u32 n = (u32)(sr * dur);
+    s.samples.assign(n, 0.f);
+    s.frames = n;
+    s.sampleRate = sr;
+    struct Beat { f32 t0, f0, amp; };
+    const Beat beats[2] = { { 0.f, 62.f, 0.80f }, { 0.20f, 54.f, 0.55f } };
+    Rng r(0x4EA27u);
+    for (const Beat& b : beats) {
+        f32 phase = 0.f, soft = 0.f;
+        for (u32 i = (u32)(b.t0 * sr); i < n; ++i) {
+            const f32 t = (f32)i / (f32)sr - b.t0;
+            if (t > 0.22f) break;
+            const f32 f = b.f0 * (1.f + 0.6f * std::exp(-t * 40.f));
+            phase += 6.2831853f * f / (f32)sr;
+            soft += 0.05f * (r.noise() - soft);
+            const f32 attack = std::min(1.f, t / 0.006f);
+            s.samples[i] += (std::sin(phase) + soft * 0.3f) * attack * expoDecay(t, 22.f) * b.amp;
+        }
+    }
+}
+
 // Sweep — меняет частоту от f0 к f1.
 void genSweepTone(Sound& s, u32 sr, f32 dur, f32 f0, f32 f1, f32 amp,
                   f32 decayRate)
@@ -1596,6 +1622,7 @@ void SoundRegistry::init(u32 sampleRate) {
     // ---- Player ----
     genNoiseBurst(sounds_[SOUND_PLAYER_HURT], sampleRate, 0.18f, 0.55f, 12.f, 0.25f);
     genSweepTone(sounds_[SOUND_PLAYER_DEATH], sampleRate, 0.9f, 400.f, 80.f, 0.45f, 3.5f);
+    genHeartbeat(sounds_[SOUND_HEARTBEAT], sampleRate);
 
     // Level up — восходящая арпеджио
     {

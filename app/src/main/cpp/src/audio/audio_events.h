@@ -54,6 +54,8 @@ public:
     /// ---- Игрок ----
     void playerHurt();
     void playerDeath();
+    /// Удар сердца при малом здоровье (UXF-003); level 0..1 — громкость.
+    void heartbeat(f32 level);
     void levelUp();
 
     /// ---- Мобы ----
