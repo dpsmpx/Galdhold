@@ -322,8 +322,9 @@ void UiSystem::tickUi(f32 dt) {
     // ролике его нет; пауза мир не останавливает, и сердце бьётся.
     {
         const f32 level = lowHealthLevel(cachedHpPct);
-        const bool inGame = !atMainMenu && screen != Screen::MainMenu && screen != Screen::Presentation &&
-                            screen != Screen::Worlds && screen != Screen::NewWorld;
+        const bool inGame = !atMainMenu && !bootScreen.active() && screen != Screen::MainMenu &&
+                            screen != Screen::Presentation && screen != Screen::Worlds &&
+                            screen != Screen::NewWorld;
         if (inGame && level > 0.f && cachedHpPct > 0.f) {
             heartTimer_ -= dt;
             if (heartTimer_ <= 0.f) {

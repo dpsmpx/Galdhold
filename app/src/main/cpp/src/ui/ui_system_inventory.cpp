@@ -20,7 +20,10 @@ void UiSystem::askDrop(u32 slot, const items::ItemStack& st) {
         std::snprintf(q, sizeof(q), cfg::tr("Drop %s x%u?"), items::items().name(st.itemId), (unsigned)st.count);
     else
         std::snprintf(q, sizeof(q), cfg::tr("Drop %s?"), items::items().name(st.itemId));
-    askConfirm(q, T(StrKey::Inv_Drop), [this, slot]() {
+    askConfirm(q, T(StrKey::Inv_Drop), [this, slot, id = st.itemId]() {
+        // Мир не стоит: пока окно открыто, в ячейку могло лечь другое —
+        // выбрасывается только то, о чём спросили.
+        if (actor_ && actor_->inventory() && actor_->inventory()->at(slot).itemId != id) return;
         player::ScreenAction a;
         a.kind = player::ScreenActionKind::DropItem;
         a.slot = slot;

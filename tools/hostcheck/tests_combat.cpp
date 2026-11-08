@@ -5077,7 +5077,9 @@ void testStatesOnModel() {
         // ---- Оглушение: корпус качается во времени ----
         anim::AnimState a = idle, b = idle;
         a.stun = b.stun = 1.f;
-        b.time = idle.time + 0.5f;
+        // Пол-периода качания (3,2 рад/с): крены в разные стороны.
+        a.time = 0.5f;
+        b.time = a.time + 3.14159265f / 3.2f;
         const f32 swayA = partEuler(*w.rig, a, entity::PartRole::Torso).z;
         const f32 swayB = partEuler(*w.rig, b, entity::PartRole::Torso).z;
         // ---- Попадание спереди: корень откинут назад и возвращается ----
@@ -5088,12 +5090,24 @@ void testStatesOnModel() {
         const f32 r1 = partEuler(*w.rig, hit, entity::PartRole::Root, true).x;
         hit.hit = 0.f;
         const f32 r2 = partEuler(*w.rig, hit, entity::PartRole::Root, true).x;
+        // Удар слева (+X модели, orientation.h): крен прочь — верх в −X,
+        // то есть поворот вокруг Z положительный.
+        anim::AnimState side = idle;
+        side.hit = 1.f;
+        side.hitDir = { 1.f, 0.f };
+        const f32 z0 = partEuler(*w.rig, idle, entity::PartRole::Root, true).z;
+        const f32 z1 = partEuler(*w.rig, side, entity::PartRole::Root, true).z;
         std::snprintf(m, sizeof(m), "%s: сон — голова ниже на %.2f рад; оглушение — крен корпуса %.2f → %.2f; "
                       "удар спереди — корень назад на %.2f, после — %.3f",
                       w.name, (double)(h1.x - h0.x), (double)swayA, (double)swayB, (double)(r0 - r1),
                       (double)std::fabs(r2 - r0));
-        check(h1.x - h0.x > 0.4f && std::fabs(swayA - swayB) > 0.05f && r0 - r1 > 0.2f &&
+        check(h1.x - h0.x > 0.4f && std::fabs(swayA - swayB) > 0.2f && r0 - r1 > 0.2f &&
                   std::fabs(r2 - r0) < 1e-5f, m);
+        // Верх модели после поворота вокруг Z на z: (−sin z, cos z) —
+        // при z > 0 он уходит в −X, прочь от удара слева.
+        std::snprintf(m, sizeof(m), "%s: удар слева — крен %.2f рад, верх уходит вправо, прочь от удара",
+                      w.name, (double)(z1 - z0));
+        check(z1 - z0 > 0.2f && -std::sin(z1) < -std::sin(z0), m);
     }
     // Оглушённый двуногий опускает руки и в замахе: удара он не держит.
     {
@@ -5114,8 +5128,28 @@ void testStatesOnModel() {
     const std::string r = readSource("app/src/main/cpp/src/render/mob_renderer.cpp");
     check(r.find("st.sleep = bf && bf->asleep") != std::string::npos &&
               r.find("st.stun = std::min(1.f, se->stunTime / 0.25f)") != std::string::npos &&
-              r.find("st.hit = ai->damageFlash / 0.25f") != std::string::npos,
-          "рендер тварей передаёт позе сон хозяина зала, оглушение и попадание");
+              r.find("st.hit = ai->damageFlash / mobs::HIT_FLASH_S") != std::string::npos &&
+              r.find("se->flashFromSource && se->lastAttacker != 0") != std::string::npos,
+          "рендер тварей передаёт позе сон хозяина зала, оглушение и попадание — от ударившего");
+    // Направление — только у удара с источником: ожог лавой его не задаёт.
+    {
+        ecs::Registry reg;
+        const ecs::Entity t = reg.create();
+        reg.add(t, ecs::Health{ 100.f, 100.f, 0.f, 0.f });
+        reg.add(t, combat::StatusEffects{});
+        const ecs::Entity src = reg.create();
+        combat::DamageInstance hitBy;
+        hitBy.amount = 1.f;
+        hitBy.sourceEntity = (u32)src;
+        combat::applyDamage(reg, t, hitBy);
+        const bool fromSrc = reg.get<combat::StatusEffects>(t)->flashFromSource;
+        reg.get<ecs::Health>(t)->invulnTime = 0.f;
+        combat::DamageInstance lava;
+        lava.amount = 1.f;
+        combat::applyDamage(reg, t, lava);
+        const bool fromLava = reg.get<combat::StatusEffects>(t)->flashFromSource;
+        check(fromSrc && !fromLava, "вспышка удара — от источника, ожога без источника — нет");
+    }
 }
 
 // ------------------------------------------------------------

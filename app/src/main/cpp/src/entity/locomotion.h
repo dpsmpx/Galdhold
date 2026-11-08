@@ -617,8 +617,10 @@ inline void statePose(const entity::Rig& rig, entity::Pose& pose, const AnimStat
         }
         if (rig.parts[i].parent < 0 && h > 0.f) {
             // Отшатнулся прочь от удара: спереди — назад, сбоку — вбок.
+            // Левая сторона модели — +X (orientation.h): удар слева
+            // (hitDir.x > 0) кренит вправо, верх уходит в −X.
             e.x -= 0.30f * h * st.hitDir.y;
-            e.z -= 0.25f * h * st.hitDir.x;
+            e.z += 0.25f * h * st.hitDir.x;
         }
     }
 }

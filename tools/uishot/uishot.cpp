@@ -1124,7 +1124,8 @@ int main(int argc, char** argv) {
             sys.askEnchant(o.select >= 0 ? o.select : 0);
         } else if (o.screen == ui::Screen::Inventory) {
             const u32 slot = o.select >= 0 ? (u32)o.select : 0u;
-            if (auto* inv = pl.inventory(); inv && !inv->at(slot).empty()) sys.askDrop(slot, inv->at(slot));
+            if (auto* inv = pl.inventory(); inv && slot < items::INV_MAIN_SLOTS && !inv->at(slot).empty())
+                sys.askDrop(slot, inv->at(slot));
         } else {
             sys.askQuit();
         }
