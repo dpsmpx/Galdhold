@@ -13,6 +13,7 @@ void testOreByBiomeAndDepth();
 void testTundraWaterFreezes();
 void testPlacesStandOnLand();
 void testVillagePlacesOnGround();
+void testWaterNoWallsIntoCaves();
 void testLandformHierarchy();
 void testRivers();
 void testGreedyMesh();
@@ -519,6 +520,7 @@ int main(int argc, char** argv) {
     RUN(testTundraWaterFreezes);
     RUN(testPlacesStandOnLand);
     RUN(testVillagePlacesOnGround);
+    RUN(testWaterNoWallsIntoCaves);
     RUN(testLandformHierarchy);
     RUN(testRivers);
     RUN(testGreedyMesh);

@@ -253,7 +253,11 @@ void applyRivers(Chunk& chunk, const FeatureContext& ctx,
 
     static thread_local hydro::ChunkView view;
     ctx.terrain->hydrology().chunkView(chunk.coord.x, chunk.coord.z, view);
-    if (view.empty()) return;
+    // Без рек — всё равно море: зал под сушей у берега.
+    if (view.empty()) {
+        sealCavesAtWater(chunk, ctx, groundOut);
+        return;
+    }
 
     const BiomeField& field = ctx.terrain->field();
 
@@ -368,25 +372,91 @@ void applyRivers(Chunk& chunk, const FeatureContext& ctx,
             wetOut[k] = 1;
         }
 
-    // Берег у пещеры. Пещеры выгрызены раньше рек, и ход, вышедший к
-    // руслу, оставлял у воды пустоту на её же уровне: стенка воды
-    // стояла над провалом. Заделываем такую пустоту землёй — только в
-    // своём чанке, и решение зависит только от его же вокселей.
+    sealCavesAtWater(chunk, ctx, groundOut);
+}
+
+namespace {
+
+/// Вода в колонке (wx, wz) на высоте y по правилам генерации — для
+/// колонки соседнего чанка, которой здесь нет в вокселях: море
+/// (applyLiquids — от поверхности до уровня моря) и русло или озеро
+/// гидросети (applyRivers — от дна до зеркала). Тот же точечный ответ
+/// получает генерация любого чанка: решение у шва — одно.
+struct WaterSpan {
+    i32 lo = 1, hi = 0;          ///< вода — в [lo, hi]; пусто, если hi < lo
+    bool sea = false;            ///< морская: над ней — уровень моря
+};
+WaterSpan waterSpanAt(const TerrainGenerator& terrain, i32 wx, i32 wz) {
+    WaterSpan w;
+    const TerrainGenerator::Column col = terrain.column(wx, wz);
+    if (col.lavaTop > 0) return w;
+    const i32 raw = col.surface;
+    const hydro::ColumnWater r = terrain.hydrology().column(wx, wz, raw);
+    constexpr i32 SEA = TerrainGenerator::SEA_LEVEL;
+    if (r.kind == hydro::ColumnWater::Channel || r.kind == hydro::ColumnWater::Lake) {
+        const i32 top = std::clamp(r.waterTop, 2, CHUNK_SIZE_Y - 3);
+        const i32 bed = std::clamp(r.surface, 1, top);
+        w.lo = bed;
+        w.hi = r.frozen ? top - 1 : top;
+        // Над руслом в низине — море, налитое раньше рек.
+        if (raw <= SEA && SEA > w.hi) { w.hi = SEA; w.sea = true; }
+        return w;
+    }
+    if (raw > SEA) return w;
+    // Море; подсыпанный рекой берег (Ground) закрывает его низ.
+    w.lo = r.kind == hydro::ColumnWater::Ground ? std::max(raw, r.surface) : raw;
+    w.hi = SEA;
+    w.sea = true;
+    return w;
+}
+
+} // namespace
+
+void sealCavesAtWater(Chunk& chunk, const FeatureContext& ctx, const i16* ground) {
+    // Вода не граничит сбоку с пустотой пещеры (аудит AA-готовности,
+    // WGEN-004). Пещеры выгрызены раньше воды: ход, вышедший к руслу,
+    // и зал под сушей у моря оставляли у воды пустоту — вода стояла
+    // вертикальной стенкой над провалом и не текла никогда. Такую
+    // пустоту — ниже земли своей колонки, рядом с водой на той же высоте,
+    // на любой высоте и через шов чанка — заделываем: у моря камнем, у
+    // реки землёй. Решает чанк, которому принадлежит пустота; воду соседа
+    // за швом он узнаёт точечным ответом генерации (waterSpanAt) — тем
+    // же, что видит соседний чанк. Пустота над землёй — не пещера: у
+    // водопада и порога вода и должна стоять уступом.
+    if (!ctx.terrain) return;
+    Chunk::Draft& vox = chunk.draft();
+    const i32 bx0 = chunk.coord.x * CHUNK_SIZE;
+    const i32 bz0 = chunk.coord.z * CHUNK_SIZE;
+    // Вода соседей за швом — сторона за стороной (точечный ответ
+    // гидросети держит вид одного чанка), колонка у каждой клетки края.
+    WaterSpan edge[4][CHUNK_SIZE];
+    for (i32 i = 0; i < CHUNK_SIZE; ++i) edge[0][i] = waterSpanAt(*ctx.terrain, bx0 + CHUNK_SIZE, bz0 + i);  // +x
+    for (i32 i = 0; i < CHUNK_SIZE; ++i) edge[1][i] = waterSpanAt(*ctx.terrain, bx0 - 1, bz0 + i);           // −x
+    for (i32 i = 0; i < CHUNK_SIZE; ++i) edge[2][i] = waterSpanAt(*ctx.terrain, bx0 + i, bz0 + CHUNK_SIZE);  // +z
+    for (i32 i = 0; i < CHUNK_SIZE; ++i) edge[3][i] = waterSpanAt(*ctx.terrain, bx0 + i, bz0 - 1);           // −z
+    static const i32 DX[4] = { 1, -1, 0, 0 }, DZ[4] = { 0, 0, 1, -1 };
     for (i32 lx = 0; lx < CHUNK_SIZE; ++lx)
         for (i32 lz = 0; lz < CHUNK_SIZE; ++lz) {
-            const usize k = (usize)lx * CHUNK_SIZE + lz;
-            if (!wetOut[k] || chunk.waterFlowY[k] == 0) continue;
-            const i32 top = (i32)chunk.waterFlowY[k] - 1;
-            if (top < 2 || top >= CHUNK_SIZE_Y - 1) continue;
-            if (vox[chunkIndex(lx, top, lz)] != WATER) continue;
-            static const i32 DX[4] = { 1, -1, 0, 0 }, DZ[4] = { 0, 0, 1, -1 };
-            for (i32 d = 0; d < 4; ++d) {
-                const i32 nx = lx + DX[d], nz = lz + DZ[d];
-                if ((u32)nx >= (u32)CHUNK_SIZE || (u32)nz >= (u32)CHUNK_SIZE) continue;
-                if (vox[chunkIndex(nx, top, nz)] != AIR) continue;
-                const u16 below = vox[chunkIndex(nx, top - 1, nz)];
-                if (below == AIR || below == WATER) continue;
-                vox[chunkIndex(nx, top, nz)] = DIRT;
+            const i32 g = std::min<i32>(ground[(usize)lx * CHUNK_SIZE + lz], CHUNK_SIZE_Y - 1);
+            for (i32 y = 1; y < g; ++y) {
+                u16& here = vox[chunkIndex(lx, y, lz)];
+                if (here != AIR) continue;
+                for (i32 d = 0; d < 4; ++d) {
+                    const i32 nx = lx + DX[d], nz = lz + DZ[d];
+                    bool water = false, sea = false;
+                    if ((u32)nx < (u32)CHUNK_SIZE && (u32)nz < (u32)CHUNK_SIZE) {
+                        water = vox[chunkIndex(nx, y, nz)] == WATER;
+                        sea = water && y <= TerrainGenerator::SEA_LEVEL &&
+                              ctx.columnAt(nx, nz, bx0 + nx, bz0 + nz).surface <= TerrainGenerator::SEA_LEVEL;
+                    } else {
+                        const WaterSpan& w = edge[d][d < 2 ? lz : lx];
+                        water = y >= w.lo && y <= w.hi;
+                        sea = water && w.sea;
+                    }
+                    if (!water) continue;
+                    here = sea ? STONE : DIRT;
+                    break;
+                }
             }
         }
 }

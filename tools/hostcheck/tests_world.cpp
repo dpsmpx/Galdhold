@@ -10193,6 +10193,72 @@ void testVillagePlacesOnGround() {
 }
 
 // ------------------------------------------------------------
+// Вода не стоит стенкой в пещеру (аудит AA-готовности, WGEN-004).
+// Пещеры выгрызены раньше воды: зал под сушей у моря и ход, вышедший к
+// руслу, оставляли рядом с водой пустоту — вода стояла вертикальной
+// стенкой и не текла никогда. Прежняя проверка смотрела только уровень
+// зеркала, пустоту над твёрдым и свой чанк — ровно то, что чинила
+// заделка. Здесь — каждая клетка воды у берегов и рек, на всех высотах
+// и через шов чанка: сбоку от неё нет пустоты ниже земли соседа.
+// ------------------------------------------------------------
+void testWaterNoWallsIntoCaves() {
+    group("вода не стоит стенкой в пещеру: у моря и у рек, на всех высотах и через шов (WGEN-004)");
+    world::blocks();
+    constexpr i32 SEA = world::TerrainGenerator::SEA_LEVEL;
+    u32 coastChunks = 0, riverChunks = 0, faces = 0, walls = 0;
+    char first[160] = "";
+    for (const u64 seed : { 0xC0FFEEull, 0x5EED1ull, 0x71A6Eull }) {
+        world::TerrainGenerator gen(seed);
+        slicecheck::Voxels v{ gen, seed, {}, {} };
+        u32 coast = 0, river = 0;
+        for (i32 r = 0; r <= 48 && (coast < 16 || river < 16); ++r)
+            for (i32 cz = -r; cz <= r && (coast < 16 || river < 16); ++cz)
+                for (i32 cx = -r; cx <= r && (coast < 16 || river < 16); ++cx) {
+                    if (std::max(std::abs(cx), std::abs(cz)) != r || ((cx + cz) & 3) != 0) continue;
+                    // Чанк у берега моря или у реки — по колонкам в узлах
+                    // через 8 блоков.
+                    bool land = false, sea = false, wet = false;
+                    for (i32 a = 0; a < 32; a += 8)
+                        for (i32 b = 0; b < 32; b += 8) {
+                            const i32 x = cx * 32 + a, z = cz * 32 + b;
+                            const i32 s = gen.reliefHeight(x, z);
+                            (s <= SEA ? sea : land) = true;
+                            if (s > SEA && gen.hydrology().column(x, z, s).waterTop >= 0) wet = true;
+                        }
+                    const bool isCoast = land && sea && coast < 16;
+                    const bool isRiver = !isCoast && wet && river < 16;
+                    if (!isCoast && !isRiver) continue;
+                    (isCoast ? coast : river) += 1;
+                    v.at(cx * 32, 1, cz * 32);   // чанк построен
+                    const world::Chunk& ch = *v.chunks[{ cx, cz }];
+                    for (i32 x = 0; x < 32; ++x)
+                        for (i32 z = 0; z < 32; ++z) {
+                            const i32 wx = cx * 32 + x, wz = cz * 32 + z;
+                            for (i32 y = 2; y < world::CHUNK_SIZE_Y - 2; ++y) {
+                                if (ch.at(x, y, z) != world::WATER) continue;
+                                static const i32 D[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+                                for (const auto& d : D) {
+                                    const i32 nx = wx + d[0], nz = wz + d[1];
+                                    if (v.at(nx, y, nz) != world::AIR) continue;
+                                    ++faces;
+                                    if (y >= gen.groundHeight(nx, nz)) continue;   // над землёй — уступ, не пещера
+                                    if (walls++ == 0)
+                                        std::snprintf(first, sizeof(first), " — первая: (%d, %d, %d) у (%d, %d), зерно %llx",
+                                                      wx, y, wz, nx, nz, (unsigned long long)seed);
+                                }
+                            }
+                        }
+                }
+        coastChunks += coast;
+        riverChunks += river;
+    }
+    char m[320];
+    std::snprintf(m, sizeof(m), "чанков у моря %u, у рек %u: граней воды у пустоты %u, из них в пещеру %u%s",
+                  coastChunks, riverChunks, faces, walls, first);
+    check(coastChunks >= 24 && riverChunks >= 24 && walls == 0, m);
+}
+
+// ------------------------------------------------------------
 // Лёд в тундре (решение автора 22 октября 2026; аудит связности, §4):
 // реки и озёра тундры сверху замерзают — по полю таблицы биомов
 // (BiomeDef::waterTop), а не по имени биома в гидросети; у прочих
