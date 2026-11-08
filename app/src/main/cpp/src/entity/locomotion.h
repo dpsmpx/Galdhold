@@ -233,6 +233,18 @@ struct AnimState {
     /// она не достала бы.
     glm::vec3 holdAt{ 0.f };
     f32 death     = 0.f;   ///< секунды с момента смерти, 0 — жив
+    /// Состояния, по которым игрок решает (аудит AA-готовности,
+    /// ART-006). Сон, 0..1: корпус осел, голова опущена, дыхание глубже
+    /// и медленнее — спящего хозяина зала отличают от стерегущего.
+    f32 sleep     = 0.f;
+    /// Оглушение, 0..1: руки повисли, корпус качается, голова клонится —
+    /// окно для удара видно.
+    f32 stun      = 0.f;
+    /// Попадание, 0..1 (убывает): отшатывание корня от удара. hitDir —
+    /// откуда пришёл удар, в осях модели (x вбок, y — вперёд по +Z):
+    /// удар спереди откидывает назад, сбоку — кренит прочь.
+    f32 hit       = 0.f;
+    glm::vec2 hitDir{ 0.f };
     f32 air       = 0.f;   ///< доля воздушной позы, 0..1
     f32 land      = 0.f;   ///< доля посадочной позы, 0..1
     f32 rise      = 0.f;   ///< -1 падает, +1 взлетает; форма воздушной позы
@@ -575,6 +587,42 @@ inline f32 deathFall(f32 death) {
     return t * t;
 }
 
+/// Сон, оглушение и попадание (ART-006) — поверх удара и защиты: спящий и
+/// оглушённый не бьют, а отшатнуться можно и в замахе.
+inline void statePose(const entity::Rig& rig, entity::Pose& pose, const AnimState& st) {
+    const f32 s = st.sleep < 0.f ? 0.f : (st.sleep > 1.f ? 1.f : st.sleep);
+    const f32 z = st.stun < 0.f ? 0.f : (st.stun > 1.f ? 1.f : st.stun);
+    const f32 h = st.hit < 0.f ? 0.f : (st.hit > 1.f ? 1.f : st.hit);
+    if (s <= 0.f && z <= 0.f && h <= 0.f) return;
+    // Сон дышит глубже и медленнее покоя; оглушённого водит из стороны
+    // в сторону.
+    const f32 deep = std::sin(st.time * 1.0f);
+    const f32 sway = std::sin(st.time * 3.2f);
+    const f32 limp = 1.f - std::max(s, z);
+    for (u8 i = 0; i < rig.count && i < entity::MAX_PARTS; ++i) {
+        const entity::PartRole r = rig.parts[i].role;
+        glm::vec3& e = pose.euler[i];
+        if (r == entity::PartRole::Torso) {
+            e.x += (0.30f + deep * 0.035f) * s + 0.12f * z;
+            e.z += sway * 0.16f * z;
+        } else if (r == entity::PartRole::Head) {
+            e.x += 0.55f * s + 0.25f * z;
+            e.z -= std::sin(st.time * 3.2f + 0.6f) * 0.12f * z;
+        } else if (isArm(r)) {
+            // Руки повисли: всё, что поза держала поднятым, — к покою.
+            const glm::vec3 rest = rig.rest.euler[i];
+            e = rest + (e - rest) * limp;
+        } else if (r == entity::PartRole::Tail) {
+            e.x -= 0.35f * std::max(s, z);
+        }
+        if (rig.parts[i].parent < 0 && h > 0.f) {
+            // Отшатнулся прочь от удара: спереди — назад, сбоку — вбок.
+            e.x -= 0.30f * h * st.hitDir.y;
+            e.z -= 0.25f * h * st.hitDir.x;
+        }
+    }
+}
+
 /// Поза сущности: покой смешивается с шагом по нормированной скорости.
 ///
 /// Смешивание, а не переключение: иначе при трогании поза прыгает.
@@ -655,6 +703,7 @@ inline void poseFor(const entity::Rig& rig, entity::Pose& pose,
     attackPose(rig, pose, st.attack * (1.f - std::min(1.f, st.guard)),
                st.attackShape);
     guardPose(rig, pose, st.guard);
+    statePose(rig, pose, st);
     if (st.death > 0.f) {
         // Заваливается набок и лежит (аудит AA-готовности, ART-003):
         // крен растёт от нуля до DEATH_LIE_ROLL за DEATH_FALL_S и

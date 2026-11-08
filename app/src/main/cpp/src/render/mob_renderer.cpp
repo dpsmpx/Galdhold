@@ -4,6 +4,7 @@
  */
 #include "mob_renderer.h"
 #include "../combat/guard.h"
+#include "../combat/components.h"
 #include "../mobs/mob_def.h"
 #include "../mobs/mob_ai.h"
 #include "../ecs/components.h"
@@ -115,6 +116,29 @@ void MobRenderer::rebuild(ecs::Registry& reg, f32 timeSec, f32 alpha) {
             st.attackShape = anim::AttackShape::Cast;
         }
         st.death     = dying ? ai->deathTimer : 0.f;
+        // Состояния, по которым игрок решает (ART-006): спит ли хозяин
+        // зала, оглушена ли тварь, откуда пришёл удар.
+        if (!dying) {
+            const auto* bf = reg.get<mobs::BossFight>(e);
+            st.sleep = bf && bf->asleep ? 1.f : 0.f;
+            const auto* se = reg.get<combat::StatusEffects>(e);
+            if (se && se->stunTime > 0.f) st.stun = std::min(1.f, se->stunTime / 0.25f);
+            if (ai->damageFlash > 0.f) {
+                st.hit = ai->damageFlash / 0.25f;
+                // Откуда — от последнего ударившего, в осях модели: та
+                // смотрит в +Z, повёрнута на yaw.
+                if (se && se->lastAttacker != 0) {
+                    if (const auto* atf = reg.get<ecs::Transform>(reg.fromId(se->lastAttacker))) {
+                        const glm::vec2 d{ atf->position.x - at.x, atf->position.z - at.z };
+                        const f32 len = std::sqrt(d.x * d.x + d.y * d.y);
+                        if (len > 1e-3f) {
+                            const f32 c = std::cos(yaw), s = std::sin(yaw);
+                            st.hitDir = { (d.x * c - d.y * s) / len, (d.x * s + d.y * c) / len };
+                        }
+                    }
+                }
+            }
+        }
 
         entity::Pose pose;
         anim::poseFor(rig, pose, st);
