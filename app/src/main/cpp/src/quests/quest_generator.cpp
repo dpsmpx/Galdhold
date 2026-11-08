@@ -486,14 +486,19 @@ bool causeTaken(ecs::Registry& reg, const settlement::Settlement& v, QuestCause 
 /// Свежее событие беды `type`, на которое не ответили и о котором нет
 /// поручения; nullptr — такого нет. Свежее — то, что считает угрозой
 /// situationOf: не старше SITUATION_RECENT_DAYS и не до освобождения.
+/// Беда, которую устроил сам участник `owner` (источник события — он),
+/// ему же поручением не становится: убийцу жителя не просят защитить
+/// работника, грабителя каравана — очистить дорогу (аудит
+/// AA-готовности, INTEG-011). Угрозой она остаётся.
 const settlement::Event* openTrouble(ecs::Registry& reg, const settlement::Settlement& v,
-                                     settlement::EventType type, QuestCause c) {
+                                     settlement::EventType type, QuestCause c, u64 owner) {
     const u64 today = settlement::dayOf(v.simulatedTo);
     const u64 since = today > settlement::SITUATION_RECENT_DAYS
                     ? today - settlement::SITUATION_RECENT_DAYS : 0;
     const settlement::Event* best = nullptr;
     for (const settlement::Event& e : v.journal) {
         if (e.type != type || e.day < since || (v.freed != 0 && e.day < v.freed)) continue;
+        if (owner != 0 && e.source == owner) continue;
         if (settlement::answered(v, e.id) || causeTaken(reg, v, c, e.id)) continue;
         // Свежее; при равных сутках — больший номер: ответ один при любом
         // порядке журнала.
@@ -521,7 +526,7 @@ bool threatErrand(ecs::Registry& reg, world::ChunkManager& world, const QuestGen
         case settlement::Threat::Violence: {
             if (!o.allowDefend) return false;
             const settlement::Event* ev =
-                openTrouble(reg, v, settlement::EventType::ResidentKilled, QuestCause::Violence);
+                openTrouble(reg, v, settlement::EventType::ResidentKilled, QuestCause::Violence, o.ownerId);
             Errand e;
             if (!ev || !pickGuardedWorker(v, o.giverKey, decide(key, 0xCA1), e)) return false;
             const u16 mob = pickDefendMob(world, e.at, decide(key, 0xCA2));
@@ -539,7 +544,7 @@ bool threatErrand(ecs::Registry& reg, world::ChunkManager& world, const QuestGen
         case settlement::Threat::Roads: {
             if (!o.allowKill) return false;
             const settlement::Event* ev =
-                openTrouble(reg, v, settlement::EventType::CaravanLost, QuestCause::Roads);
+                openTrouble(reg, v, settlement::EventType::CaravanLost, QuestCause::Roads, o.ownerId);
             if (!ev) return false;
             // Середина дороги к соседу, куда шёл караван (target).
             const world::VillageSite a = world::villageAt(v.sx, v.sz, world.seed(), &gen);

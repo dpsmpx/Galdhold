@@ -241,6 +241,75 @@ void testCourierWalksTheRoad() {
               "и идёт к колодцу получателя");
     }
 
+    // ---- Идёт темпом записи, без разворота (SIM-005) ----
+    //
+    // Прежде он шёл своей скоростью, 3,2 блока в секунду, — впятеро
+    // быстрее записи, — доходил до соседа и ходил между колодцами
+    // туда-обратно, пока запись не привезёт груз в полночь.
+    {
+        std::vector<settlement::CaravanView> views;
+        auto recordAt = [&](glm::vec3& at) {
+            views.clear();
+            settlements.caravans(views);
+            for (const auto& v : views)
+                if (v.key == key) { at = v.position(); return true; }
+            return false;
+        };
+        const f32 pace = ai->travelSpeed;
+        const glm::vec3 b0 = ai->travelTarget;
+        f32 worst = 0.f;
+        bool turned = false, seen = true;
+        const f32 dt = 1.f / 30.f;
+        for (int i = 1; i <= 30 * 120; ++i) {
+            settlements.setTime(10.5 * DAY + (f64)i * dt);
+            npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, playerPos }), day, dt);
+            turned |= glm::distance(ai->travelTarget, b0) > 0.01f;
+            if (i % 30 == 0) {
+                glm::vec3 at;
+                seen = seen && recordAt(at);
+                if (seen) worst = std::max(worst, glm::distance(glm::vec2(at.x, at.z),
+                                                                glm::vec2(tf->position.x, tf->position.z)));
+            }
+        }
+        char m[200];
+        std::snprintf(m, sizeof(m), "темп записи %.2f блока/с (своя скорость %.1f); за 2 мин отстал от записи "
+                      "не больше чем на %.1f блока, разворота %s", (double)pace,
+                      (double)npc::npcRegistry().get(npc::NPC_COURIER).moveSpeed, (double)worst,
+                      turned ? "был" : "нет");
+        check(seen && pace > 0.f && pace < npc::npcRegistry().get(npc::NPC_COURIER).moveSpeed &&
+                  worst < 6.f && !turned, m);
+
+        // Постоял минуту — разговор, обход воды: запись ушла вперёд.
+        // Спавнер раз в секунду сверяет темп с отставанием, и он
+        // догоняет её за десятки секунд, а не к концу дороги
+        // (settlement::travelPace; проверяющий PR #231).
+        constexpr f64 STAND = 60.0;
+        const f64 t0 = 10.5 * DAY + 120.0 + STAND;
+        settlements.setTime(t0);
+        glm::vec3 at0;
+        const bool had = recordAt(at0);
+        const f32 lag0 = had ? glm::distance(glm::vec2(at0.x, at0.z), glm::vec2(tf->position.x, tf->position.z))
+                             : 0.f;
+        f32 lag = lag0;
+        for (int i = 1; i <= 30 * 40; ++i) {
+            settlements.setTime(t0 + (f64)i * dt);
+            npc::updateNpcs(world, reg, sim::one({ ecs::Entity{}, playerPos }), day, dt);
+            if (i % 8 == 0) spawner.update(world, reg, sim::one({ ecs::Entity{}, playerPos }), SEED, 8.f * dt);
+        }
+        // Спавнер мог завести новых — указатели на составные части
+        // берутся заново.
+        tf = reg.alive(driver) ? reg.get<ecs::Transform>(driver) : nullptr;
+        glm::vec3 at1;
+        if (tf && recordAt(at1))
+            lag = glm::distance(glm::vec2(at1.x, at1.z), glm::vec2(tf->position.x, tf->position.z));
+        // Отстал — на столько, сколько запись прошла за стоянку (темп
+        // записи — от длины дороги: у короткой он ниже).
+        const f32 behind = pace * (f32)STAND;
+        std::snprintf(m, sizeof(m), "постоял %.0f с при темпе %.2f — отстал на %.1f блока; через 40 с — на %.1f",
+                      STAND, (double)pace, (double)lag0, (double)lag);
+        check(had && tf && lag0 > 0.7f * behind && lag < std::max(1.5f, 0.2f * lag0), m);
+    }
+
     // ---- Убит — груз на землю, каравана больше нет ----
     if (auto* hp = reg.get<ecs::Health>(driver)) hp->current = 0.f;
     spawner.update(world, reg, sim::one({ ecs::Entity{}, playerPos }), SEED);
@@ -3225,7 +3294,7 @@ void testMigration() {
 
     // ---- 4. Путник в пути переживает сохранение; убитый в пути не дойдёт ----
     {
-        bool tested = false, same = true, killed = false;
+        bool tested = false, same = true, killed = false, dropped = false;
         for (const R& r : regions) {
             const auto v = regionOf(gen, r.rx, r.rz, SEED);
             usize i = 0;
@@ -3275,6 +3344,16 @@ void testMigration() {
             if (s2 && !s2->leaving.empty()) {
                 const u64 key = s2->leaving.front().who.key;
                 const settlement::SettlementId to = s2->leaving.front().to;
+                // Что уносил к соседу — на землю, как у жителя (SIM-004):
+                // в записи запаса больше нет, и пропасть ему некуда.
+                std::vector<settlement::Stock>& own = s2->leaving.front().who.own;
+                if (own.empty()) own.push_back({ items::ITEM_GOLD_COIN, 7 });
+                const std::vector<settlement::Stock> had = own;
+                const std::vector<settlement::Stock> fell = again.dropCarried(s2->id, key);
+                bool sameOwn = fell.size() == had.size();
+                for (usize k = 0; sameOwn && k < had.size(); ++k)
+                    sameOwn = fell[k].itemId == had[k].itemId && fell[k].count == had[k].count;
+                dropped = sameOwn && s2->leaving.front().who.own.empty();
                 const bool first = again.markDead(s2->id, key, 9);
                 const bool second = again.markDead(s2->id, key, 9);
                 again.setTime(t + 20.0 * DAY);
@@ -3288,6 +3367,7 @@ void testMigration() {
         }
         check(tested && same, "путник в пути — в сохранении: после загрузки регион живёт тем же");
         check(killed, "убитый в пути не дойдёт, и второй раз его не убить");
+        check(dropped, "убитый в пути роняет личный запас; у записи его больше нет");
     }
 
     // ---- 5. Уход и приход — ход жизни поселений: извне не применяются ----
@@ -4183,6 +4263,155 @@ void testVillagersGather() {
                       sat.plants.size(), (unsigned long long)rs.livedDays, s1.picked.size());
         check(!sat.plants.empty() && !rs.truncated && rs.livedDays < 400 && s1.picked.empty() &&
                   s2.picked.empty() && sameSettlement(one, step), m);
+    }
+}
+
+// ------------------------------------------------------------
+// Склад у ёмкости — с грузом в руках (аудит AA-готовности, SIM-003)
+// ------------------------------------------------------------
+//
+// Работа и сбор на глазах кладут сделанное в руки, а не на склад:
+// второй работник видел тот же склад и занимал то же место — трое
+// земледельцев при месте на 4 хлеба несли 12. Теперь место меряется
+// по занятому (Settlement::heldOf): склад плюс несомое. Итог суток —
+// тот же, что у деревни, где работу и сбор не видели.
+void testWorkAtCapacity() {
+    group("поселение: у ёмкости несомое занимает место — на глазах и вне один итог (SIM-003)");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    using settlement::Profession;
+    constexpr u64 SEED = 0x71A6E;
+    constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    const f64 MIDNIGHT = 4.0 * DAY + 1.0;
+    world::TerrainGenerator gen(SEED);
+    char m[220];
+
+    // ---- Работа: два и три земледельца, хлеба почти по ёмкость ----
+    const u16 BREAD = items::ITEM_BREAD;
+    constexpr u32 ROOM = 4;   // меньше, чем печёт один (6)
+    for (const u32 most : { 2u, 3u }) {
+        settlement::Settlements store;
+        store.setTime(3.0 * DAY + 0.45 * DAY);   // полдень четвёртых суток
+        settlement::Settlement* s = nullptr;
+        for (i32 sz = -8; sz <= 8 && !s; ++sz)
+            for (i32 sx = -8; sx <= 8 && !s; ++sx)
+                if (settlement::Settlement* t = store.at(gen, sx, sz, SEED);
+                    t && t->count(Profession::Farmer) == most) s = t;
+        std::snprintf(m, sizeof(m), "деревня, где земледельцев %u, нашлась", most);
+        check(s != nullptr, m);
+        if (!s) continue;
+        const u32 cap = s->capacityOf(BREAD);
+        setStock(*s, BREAD, cap - ROOM);
+        setStock(*s, items::ITEM_APPLE, 0);
+        // Мяса больше любого запаса: хлеб не едят, и порядок суток (еда
+        // раньше работы) в счёт не идёт.
+        setStock(*s, items::ITEM_MEAT_RAW, cap + 500);
+        const settlement::Settlement twin = *s;   // та же деревня без видимой работы
+
+        std::vector<u64> keys;
+        for (const auto& r : s->residents)
+            if (r.alive && r.job == Profession::Farmer) keys.push_back(r.key);
+        u32 worked = 0;
+        for (u64 k : keys) worked += store.pickUp(s->id, k) ? 1u : 0u;
+        u32 carried = 0;
+        for (u64 k : keys)
+            for (const auto& c : s->resident(k)->carrying) carried += c.itemId == BREAD ? c.count : 0u;
+        std::snprintf(m, sizeof(m), "земледельцев %u ушли на поле — в руках %u хлеба при месте на %u", most,
+                      carried, ROOM);
+        check(worked == most && carried == ROOM && s->heldOf(BREAD) == cap && s->stockOf(BREAD) == cap - ROOM,
+              m);
+        for (u64 k : keys) store.deliver(s->id, k);
+        check(s->stockOf(BREAD) == cap, "после сдачи — по ёмкость, не выше");
+        settlement::Settlement copy = twin;
+        settlement::advance(*s, MIDNIGHT);
+        settlement::advance(copy, MIDNIGHT);
+        // Хлеб и поле, а не весь склад: яблоки, сданные днём, знахарь
+        // пускает в настой в ту же полночь, а у двойника они печены после
+        // него — это порядок суток (SIM-003, б; решение автора), а не
+        // ёмкость.
+        const settlement::Site* fa = s->siteOf(settlement::SiteKind::Field);
+        const settlement::Site* fb = copy.siteOf(settlement::SiteKind::Field);
+        check(s->stockOf(BREAD) == copy.stockOf(BREAD) && fa && fb && fa->amount == fb->amount,
+              "к утру хлеб и поле те же, что у деревни, где работу не видели");
+    }
+
+    // ---- Сбор: место ровно под одно растение ----
+    {
+        const f64 MORNING = (3.0 + 0.5 * ((f64)world::DayCycle::DAWN + (f64)settlement::WORK_FROM)) * DAY;
+        settlement::Settlements store;
+        store.setTime(MORNING);
+        settlement::Settlement* s = gatherVillage(store, gen, SEED);
+        check(s != nullptr, "деревня со сборщиками нашлась");
+        if (!s) return;
+        clearGathered(*s);
+        FakeGather fake = fakeAround(*s);
+        const FakeGather fresh = fake;
+        store.setGatherWorld(&fake);
+
+        std::vector<u64> pickers;
+        glm::vec3 well{ 0.f };
+        u64 gday = 0;
+        for (const auto& r : s->residents)
+            if (r.alive && store.gatherOrder(s->id, r.key, well, gday)) pickers.push_back(r.key);
+        settlement::GatherPlant first;
+        check(pickers.size() >= 2 && store.gatherTarget(s->id, first), "сборщиков двое и больше, цель есть");
+        if (pickers.size() < 2) return;
+        u16 item = 0;
+        u32 count = 0;
+        settlement::gatherYield(first.kind, first.variant, item, count);
+        const u32 cap = s->capacityOf(item);
+        setStock(*s, item, cap - count);
+        // Такое же растение — того же плода: ему места уже не будет.
+        const settlement::GatherPlant* same = nullptr;
+        for (const auto& p : fake.plants) {
+            u16 i2 = 0;
+            u32 c2 = 0;
+            if (!same && p.cell != first.cell && settlement::gatherYield(p.kind, p.variant, i2, c2) && i2 == item)
+                same = &p;
+        }
+        const settlement::Settlement twin = *s;   // та же деревня, где сбора не видели
+
+        check(same && store.gatherPick(s->id, pickers[0], first) && s->heldOf(item) == cap,
+              "первый сборщик сорвал — место занято тем, что у него в руках");
+        settlement::GatherPlant next;
+        bool other = true;
+        if (store.gatherTarget(s->id, next)) {
+            u16 i3 = 0;
+            u32 c3 = 0;
+            settlement::gatherYield(next.kind, next.variant, i3, c3);
+            other = i3 != item;
+        }
+        check(same && other && store.gatherLeft(s->id) > 0 && !store.gatherPick(s->id, pickers[1], *same),
+              "второму — цель другого плода, а то же растение склад не примет");
+
+        // Остальное — по очереди сборщиков, пока норма и место есть.
+        for (u32 i = 0; i < 64 && store.gatherLeft(s->id) > 0 && store.gatherTarget(s->id, next); ++i)
+            store.gatherPick(s->id, pickers[i % pickers.size()], next);
+        bool fits = true;
+        for (const auto& p : fake.plants) {
+            u16 i4 = 0;
+            u32 c4 = 0;
+            if (settlement::gatherYield(p.kind, p.variant, i4, c4))
+                fits = fits && s->heldOf(i4) <= std::max(s->capacityOf(i4), twin.stockOf(i4));
+        }
+        check(fits, "несомое и лежащее вместе — не выше ёмкости");
+        for (u64 k : pickers) store.deliver(s->id, k);
+        settlement::advance(*s, MIDNIGHT, &fake);
+        settlement::Settlement b = twin;
+        FakeGather fb = fresh;
+        settlement::advance(b, MIDNIGHT, &fb);
+        bool sameSet = fake.picked.size() == fb.picked.size();
+        for (const auto& p : fb.picked) {
+            bool in = false;
+            for (const auto& q : fake.picked) in = in || samePlant(p, q);
+            sameSet = sameSet && in;
+        }
+        std::snprintf(m, sizeof(m), "сорвано на глазах и в полночь %zu, без видимого сбора — %zu",
+                      fake.picked.size(), fb.picked.size());
+        check(sameSet && sameSettlement(*s, b), m);
     }
 }
 
@@ -6910,6 +7139,57 @@ void testQuestsFromCircumstances() {
         turnIn(q);
         check(settlement::answered(*live, ev.id) && situation().threat != settlement::Threat::Roads,
               "сдано — дорогу очистили, угрозы дорог нет");
+    }
+
+    // ---- 5б. Беду устроил сам участник — ему о ней не поручают ----
+    //
+    // INTEG-011: убийцу жителя не просят защитить работника, грабителя
+    // каравана — очистить дорогу. Угроза остаётся, и другому участнику
+    // поручение о ней дают.
+    {
+        u64 who = 0;
+        for (const settlement::Resident& r : live->residents)
+            if (r.alive && r.job != settlement::Profession::Elder) who = r.key;
+        const u64 today = settlement::dayOf(live->simulatedTo);
+        settlement::Event kill;
+        kill.type   = settlement::EventType::ResidentKilled;
+        kill.day    = today;
+        kill.where  = live->id;
+        kill.source = owner;
+        kill.target = who;
+        kill.id     = settlement::eventId(SEED, live->id, kill.type, kill.day, kill.target);
+        // Номер — свой: пропавший сегодня караван к тому же соседу уже
+        // отвечен (раздел 5), а номер по схеме record — от типа, суток и
+        // соседа, и был бы тем же (а сутки «вчера» в начале мира — те же
+        // нулевые).
+        settlement::Event road;
+        road.type   = settlement::EventType::CaravanLost;
+        road.day    = today;
+        road.where  = live->id;
+        road.source = owner;
+        road.target = settlement::settlementId(nextCell.x, nextCell.y);
+        road.id     = settlement::eventId(SEED, live->id, road.type, road.day, road.target) + 1;
+        for (const settlement::Event& ev : { kill, road }) {
+            const usize mark = live->journal.size();
+            live->journal.push_back(ev);
+            const settlement::Threat threat = situation().threat;
+            u32 mine = 0, theirs = 0;
+            quests::Quest x;
+            for (u64 seed = 1; seed <= 40; ++seed) {
+                mine += caused(seed, x) && x.causeKey == ev.id ? 1u : 0u;
+                quests::QuestGenOptions o = opts(seed);
+                o.ownerId = owner + 1;
+                x = quests::Quest{};
+                theirs += quests::causeErrand(reg, wd, o, x) && x.causeKey == ev.id ? 1u : 0u;
+            }
+            std::snprintf(m, sizeof(m), "%s от участника: угроза — %s; ему поручений о ней %u, другому — %u из 40",
+                          ev.type == settlement::EventType::ResidentKilled ? "убит житель" : "пропал караван",
+                          settlement::threatName(threat), mine, theirs);
+            const settlement::Threat want = ev.type == settlement::EventType::ResidentKilled
+                                          ? settlement::Threat::Violence : settlement::Threat::Roads;
+            check(threat == want && mine == 0 && theirs > 0, m);
+            live->journal.resize(mark);
+        }
     }
 
     // ---- 6. Причина переживает сохранение ----

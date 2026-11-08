@@ -4673,6 +4673,19 @@ struct Engine final : platform::App {
             // Ждать, пока подгрузка не встанет, но не дольше предела.
             usize chunks = 0;
             if (session_ && session_->world) {
+                // Кольцо гистерезиса (UNLOAD_MARGIN) держит чанки прежних,
+                // более дальних шагов, и сколько их, решает путь к точке
+                // замера: в замерах одного шага было 149, 209 и 253 чанка, и
+                // куча скакала с ними на десятки мегабайт (полный прогон
+                // PR #228). Замер — по кругу подгрузки без кольца: в каждом
+                // проходе те же чанки, и рост кучи — не их число.
+                if (sweepFrames_ == cfg::SettingsSweep::HOLD_FRAMES) {
+                    auto ring = session_->world->collectUnloadCandidates(participantCenters_,
+                                                                         session_->world->streamRadius());
+                    if (render)
+                        for (const auto& c : ring) render->forgetChunk(c);
+                    session_->world->removeChunks(ring);
+                }
                 chunks = session_->world->loadedChunks();
                 const bool calm = session_->world->pendingJobs() == 0 && chunks == sweepChunks_;
                 sweepChunks_ = chunks;

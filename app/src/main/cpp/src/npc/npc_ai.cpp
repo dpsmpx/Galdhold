@@ -1210,11 +1210,11 @@ void updateNpcs(world::ChunkManager& world,
         }
 
         case NpcAI::Travel: {
-            // Посыльный идёт к цели и, дойдя, меняет её местами с
-            // домом: одного поля хватает на маршрут туда и обратно.
-            // Переселенцу (шаг 4.7) возвращаться некуда — цель у него и
-            // есть дом, колодец соседа: дошёл — ждёт там, пока запись не
-            // поставит его в жители соседа.
+            // Караванщик и переселенец идут к колодцу соседа темпом своей
+            // записи (travelSpeed, SIM-005; спавнер сверяет его с
+            // отставанием) и, дойдя, ждут там: цель у них и есть дом —
+            // караван привезёт груз, переселенец станет жителем соседа в
+            // полночь по записи.
             // Сначала — изломы дороги: она обходит широкую воду.
             if (ai->roadNext < ai->road.size()) {
                 glm::vec3 b = ai->road[ai->roadNext] - pos;
@@ -1230,22 +1230,16 @@ void updateNpcs(world::ChunkManager& world,
             d.y = 0.f;
             const f32 len = glm::length(d);
             if (!atBend && len < 2.5f) {
-                if (ai->travelTarget == ai->homePos) {
-                    vel->linear.x = vel->linear.z = 0.f;
-                    ai->state = NpcAI::Idle;
-                    ai->stateTime = 0.f;
-                    break;
-                }
-                std::swap(ai->travelTarget, ai->homePos);
-                std::reverse(ai->road.begin(), ai->road.end());
-                ai->roadNext = 0;
-                ai->repathCooldown = 0.f;
+                vel->linear.x = vel->linear.z = 0.f;
+                ai->state = NpcAI::Idle;
                 ai->stateTime = 0.f;
                 break;
             }
             const glm::vec3 dir = steerTo(world, *ai, pos, aim, 2.5f);
-            vel->linear.x = dir.x * def.moveSpeed;
-            vel->linear.z = dir.z * def.moveSpeed;
+            const f32 speed = ai->travelSpeed > 0.f ? std::min(ai->travelSpeed, def.moveSpeed)
+                                                    : def.moveSpeed;
+            vel->linear.x = dir.x * speed;
+            vel->linear.z = dir.z * speed;
             break;
         }
 

@@ -30,6 +30,7 @@ STRICT_FP_BEGIN
 #include <thread>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <map>
 #include <memory>
 #include <set>
@@ -69,6 +70,13 @@ u32 Settlement::count(Profession p) const {
 u32 Settlement::stockOf(u16 itemId) const {
     for (const Stock& s : stock) if (s.itemId == itemId) return s.count;
     return 0;
+}
+
+u32 Settlement::heldOf(u16 itemId) const {
+    u32 n = stockOf(itemId);
+    for (const Resident& r : residents)
+        for (const Stock& c : r.carrying) if (c.itemId == itemId) n += c.count;
+    return n;
 }
 
 const Resident* Settlement::resident(u64 key) const {
@@ -630,8 +638,10 @@ u32 workWith(Settlement& s, Resident& r, const std::vector<Stock>& inputs,
              std::vector<Event>& events, std::vector<Stock>* into) {
     if (outputs.empty()) return 0;
 
+    // Место — по занятому (Settlement::heldOf): несомое другими
+    // работниками его уже заняло.
     bool room = false;
-    for (const Stock& o : outputs) room = room || s.stockOf(o.itemId) < s.capacityOf(o.itemId);
+    for (const Stock& o : outputs) room = room || s.heldOf(o.itemId) < s.capacityOf(o.itemId);
     if (!room) return 0;
     // Вход — сперва своё (3.2.8): принесённое мастеру по «доставь» идёт
     // в дело, а не лежит без толку; остальное — со склада.
@@ -650,7 +660,7 @@ u32 workWith(Settlement& s, Resident& r, const std::vector<Stock>& inputs,
     u32 avail = site ? site->amount : ~0u;
     u32 used = 0;
     for (const Stock& o : outputs) {
-        const u32 have = s.stockOf(o.itemId);
+        const u32 have = s.heldOf(o.itemId);
         const u32 cap  = s.capacityOf(o.itemId);
         const u32 n = std::min({ o.count, have < cap ? cap - have : 0u, avail - used });
         if (n == 0) continue;
@@ -681,11 +691,12 @@ u32 workWith(Settlement& s, Resident& r, const std::vector<Stock>& inputs,
 }
 
 /// Насколько складу нужен выход работы: наибольшая нужда (needPermille)
-/// по её выходам.
+/// по её выходам. Несомое домой уже сделано — нужда по занятому
+/// (Settlement::heldOf), как у полуночи, где оно уже на складе.
 u32 needOf(const Settlement& s, const std::vector<Stock>& outputs) {
     u32 need = 0;
     for (const Stock& o : outputs)
-        need = std::max(need, needPermille(s.stockOf(o.itemId), wantedOf(s, o.itemId)));
+        need = std::max(need, needPermille(s.heldOf(o.itemId), wantedOf(s, o.itemId)));
     return need;
 }
 
@@ -899,7 +910,9 @@ void gatherPicks(Settlement& s, u64 day, DayLog& log, GatherWorld* w) {
         u16 item = 0;
         u32 count = 0;
         if (!gatherYield(p->kind, p->variant, item, count)) continue;
-        // На полный склад не рвут: растение остаётся спелым.
+        // На полный склад не рвут: растение остаётся спелым. Груза в
+        // руках в полночь нет (liveDay сложил его на склад) — занятое и
+        // есть склад.
         const u32 have = s.stockOf(item), cap = s.capacityOf(item);
         if (have + count > cap) continue;
         if (!w->pick(*p, gatherRegrowUntil(s, day, *p, t))) continue;
@@ -2131,12 +2144,48 @@ const Settlement* Settlements::find(SettlementId id) const {
     return it != built_.end() ? &it->second : nullptr;
 }
 
+f32 roadLength(const std::vector<glm::vec3>& path) {
+    f32 total = 0.f;
+    for (usize i = 1; i < path.size(); ++i) total += glm::length(path[i] - path[i - 1]);
+    return total;
+}
+
+f32 roadLeft(const std::vector<glm::vec3>& path, const glm::vec3& at) {
+    if (path.empty()) return 0.f;
+    const glm::vec2 p{ at.x, at.z };
+    if (path.size() == 1) return glm::distance(p, glm::vec2(path[0].x, path[0].z));
+    f32 bestD = std::numeric_limits<f32>::max(), after = 0.f;
+    for (usize i = 1; i < path.size(); ++i) {
+        const glm::vec2 a{ path[i - 1].x, path[i - 1].z }, b{ path[i].x, path[i].z };
+        const glm::vec2 ab = b - a;
+        const f32 l2 = glm::dot(ab, ab);
+        const f32 u = l2 > 0.f ? std::clamp(glm::dot(p - a, ab) / l2, 0.f, 1.f) : 1.f;
+        const f32 d = glm::distance(p, a + ab * u);
+        if (d >= bestD) continue;
+        bestD = d;
+        // Остаток этого отрезка и все следующие — той же мерой, что
+        // roadLength.
+        after = (1.f - u) * glm::length(path[i] - path[i - 1]);
+        for (usize k = i + 1; k < path.size(); ++k) after += glm::length(path[k] - path[k - 1]);
+    }
+    return bestD + after;
+}
+
+f32 travelPace(const std::vector<glm::vec3>& path, f32 progress, f32 pace, const glm::vec3& at) {
+    constexpr f32 SLOWEST = 0.01f;
+    if (pace <= 0.f) return 0.f;
+    const f32 recordLeft = (1.f - std::clamp(progress, 0.f, 1.f)) * roadLength(path);
+    // Отставание (минус — ушёл вперёд) выбирается за TRAVEL_CATCH_UP_S:
+    // постоявший полминуты догоняет запись за десятки секунд, а не к
+    // концу дороги.
+    const f32 lag = roadLeft(path, at) - recordLeft;
+    return std::max(SLOWEST, pace + lag / TRAVEL_CATCH_UP_S);
+}
+
 glm::vec3 alongRoad(const std::vector<glm::vec3>& path, f32 progress) {
     if (path.empty()) return glm::vec3(0.f);
     if (path.size() == 1) return path.front();
-    f32 total = 0.f;
-    for (usize i = 1; i < path.size(); ++i) total += glm::length(path[i] - path[i - 1]);
-    f32 left = std::clamp(progress, 0.f, 1.f) * total;
+    f32 left = std::clamp(progress, 0.f, 1.f) * roadLength(path);
     for (usize i = 1; i < path.size(); ++i) {
         const f32 len = glm::length(path[i] - path[i - 1]);
         if (left <= len || i + 1 == path.size())
@@ -2149,9 +2198,7 @@ glm::vec3 alongRoad(const std::vector<glm::vec3>& path, f32 progress) {
 u32 roadBends(const std::vector<glm::vec3>& path, f32 progress, std::vector<glm::vec3>& bends) {
     bends.clear();
     if (path.size() < 3) return 0;
-    f32 total = 0.f;
-    for (usize i = 1; i < path.size(); ++i) total += glm::length(path[i] - path[i - 1]);
-    const f32 done = std::clamp(progress, 0.f, 1.f) * total;
+    const f32 done = std::clamp(progress, 0.f, 1.f) * roadLength(path);
     f32 at = 0.f;
     bool found = false;
     u32 next = 0;
@@ -2176,31 +2223,52 @@ std::vector<glm::vec3> roadPoints(const Settlement& s, SettlementId to, const gl
     return { a, b };
 }
 
-void Settlements::caravans(std::vector<CaravanView>& out) const {
+namespace {
+
+/// Караван на дороге — где он сейчас: вышел в полночь суток отправки,
+/// придёт в полночь суток прибытия; доля пути — по часам мира.
+bool caravanView(const std::map<SettlementId, Settlement>& built, SettlementId from,
+                 const Settlement& s, const Caravan& c, f64 now, CaravanView& v) {
+    auto to = built.find(c.to);
+    if (to == built.end()) return false;
     const f64 day = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    u32 days = 1;
+    for (const Link& l : s.links) if (l.to == c.to) days = l.days;
+    const f64 leaves = (f64)(c.arrives - std::min<u64>(c.arrives, days)) * day;
+    v.from = from;
+    v.to = c.to;
+    v.key = caravanKey(from, c.to, c.arrives);
+    v.a = glm::vec3(s.site.center) + glm::vec3(0.5f, 0.f, 0.5f);
+    v.b = glm::vec3(to->second.site.center) + glm::vec3(0.5f, 0.f, 0.5f);
+    v.path = roadPoints(s, c.to, v.a, v.b);
+    v.progress = (f32)std::clamp((now - leaves) / ((f64)days * day), 0.0, 1.0);
+    v.pace = (f32)(roadLength(v.path) / ((f64)days * day));
+    v.cargo = c.cargo;
+    return true;
+}
+
+} // namespace
+
+void Settlements::caravans(std::vector<CaravanView>& out) const {
     for (const auto& [id, s] : built_) {
         // Регион догоняет (ask): его караваны — дней или лет назад, и в
         // мир по ним вышел бы караванщик, давно дошедший; выйдут, когда
         // регион догонит время.
         if (!catching_.empty() && catching_.count(regionOf(id))) continue;
         for (const Caravan& c : s.outgoing) {
-            auto to = built_.find(c.to);
-            if (to == built_.end()) continue;
-            u32 days = 1;
-            for (const Link& l : s.links) if (l.to == c.to) days = l.days;
-            const f64 leaves = (f64)(c.arrives - std::min<u64>(c.arrives, days)) * day;
             CaravanView v;
-            v.from = id;
-            v.to = c.to;
-            v.key = caravanKey(id, c.to, c.arrives);
-            v.a = glm::vec3(s.site.center) + glm::vec3(0.5f, 0.f, 0.5f);
-            v.b = glm::vec3(to->second.site.center) + glm::vec3(0.5f, 0.f, 0.5f);
-            v.path = roadPoints(s, c.to, v.a, v.b);
-            v.progress = (f32)std::clamp((now_ - leaves) / ((f64)days * day), 0.0, 1.0);
-            v.cargo = c.cargo;
-            out.push_back(std::move(v));
+            if (caravanView(built_, id, s, c, now_, v)) out.push_back(std::move(v));
         }
     }
+}
+
+bool Settlements::caravan(SettlementId from, u64 key, CaravanView& out) const {
+    if (!catching_.empty() && catching_.count(regionOf(from))) return false;
+    auto it = built_.find(from);
+    if (it == built_.end()) return false;
+    for (const Caravan& c : it->second.outgoing)
+        if (caravanKey(from, c.to, c.arrives) == key) return caravanView(built_, from, it->second, c, now_, out);
+    return false;
 }
 
 bool Settlements::caravanOnRoad(SettlementId from, u64 key) const {
@@ -2231,6 +2299,7 @@ bool migrantView(const std::map<SettlementId, Settlement>& built, SettlementId f
     v.b = glm::vec3(to->second.site.center) + glm::vec3(0.5f, 0.f, 0.5f);
     v.path = roadPoints(s, m.to, v.a, v.b);
     v.progress = (f32)std::clamp((now - leaves) / ((f64)days * day), 0.0, 1.0);
+    v.pace = (f32)(roadLength(v.path) / ((f64)days * day));
     return true;
 }
 
@@ -2589,12 +2658,13 @@ bool Settlements::gatherTarget(SettlementId home, GatherPlant& out) const {
     const Settlement& s = it->second;
     std::vector<const GatherPlant*> queue;
     gatherQueue(s, *gather_, dayOf(now_) + 1, now_, queue);
-    // Первое, которое примет склад, — как у полуночи.
+    // Первое, которое примет склад, — как у полуночи; сорванное другими
+    // сборщиками и ещё несомое место уже заняло (Settlement::heldOf).
     for (const GatherPlant* p : queue) {
         u16 item = 0;
         u32 count = 0;
         if (!gatherYield(p->kind, p->variant, item, count)) continue;
-        if (s.stockOf(item) + count > s.capacityOf(item)) continue;
+        if (s.heldOf(item) + count > s.capacityOf(item)) continue;
         out = *p;
         return true;
     }
@@ -2631,6 +2701,9 @@ bool Settlements::gatherPick(SettlementId home, u64 residentKey, const GatherPla
     if (at == plants->end() || at->cell != p.cell || at->kind != p.kind || at->variant != p.variant ||
         !gather_->ripeAt(p, now_))
         return false;
+    // На полный склад не рвут, как и полночь: пока сборщик шёл, место
+    // могли занять другие — растение остаётся спелым.
+    if (s.heldOf(item) + count > s.capacityOf(item)) return false;
     const u64 day = dayOf(now_) + 1;
     if (!gather_->pick(p, gatherRegrowUntil(s, day, p, now_))) return false;
     addStock(r->carrying, item, count);
@@ -2647,15 +2720,24 @@ std::vector<Stock> Settlements::dropCarried(SettlementId home, u64 residentKey) 
     std::vector<Stock> out;
     auto it = built_.find(home);
     if (it == built_.end()) return out;
-    for (Resident& r : it->second.residents) {
-        if (r.key != residentKey) continue;
-        // Груз и личный запас (3.2.9) — одной кучей на землю.
+    // Груз и личный запас (3.2.9) — одной кучей на землю. Переселенец в
+    // пути уже не житель, а запись дороги (`leaving`): его запас — тоже
+    // на землю, а не в никуда (аудит AA-готовности, SIM-004).
+    auto drop = [&](Resident& r) {
         out.swap(r.carrying);
         for (const Stock& s : r.own) addStock(out, s.itemId, s.count);
         r.own.clear();
         if (!out.empty()) it->second.touched = true;
-        break;
+    };
+    if (Resident* r = it->second.resident(residentKey)) {
+        drop(*r);
+        return out;
     }
+    for (Migrant& m : it->second.leaving)
+        if (m.who.key == residentKey) {
+            drop(m.who);
+            break;
+        }
     return out;
 }
 

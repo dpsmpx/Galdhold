@@ -201,8 +201,10 @@ bool keeperSpot(const world::TerrainGenerator& terrain, const world::VillageSite
 /// не будет ни рисоваться, ни двигаться, ни получать урон. Отличия
 /// ровно два — состояние Travel и цель пути.
 /// Караванщик — сущность каравана в пути (шаг 4.5): ключ — ключ
-/// каравана, «дом» — поселение-отправитель. Идёт к колодцу получателя;
-/// груз — в записи каравана, а не на сущности.
+/// каравана, «дом» — поселение-отправитель. Идёт к колодцу получателя
+/// темпом записи и, дойдя, ждёт там, пока запись не привезёт груз в
+/// полночь (SIM-005: прежде шёл впятеро быстрее записи и ходил между
+/// колодцами туда-обратно); груз — в записи каравана, а не на сущности.
 ecs::Entity spawnCaravan(world::ChunkManager& world, ecs::Registry& reg,
                          const glm::vec3& at, const settlement::CaravanView& c)
 {
@@ -211,7 +213,8 @@ ecs::Entity spawnCaravan(world::ChunkManager& world, ecs::Registry& reg,
     if (auto* tag = reg.get<NpcTag>(e)) tag->home = c.from;
     if (auto* ai = reg.get<NpcAI>(e)) {
         ai->travelTarget = c.b;
-        ai->homePos      = c.a;
+        ai->homePos      = c.b;
+        ai->travelSpeed  = settlement::travelPace(c.path, c.progress, c.pace, at);
         ai->roadNext     = settlement::roadBends(c.path, c.progress, ai->road);
         ai->state        = NpcAI::Travel;
     }
@@ -231,6 +234,7 @@ ecs::Entity spawnMigrant(world::ChunkManager& world, ecs::Registry& reg,
     if (auto* ai = reg.get<NpcAI>(e)) {
         ai->travelTarget = m.b;
         ai->homePos      = m.b;
+        ai->travelSpeed  = settlement::travelPace(m.path, m.progress, m.pace, at);
         ai->roadNext     = settlement::roadBends(m.path, m.progress, ai->road);
         ai->state        = NpcAI::Travel;
     }
@@ -276,6 +280,10 @@ void NpcSpawner::update(world::ChunkManager& world,
     // запись поселения УЖЕ говорит, что он мёртв: так бывает, когда
     // она пришла из сохранения или житель умер от голода, пока
     // поселение догоняло своё время.
+    // Темп путников — по их отставанию от записи, раз в PACE_EVERY.
+    paceTimer_ += dt;
+    const bool repace = paceTimer_ >= PACE_EVERY;
+    if (repace) paceTimer_ = 0.f;
     {
         std::vector<ecs::Entity> loadedDead;
         auto& pool = reg.pool<NpcAI>();
@@ -308,7 +316,16 @@ void NpcSpawner::update(world::ChunkManager& world,
             }
             // Караван пришёл (или отнят): караванщику больше незачем идти.
             if (tag->id == NPC_COURIER) {
-                if (!settlements_.caravanOnRoad(tag->home, tag->persistKey)) loadedDead.push_back(e);
+                if (!settlements_.caravanOnRoad(tag->home, tag->persistKey)) {
+                    loadedDead.push_back(e);
+                    continue;
+                }
+                // Темп — по отставанию от записи (SIM-005): постоял,
+                // обходил воду, говорил с игроком — догоняет.
+                settlement::CaravanView c;
+                if (repace && ai->state == NpcAI::Travel && settlements_.caravan(tag->home, tag->persistKey, c))
+                    if (const auto* tf = reg.get<Transform>(e))
+                        ai->travelSpeed = settlement::travelPace(c.path, c.progress, c.pace, tf->position);
                 continue;
             }
             if (dying) {
@@ -347,12 +364,20 @@ void NpcSpawner::update(world::ChunkManager& world,
                     settlements_.migrant(tag->home, tag->persistKey, m)) {
                     ai->travelTarget = m.b;
                     ai->homePos      = m.b;
-                    // Он ещё в деревне — дорога для него с начала.
+                    // Он ещё в деревне — до дороги и вся дорога для него
+                    // впереди, а запись уже прошла долю progress:
+                    // догоняет её к полуночи прихода (SIM-005).
+                    if (const auto* tf = reg.get<Transform>(e))
+                        ai->travelSpeed = settlement::travelPace(m.path, m.progress, m.pace, tf->position);
                     ai->roadNext     = settlement::roadBends(m.path, 0.f, ai->road);
                     ai->state        = NpcAI::Travel;
                     ai->stateTime    = 0.f;
                     ai->path.clear();
                     ai->pathIndex = 0;
+                } else if (repace && ai->state == NpcAI::Travel &&
+                           settlements_.migrant(tag->home, tag->persistKey, m)) {
+                    if (const auto* tf = reg.get<Transform>(e))
+                        ai->travelSpeed = settlement::travelPace(m.path, m.progress, m.pace, tf->position);
                 }
                 continue;
             }
