@@ -8651,9 +8651,14 @@ void testInventoryTapDoesOneThing() {
     const std::string dbody = src.substr(dt, dend - dt);
 
     check(dbody.find("ScreenActionKind::UseItem") != NONE, "использовать — отдельной кнопкой");
-    check(dbody.find("ScreenActionKind::DropItem") != NONE, "выбросить — отдельной кнопкой");
-    // Выброс необратим.
-    check(dbody.find("askConfirm(") != NONE,
+    // Выбросить — своей кнопкой, через вопрос (askDrop, GAPUI-002).
+    const usize ad = src.find("void UiSystem::askDrop(");
+    const std::string abody = ad == NONE ? std::string() : src.substr(ad, src.find("\n}\n", ad) - ad);
+    check(dbody.find("askDrop(") != NONE && abody.find("ScreenActionKind::DropItem") != NONE,
+          "выбросить — отдельной кнопкой");
+    // Выброс необратим: вопрос раньше действия.
+    check(abody.find("askConfirm(") != NONE &&
+              abody.find("askConfirm(") < abody.find("ScreenActionKind::DropItem"),
           "выброс предмета требует подтверждения");
 }
 
@@ -9773,11 +9778,16 @@ void testCraftTradeEnchantShareOneLook() {
     if (en != NONE) {
         const usize end = src.find("\n}\n", en);
         const std::string body = src.substr(en, end - en);
-        check(body.find("askConfirm(") != NONE,
+        // Кнопка экрана — только вопрос (askEnchant, GAPUI-002); действие
+        // — в его «да».
+        const usize ae = src.find("void UiSystem::askEnchant(");
+        const std::string abody = ae == NONE ? std::string() : src.substr(ae, src.find("\n}\n", ae) - ae);
+        check(body.find("askEnchant(") != NONE && body.find("ScreenActionKind::Enchant") == NONE &&
+                  abody.find("askConfirm(") != NONE,
               "зачарование требует подтверждения: оно тратит предмет и меняет оружие");
         // И не выполняется помимо вопроса.
-        const usize ask = body.find("askConfirm(");
-        const usize act = body.find("ScreenActionKind::Enchant");
+        const usize ask = abody.find("askConfirm(");
+        const usize act = abody.find("ScreenActionKind::Enchant");
         check(ask != NONE && act != NONE && ask < act,
               "вопрос задаётся раньше действия");
         check(body.find("layout_.primaryAction") != NONE,
