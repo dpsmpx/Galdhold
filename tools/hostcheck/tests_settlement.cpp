@@ -279,11 +279,12 @@ void testCourierWalksTheRoad() {
         check(seen && pace > 0.f && pace < npc::npcRegistry().get(npc::NPC_COURIER).moveSpeed &&
                   worst < 6.f && !turned, m);
 
-        // Постоял полминуты — разговор, обход воды: запись ушла вперёд.
+        // Постоял минуту — разговор, обход воды: запись ушла вперёд.
         // Спавнер раз в секунду сверяет темп с отставанием, и он
         // догоняет её за десятки секунд, а не к концу дороги
         // (settlement::travelPace; проверяющий PR #231).
-        const f64 t0 = 10.5 * DAY + 120.0 + 30.0;
+        constexpr f64 STAND = 60.0;
+        const f64 t0 = 10.5 * DAY + 120.0 + STAND;
         settlements.setTime(t0);
         glm::vec3 at0;
         const bool had = recordAt(at0);
@@ -301,9 +302,12 @@ void testCourierWalksTheRoad() {
         glm::vec3 at1;
         if (tf && recordAt(at1))
             lag = glm::distance(glm::vec2(at1.x, at1.z), glm::vec2(tf->position.x, tf->position.z));
-        std::snprintf(m, sizeof(m), "постоял 30 с — отстал на %.1f блока; через 40 с — на %.1f", (double)lag0,
-                      (double)lag);
-        check(had && tf && lag0 > 12.f && lag < 6.f, m);
+        // Отстал — на столько, сколько запись прошла за стоянку (темп
+        // записи — от длины дороги: у короткой он ниже).
+        const f32 behind = pace * (f32)STAND;
+        std::snprintf(m, sizeof(m), "постоял %.0f с при темпе %.2f — отстал на %.1f блока; через 40 с — на %.1f",
+                      STAND, (double)pace, (double)lag0, (double)lag);
+        check(had && tf && lag0 > 0.7f * behind && lag < std::max(1.5f, 0.2f * lag0), m);
     }
 
     // ---- Убит — груз на землю, каравана больше нет ----
@@ -7154,15 +7158,17 @@ void testQuestsFromCircumstances() {
         kill.source = owner;
         kill.target = who;
         kill.id     = settlement::eventId(SEED, live->id, kill.type, kill.day, kill.target);
-        // Сутки — вчерашние: сегодняшний пропавший караван к тому же
-        // соседу уже отвечен (раздел 5), а номер события — от суток.
+        // Номер — свой: пропавший сегодня караван к тому же соседу уже
+        // отвечен (раздел 5), а номер по схеме record — от типа, суток и
+        // соседа, и был бы тем же (а сутки «вчера» в начале мира — те же
+        // нулевые).
         settlement::Event road;
         road.type   = settlement::EventType::CaravanLost;
-        road.day    = today > 0 ? today - 1 : today;
+        road.day    = today;
         road.where  = live->id;
         road.source = owner;
         road.target = settlement::settlementId(nextCell.x, nextCell.y);
-        road.id     = settlement::eventId(SEED, live->id, road.type, road.day, road.target);
+        road.id     = settlement::eventId(SEED, live->id, road.type, road.day, road.target) + 1;
         for (const settlement::Event& ev : { kill, road }) {
             const usize mark = live->journal.size();
             live->journal.push_back(ev);
