@@ -1308,6 +1308,9 @@ public:
     /// сумки, пока так. Ставит игра по отчёту такта.
     void setBagFull(bool full) { bagFull_ = full; }
     bool bagFull() const { return bagFull_; }
+private:
+    bool bagFull_ = false;
+public:
     const std::vector<PickupLine>& pickupFeed() const { return pickups_; }
     /// Где лента подобранного легла в последнем кадре (пусто — не
     /// рисовалась) и сколько строк в неё вошло.
@@ -2251,7 +2254,6 @@ private:
     UiContext  ui_;
     HudLayout  layout_;
     i32        screenW_ = 1080;
-    bool       bagFull_ = false;
     i32        screenH_ = 1920;
     i32        densityDpi_ = 0;      ///< 0 — система не сообщила
     SafeInsets safe_{};              ///< вырез камеры: setSafeInsets

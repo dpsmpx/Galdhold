@@ -133,6 +133,10 @@ struct Quote {
     u64         total     = 0;   ///< за всю сделку
 };
 
+/// Отношение фракции того, кто торгует, к игроку (SETL-001): по нему —
+/// цена покупки и продажи и строка наценки на прилавке (UXF-008).
+factions::ReputationTier tierOf(ecs::Registry& reg, ecs::Entity playerEntity, ecs::Entity traderEntity);
+
 /// Сколько дадут и дадут ли: покупка игроком у торговца.
 Quote quoteBuy(ecs::Registry& reg,
                ecs::Entity playerEntity,

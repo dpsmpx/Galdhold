@@ -1746,6 +1746,10 @@ void Player::noteDeath() {
         n.cause = C::Creature;
         n.who = entity::creatureName(*reg_, reg_->fromId(se->lastHitSource));
         if (n.who.empty()) n.cause = C::Unknown;
+    } else if (se && (se->poisonTime > 0.f || se->burnTime > 0.f)) {
+        // Добил яд или огонь, а бьющего уже нет (ожог и яд идут мимо
+        // applyDamage, последний удар — прошлый): вид урона по статусу.
+        n.cause = se->poisonTime > 0.f ? C::Poison : C::Fire;
     } else if (se) {
         switch (se->lastHitType) {
             case combat::DamageType::Fire:      n.cause = C::Fire; break;

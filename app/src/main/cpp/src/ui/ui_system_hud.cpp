@@ -716,10 +716,10 @@ std::string UiSystem::talkRefusalText(npc::TalkRefusal r, factions::ReputationTi
 
 void UiSystem::drawDeathLayer(const player::Player& player) {
     if (!player.dead) return;
-    // Проявляется за ANIM_TOAST_IN_S от смерти, а не вспыхивает: первый
-    // кадр — тот же мир, что был, с телом, которое падает.
+    // Проявляется за ANIM_TOAST_IN_S от смерти, а не вспыхивает, — но
+    // виден с первого кадра (приёмка UXF-002: без слоя — ни одного).
     const f32 since = player::DEATH_DELAY - player.deathTimer;
-    const f32 k = std::clamp(since / std::max(0.01f, theme::ANIM_TOAST_IN_S), 0.f, 1.f);
+    const f32 k = std::clamp(0.3f + since / std::max(0.01f, theme::ANIM_TOAST_IN_S), 0.f, 1.f);
     const u8 a = (u8)(255.f * k);
     const f32 sw = (f32)screenW_, sh = (f32)screenH_;
     // Затемнение — во весь экран, но не чёрное: мир идёт, и его видно.

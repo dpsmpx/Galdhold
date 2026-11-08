@@ -70,11 +70,12 @@
 "You will return to the well" = "Вернёшься к колодцу"
 "Back at the cairn where the path began" = "Снова у межи начала пути"
 # Полная сумка при добыче (UXF-009).
-"Bag full: %s lies nearby" = "Сумка полна: %s лежит рядом"
+"Bag full: %s lies nearby" = "Сумка полна — рядом: %s"
 # Отношение деревни там, где оно действует (UXF-008).
 "Won't talk: %s" = "Не станет говорить: %s"
 "Won't talk today: a villager here was struck by you" = "Сегодня не станет говорить: от тебя досталось жителю"
 "Relation: %s — prices %.0f%% higher" = "Отношение: %s — цены выше на %.0f%%"
+"Relation: %s — pays %.0f%% less" = "Отношение: %s — платит меньше на %.0f%%"
 # Что вещь даёт в деле — строки карточки и панели ремесла (UIC-005).
 "Damage %.0f per second" = "Урон %.0f в секунду"
 "Damage %.0f, %.1f hits per second" = "Урон %.0f, ударов в секунду %.1f"

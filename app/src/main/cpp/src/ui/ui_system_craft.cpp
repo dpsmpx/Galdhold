@@ -466,21 +466,29 @@ void UiSystem::drawTradeScreen(player::Player& player) {
     // без причины читалась как «дорогой торговец». Строкой над товаром,
     // когда цены из-за него выше.
     if (reg) {
-        const auto* tag = reg->get<npc::NpcTag>(reg->fromId(tradeCtx.traderEntity));
-        const auto* rep = reg->get<factions::Reputation>(player.entity());
-        const factions::FactionId f = tag ? npc::npcRegistry().get(tag->id).faction : factions::FactionId::None;
-        if (rep && f != factions::FactionId::None) {
-            const factions::ReputationTier tier = rep->tier(f);
-            const f32 mult = factions::modifiersFor(tier).priceMult;
-            if (mult > 1.001f) {
-                const std::string line = cfg::trf("Relation: %s — prices %.0f%% higher", factions::tierName(tier),
-                                                  (double)((mult - 1.f) * 100.f));
-                const f32 s = ui_.fitScale(line, listArea.w, theme::TEXT_LABEL);
-                ui_.text(line, listArea.x, listArea.y, s, theme::Danger);
-                const f32 used = ui_.textHeight(s) + layout_.dp(theme::SPACE_S_DP);
-                listArea.y += used;
-                listArea.h -= used;
+        // Фракция прилавка — тем же правилом, что цена (trade::tierOf).
+        const factions::ReputationTier tier =
+            trade::tierOf(*reg, player.entity(), reg->fromId(tradeCtx.traderEntity));
+        const f32 mult = factions::modifiersFor(tier).priceMult;
+        if (mult > 1.001f) {
+            // Покупка — дороже на (mult − 1), продажа — дешевле: торговец
+            // платит base·0,5/mult, на (1 − 1/mult) меньше (trade.cpp).
+            const std::string line = tradeCtx.tab == 0
+                ? cfg::trf("Relation: %s — prices %.0f%% higher", factions::tierName(tier),
+                           (double)((mult - 1.f) * 100.f))
+                : cfg::trf("Relation: %s — pays %.0f%% less", factions::tierName(tier),
+                           (double)((1.f - 1.f / mult) * 100.f));
+            // Не мельче Label (§9): не влезает — переносом.
+            std::vector<std::string> lines = ui_.wrappedLines(line, listArea.w, theme::TEXT_LABEL);
+            if (lines.size() > 2) lines.resize(2);
+            f32 used = layout_.dp(theme::SPACE_S_DP);
+            for (const std::string& l : lines) {
+                ui_.text(l, listArea.x, listArea.y + used - layout_.dp(theme::SPACE_S_DP), theme::TEXT_LABEL,
+                         theme::Danger);
+                used += ui_.textHeight(theme::TEXT_LABEL) + layout_.dp(2.f);
             }
+            listArea.y += used;
+            listArea.h -= used;
         }
     }
 

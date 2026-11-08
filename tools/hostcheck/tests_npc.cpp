@@ -845,7 +845,9 @@ void testReputationHasAWayUp() {
     // Отказ — одним правилом и с причиной (UXF-008): подсказка у прицела,
     // разговор и строка журнала спрашивают npc::talkRefusal.
     {
-        const ecs::Entity plain = villager(npc::NPC_VILLAGER, { 12.5f, (f32)F, 8.5f }, 1);
+        // Свой ключ жителя — не торговца и не лекаря (0 и 1).
+        const usize own = v->residents.size() > 2 ? v->residents.size() - 1 : 1;
+        const ecs::Entity plain = villager(npc::NPC_VILLAGER, { 12.5f, (f32)F, 8.5f }, own);
         const factions::FactionId vf = npc::npcRegistry().get(npc::NPC_VILLAGER).faction;
         factions::ReputationTier tier = factions::ReputationTier::Neutral;
         const npc::TalkRefusal calm = npc::talkRefusal(reg, who, (u32)plain, &tier);

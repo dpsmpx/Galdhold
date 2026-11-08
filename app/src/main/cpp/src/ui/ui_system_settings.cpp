@@ -62,8 +62,9 @@ u32 settingsRowCount(SettingsTab tab, bool desktop) {
         // компьютере — ещё полный экран (К5, W5).
         case SettingsTab::Ui:     return 7u + (desktop ? 1u : 0u);
         case SettingsTab::Audio:  return 3u;
-        // Язык, автосейв, его интервал, журнал; снимок мира и слои
-        // генерации — кнопками. Правовая информация — в главном меню.
+        // Язык, тряска камеры, автосейв, его интервал, журнал; снимок
+        // мира и слои генерации — кнопками. Правовая информация — в
+        // главном меню.
         case SettingsTab::Game:   return 7u;
         case SettingsTab::Render: return (u32)GfxRow::Count;
         default:                  return 0u;
