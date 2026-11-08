@@ -132,6 +132,15 @@ private:
 
 inline const WeaponRegistry& weapons() { return WeaponRegistry::instance(); }
 
+/// Активная фаза удара — рука проходит сквозь цель (combat_controller).
+constexpr f32 ATTACK_ACTIVE_S = 0.05f;
+/// Ударов в секунду без прибавок: замах, удар и откат подряд. Его же
+/// пишет карточка оружия (аудит AA-готовности, UIC-005).
+inline f32 attacksPerSecond(const WeaponDef& d) {
+    const f32 cycle = d.windupTime + ATTACK_ACTIVE_S + d.recoveryTime;
+    return cycle > 0.f ? 1.f / cycle : 0.f;
+}
+
 /// Оружие по английскому имени из реестра; WEAPON_NONE — такого нет.
 /// Так на оружие ссылаются файлы контента: по имени, а не по номеру.
 u16 weaponByName(std::string_view name);

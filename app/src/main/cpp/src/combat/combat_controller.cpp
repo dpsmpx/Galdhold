@@ -419,7 +419,7 @@ void updateCombat(world::ChunkManager& world,
     case WeaponState::Active: {
         wstate->phaseTime += dt;
         wstate->swingAnim = 1.f;   // рука прошла сквозь цель
-        if (wstate->phaseTime >= 0.05f) {
+        if (wstate->phaseTime >= ATTACK_ACTIVE_S) {
             enterPhase(*wstate, WeaponState::Recovery);
         }
         break;

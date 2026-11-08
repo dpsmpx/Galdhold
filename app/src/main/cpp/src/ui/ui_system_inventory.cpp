@@ -608,6 +608,90 @@ Rect UiSystem::sideCardRect(const Rect& cell, const Rect& area, const SideCard& 
     return d;
 }
 
+std::vector<std::string> itemStatLines(const items::ItemDef& def) {
+    std::vector<std::string> out;
+    char line[160];
+    auto add = [&]() { out.emplace_back(line); };
+    if (def.category == items::ItemCategory::Weapon && def.payload.weaponId != 0) {
+        const combat::WeaponDef& w = combat::weapons().get(def.payload.weaponId);
+        using combat::AttackStyle;
+        if (w.style != AttackStyle::Buff && w.baseDamage > 0.f) {
+            // Струя бьёт, пока держат кнопку, — ударов у неё нет.
+            if (w.style == AttackStyle::Stream)
+                std::snprintf(line, sizeof(line), cfg::tr("Damage %.0f"), (double)w.baseDamage);
+            else
+                std::snprintf(line, sizeof(line), cfg::tr("Damage %.0f, %.1f per second"), (double)w.baseDamage,
+                              (double)combat::attacksPerSecond(w));
+            add();
+        }
+        // Чем достаёт: клинок — досягаемостью, выстрел — скоростью полёта.
+        if (w.projectileSpeed > 0.f &&
+            (w.style == AttackStyle::Ranged || w.style == AttackStyle::Magic)) {
+            std::snprintf(line, sizeof(line), cfg::tr("Shot flies %.0f m/s"), (double)w.projectileSpeed);
+            add();
+        } else if (w.reach > 0.f) {
+            std::snprintf(line, sizeof(line), cfg::tr("Reach %.1f m"), (double)w.reach);
+            add();
+        }
+        if (w.manaCost > 0.f) {
+            std::snprintf(line, sizeof(line), cfg::tr("Costs %.0f mana"), (double)w.manaCost);
+            add();
+        }
+        if (w.staminaCost > 0.f) {
+            std::snprintf(line, sizeof(line), cfg::tr("Costs %.0f stamina"), (double)w.staminaCost);
+            add();
+        }
+        if (w.critChance > 0.f) {
+            std::snprintf(line, sizeof(line), cfg::tr("Crit chance %.0f%%"), (double)(w.critChance * 100.f));
+            add();
+        }
+        // Третья грань оружия после урона и дуги: кинжалом отбиваться
+        // нечем, меч держит лучше всех клинков.
+        if (w.style == AttackStyle::Melee && w.guardFraction > 0.f) {
+            std::snprintf(line, sizeof(line), cfg::tr("Guard holds %.0f%% of a blow"),
+                          (double)(w.guardFraction * 100.f));
+            add();
+        }
+        // Удар из засады (нож охотника, ROADMAP 3.2.11) — числом.
+        if (w.ambushMult > 1.f) {
+            std::snprintf(line, sizeof(line), cfg::tr("Strike from hiding: damage x%.0f"), (double)w.ambushMult);
+            add();
+        }
+    }
+    // Инструмент — что берёт и во сколько раз быстрее руки; железный
+    // топор — оружие и инструмент сразу.
+    if (def.toolKind != world::Tool::None && def.toolTier > 0) {
+        const char* fmt = def.toolKind == world::Tool::Pickaxe ? "Stone and ore: x%.0f faster than a hand, tier %u"
+                        : def.toolKind == world::Tool::Axe     ? "Wood: x%.0f faster than a hand, tier %u"
+                                                               : "Earth and sand: x%.0f faster than a hand, tier %u";
+        std::snprintf(line, sizeof(line), cfg::tr(fmt), (double)items::toolSpeed(def.toolTier),
+                      (unsigned)def.toolTier);
+        add();
+    }
+    // Еда и эликсиры — что возвращают и что прибавляют.
+    if (def.restoreHealth > 0.f) {
+        std::snprintf(line, sizeof(line), cfg::tr("Restores %.0f health"), (double)def.restoreHealth);
+        add();
+    }
+    if (def.restoreMana > 0.f) {
+        std::snprintf(line, sizeof(line), cfg::tr("Restores %.0f mana"), (double)def.restoreMana);
+        add();
+    }
+    if (def.restoreStamina > 0.f) {
+        std::snprintf(line, sizeof(line), cfg::tr("Restores %.0f stamina"), (double)def.restoreStamina);
+        add();
+    }
+    if (def.buffAttr != items::BuffAttr::None && def.buffAmount != 0 && def.effectDuration > 0.f) {
+        const char* fmt = def.buffAttr == items::BuffAttr::Strength     ? "Strength %+d for %.0f s"
+                        : def.buffAttr == items::BuffAttr::Agility      ? "Agility %+d for %.0f s"
+                        : def.buffAttr == items::BuffAttr::Intelligence ? "Intelligence %+d for %.0f s"
+                                                                        : "Endurance %+d for %.0f s";
+        std::snprintf(line, sizeof(line), cfg::tr(fmt), def.buffAmount, (double)def.effectDuration);
+        add();
+    }
+    return out;
+}
+
 void UiSystem::drawItemDetails(player::Player& player, const Rect& cell, const Rect& view) {
     auto* inv = player.inventory();
     invCard_ = Rect{};
@@ -687,15 +771,9 @@ void UiSystem::drawItemDetails(player::Player& player, const Rect& cell, const R
         // в карточке, а не только в темноте.
         if (def.lightBlock) lines.push_back({ cfg::tr("Glows while worn"), theme::TEXT_LABEL, theme::TextPrimary });
     }
-    // Удар из засады (нож охотника, ROADMAP 3.2.11) — числом, как броня.
-    if (def.category == items::ItemCategory::Weapon) {
-        const f32 ambush = combat::weapons().get(def.payload.weaponId).ambushMult;
-        if (ambush > 1.f) {
-            char line[96];
-            std::snprintf(line, sizeof(line), cfg::tr("Strike from hiding: damage x%.0f"), (double)ambush);
-            lines.push_back({ line, theme::TEXT_LABEL, theme::TextPrimary });
-        }
-    }
+    // Что вещь даёт в деле — числами (UIC-005): урон, скорость,
+    // досягаемость, ступень, что возвращает.
+    for (std::string& s : itemStatLines(def)) lines.push_back({ std::move(s), theme::TEXT_LABEL, theme::TextPrimary });
     // Идёт в рецептах и починке за другой предмет (ROADMAP 3.5.9):
     // «В рецептах идёт за камень» — так игрок узнаёт, зачем ему лава.
     if (def.craftAs != items::ITEM_NONE) {

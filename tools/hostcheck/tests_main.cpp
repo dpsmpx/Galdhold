@@ -139,6 +139,7 @@ void testCompactMenuWindows();
 void testMenuFocusNavigation();
 void testEveryTouchTargetIsBigEnough();
 void testItemCardBesideItsCell();
+void testItemCardSaysWhatItDoes();
 void testItemCardSaysWhatItIs();
 void testInventoryIsCompactWindow();
 void testOneLayoutOnEveryScreen();
@@ -647,6 +648,7 @@ int main(int argc, char** argv) {
     RUN(testMenuFocusNavigation);
     RUN(testEveryTouchTargetIsBigEnough);
     RUN(testItemCardBesideItsCell);
+    RUN(testItemCardSaysWhatItDoes);
     RUN(testItemCardSaysWhatItIs);
     RUN(testInventoryIsCompactWindow);
     RUN(testOneLayoutOnEveryScreen);

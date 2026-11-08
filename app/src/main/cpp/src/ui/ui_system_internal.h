@@ -24,6 +24,7 @@
 #include "../npc/npc_def.h"
 #include "../factions/faction.h"
 #include "../items/item_def.h"
+#include "item_stats.h"
 #include "../items/item_use.h"
 #include "../items/item_pickup.h"
 #include "../items/tools.h"

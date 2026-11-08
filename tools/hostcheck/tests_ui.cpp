@@ -12,6 +12,8 @@
 #include "ui/logo_icon.h"
 #include "map/known_map.h"
 #include "map/place_words.h"
+#include "ui/item_stats.h"
+#include "combat/weapon.h"
 
 // ------------------------------------------------------------
 // Переключатели настроек
@@ -5602,6 +5604,66 @@ void testCompactMenuWindows() {
 // не поверх неё; предмет в левой половине — карточка справа, в правой
 // — слева; всё видно без прокрутки; слегка прозрачная.
 // ------------------------------------------------------------
+// ------------------------------------------------------------
+// Карточка предмета называет главное (аудит AA-готовности, UIC-005):
+// у оружия — урон, ударов в секунду, досягаемость или скорость
+// выстрела; у инструмента — что и во сколько раз быстрее руки; у еды и
+// эликсиров — что возвращают. Числа были только у брони, и выбор
+// снаряжения шёл наугад.
+// ------------------------------------------------------------
+void testItemCardSaysWhatItDoes() {
+    group("карточка предмета: урон, темп, досягаемость, ступень, что возвращает (UIC-005)");
+    items::items();
+    combat::weapons();
+    u32 weapons = 0, weaponsSaid = 0, tools = 0, toolsSaid = 0, restores = 0, restoresSaid = 0;
+    char m[200];
+    for (u16 id = 1; id < items::ITEM_COUNT; ++id) {
+        const items::ItemDef& def = items::items().get(id);
+        if (!def.name) continue;
+        const std::vector<std::string> lines = ui::itemStatLines(def);
+        if (def.category == items::ItemCategory::Weapon && def.payload.weaponId != 0) {
+            const combat::WeaponDef& w = combat::weapons().get(def.payload.weaponId);
+            if (w.style != combat::AttackStyle::Buff && w.baseDamage > 0.f) {
+                ++weapons;
+                char want[32];
+                std::snprintf(want, sizeof(want), "%.0f", (double)w.baseDamage);
+                bool has = false;
+                for (const auto& s : lines) has = has || s.find(want) != std::string::npos;
+                weaponsSaid += has && lines.size() >= 2 ? 1u : 0u;
+            }
+        }
+        if (def.toolKind != world::Tool::None && def.toolTier > 0) {
+            ++tools;
+            char want[32];
+            std::snprintf(want, sizeof(want), "%u", (unsigned)def.toolTier);
+            bool has = false;
+            for (const auto& s : lines) has = has || (s.find(want) != std::string::npos && s.find('x') != std::string::npos);
+            toolsSaid += has ? 1u : 0u;
+        }
+        if (def.restoreHealth > 0.f || def.restoreMana > 0.f || def.restoreStamina > 0.f) {
+            ++restores;
+            restoresSaid += lines.empty() ? 0u : 1u;
+        }
+    }
+    std::snprintf(m, sizeof(m), "оружие называет урон у %u из %u, инструмент ступень — у %u из %u, "
+                  "восстановление — у %u из %u", weaponsSaid, weapons, toolsSaid, tools, restoresSaid, restores);
+    check(weapons > 5 && weaponsSaid == weapons && tools > 3 && toolsSaid == tools && restores > 3 &&
+              restoresSaid == restores, m);
+
+    // Меч — ровно его числа: урон и темп из таблицы оружия.
+    const items::ItemDef& sword = items::items().get(items::ITEM_IRON_SWORD);
+    const combat::WeaponDef& w = combat::weapons().get(sword.payload.weaponId);
+    char want[96];
+    std::snprintf(want, sizeof(want), config::tr("Damage %.0f, %.1f per second"), (double)w.baseDamage,
+                  (double)combat::attacksPerSecond(w));
+    const std::vector<std::string> sl = ui::itemStatLines(sword);
+    check(!sl.empty() && sl.front() == want && combat::attacksPerSecond(w) > 0.5f &&
+              combat::attacksPerSecond(w) < 5.f,
+          "меч: первая строка — урон и ударов в секунду по таблице оружия");
+    // Броня, материал — без строк дела: их сведения — свои.
+    check(ui::itemStatLines(items::items().get(items::ITEM_STONE)).empty(), "у камня строк дела нет");
+}
+
 void testItemCardBesideItsCell() {
     group("сумка: карточка предмета — сбоку от него и не поверх");
 

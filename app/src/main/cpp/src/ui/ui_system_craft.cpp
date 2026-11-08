@@ -353,6 +353,10 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
                               (unsigned)od.maxDurability);
                 paneLine(dur, theme::TextSecondary);
             }
+            // Что вещь-итог даёт в деле — те же строки, что в карточке
+            // сумки (UIC-005): выбирая, что ковать, сравнивают урон и
+            // ступень, а не названия.
+            for (const std::string& s : itemStatLines(od)) paneLine(s.c_str(), theme::TextSecondary);
             py += layout_.dp(theme::SPACE_S_DP);
 
             ui_.text(T(StrKey::Craft_Ingredients), px, py, theme::TEXT_LABEL,
