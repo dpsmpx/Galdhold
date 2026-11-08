@@ -13614,16 +13614,21 @@ void testButtonLayoutEditor() {
     };
     bool onlyPanel = !hits.empty();
     u32 hudItemsHit = 0;
+    u32 closeHit = 0;
     for (const ui::Rect& r : hits) {
         bool hudItem = false;
         for (u32 k = 0; k < ui::HudLayout::ITEMS; ++k)
             hudItem |= same(r, sys.layout().item(k));
         if (hudItem) { ++hudItemsHit; continue; }
+        // Крестик выхода без «Применить» — на месте кнопки меню HUD
+        // (GAPUI-001); экранные кнопки он не задевает.
+        if (same(r, sys.layout().navButton(0))) { ++closeHit; continue; }
         onlyPanel &= r.x >= L.panel.x - 0.5f && r.y >= L.panel.y - 0.5f &&
                      r.x + r.w <= L.panel.x + L.panel.w + 0.5f &&
                      r.y + r.h <= L.panel.y + L.panel.h + 0.5f;
     }
-    check(onlyPanel, "нажимается только панель: касания кнопок идут вводу");
+    check(onlyPanel && closeHit == 1,
+          "нажимаются только панель и крестик в углу: касания кнопок идут вводу");
     check(hudItemsHit == ui::HudLayout::ITEMS,
           "и элементы HUD из раскладки — каждый своей зоной");
     check(!sys.layout().hudCompact(), "HUD не сжат — такой же, как в игре");
@@ -13654,12 +13659,16 @@ void testButtonLayoutEditor() {
     check(sys.layoutEdit.offY[5] == 0.3f && sys.layoutEdit.size[5] == 1.4f,
           "а «Отменить правки» возвращает то, что было до «По умолчанию»");
 
-    // ---- «Назад» — отказ ----
+    // ---- «Назад» — отказ: с правками — после вопроса (GAPUI-001) ----
     sys.layoutPicked(1, ids[1], -0.4f, 0.2f);
     sys.onBackPressed();
+    frame();
+    check(sys.confirm.active && sys.screen == ui::Screen::ButtonLayout,
+          "«Назад» с правками — вопрос, а не молчаливый отказ");
+    tap(sys.confirmButtonRect(1));
     check(sys.screen == ui::Screen::Settings &&
           config::settingsConst().buttonOffsetX[1] == 0.f && saved == 0,
-          "«Назад» — в настройки, и раскладка прежняя");
+          "«Выйти» — в настройки, и раскладка прежняя");
 
     // ---- «Применить» — в настройки, в файл и сразу в игру ----
     sys.openButtonLayout();
