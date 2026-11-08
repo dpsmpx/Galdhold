@@ -1195,7 +1195,9 @@ void UiSystem::drawCloseButtonAt(const Rect& r, std::function<void()> onClose) {
 // касание МИМО окна нашло бы кнопку под ним. Поэтому первым кладём
 // прямоугольник во весь экран — он глушит всё, что снаружи.
 void UiSystem::askQuit() {
-    askConfirm(T(StrKey::Menu_Quit), T(StrKey::Menu_Quit),
+    // Вопросом, а кнопка — глаголом (GAPUI-002): прежде окно повторяло
+    // «Выход» и в вопросе, и на кнопке.
+    askConfirm(T(StrKey::Menu_QuitAsk), T(StrKey::Menu_QuitYes),
                [this]() { if (onQuit) onQuit(); });
 }
 

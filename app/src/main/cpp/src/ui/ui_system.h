@@ -1758,6 +1758,10 @@ public:
 
     /// Выход из приложения — с вопросом.
     void askQuit();
+    /// Подтверждения с вопросом (GAPUI-002): зачаровать рецептом idx —
+    /// имя, цена и состав; выбросить вещь из ячейки — что и сколько.
+    void askEnchant(i32 idx);
+    void askDrop(u32 slot, const items::ItemStack& st);
 
     /// Кнопка Start на геймпаде.
     void togglePause() {

@@ -97,6 +97,7 @@ void testLayoutEditorTextReadable();
 void testButtonLayoutShowsButtons();
 void testInterfaceLayoutHudItems();
 void testButtonLayoutLeaves();
+void testConfirmAsksAQuestion();
 void testMinimapAndMap();
 void testPlayerMapMarkers();
 void testGamepadReachesEverything();
@@ -601,6 +602,7 @@ int main(int argc, char** argv) {
     RUN(testButtonLayoutShowsButtons);
     RUN(testInterfaceLayoutHudItems);
     RUN(testButtonLayoutLeaves);
+    RUN(testConfirmAsksAQuestion);
     RUN(testMinimapAndMap);
     RUN(testPlayerMapMarkers);
     RUN(testGamepadReachesEverything);

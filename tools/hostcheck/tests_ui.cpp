@@ -12372,6 +12372,69 @@ void testButtonLayoutShowsButtons() {
 // оставляет в редакторе с черновиком, «Выйти» — без него. Прежде
 // единственный видимый выход был «Применить».
 // ------------------------------------------------------------
+// ------------------------------------------------------------
+// Подтверждение спрашивает, а не повторяет имя действия (GAPUI-002):
+// окно зачарования показывало крупно «Огонь I» и кнопки «Отмена» /
+// «Огонь I», выход — «Выход» / «Выход», выброс — «Выбросить» /
+// «Выбросить». Теперь вопрос называет, что будет (и почём), а кнопка
+// — глагол.
+// ------------------------------------------------------------
+void testConfirmAsksAQuestion() {
+    group("подтверждение: вопрос словами, кнопка — глагол");
+    const config::Settings savedCfg = config::settingsConst();
+    config::settings() = config::Settings{};
+    // Ни один вызов askConfirm в интерфейсе не повторяет вопрос в кнопке.
+    int same = 0, calls = 0;
+    for (const char* f : { "ui_system.cpp", "ui_system_craft.cpp", "ui_system_inventory.cpp",
+                           "ui_system_menu.cpp", "ui_system_settings.cpp", "settings_graphics.cpp",
+                           "ui_system_button_layout.cpp" }) {
+        const std::string path = std::string("app/src/main/cpp/src/ui/") + f;
+        const std::string src = readSource(path.c_str());
+        for (usize at = src.find("askConfirm("); at != std::string::npos; at = src.find("askConfirm(", at + 1)) {
+            const usize open = at + 11, comma = src.find(", ", open);
+            if (comma == std::string::npos) break;
+            const usize comma2 = src.find(", ", comma + 2);
+            if (comma2 == std::string::npos) break;
+            const std::string q = src.substr(open, comma - open), yes = src.substr(comma + 2, comma2 - comma - 2);
+            if (q.find("const char*") != std::string::npos) continue;   // объявление
+            ++calls;
+            same += q == yes;
+        }
+    }
+    char m[200];
+    std::snprintf(m, sizeof(m), "вызовов askConfirm %d, с вопросом, равным кнопке, — %d", calls, same);
+    check(calls >= 8 && same == 0, m);
+
+    UiRig rig(2400, 1080, 400);
+    auto& sys = rig.sys;
+    sys.askQuit();
+    check(sys.confirm.active && sys.confirm.question.find('?') != std::string::npos &&
+              sys.confirm.question != std::string(sys.confirm.yesLabel ? sys.confirm.yesLabel : ""),
+          "выход из игры — вопросом, кнопка — глагол");
+    sys.confirm = ui::UiSystem::Confirm{};
+
+    // Выбросить: вопрос называет вещь и сколько.
+    auto* inv = rig.pl.inventory();
+    if (inv) {
+        inv->at(0) = items::ItemStack{};
+        inv->at(0).itemId = items::ITEM_STONE;
+        inv->at(0).count = 7;
+        sys.enterGame();
+        sys.openScreen(ui::Screen::Inventory);
+        rig.frame();
+        rig.tap([&] { return sys.inventoryLayout().bag.at(0); });
+        ui::Rect drop{};
+        for (const auto& b : sys.inventoryCardButtons())
+            if (b.label == config::T(config::StrKey::Inv_Drop)) drop = b.r;
+        if (drop.w > 0.f) rig.tap([&] { return drop; });
+        const std::string name = items::items().name(items::ITEM_STONE);
+        std::snprintf(m, sizeof(m), "выбросить: вопрос «%s»", sys.confirm.question.c_str());
+        check(drop.w > 0.f && sys.confirm.active && sys.confirm.question.find(name) != std::string::npos &&
+                  sys.confirm.question.find("7") != std::string::npos, m);
+    }
+    config::settings() = savedCfg;
+}
+
 void testButtonLayoutLeaves() {
     group("раскладка интерфейса: крестик и «назад» — выход без «Применить»");
     const config::Settings savedCfg = config::settingsConst();

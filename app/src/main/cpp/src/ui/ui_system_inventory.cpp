@@ -12,6 +12,23 @@
 
 namespace ui {
 
+void UiSystem::askDrop(u32 slot, const items::ItemStack& st) {
+    // Вопрос называет вещь и сколько (GAPUI-002): прежде окно повторяло
+    // «Выбросить» и в вопросе, и на кнопке.
+    char q[160];
+    if (st.count > 1)
+        std::snprintf(q, sizeof(q), cfg::tr("Drop %s x%u?"), items::items().name(st.itemId), (unsigned)st.count);
+    else
+        std::snprintf(q, sizeof(q), cfg::tr("Drop %s?"), items::items().name(st.itemId));
+    askConfirm(q, T(StrKey::Inv_Drop), [this, slot]() {
+        player::ScreenAction a;
+        a.kind = player::ScreenActionKind::DropItem;
+        a.slot = slot;
+        act(a);
+        selectedInvSlot = -1;
+    });
+}
+
 // ============================================================
 // Inventory
 // ============================================================
@@ -771,13 +788,8 @@ void UiSystem::drawItemDetails(player::Player& player, const Rect& cell, const R
     // (items::dropItemFromSlot) — и кнопки у него нет: прежде после
     // подтверждения звучал бросок, а вещь оставалась в сумке.
     if (!def.bound) {
-        acts.push_back({ T(StrKey::Inv_Drop), true, [this, slot]() {
-            askConfirm(T(StrKey::Inv_Drop), T(StrKey::Inv_Drop), [this, slot]() {
-                player::ScreenAction a; a.kind = player::ScreenActionKind::DropItem; a.slot = slot;
-                act(a);
-                selectedInvSlot = -1;
-            });
-        }});
+        const items::ItemStack st = inv->at(slot);
+        acts.push_back({ T(StrKey::Inv_Drop), true, [this, slot, st]() { askDrop(slot, st); }});
     }
 
     // ---- Размер: по содержимому ----
