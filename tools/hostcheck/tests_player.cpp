@@ -565,6 +565,62 @@ void testCoinsGoToTheWallet() {
 }
 
 // ------------------------------------------------------------
+// Полная сумка при добыче — вслух (аудит AA-готовности, UXF-009):
+// добытое у ног к игроку не летело, строки не было, и через пять минут
+// оно истлевало — «руда не выпала» читалось поломкой. Теперь подбор
+// отдаёт участнику признак «рядом лежит, а места нет»; игра пишет
+// строку и ставит знак на кнопку сумки.
+// ------------------------------------------------------------
+void testFullBagSaysSo() {
+    group("полная сумка: добытое рядом — признак тому, у кого нет места (UXF-009)");
+    world::blocks();
+    items::items();
+    jobs::gJobs.start(2);
+    world::ChunkManager wd(0xBA6F011ull, 1);
+    ecs::Registry reg;
+    player::Player pl;
+    pl.init(reg, glm::vec3(0.5f, 80.f, 0.5f));
+    auto* inv = pl.inventory();
+    auto* tf = reg.get<ecs::Transform>(pl.entity());
+    if (!inv || !tf || !loadUntilReady(wd, tf->position, 0, 0)) {
+        check(false, "игрок и мир вокруг готовы");
+        jobs::gJobs.stop();
+        return;
+    }
+    tf->position.y = (f32)wd.generator().standHeight(0, 0) + 1.f;
+    // Сумка и пояс — под завязку чужим.
+    for (u32 s = 0; s < items::INV_HOTBAR_OFFSET + items::INV_HOTBAR_SLOTS; ++s) {
+        inv->at(s).itemId = items::ITEM_DIRT;
+        inv->at(s).count = items::items().maxStack(items::ITEM_DIRT);
+    }
+    items::ItemStack ore{};
+    ore.itemId = items::ITEM_IRON_ORE;
+    ore.count = 1;
+    const ecs::Entity e = items::spawnPickup(reg, tf->position + glm::vec3(1.f, 0.5f, 0.f), ore);
+    if (auto* p = reg.get<items::ItemPickup>(e)) p->pickDelay = 0.f;
+
+    std::vector<items::PickedUp> picked, blocked;
+    items::updatePickups(wd, reg, sim::one({ pl.entity(), tf->position }), 1.f / 60.f, &picked, &blocked);
+    check(picked.empty() && blocked.size() == 1 && blocked[0].itemId == items::ITEM_IRON_ORE &&
+              blocked[0].by == pl.entity(),
+          "сумка полна — руда лежит, признак «нет места» — этому участнику");
+
+    // Место появилось — признака нет, руда летит в сумку.
+    inv->at(0) = items::ItemStack{};
+    bool got = false;
+    for (int i = 0; i < 60 && !got; ++i) {
+        picked.clear();
+        blocked.clear();
+        items::updatePickups(wd, reg, sim::one({ pl.entity(), tf->position }), 1.f / 60.f, &picked, &blocked);
+        if (!blocked.empty()) break;
+        for (const auto& pk : picked) got = got || pk.itemId == items::ITEM_IRON_ORE;
+    }
+    check(got && blocked.empty() && inv->countOf(items::ITEM_IRON_ORE) == 1,
+          "место есть — признака нет, руда в сумке");
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
 // Брошенное на стол ложится на стол.
 //
 // Пол засчитывался только при крутом падении (dir.y < -0.3): предмет,

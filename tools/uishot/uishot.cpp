@@ -315,6 +315,8 @@ struct Opts {
     /// Кадр смерти (UXF-002): тело мёртвое, причина — `wolf` (убит
     /// волком), `fall`, `drown`, `fire`; с ценой и возвращением к меже.
     std::string dead;
+    /// Знак полной сумки у её кнопки (UXF-009).
+    bool bagFull = false;
     /// Вкладка настроек: 0 управление … 4 графика.
     int settingsTab = 0;
     /// Меню с геймпада (--nav pad) или клавишами (--nav keys): фокус на
@@ -572,6 +574,7 @@ int main(int argc, char** argv) {
         else if (k == "--iso-saved") o.isoSaved = next();
         else if (k == "--gray")   o.gray = true;
         else if (k == "--dead")   o.dead = next();
+        else if (k == "--bag-full") o.bagFull = true;
         else if (k == "--tab")    o.settingsTab = std::atoi(next());
         else if (k == "--load")   o.debugLoad = (f32)std::atof(next());
         else if (k == "--tune")   o.tuneDepth = std::atoi(next());
@@ -644,6 +647,7 @@ int main(int argc, char** argv) {
     sys.setScreenSize(o.w, o.h);
     sys.setSafeInsets({ (f32)o.cutout[0], (f32)o.cutout[1], (f32)o.cutout[2], (f32)o.cutout[3] });
     sys.screen = o.screen;
+    sys.setBagFull(o.bagFull);
     sys.settingsTab = (ui::SettingsTab)std::clamp(o.settingsTab, 0, (int)ui::SettingsTab::Count - 1);
     // Снимок изометрии сохранён: готово, размер и путь — как после «Готово».
     if (!o.isoSaved.empty()) {

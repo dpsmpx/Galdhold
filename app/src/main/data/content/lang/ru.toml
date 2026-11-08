@@ -69,6 +69,8 @@
 "You will return to the well where the path began" = "Вернёшься к колодцу у начала пути"
 "You will return to the well" = "Вернёшься к колодцу"
 "Back at the cairn where the path began" = "Снова у межи начала пути"
+# Полная сумка при добыче (UXF-009).
+"Bag full: %s lies nearby" = "Сумка полна: %s лежит рядом"
 # Что вещь даёт в деле — строки карточки и панели ремесла (UIC-005).
 "Damage %.0f per second" = "Урон %.0f в секунду"
 "Damage %.0f, %.1f hits per second" = "Урон %.0f, ударов в секунду %.1f"

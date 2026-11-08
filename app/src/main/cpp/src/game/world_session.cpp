@@ -482,9 +482,12 @@ void WorldSession::tickAround(f32 dt, std::vector<TickParticipant>& who, TickRep
     // открыт экран: мир не стоит ради одного участника. Подобранное —
     // тому, кто подобрал.
     pickedUp_.clear();
-    items::updatePickups(*world, registry, participants_, dt, &pickedUp_);
+    blockedPickups_.clear();
+    items::updatePickups(*world, registry, participants_, dt, &pickedUp_, &blockedPickups_);
     for (const items::PickedUp& pk : pickedUp_)
         if (ParticipantReport* r = reportOf(pk.by)) r->pickups.push_back(pk);
+    for (const items::PickedUp& pk : blockedPickups_)
+        if (ParticipantReport* r = reportOf(pk.by); r && r->bagFullItem == 0) r->bagFullItem = pk.itemId;
     items::updateGustSeals(registry, dt);
     lap(dbg::SimItemsMs);
 

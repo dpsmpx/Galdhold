@@ -3222,7 +3222,7 @@ struct Engine final : platform::App {
         // Звук и осколки такта — у того, у кого есть окно (RC-01); личные
         // звуки других участников здесь не слышны (Р3).
         game::playCues(tickReport_, player ? session_->registry.stableId(player->entity()) : 0);
-        reportTick(tickReport_);
+        reportTick(tickReport_, dt);
 
         // Нажатие достаётся одному такту: на медленном кадре их
         // несколько, и прыжок не должен выполниться дважды. Кадр без
@@ -3299,7 +3299,11 @@ struct Engine final : platform::App {
     /// Что такт сказал своему игроку (game::ParticipantReport) — словами
     /// журнала событий и звуком интерфейса. Мир этого не ждёт: такт уже
     /// прошёл.
-    void reportTick(const game::TickReport& rt) {
+    /// Сколько ещё молчать о полной сумке (UXF-009), секунд такта.
+    f32 bagFullQuiet_ = 0.f;
+    static constexpr f32 BAG_FULL_NOTICE_S = 8.f;
+
+    void reportTick(const game::TickReport& rt, f32 dt) {
         if (!player || rt.participants.empty()) return;
         if (!ui) {
             // Слова некому — но износ этого такта не должен дожить до
@@ -3518,6 +3522,16 @@ struct Engine final : platform::App {
         if (rep.treasure)
             ui->notify(cfg::T(cfg::StrKey::Notif_Treasure), ui::theme::NoticeKind::Good);
         for (const items::PickedUp& pk : rep.pickups) ui->notePickup(pk.itemId, pk.count);
+        // Полная сумка (UXF-009): добытое лежит рядом и к игроку не летит.
+        // Строкой — не чаще раза в BAG_FULL_NOTICE_S, знаком у кнопки
+        // сумки — пока так.
+        bagFullQuiet_ = std::max(0.f, bagFullQuiet_ - dt);
+        ui->setBagFull(rep.bagFullItem != 0);
+        if (rep.bagFullItem != 0 && bagFullQuiet_ <= 0.f) {
+            ui->notify(cfg::trf("Bag full: %s lies nearby", items::items().name(rep.bagFullItem)),
+                       ui::theme::NoticeKind::Danger);
+            bagFullQuiet_ = BAG_FULL_NOTICE_S;
+        }
         for (const quests::LostQuest& lq : rep.questsLost) {
             if (lq.why == quests::LostWhy::DoneForTheDead) {
                 ui->notify(cfg::trf("%s — the one who gave it is dead, but the work is done: "

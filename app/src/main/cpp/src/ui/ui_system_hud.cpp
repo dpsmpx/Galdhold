@@ -66,6 +66,16 @@ void UiSystem::drawHud(player::Player& player,
                        [this]() { openScreen(Screen::PauseMenu); });
         drawMenuButton(layout_.navButton(1), ControlIcon::Bag, 1,
                        [this]() { openInventory(); });
+        // Полная сумка, а рядом добытое (UXF-009): знак в углу кнопки —
+        // ромб «опасно» в тёмной кайме, видно и без цвета, пока так.
+        if (bagFull_) {
+            const Rect b = layout_.navButton(1);
+            const f32 h = std::max(layout_.dp(5.f), b.w * 0.14f), rim = layout_.dp(2.f);
+            const f32 cx = b.x + b.w - h * 0.6f, cy = b.y + h * 0.6f;
+            auto diamond = [&](f32 r, UiColor c) { ui_.quad(cx, cy - r, cx + r, cy, cx, cy + r, cx - r, cy, c); };
+            diamond(h + rim * 1.4f, hudTint(theme::Ink));
+            diamond(h, hudTint(theme::Danger));
+        }
     }
 
     drawXpBar(player);

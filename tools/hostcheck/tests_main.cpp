@@ -87,6 +87,7 @@ void testHealthRegenWaitsForCalm();
 void testMobsThreatenNewPlayer();
 void testCoinsGoToTheWallet();
 void testPickupLandsOnTable();
+void testFullBagSaysSo();
 void testCreaturesShareTheItemVoxel();
 void testCreaturesReachTheFrame();
 void testCreatureFlashReachesTheShader();
@@ -598,6 +599,7 @@ int main(int argc, char** argv) {
     RUN(testMobsThreatenNewPlayer);
     RUN(testCoinsGoToTheWallet);
     RUN(testPickupLandsOnTable);
+    RUN(testFullBagSaysSo);
     RUN(testCreaturesShareTheItemVoxel);
     RUN(testCreaturesReachTheFrame);
     RUN(testCreatureFlashReachesTheShader);
