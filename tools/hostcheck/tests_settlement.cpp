@@ -7104,6 +7104,54 @@ void testQuestsFromCircumstances() {
               "сдано — дорогу очистили, угрозы дорог нет");
     }
 
+    // ---- 5б. Беду устроил сам участник — ему о ней не поручают ----
+    //
+    // INTEG-011: убийцу жителя не просят защитить работника, грабителя
+    // каравана — очистить дорогу. Угроза остаётся, и другому участнику
+    // поручение о ней дают.
+    {
+        u64 who = 0;
+        for (const settlement::Resident& r : live->residents)
+            if (r.alive && r.job != settlement::Profession::Elder) who = r.key;
+        const u64 today = settlement::dayOf(live->simulatedTo);
+        settlement::Event kill;
+        kill.type   = settlement::EventType::ResidentKilled;
+        kill.day    = today;
+        kill.where  = live->id;
+        kill.source = owner;
+        kill.target = who;
+        kill.id     = settlement::eventId(SEED, live->id, kill.type, kill.day, kill.target);
+        // Сутки — вчерашние: сегодняшний пропавший караван к тому же
+        // соседу уже отвечен (раздел 5), а номер события — от суток.
+        settlement::Event road;
+        road.type   = settlement::EventType::CaravanLost;
+        road.day    = today > 0 ? today - 1 : today;
+        road.where  = live->id;
+        road.source = owner;
+        road.target = settlement::settlementId(nextCell.x, nextCell.y);
+        road.id     = settlement::eventId(SEED, live->id, road.type, road.day, road.target);
+        for (const settlement::Event& ev : { kill, road }) {
+            const usize mark = live->journal.size();
+            live->journal.push_back(ev);
+            const settlement::Threat threat = situation().threat;
+            u32 mine = 0, theirs = 0;
+            quests::Quest x;
+            for (u64 seed = 1; seed <= 40; ++seed) {
+                mine += caused(seed, x) && x.causeKey == ev.id ? 1u : 0u;
+                quests::QuestGenOptions o = opts(seed);
+                o.ownerId = owner + 1;
+                x = quests::Quest{};
+                theirs += quests::causeErrand(reg, wd, o, x) && x.causeKey == ev.id ? 1u : 0u;
+            }
+            std::snprintf(m, sizeof(m), "%s от участника: угроза — %s; ему поручений о ней %u, другому — %u из 40",
+                          ev.type == settlement::EventType::ResidentKilled ? "убит житель" : "пропал караван",
+                          settlement::threatName(threat), mine, theirs);
+            check((threat == settlement::Threat::Violence || threat == settlement::Threat::Roads) && mine == 0 &&
+                      theirs > 0, m);
+            live->journal.resize(mark);
+        }
+    }
+
     // ---- 6. Причина переживает сохранение ----
     {
         quests::Quest w = q;
