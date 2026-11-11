@@ -10324,7 +10324,8 @@ void testSettingsButtonsWork() {
           "рамка цели" },
         { ui::SettingsTab::Ui,     5, &config::Settings::showMinimap,
           "миникарта" },
-        { ui::SettingsTab::Game,   1, &config::Settings::autosaveEnabled,
+        // Строка 1 — тряска камеры (ползунок, UXF-005).
+        { ui::SettingsTab::Game,   2, &config::Settings::autosaveEnabled,
           "автосохранение" },
     };
     for (const ToggleCase& c : cases) {

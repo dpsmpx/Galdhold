@@ -7457,14 +7457,18 @@ void testRivers() {
                         if ((chunk->waterFlow[k] >> 3) & 7) ++moving;
                     }
                     // Вода выливается на сушу: рядом на той же высоте
-                    // пусто, а под пустотой — твёрдая земля.
+                    // пусто, а под пустотой — твёрдая земля. Лёд — не
+                    // суша, а зеркало той же реки, замёрзшее блоком ниже:
+                    // уступ воды над ним — тот же порог, что над водой
+                    // (прежде заделка берега клала на такой лёд землю —
+                    // sealCavesAtWater над землёй не строит, WGEN-004).
                     const i32 dx[4] = { 1, -1, 0, 0 }, dz[4] = { 0, 0, 1, -1 };
                     for (i32 d = 0; d < 4; ++d) {
                         const i32 nx = x + dx[d], nz = z + dz[d];
                         if ((u32)nx >= 32u || (u32)nz >= 32u) continue;
                         if (chunk->atIndex(world::chunkIndex(nx, top, nz)) != world::AIR) continue;
                         const u16 below = chunk->atIndex(world::chunkIndex(nx, top - 1, nz));
-                        if (below != world::AIR && below != world::WATER) ++leaks;
+                        if (below != world::AIR && below != world::WATER && below != world::ICE) ++leaks;
                     }
                 }
         }

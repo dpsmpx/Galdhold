@@ -1773,7 +1773,7 @@ void testParticipants() {
         const std::string ws = readSource("app/src/main/cpp/src/game/world_session.cpp");
         check(ws.find("mobs::updateMobs(*world, registry, participants_, dt)") != std::string::npos &&
               ws.find("npc::updateNpcs(*world, registry, participants_, dayCycle, dt)") != std::string::npos &&
-              ws.find("items::updatePickups(*world, registry, participants_, dt, &pickedUp_)")
+              ws.find("items::updatePickups(*world, registry, participants_, dt, &pickedUp_, &blockedPickups_)")
                   != std::string::npos &&
               src.find("world->update(participantCenters_)") != std::string::npos,
               "ИИ, подбор и подгрузка мира получают всех участников");

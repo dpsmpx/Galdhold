@@ -3067,7 +3067,7 @@ void testHitsHaveWeight() {
         check(src.find("taken / maxHp") != std::string::npos,
               "и меряется долей полосы, а не перечнем источников");
         const std::string mn = readSource("app/src/main/cpp/src/main.cpp");
-        check(mn.find("cam.addShake(player->takeCameraShake());")
+        check(mn.find("cam.addShake(player->takeCameraShake() * cfg::settingsConst().cameraShake);")
                   != std::string::npos,
               "накопленное доходит до камеры");
         // Загрузку на сеанс кладёт WorldSession::applyLoaded.

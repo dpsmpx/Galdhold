@@ -2065,6 +2065,12 @@ bool ruinGroundFits(const TerrainGenerator& terrain, i32 x, i32 z) {
         const i32 h = terrain.naturalSurfaceHeight(x + q[0], z + q[1]);
         if (std::abs(h - g) > SLOPE || !dryGround(terrain, x + q[0], z + q[1], h)) return false;
     }
+    // Углы — тоже не в воде и не над долиной (WSTR-001): русло, прошедшее
+    // наискось мимо середин сторон, оставляло угол руины над врезкой.
+    // Уклон по углам не меряется — руина и на склоне руина.
+    static const i32 D[4][2] = { { REACH, REACH }, { REACH, -REACH }, { -REACH, REACH }, { -REACH, -REACH } };
+    for (const auto& q : D)
+        if (!dryGround(terrain, x + q[0], z + q[1], terrain.naturalSurfaceHeight(x + q[0], z + q[1]))) return false;
     return true;
 }
 
