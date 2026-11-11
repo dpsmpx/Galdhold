@@ -18,6 +18,7 @@
 #include "../combat/guard.h"
 #include "../combat/spatial_hash.h"
 #include "../progression/progression.h"
+#include <string>
 #include "../progression/skill_tree.h"
 #include "../progression/abilities.h"
 #include "../quests/quest.h"
