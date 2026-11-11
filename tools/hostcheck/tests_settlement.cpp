@@ -2412,6 +2412,62 @@ void testRegionsLiveTogether() {
 // Угроза дороге — событие по ключу суток (SIM-004; ответы автора 11 ноября 2026)
 // ------------------------------------------------------------
 //
+
+// ------------------------------------------------------------
+// Караваны (этап 4, шаг 4.4)
+// ------------------------------------------------------------
+//
+// Поселения региона делятся по дорогам: то, чего соседу не хватает до
+// норм запаса, едет к нему из того, что у отправителя сверх своих норм,
+// — настоящим грузом со склада, сутками пути, на склад получателя
+// (settlement::advance по группе). Груз в пути — у отправителя.
+namespace caravancheck {
+
+/// Деревни региона — базы, по номеру поселения.
+std::vector<settlement::Settlement> regionOf(const world::TerrainGenerator& gen, i32 rx, i32 rz,
+                                            u64 seed) {
+    std::vector<settlement::Settlement> v;
+    for (i32 sx = settlement::regionFirstCell(rx); sx < settlement::regionFirstCell(rx) + 5; ++sx)
+        for (i32 sz = settlement::regionFirstCell(rz); sz < settlement::regionFirstCell(rz) + 5; ++sz) {
+            settlement::Settlement s;
+            if (settlement::baseline(gen, sx, sz, seed, s)) v.push_back(std::move(s));
+        }
+    std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
+    return v;
+}
+
+std::vector<settlement::Settlement*> ptrs(std::vector<settlement::Settlement>& v) {
+    std::vector<settlement::Settlement*> g;
+    for (auto& s : v) g.push_back(&s);
+    return g;
+}
+
+/// Предметы региона: склады и груз в пути.
+std::map<u16, i64> holdings(const std::vector<settlement::Settlement>& v) {
+    std::map<u16, i64> out;
+    for (const auto& s : v) {
+        for (const auto& st : s.stock) out[st.itemId] += st.count;
+        for (const auto& c : s.outgoing)
+            for (const auto& st : c.cargo) out[st.itemId] += st.count;
+    }
+    return out;
+}
+
+bool sameCaravans(const settlement::Settlement& a, const settlement::Settlement& b) {
+    if (a.outgoing.size() != b.outgoing.size()) return false;
+    for (usize i = 0; i < a.outgoing.size(); ++i) {
+        const auto& x = a.outgoing[i];
+        const auto& y = b.outgoing[i];
+        if (x.to != y.to || x.arrives != y.arrives || x.cargo.size() != y.cargo.size()) return false;
+        for (usize k = 0; k < x.cargo.size(); ++k)
+            if (x.cargo[k].itemId != y.cargo[k].itemId || x.cargo[k].count != y.cargo[k].count)
+                return false;
+    }
+    return true;
+}
+
+} // namespace caravancheck
+
 // Дороги были опасны только рядом с участником: тварь убивала
 // караванщика, груз ложился под ноги, а вне экрана караван не терялся
 // никогда. Теперь караван и путника уносят звери невычищенного логова
@@ -2420,6 +2476,7 @@ void testRegionsLiveTogether() {
 // отправителя, у него же событие «караван пропал».
 void testRoadThreatByDayKey() {
     group("поселение: угроза дороге — по ключу суток, одна на глазах и вне (SIM-004)");
+    using namespace caravancheck;
 
     world::blocks();
     items::items();
@@ -2566,61 +2623,6 @@ void testRoadThreatByDayKey() {
     }
 }
 
-// ------------------------------------------------------------
-// Караваны (этап 4, шаг 4.4)
-// ------------------------------------------------------------
-//
-// Поселения региона делятся по дорогам: то, чего соседу не хватает до
-// норм запаса, едет к нему из того, что у отправителя сверх своих норм,
-// — настоящим грузом со склада, сутками пути, на склад получателя
-// (settlement::advance по группе). Груз в пути — у отправителя.
-namespace caravancheck {
-
-/// Деревни региона — базы, по номеру поселения.
-std::vector<settlement::Settlement> regionOf(const world::TerrainGenerator& gen, i32 rx, i32 rz,
-                                            u64 seed) {
-    std::vector<settlement::Settlement> v;
-    for (i32 sx = settlement::regionFirstCell(rx); sx < settlement::regionFirstCell(rx) + 5; ++sx)
-        for (i32 sz = settlement::regionFirstCell(rz); sz < settlement::regionFirstCell(rz) + 5; ++sz) {
-            settlement::Settlement s;
-            if (settlement::baseline(gen, sx, sz, seed, s)) v.push_back(std::move(s));
-        }
-    std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
-    return v;
-}
-
-std::vector<settlement::Settlement*> ptrs(std::vector<settlement::Settlement>& v) {
-    std::vector<settlement::Settlement*> g;
-    for (auto& s : v) g.push_back(&s);
-    return g;
-}
-
-/// Предметы региона: склады и груз в пути.
-std::map<u16, i64> holdings(const std::vector<settlement::Settlement>& v) {
-    std::map<u16, i64> out;
-    for (const auto& s : v) {
-        for (const auto& st : s.stock) out[st.itemId] += st.count;
-        for (const auto& c : s.outgoing)
-            for (const auto& st : c.cargo) out[st.itemId] += st.count;
-    }
-    return out;
-}
-
-bool sameCaravans(const settlement::Settlement& a, const settlement::Settlement& b) {
-    if (a.outgoing.size() != b.outgoing.size()) return false;
-    for (usize i = 0; i < a.outgoing.size(); ++i) {
-        const auto& x = a.outgoing[i];
-        const auto& y = b.outgoing[i];
-        if (x.to != y.to || x.arrives != y.arrives || x.cargo.size() != y.cargo.size()) return false;
-        for (usize k = 0; k < x.cargo.size(); ++k)
-            if (x.cargo[k].itemId != y.cargo[k].itemId || x.cargo[k].count != y.cargo[k].count)
-                return false;
-    }
-    return true;
-}
-
-} // namespace caravancheck
-
 void testCaravans() {
     group("караваны: избыток едет туда, где не хватает, — настоящим грузом по дороге региона");
     using namespace caravancheck;
@@ -2697,7 +2699,7 @@ void testCaravans() {
             balanced = balanced && sent - received - lost == transit;
             if (sent > 0) ++trading;
         }
-        char m[200];
+        char m[256];
         std::snprintf(m, sizeof(m), "тысяча суток %zu регионов: склады и груз в пути = начало + "
                       "принесено − съедено − пропало в пути; караваны ходят в %d", regions.size(), trading);
         check(conserved && trading > 0, m);
