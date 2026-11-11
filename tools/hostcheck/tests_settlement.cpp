@@ -3766,7 +3766,9 @@ void testNpcGoesToWork() {
     check(worked && farthest > 12.f, "дошёл до поля и работал на нём");
     check(back && s->resident(farmer->key)->workedFor == settlement::dayOf(store.time()) + 1,
           "вернулся и сдал — сутки отработаны");
-    check(s->stockOf(items::ITEM_BREAD) > bread0, "и хлеб на складе прибыл");
+    check(s->heldOf(items::ITEM_BREAD) > bread0 && s->stockOf(items::ITEM_BREAD) == bread0 &&
+              !s->resident(farmer->key)->brought.empty(),
+          "и хлеб сдан: место занято, на склад ляжет завтра (SIM-003, б)");
 }
 
 // ------------------------------------------------------------
