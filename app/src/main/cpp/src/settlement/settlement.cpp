@@ -1168,8 +1168,7 @@ bool exchangeDay(const std::vector<Settlement*>& group, u64 day, std::vector<Day
             logs[i].onRoad.push_back({ from.id, it->to });
             const RoadToll toll = roadToll(from, j < group.size() ? group[j] : nullptr, day, it->to);
             if (toll.lost) {
-                record(from, EventType::CaravanLost, day, toll.lair != NO_SETTLEMENT ? toll.lair : 0, it->to, 0,
-                       rep[i].events);
+                record(from, EventType::CaravanLost, day, toll.lair, it->to, 0, rep[i].events);
                 for (const Stock& c : it->cargo) addFlow(logs[i].items, c.itemId, 0, 0, 0, 0, c.count);
                 it = from.outgoing.erase(it);
                 any = true;
@@ -1335,9 +1334,7 @@ bool migrateDay(const std::vector<Settlement*>& group, u64 day, std::vector<DayL
             if (const RoadToll toll = roadToll(from, j0 < group.size() ? group[j0] : nullptr, day,
                                                it->who.key ^ MIGRANT_ROAD_SALT);
                 toll.lost) {
-                const bool beasts = toll.lair != NO_SETTLEMENT;
-                record(from, beasts ? EventType::TakenByBeasts : EventType::ResidentKilled, day,
-                       beasts ? toll.lair : 0, it->who.key, it->why, rep[i].events);
+                record(from, EventType::TakenByBeasts, day, toll.lair, it->who.key, it->why, rep[i].events);
                 ++logs[i].perished;
                 it = from.leaving.erase(it);
                 any = true;
@@ -1655,8 +1652,12 @@ RoadToll roadToll(const Settlement& from, const Settlement* to, u64 day, u64 wha
     RoadToll t;
     t.lair = openLair(from, day);
     if (t.lair == NO_SETTLEMENT && to) t.lair = openLair(*to, day);
-    const u32 n = t.lair != NO_SETTLEMENT ? BEAST_DAYS : RAID_DAYS;
-    t.lost = sim::belowOf(sim::randomKey(from.worldSeed, content::RAND_ROAD_THREAT, from.id, day, what), n) == 0;
+    // Без логова дорога спокойна: караваны ходят всегда, и угроза на
+    // любой дороге не дала бы региону прийти в цикл суток (ответ автора
+    // 11 ноября 2026).
+    if (t.lair == NO_SETTLEMENT) return t;
+    t.lost = sim::belowOf(sim::randomKey(from.worldSeed, content::RAND_ROAD_THREAT, from.id, day, what),
+                          BEAST_DAYS) == 0;
     if (!t.lost) t.lair = NO_SETTLEMENT;
     return t;
 }
