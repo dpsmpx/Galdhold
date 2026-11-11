@@ -10,6 +10,7 @@
 #include "../settlement/settlement.h"
 #include "../content/living_range.h"
 #include "gather_world.h"
+#include <unordered_set>
 #include <vector>
 
 namespace npc {
