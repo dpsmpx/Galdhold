@@ -529,6 +529,7 @@ int main(int argc, char** argv) {
             else if (v == "book")       o.screen = ui::Screen::Book;
             else if (v == "shelf")      o.screen = ui::Screen::Bookshelf;
             else if (v == "map")        o.screen = ui::Screen::Map;
+            else if (v == "events")     o.screen = ui::Screen::EventLog;
             else if (v == "loading")    o.loading = true;
             else { std::printf("uishot: неизвестный экран «%s»\n", v.c_str()); return 1; }
         }
@@ -1137,6 +1138,8 @@ int main(int argc, char** argv) {
         };
         for (int i = 0; i < o.journal; ++i) {
             const auto& e = SAMPLE[(usize)i % (sizeof(SAMPLE) / sizeof(SAMPLE[0]))];
+            // История («--screen events»): у каждого события своё время в мире.
+            if (o.screen == ui::Screen::EventLog) sys.worldPlaytimeSec = 240u + 95u * (u32)i;
             sys.notify(e.text ? config::trf(e.text, 120ull, 340ull) : std::string(config::T(e.key)),
                        e.kind);
             for (int t = 0; t < 30; ++t) sys.tickUi(1.f / 60.f);

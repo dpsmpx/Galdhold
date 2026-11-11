@@ -1726,6 +1726,8 @@ struct Engine final : platform::App {
         overlayWorld_  = nullptr;
         player.reset();
         session_ = std::make_unique<game::WorldSession>();
+        // История журнала — этого мира (UXF-001).
+        if (ui) ui->clearJournalHistory();
         // Кнопки заведёт setupButtons() при следующем окне.
         touch.clearButtons();
         for (u32& id : buttonIds_) id = 0;
@@ -1780,6 +1782,8 @@ struct Engine final : platform::App {
         overlayWorld_  = nullptr;
         player.reset();
         session_ = std::make_unique<game::WorldSession>();
+        // История журнала — этого мира (UXF-001).
+        if (ui) ui->clearJournalHistory();
         // Такты прежнего мира — тоже: часы такта, очереди команд и
         // прошлые положения сбросит первый кадр нового (simSettled_), а
         // камера не смешает место прежнего героя с новым.

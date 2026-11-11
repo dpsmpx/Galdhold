@@ -9,7 +9,7 @@ README полностью обновлён 7 ноября 2026: каждый р�
 кодом, `docs/direction/DECISIONS.md`, `docs/`, ROADMAP и `TODO.md`.
 
 ![Lines](https://img.shields.io/badge/lines-256k-blue)
-![Checks](https://img.shields.io/badge/checks-8461-green)
+![Checks](https://img.shields.io/badge/checks-8492-green)
 ![Android](https://img.shields.io/badge/Android-7.0%2B-orange)
 ![Windows](https://img.shields.io/badge/Windows-x64-blue)
 ![Vulkan](https://img.shields.io/badge/Vulkan-1.1-red)
@@ -42,8 +42,8 @@ AAudio, на компьютере — SDL3. Около 256 тысяч строк
 > полной игры ([Версия 1](ROADMAP/Версия%201.md),
 > [ROADMAP](ROADMAP/ROADMAP.md)).
 > Код собирается и линкуется без ошибок и предупреждений, логика
-> покрыта **8461 автоматической проверкой** (`tools/hostcheck/run.sh`:
-> 863 — движка, 7411 — игры, 187 — полигона); кадры рисуются настоящим Vulkan на хосте со слоем
+> покрыта **8492 автоматическими проверками** (`tools/hostcheck/run.sh`:
+> 863 — движка, 7442 — игры, 187 — полигона); кадры рисуются настоящим Vulkan на хосте со слоем
 > проверки.
 >
 > APK проверялся на **Redmi Note 13** и **Poco X7 Pro 5G**: запуск,

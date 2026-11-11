@@ -3458,8 +3458,9 @@ void testSettlementWork() {
     check(store.pickUp(s->id, farmer->key) && s->stockOf(BREAD) == 10 &&
               farmer->carrying.size() == 2 && farmer->carrying[0].count + farmer->carrying[1].count == 8,
           "на поле испёк — хлеб и яблоки в руках, по нормам профессии, склад ещё прежний");
-    check(store.deliver(s->id, farmer->key) && s->stockOf(BREAD) == 16 && farmer->carrying.empty(),
-          "вернувшись, сдал на склад");
+    check(store.deliver(s->id, farmer->key) && s->stockOf(BREAD) == 10 && s->heldOf(BREAD) == 16 &&
+              farmer->carrying.empty() && farmer->brought.size() == 2,
+          "вернувшись, сдал: на складе хлеб будет завтра, место под него занято (SIM-003, б)");
     check(!store.pickUp(s->id, farmer->key) && !store.deliver(s->id, farmer->key) &&
               !store.workOrder(s->id, farmer->key, spot),
           "второй раз за сутки не работает, не сдаёт и не идёт");
@@ -3475,8 +3476,8 @@ void testSettlementWork() {
     settlement::Settlement* l = loaded.read(rd) ? loaded.at(gen, s->sx, s->sz, SEED) : nullptr;
     check(l && !loaded.pickUp(l->id, farmer->key), "после загрузки второй раз не работает");
 
-    // Полночь: у деревни с видимой работой хлеба испечено меньше ровно
-    // на то, что уже сдано, — за сутки выходит одно и то же.
+    // Полночь: сданное днём ложится на склад после еды и входит в итог
+    // суток — за сутки выходит одно и то же.
     settlement::Settlement copy = twin;
     const settlement::Report a = settlement::advance(*s, 4.0 * DAY + 1.0);
     const settlement::Report b = settlement::advance(copy, 4.0 * DAY + 1.0);
@@ -3488,7 +3489,8 @@ void testSettlementWork() {
     std::snprintf(m, sizeof(m), "земледельцев %u: полночь испекла %llu, без видимой работы — %llu",
                   farmers, (unsigned long long)pa, (unsigned long long)pb);
     check(true, m);
-    check(pb == (u64)farmers * 6 && pa + 6 == pb, "сданное днём полночь второй раз не печёт");
+    check(pb == (u64)farmers * 6 && pa == pb, "сданное днём полночь второй раз не печёт, а в итог суток берёт");
+    check(farmer->brought.empty(), "сданное днём к утру выложено");
     check(pc == pa, "и после загрузки — тоже");
     check(s->stockOf(BREAD) == copy.stockOf(BREAD),
           "к утру склад тот же, что у деревни, где работу не видели");
@@ -3764,7 +3766,9 @@ void testNpcGoesToWork() {
     check(worked && farthest > 12.f, "дошёл до поля и работал на нём");
     check(back && s->resident(farmer->key)->workedFor == settlement::dayOf(store.time()) + 1,
           "вернулся и сдал — сутки отработаны");
-    check(s->stockOf(items::ITEM_BREAD) > bread0, "и хлеб на складе прибыл");
+    check(s->heldOf(items::ITEM_BREAD) > bread0 && s->stockOf(items::ITEM_BREAD) == bread0 &&
+              !s->resident(farmer->key)->brought.empty(),
+          "и хлеб сдан: место занято, на склад ляжет завтра (SIM-003, б)");
 }
 
 // ------------------------------------------------------------
@@ -4267,6 +4271,90 @@ void testVillagersGather() {
 }
 
 // ------------------------------------------------------------
+// Сданное днём — на склад завтра (SIM-003 (б); ответ автора 11 ноября 2026)
+// ------------------------------------------------------------
+//
+// Полночь без участника сперва ест, потом работает. Работа у всех на
+// глазах сдавалась днём, и полночь ела её в те же сутки: голод рядом с
+// участником начинался на сутки позже. Теперь сданное ждёт полуночи и
+// ложится после еды — деревня, где работу видели, ест, голодает и
+// теряет людей как та, где не видели.
+void testDayWorkLandsTomorrow() {
+    group("поселение: сданное днём ложится на склад завтра — голод на глазах и вне один (SIM-003, б)");
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    using settlement::Profession;
+    constexpr u64 SEED = 0x71A6E;
+    constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    world::TerrainGenerator gen(SEED);
+    char m[220];
+
+    settlement::Settlements store;
+    store.setTime(3.0 * DAY + 0.45 * DAY);   // полдень четвёртых суток
+    settlement::Settlement* s = nullptr;
+    for (i32 sz = -8; sz <= 8 && !s; ++sz)
+        for (i32 sx = -8; sx <= 8 && !s; ++sx)
+            if (settlement::Settlement* t = store.at(gen, sx, sz, SEED);
+                t && t->count(Profession::Farmer) >= 2) s = t;
+    check(s != nullptr, "деревня с земледельцами нашлась");
+    if (!s) return;
+
+    // Еды нет ни на складе, ни у жителей: без участника эта полночь —
+    // голодная, и хлеб печётся уже после неё.
+    for (usize i = s->stock.size(); i-- > 0;)
+        if (items::items().isFood(s->stock[i].itemId)) s->stock.erase(s->stock.begin() + (std::ptrdiff_t)i);
+    for (auto& r : s->residents)
+        r.own.erase(std::remove_if(r.own.begin(), r.own.end(),
+                                   [](const settlement::Stock& st) { return items::items().isFood(st.itemId); }),
+                    r.own.end());
+    const settlement::Settlement twin = *s;   // та же деревня без видимой работы
+
+    std::vector<u64> keys;
+    for (const auto& r : s->residents)
+        if (r.alive && r.job == Profession::Farmer) keys.push_back(r.key);
+    u32 worked = 0;
+    for (u64 k : keys) worked += store.pickUp(s->id, k) ? 1u : 0u;
+    u32 food = 0;
+    for (u64 k : keys) store.deliver(s->id, k);
+    for (const auto& st : s->stock) food += items::items().isFood(st.itemId) ? st.count : 0u;
+    std::snprintf(m, sizeof(m), "земледельцев %zu отработали и сдали (%u) — еды на складе до полуночи %u",
+                  keys.size(), worked, food);
+    check(worked == (u32)keys.size() && food == 0, m);
+
+    auto same = [](const settlement::Settlement& a, const settlement::Settlement& b) {
+        if (a.stock.size() != b.stock.size() || a.hungerDays != b.hungerDays || a.alive() != b.alive() ||
+            a.journal.size() != b.journal.size())
+            return false;
+        for (usize i = 0; i < a.stock.size(); ++i)
+            if (a.stock[i].itemId != b.stock[i].itemId || a.stock[i].count != b.stock[i].count) return false;
+        for (usize i = 0; i < a.journal.size(); ++i)
+            if (a.journal[i].type != b.journal[i].type || a.journal[i].day != b.journal[i].day) return false;
+        return true;
+    };
+    settlement::Settlement copy = twin;
+    settlement::advance(*s, 4.0 * DAY + 1.0);
+    settlement::advance(copy, 4.0 * DAY + 1.0);
+    std::snprintf(m, sizeof(m), "к утру: голод %u и %u суток, живых %u и %u, записей журнала %zu и %zu",
+                  s->hungerDays, copy.hungerDays, s->alive(), copy.alive(), s->journal.size(),
+                  copy.journal.size());
+    check(true, m);
+    check(copy.hungerDays == 1 && s->hungerDays == 1,
+          "голод начался в обеих: сданный днём хлеб полночь не ела");
+    check(same(*s, copy), "склад, голод, живые и журнал те же, что у деревни, где работу не видели");
+    bool waiting = false;
+    for (const auto& r : s->residents) waiting = waiting || !r.brought.empty() || !r.carrying.empty();
+    check(!waiting, "сданное выложено: до завтра ничего не ждёт");
+
+    // Дальше — сутки догоном в обеих: расхождение не появляется позже.
+    settlement::advance(*s, 7.0 * DAY + 1.0);
+    settlement::advance(copy, 7.0 * DAY + 1.0);
+    check(same(*s, copy), "и через трое суток догона — те же");
+}
+
+// ------------------------------------------------------------
 // Склад у ёмкости — с грузом в руках (аудит AA-готовности, SIM-003)
 // ------------------------------------------------------------
 //
@@ -4324,14 +4412,13 @@ void testWorkAtCapacity() {
         check(worked == most && carried == ROOM && s->heldOf(BREAD) == cap && s->stockOf(BREAD) == cap - ROOM,
               m);
         for (u64 k : keys) store.deliver(s->id, k);
-        check(s->stockOf(BREAD) == cap, "после сдачи — по ёмкость, не выше");
+        check(s->stockOf(BREAD) == cap - ROOM && s->heldOf(BREAD) == cap,
+              "после сдачи — занято по ёмкость, не выше; на склад ляжет завтра");
         settlement::Settlement copy = twin;
         settlement::advance(*s, MIDNIGHT);
         settlement::advance(copy, MIDNIGHT);
-        // Хлеб и поле, а не весь склад: яблоки, сданные днём, знахарь
-        // пускает в настой в ту же полночь, а у двойника они печены после
-        // него — это порядок суток (SIM-003, б; решение автора), а не
-        // ёмкость.
+        // Хлеб и поле: мерка здесь — ёмкость. Порядок суток (сданное
+        // днём — завтра) — testDayWorkLandsTomorrow.
         const settlement::Site* fa = s->siteOf(settlement::SiteKind::Field);
         const settlement::Site* fb = copy.siteOf(settlement::SiteKind::Field);
         check(s->stockOf(BREAD) == copy.stockOf(BREAD) && fa && fb && fa->amount == fb->amount,
@@ -5487,8 +5574,21 @@ void testSettlementCargo() {
     loaded.setTime(store.time());
     settlement::Settlement* l = loaded.read(rd) ? loaded.at(gen, s->sx, s->sz, SEED) : nullptr;
     check(l && l->resident(farmers[0]->key)->carrying.size() == farmers[0]->carrying.size() &&
-              loaded.deliver(l->id, farmers[0]->key) && l->stockOf(BREAD) == 16,
-          "груз в руках сохранился и после загрузки сдаётся");
+              loaded.deliver(l->id, farmers[0]->key) && l->stockOf(BREAD) == 10 && l->heldOf(BREAD) == 16,
+          "груз в руках сохранился и после загрузки сдаётся — на завтра");
+    {
+        // Сданное днём переживает сохранение: полночь после загрузки
+        // выложит его, а не потеряет.
+        save::ByteWriter w2;
+        loaded.write(w2);
+        settlement::Settlements again;
+        save::ByteReader rd2(w2.data());
+        again.setTime(loaded.time());
+        settlement::Settlement* g = again.read(rd2) ? again.at(gen, s->sx, s->sz, SEED) : nullptr;
+        check(g && g->stockOf(BREAD) == 10 && g->heldOf(BREAD) == 16 &&
+                  !g->resident(farmers[0]->key)->brought.empty(),
+              "сданное днём сохранилось");
+    }
 
     // ---- Убили по дороге — груз отдаётся на землю, склад его не видит ----
     check(store.pickUp(s->id, farmers[1]->key), "второй отработал");
