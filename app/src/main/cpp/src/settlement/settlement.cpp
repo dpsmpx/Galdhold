@@ -519,6 +519,9 @@ namespace {
 
 /// Сколько прошлых суток помнит поиск цикла.
 constexpr usize CYCLE_WINDOW = 16;
+/// Ключ угрозы дороге для путника — не тот, что у каравана к тому же
+/// соседу (roadToll: «что»).
+constexpr u64 MIGRANT_ROAD_SALT = 0x9E3779B97F4A7C15ull;
 
 /// Итог одних суток.
 struct DayLog {
@@ -527,18 +530,23 @@ struct DayLog {
     u64 paid = 0, earned = 0;
     /// Ушло к соседям и пришло от них (Report::emigrated, immigrated).
     u64 emigrated = 0, immigrated = 0;
+    /// Ушедшие от нас, что не дошли (Report::perished).
+    u64 perished = 0;
     /// Кто-то в эти сутки отработал заранее или донёс груз: такие
     /// сутки не повторяют обычные, и в цикл их не взять.
     bool skippedWork = false;
     /// Сутки сбора правили мир (3.4.14, шаг 8): что спело завтра,
     /// решают растения, а их в состоянии поселения нет — в цикл не взять.
     bool unrepeatable = false;
+    /// Караваны, бывшие в пути в эти сутки (отправитель → получатель):
+    /// по ним догон циклом смотрит угрозу дороге вперёд (SIM-004).
+    std::vector<std::pair<SettlementId, SettlementId>> onRoad;
     u64 extracted[(u32)SiteKind::Count] = {};
     u64 regrown[(u32)SiteKind::Count]   = {};
 };
 
 void addFlow(std::vector<Flow>& flows, u16 itemId, u64 produced, u64 consumed,
-             u64 sent = 0, u64 received = 0) {
+             u64 sent = 0, u64 received = 0, u64 lost = 0) {
     auto it = std::lower_bound(flows.begin(), flows.end(), itemId,
                                [](const Flow& f, u16 id) { return f.itemId < id; });
     if (it == flows.end() || it->itemId != itemId) it = flows.insert(it, Flow{ itemId });
@@ -546,12 +554,13 @@ void addFlow(std::vector<Flow>& flows, u16 itemId, u64 produced, u64 consumed,
     it->consumed += consumed;
     it->sent     += sent;
     it->received += received;
+    it->lost     += lost;
 }
 
 void merge(Report& r, const DayLog& d, u64 times) {
     for (const Flow& f : d.items)
         addFlow(r.items, f.itemId, f.produced * times, f.consumed * times, f.sent * times,
-                f.received * times);
+                f.received * times, f.lost * times);
     for (u32 k = 0; k < (u32)SiteKind::Count; ++k) {
         r.extracted[k] += d.extracted[k] * times;
         r.regrown[k]   += d.regrown[k] * times;
@@ -560,6 +569,7 @@ void merge(Report& r, const DayLog& d, u64 times) {
     r.earned += d.earned * times;
     r.emigrated  += d.emigrated * times;
     r.immigrated += d.immigrated * times;
+    r.perished   += d.perished * times;
 }
 
 /// Всё, от чего зависят следующие сутки. Два равных состояния дальше
@@ -1136,18 +1146,36 @@ std::vector<u16> reserveItems(const Settlement& s) {
 /// караван, собирает тому то, чего не хватает до норм запаса с учётом
 /// уже идущего к нему, — из того, что у самого сверх своих норм. Груз
 /// уходит со склада сразу и идёт Link::days суток.
-void exchangeDay(const std::vector<Settlement*>& group, u64 day, std::vector<DayLog>& logs) {
+///
+/// Каждые сутки пути — угроза дороге (roadToll, SIM-004): караван
+/// пропал — груза нет, плата остаётся у отправителя, у него же событие
+/// CaravanLost.
+/// @return было ли событие: такие сутки в повтор не берутся
+bool exchangeDay(const std::vector<Settlement*>& group, u64 day, std::vector<DayLog>& logs,
+                 std::vector<Report>& rep) {
     auto indexOf = [&](SettlementId id) -> usize {
         for (usize i = 0; i < group.size(); ++i) if (group[i]->id == id) return i;
         return group.size();
     };
+    bool any = false;
 
     // ---- Прибытие ----
     for (usize i = 0; i < group.size(); ++i) {
         Settlement& from = *group[i];
         for (auto it = from.outgoing.begin(); it != from.outgoing.end();) {
-            if (it->arrives > day) { ++it; continue; }
             const usize j = indexOf(it->to);
+            // Сутки в пути прожиты — угроза дороге этих суток.
+            logs[i].onRoad.push_back({ from.id, it->to });
+            const RoadToll toll = roadToll(from, j < group.size() ? group[j] : nullptr, day, it->to);
+            if (toll.lost) {
+                record(from, EventType::CaravanLost, day, toll.lair != NO_SETTLEMENT ? toll.lair : 0, it->to, 0,
+                       rep[i].events);
+                for (const Stock& c : it->cargo) addFlow(logs[i].items, c.itemId, 0, 0, 0, 0, c.count);
+                it = from.outgoing.erase(it);
+                any = true;
+                continue;
+            }
+            if (it->arrives > day) { ++it; continue; }
             // Получателя нет в группе — груз возвращается домой: он не
             // пропадает и не возникает.
             Settlement& into = j < group.size() ? *group[j] : from;
@@ -1217,6 +1245,7 @@ void exchangeDay(const std::vector<Settlement*>& group, u64 day, std::vector<Day
             if (!c.cargo.empty()) from.outgoing.push_back(std::move(c));
         }
     }
+    return any;
 }
 
 /// Сколько еды на складе.
@@ -1299,8 +1328,22 @@ bool migrateDay(const std::vector<Settlement*>& group, u64 day, std::vector<DayL
     for (usize i = 0; i < group.size(); ++i) {
         Settlement& from = *group[i];
         for (auto it = from.leaving.begin(); it != from.leaving.end();) {
-            if (it->arrives > day) { ++it; continue; }
             const usize j0 = indexOf(it->to);
+            // Сутки в пути прожиты — угроза дороге этих суток (SIM-004):
+            // путник не дошёл. Событие — дома, откуда он ушёл; что нёс —
+            // пропало с ним.
+            if (const RoadToll toll = roadToll(from, j0 < group.size() ? group[j0] : nullptr, day,
+                                               it->who.key ^ MIGRANT_ROAD_SALT);
+                toll.lost) {
+                const bool beasts = toll.lair != NO_SETTLEMENT;
+                record(from, beasts ? EventType::TakenByBeasts : EventType::ResidentKilled, day,
+                       beasts ? toll.lair : 0, it->who.key, it->why, rep[i].events);
+                ++logs[i].perished;
+                it = from.leaving.erase(it);
+                any = true;
+                continue;
+            }
+            if (it->arrives > day) { ++it; continue; }
             // Соседа нет в группе — житель возвращается домой.
             const usize j = j0 < group.size() ? j0 : i;
             Settlement& into = *group[j];
@@ -1594,6 +1637,30 @@ u32 threatPrey(const Settlement& s, std::vector<const Resident*>* out) {
 
 bool threatPossible(const Settlement& s) { return threatPrey(s, nullptr) > 0; }
 
+namespace {
+
+/// Логово, чьи звери грозят деревне: пока на них не ответили поручением
+/// и деревню не освободили (как угроза «звери» в situationOf).
+SettlementId openLair(const Settlement& s, u64 day) {
+    if (s.freed != 0) return NO_SETTLEMENT;
+    const u64 since = day > SITUATION_RECENT_DAYS ? day - SITUATION_RECENT_DAYS : 0;
+    for (const SettlementId l : s.lairs)
+        if (!answered(s, l, since)) return l;
+    return NO_SETTLEMENT;
+}
+
+} // namespace
+
+RoadToll roadToll(const Settlement& from, const Settlement* to, u64 day, u64 what) {
+    RoadToll t;
+    t.lair = openLair(from, day);
+    if (t.lair == NO_SETTLEMENT && to) t.lair = openLair(*to, day);
+    const u32 n = t.lair != NO_SETTLEMENT ? BEAST_DAYS : RAID_DAYS;
+    t.lost = sim::belowOf(sim::randomKey(from.worldSeed, content::RAND_ROAD_THREAT, from.id, day, what), n) == 0;
+    if (!t.lost) t.lair = NO_SETTLEMENT;
+    return t;
+}
+
 ThreatToll threatToll(const Settlement& s, u64 day) {
     ThreatToll t;
     std::vector<const Resident*> prey;
@@ -1603,12 +1670,7 @@ ThreatToll threatToll(const Settlement& s, u64 day) {
     };
     // Звери соседнего логова — пока на них не ответили поручением и
     // деревню не освободили (как угроза «звери» в situationOf).
-    SettlementId lair = NO_SETTLEMENT;
-    if (s.freed == 0) {
-        const u64 since = day > SITUATION_RECENT_DAYS ? day - SITUATION_RECENT_DAYS : 0;
-        for (const SettlementId l : s.lairs)
-            if (!answered(s, l, since)) { lair = l; break; }
-    }
+    SettlementId lair = openLair(s, day);
     bool hit = lair != NO_SETTLEMENT && roll(1, BEAST_DAYS);
     if (!hit) {
         lair = NO_SETTLEMENT;
@@ -1770,7 +1832,7 @@ bool CatchUp::run(GatherWorld* gather, u64* budget) {
             // караван увёз бы его нормы как избыток. И после прихода:
             // пришлый принимает дело в ту же полночь (SETL-004).
             if (inheritDay(group, day, today.logs, rep)) today.quiet = false;
-            exchangeDay(group, day, today.logs);
+            if (exchangeDay(group, day, today.logs, rep)) today.quiet = false;
             if (migrateDay(group, day, today.logs, rep)) today.quiet = false;
             if (inheritDay(group, day, today.logs, rep)) today.quiet = false;
         }
@@ -1807,6 +1869,27 @@ bool CatchUp::run(GatherWorld* gather, u64* budget) {
                     bool toll = false;
                     for (usize i = 0; i < n && !toll; ++i) toll = threatToll(*group[i], d).victim != 0;
                     if (toll) { cycles = (d - 1 - day) / period; break; }
+                }
+            }
+            // Угроза дороге (SIM-004) — так же: цикл не перешагивает
+            // сутки, в которые пропал бы караван. Какие караваны в пути в
+            // какие сутки цикла — по журналам суток цикла (DayLog::onRoad).
+            if (cycles > 0) {
+                auto groupOf = [&](SettlementId id) -> const Settlement* {
+                    for (usize i = 0; i < n; ++i) if (group[i]->id == id) return group[i];
+                    return nullptr;
+                };
+                const u64 limit = day + cycles * period;
+                bool lost = false;
+                for (u64 d = day + 1; d <= limit && !lost; ++d) {
+                    const usize k = (usize)((d - day - 1) % period);
+                    const Past& p = k + 1 == period ? today : past[j + 1 + k];
+                    for (usize i = 0; i < n && !lost; ++i)
+                        for (const auto& [a, b] : p.logs[i].onRoad) {
+                            const Settlement* f = groupOf(a);
+                            if (f && roadToll(*f, groupOf(b), d, b).lost) { lost = true; break; }
+                        }
+                    if (lost) cycles = (d - 1 - day) / period;
                 }
             }
             if (cycles > 0) {

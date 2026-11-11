@@ -297,12 +297,23 @@ void NpcSpawner::update(world::ChunkManager& world,
             const bool dying = (ai->state == NpcAI::Dead) ||
                                (hp && hp->current <= 0.f);
             if (dying && tag->id == NPC_COURIER) {
-                // Караванщика убили — караван пропал: груз на землю
-                // настоящими предметами, в записи его больше нет.
+                // Караванщика убил участник — караван пропал: груз на
+                // землю настоящими предметами, в записи его больше нет.
+                // Убила тварь или мир — гибель видна, а исход каравана
+                // пишет угроза дороге суток (settlement::roadToll,
+                // SIM-004): груз не падает, запись идёт дальше, и до
+                // конца пути караванщика в мир не ставят.
                 u64 killer = 0;
+                bool byParticipant = false;
                 if (auto* se = reg.get<combat::StatusEffects>(e); se && se->lastAttacker != 0)
-                    if (const Entity k = reg.fromId(se->lastAttacker); k.valid())
+                    if (const Entity k = reg.fromId(se->lastAttacker); k.valid()) {
                         killer = reg.stableId(k);
+                        byParticipant = reg.has<ecs::PlayerTag>(k);
+                    }
+                if (!byParticipant) {
+                    fallenOnRoad_.insert(tag->persistKey);
+                    continue;
+                }
                 if (auto* tf = reg.get<Transform>(e))
                     for (const settlement::Stock& g : settlements_.robCaravan(tag->home, tag->persistKey, killer))
                         for (u32 left = g.count; left > 0;) {
@@ -337,9 +348,18 @@ void NpcSpawner::update(world::ChunkManager& world,
                 // Кто убил — источник события: из него потом строится
                 // история «почему в деревне голод».
                 u64 killer = 0;
+                bool byParticipant = false;
                 if (auto* se = reg.get<combat::StatusEffects>(e); se && se->lastAttacker != 0)
-                    if (const Entity k = reg.fromId(se->lastAttacker); k.valid())
+                    if (const Entity k = reg.fromId(se->lastAttacker); k.valid()) {
                         killer = reg.stableId(k);
+                        byParticipant = reg.has<ecs::PlayerTag>(k);
+                    }
+                // Путника на дороге убила тварь или мир — как у каравана:
+                // гибель видна, исход пишет угроза дороге суток (SIM-004).
+                if (!byParticipant && settlements_.migrantOnRoad(tag->home, tag->persistKey)) {
+                    fallenOnRoad_.insert(tag->persistKey);
+                    continue;
+                }
                 // Что нёс — на землю, настоящими предметами: сделанное
                 // уже взято из места и со склада, и пропасть ему некуда.
                 if (auto* tf = reg.get<Transform>(e))
@@ -523,8 +543,19 @@ void NpcSpawner::update(world::ChunkManager& world,
         static thread_local std::vector<settlement::CaravanView> roads;
         roads.clear();
         settlements_.caravans(roads);
+        static thread_local std::vector<settlement::MigrantView> walkers;
+        walkers.clear();
+        settlements_.migrants(walkers);
+        // Павшие на глазах от тварей (SIM-004) — пока их путь в записи
+        // идёт, в мир не возвращаются; путь кончился — ключ забыт.
+        if (!fallenOnRoad_.empty()) {
+            std::unordered_set<u64> still;
+            for (const settlement::CaravanView& c : roads) if (fallenOnRoad_.count(c.key)) still.insert(c.key);
+            for (const settlement::MigrantView& m : walkers) if (fallenOnRoad_.count(m.key)) still.insert(m.key);
+            fallenOnRoad_.swap(still);
+        }
         for (const settlement::CaravanView& c : roads) {
-            if (present.count(c.key)) continue;
+            if (present.count(c.key) || fallenOnRoad_.count(c.key)) continue;
             const glm::vec3 p = c.position();
             if (sim::nearestParticipantDist2(who, p) > spawnDist() * spawnDist()) continue;
             const i32 bx = (i32)std::floor(p.x), bz = (i32)std::floor(p.z);
@@ -540,11 +571,8 @@ void NpcSpawner::update(world::ChunkManager& world,
         }
 
         // Переселенцы в пути (шаг 4.7) — так же, своим обликом.
-        static thread_local std::vector<settlement::MigrantView> walkers;
-        walkers.clear();
-        settlements_.migrants(walkers);
         for (const settlement::MigrantView& m : walkers) {
-            if (present.count(m.key)) continue;
+            if (present.count(m.key) || fallenOnRoad_.count(m.key)) continue;
             const glm::vec3 p = m.position();
             if (sim::nearestParticipantDist2(who, p) > spawnDist() * spawnDist()) continue;
             const i32 bx = (i32)std::floor(p.x), bz = (i32)std::floor(p.z);
