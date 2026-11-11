@@ -241,6 +241,20 @@ void UiSystem::trimJournal() {
 
 void UiSystem::notify(const std::string& text, theme::NoticeKind kind) {
     if (text.empty()) return;
+    // В историю — всё, что сказано (UXF-001): и то, что на HUD сольётся
+    // со стоящей строкой или уйдёт под окно. Подряд одно и то же — одна
+    // строка со счётом.
+    if (!history_.empty() && history_.back().text == text) {
+        PastNotice& p = history_.back();
+        p.kind = kind;
+        p.atSec = worldPlaytimeSec;
+        ++p.times;
+    } else {
+        history_.push_back(PastNotice{ text, kind, worldPlaytimeSec, 1 });
+        if (history_.size() > JOURNAL_HISTORY_MAX)
+            history_.erase(history_.begin(),
+                           history_.begin() + (std::ptrdiff_t)(history_.size() - JOURNAL_HISTORY_MAX));
+    }
     const f32 gap = layout_.dp(theme::SPACE_XS_DP);
 
     // То же, что уже стоит нижней строкой, — та же строка: таймер
@@ -380,6 +394,7 @@ void UiSystem::tickUi(f32 dt) {
     settingsScroll.tick(dt);
     tradeScroll.tick(dt);
     legalScroll.tick(dt);
+    eventScroll.tick(dt);
     bindsScroll.tick(dt);
     if (bindCapture_.deniedT > 0.f) bindCapture_.deniedT -= dt;
     invScroll.tick(dt);
@@ -718,6 +733,11 @@ void UiSystem::buildFrame(player::Player& player,
         case Screen::Legal:
             drawJournal();
             drawLegalScreen();
+            break;
+        case Screen::EventLog:
+            drawHud(player, world, fps);
+            drawJournal();
+            drawEventLogScreen();
             break;
         case Screen::InputBinds:
             drawJournal();
@@ -1646,6 +1666,18 @@ void UiSystem::drawConfirm() {
     }
 }
 
+void UiSystem::drawNoticeMark(f32 x, f32 y, f32 w, f32 h, theme::NoticeKind kind, u8 a, bool right) {
+    const f32 mark = layout_.dp(JOURNAL_MARK_DP);
+    const UiColor tone = theme::noticeColor(kind);
+    const f32 mw = kind == theme::NoticeKind::Danger ? mark * 2.f : mark;
+    ui_.rect(right ? x + w - mw : x, y, mw, h, withAlpha(tone, a));
+    if (kind == theme::NoticeKind::Good) {
+        // Не тоньше двух пикселей: на 160 dpi половина метки — 1,5 px.
+        const f32 thin = std::max(2.f, mark * 0.5f), off = mark + thin;
+        ui_.rect(right ? x + w - off - thin : x + off, y, thin, h, withAlpha(tone, a));
+    }
+}
+
 void UiSystem::drawJournal() {
     if (notices_.empty()) return;
     const f32 pad  = layout_.dp(theme::SPACE_XS_DP);
@@ -1703,15 +1735,7 @@ void UiSystem::drawJournal() {
         // отступе до текста.
         const UiColor tone = theme::noticeColor(n.kind);
         ui_.rect(x, y, w, h, hudTint(withAlpha(theme::Panel, (u8)(a * 0.88f))));
-        {
-            const f32 mw = n.kind == theme::NoticeKind::Danger ? mark * 2.f : mark;
-            ui_.rect(right ? x + w - mw : x, y, mw, h, withAlpha(tone, a));
-            if (n.kind == theme::NoticeKind::Good) {
-                // Не тоньше двух пикселей: на 160 dpi половина метки — 1,5 px.
-                const f32 thin = std::max(2.f, mark * 0.5f), off = mark + thin;
-                ui_.rect(right ? x + w - off - thin : x + off, y, thin, h, withAlpha(tone, a));
-            }
-        }
+        drawNoticeMark(x, y, w, h, n.kind, a, right);
         f32 ty = y + pad + (step - ui_.textHeight(theme::TEXT_LABEL)) * 0.5f;
         const f32 tx = right ? x + pad : x + mark + pad * 2.f;
         for (const auto& l : lines) {

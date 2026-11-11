@@ -176,6 +176,7 @@ void testRussianTextIsActuallyDrawn();
 void testCurrencyMarkIsNotALetter();
 void testSettingsFitAndDoSomething();
 void testCameraShakeSetting();
+void testEventLogKeepsWhatJournalSaid();
 void testDialogueReadsAsAConversation();
 void testQuestLogAnswersWhatToDoNow();
 void testNoticesQueueAndPrioritise();
@@ -688,6 +689,7 @@ int main(int argc, char** argv) {
     RUN(testCurrencyMarkIsNotALetter);
     RUN(testSettingsFitAndDoSomething);
     RUN(testCameraShakeSetting);
+    RUN(testEventLogKeepsWhatJournalSaid);
     RUN(testDialogueReadsAsAConversation);
     RUN(testQuestLogAnswersWhatToDoNow);
     RUN(testNoticesQueueAndPrioritise);

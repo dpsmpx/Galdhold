@@ -77,6 +77,7 @@ text = [
     "Food heals: [item:bread] bread, an [item:apple] apple, [item:berry_red] berries, cooked meat. A [item:potion_health_small] health potion heals more, and other potions bring back mana and stamina.",
     "Touch a well, in a village or in the field, and death returns you there; until then it returns you to where you began. You come back with full bars.",
     "Death costs half the [item:gold_coin] gold you carry: it stays where you fell, as a pouch to pick up. A pouch from an earlier death is lost. You also lose a fifth of the experience gained on this level, but never the level itself.",
+    "What the corner of the screen told you and took away - the price of a death, where the pouch lies, a hint given once - stays under Events in the pause menu.",
 ]
 
 [[guide.chapter]]

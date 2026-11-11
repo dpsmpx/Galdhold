@@ -49,6 +49,9 @@ const std::vector<MenuEntry>& menuEntries() {
         { config::StrKey::Menu_Quests,     Screen::QuestLog,   MenuGroup::World },
         { config::StrKey::Map_Title,       Screen::Map,        MenuGroup::World },
         { config::StrKey::Menu_Reputation, Screen::Reputation, MenuGroup::World },
+        // История журнала событий (аудит AA-готовности, UXF-001; ответ
+        // автора 11 ноября 2026): что сказал журнал и ушло с экрана.
+        { config::StrKey::Menu_Events,     Screen::EventLog,   MenuGroup::World },
         // Книги — полка: на ней и справка, книга-гайд. Своей кнопки у
         // справки больше нет — она повторяла книгу (поручение автора
         // 19 октября 2026).
@@ -212,6 +215,85 @@ void UiSystem::drawMenuBackdrop(const char* title, const Rect* fit) {
              t.y + (t.h - ui_.textHeight(ts)) * 0.5f,
              ts, theme::TextPrimary);
     titleTextRight_ = t.x + ui_.textWidth(title, ts);
+}
+
+// ============================================================
+// События: история журнала (аудит AA-готовности, UXF-001)
+// ============================================================
+//
+// Новое — сверху: открывают, чтобы перечитать только что ушедшее.
+// Строка — как в журнале на HUD: метка вида тоном и формой, текст с
+// переносом; справа — время в мире, когда сказано, и счёт повторов.
+void UiSystem::drawEventLogScreen() {
+    Rect panel = layout_.menuArea();
+    {
+        const f32 w = std::min(panel.w, layout_.dp(EVENTS_MAX_W_DP));
+        panel.x += (panel.w - w) * 0.5f;
+        panel.w = w;
+    }
+    drawMenuBackdrop(T(StrKey::Menu_Events), &panel);
+    drawCloseButton([this]() { closeToPrevious(); });
+    eventLogView_ = panel;
+    eventLogShown_ = 0;
+
+    if (history_.empty()) {
+        const char* none = T(StrKey::Events_Empty);
+        const f32 s = ui_.fitScale(none, panel.w, theme::TEXT_BODY);
+        ui_.text(none, panel.x + (panel.w - ui_.textWidth(none, s)) * 0.5f,
+                 panel.y + (panel.h - ui_.textHeight(s)) * 0.5f, s, theme::TextSecondary);
+        eventScroll.setContentHeight(0.f, panel.h);
+        return;
+    }
+
+    const f32 pad  = layout_.dp(theme::SPACE_S_DP);
+    const f32 gap  = layout_.dp(theme::SPACE_XS_DP);
+    const f32 mark = layout_.dp(JOURNAL_MARK_DP);
+    const f32 step = ui_.lineStep(theme::TEXT_LABEL);
+    // Столбец времени — по самой широкой подписи среди строк.
+    struct Row { std::vector<std::string> lines; std::string when; f32 h = 0.f; };
+    std::vector<Row> rows(history_.size());
+    f32 whenW = 0.f;
+    for (usize i = 0; i < history_.size(); ++i) {
+        const PastNotice& p = history_[i];
+        char t[48];
+        formatPlaytime(p.atSec, t, sizeof(t));
+        rows[i].when = t;
+        if (p.times > 1) { char c[16]; std::snprintf(c, sizeof(c), "  x%u", p.times); rows[i].when += c; }
+        whenW = std::max(whenW, ui_.textWidth(rows[i].when, theme::TEXT_CAPTION));
+    }
+    const f32 textX = panel.x + mark * 2.f + pad;
+    const f32 textW = panel.w - (textX - panel.x) - whenW - pad * 2.f;
+    f32 contentH = 0.f;
+    for (usize i = 0; i < history_.size(); ++i) {
+        rows[i].lines = ui_.wrappedLines(history_[i].text, std::max(textW, 1.f), theme::TEXT_LABEL);
+        rows[i].h = (f32)std::max<usize>(1, rows[i].lines.size()) * step + pad * 2.f;
+        contentH += rows[i].h + gap;
+    }
+    contentH -= gap;
+    eventScroll.setContentHeight(contentH, panel.h);
+    feedScrollDrag(eventScroll, panel);
+
+    ui_.setClip(panel);
+    f32 y = panel.y - eventScroll.offset;
+    for (usize k = history_.size(); k-- > 0;) {
+        const PastNotice& p = history_[k];
+        const Row& r = rows[k];
+        const f32 top = y;
+        y += r.h + gap;
+        if (top + r.h <= panel.y || top >= panel.y + panel.h) continue;
+        if (top >= panel.y - 0.5f && top + r.h <= panel.y + panel.h + 0.5f) ++eventLogShown_;
+        ui_.rect(panel.x, top, panel.w, r.h, theme::PanelRaised);
+        drawNoticeMark(panel.x, top, panel.w, r.h, p.kind, 255, false);
+        f32 ty = top + pad + (step - ui_.textHeight(theme::TEXT_LABEL)) * 0.5f;
+        for (const auto& l : r.lines) {
+            ui_.text(l, textX, ty, theme::TEXT_LABEL, theme::noticeColor(p.kind));
+            ty += step;
+        }
+        ui_.text(r.when, panel.x + panel.w - pad - ui_.textWidth(r.when, theme::TEXT_CAPTION),
+                 top + pad + (step - ui_.textHeight(theme::TEXT_CAPTION)) * 0.5f,
+                 theme::TEXT_CAPTION, theme::TextSecondary);
+    }
+    ui_.clearClip();
 }
 
 void UiSystem::drawPauseMenu(player::Player& player) {

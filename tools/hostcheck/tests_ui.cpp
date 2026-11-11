@@ -5272,6 +5272,7 @@ void testMenuFocusNavigation() {
         { ui::Screen::NewWorld, -1, "новый мир" },    { ui::Screen::IsoSnapshot, -1, "снимок" },
         { ui::Screen::GenLayers, -1, "слои" },        { ui::Screen::Legal, -1, "правовая" },
         { ui::Screen::InputBinds, -1, "клавиши" },
+        { ui::Screen::EventLog,  -1, "события" },
         { ui::Screen::Bookshelf, -1, "полка книг" },
         { ui::Screen::Book, -1, "книга" },
         { ui::Screen::Map, -1, "карта" },
@@ -6901,6 +6902,7 @@ void testMenuWidthLimit() {
         { ui::Screen::Worlds, -1, "миры" },             { ui::Screen::NewWorld, -1, "новый мир" },
         { ui::Screen::Legal, -1, "правовая информация" },
         { ui::Screen::InputBinds, -1, "клавиши и кнопки" },
+        { ui::Screen::EventLog,  -1, "события" },
         { ui::Screen::Bookshelf, -1, "полка книг" },
         { ui::Screen::Book, -1, "книга" },
         { ui::Screen::Map, -1, "карта" },
@@ -6996,6 +6998,7 @@ void testOneLayoutOnEveryScreen() {
         { ui::Screen::Enchant, -1, "зачарование" },     { ui::Screen::Worlds, -1, "миры" },
         { ui::Screen::Legal, -1, "правовая информация" },
         { ui::Screen::InputBinds, -1, "клавиши и кнопки" }, { ui::Screen::Debug, -1, "окно отладки" },
+        { ui::Screen::EventLog,  -1, "события" },
         { ui::Screen::Bookshelf, -1, "полка книг" },
         { ui::Screen::Book, -1, "книга" },
         { ui::Screen::Map, -1, "карта" },
@@ -8441,6 +8444,7 @@ void testEveryTouchTargetIsBigEnough() {
         { ui::Screen::IsoSnapshot, -1, "снимок мира" }, { ui::Screen::GenLayers, -1, "слои" },
         { ui::Screen::Legal, -1, "правовая информация" }, { ui::Screen::MainMenu, -1, "главное меню" },
         { ui::Screen::InputBinds, -1, "клавиши и кнопки" },
+        { ui::Screen::EventLog,  -1, "события" },
         { ui::Screen::Bookshelf, -1, "полка книг" },
         { ui::Screen::Book, -1, "книга" },
         { ui::Screen::Map, -1, "карта" },
@@ -9009,6 +9013,137 @@ void testCameraShakeSetting() {
     const usize knob = mainSrc.find("cameraShake", take + 1);
     check(take != std::string::npos && add != std::string::npos && knob != std::string::npos && knob - take < 120,
           "удар трясёт камеру с силой из настроек");
+}
+
+void testEventLogKeepsWhatJournalSaid() {
+    group("журнал событий: история — разделом «События» в паузе (UXF-001)");
+    UiRig rig(1280, 720, 320);
+    rig.sys.enterGame();
+    rig.sys.clearJournalHistory();
+
+    // ---- 1. Десять событий подряд — все десять в истории, по порядку и с видом ----
+    const ui::theme::NoticeKind kinds[3] = { ui::theme::NoticeKind::Info, ui::theme::NoticeKind::Good,
+                                             ui::theme::NoticeKind::Danger };
+    for (u32 i = 0; i < 10; ++i) {
+        rig.sys.worldPlaytimeSec = 60 * (i + 1);
+        char t[48];
+        std::snprintf(t, sizeof(t), "event %u", i);
+        rig.sys.notify(t, kinds[i % 3]);
+    }
+    {
+        const auto& h = rig.sys.journalHistory();
+        bool order = h.size() == 10;
+        for (u32 i = 0; order && i < 10; ++i) {
+            char t[48];
+            std::snprintf(t, sizeof(t), "event %u", i);
+            order = h[i].text == t && h[i].kind == kinds[i % 3] && h[i].atSec == 60 * (i + 1) && h[i].times == 1;
+        }
+        check(order, "после десяти событий подряд в истории все десять: порядок, вид и время в мире");
+        check(rig.sys.journalStaying() <= ui::theme::JOURNAL_LINES_MAX,
+              "а на HUD — по-прежнему не больше четырёх строк");
+    }
+
+    // ---- 2. Ушедшее с HUD читается в истории ----
+    for (u32 i = 0; i < 60 * 40; ++i) rig.sys.tickUi(1.f / 60.f);
+    check(rig.sys.notices().empty() && rig.sys.journalHistory().size() == 10,
+          "журнал на HUD опустел — история осталась");
+
+    // ---- 3. Сказанное под открытым окном — тоже ----
+    rig.sys.openInventory();
+    rig.frame();
+    rig.sys.notify(config::T(config::StrKey::Hint_Parry));
+    rig.sys.resetTo(ui::Screen::Hud);
+    check(rig.sys.journalHistory().size() == 11 &&
+          rig.sys.journalHistory().back().text == config::T(config::StrKey::Hint_Parry),
+          "одноразовая подсказка, сказанная при открытой сумке, — в истории");
+
+    // ---- 4. Подряд одно и то же — одна строка со счётом ----
+    rig.sys.notify("same");
+    rig.sys.notify("same");
+    rig.sys.notify("same");
+    check(rig.sys.journalHistory().size() == 12 && rig.sys.journalHistory().back().times == 3,
+          "три одинаковых подряд — одна строка истории, счёт 3");
+
+    // ---- 5. Раздел в паузе, группа «мир»; открывается и закрывается в паузу ----
+    {
+        bool inWorld = false;
+        usize idx = 0;
+        const auto& items = ui::menuEntries();
+        for (usize k = 0; k < items.size(); ++k)
+            if (items[k].target == ui::Screen::EventLog) { inWorld = items[k].group == ui::MenuGroup::World; idx = k; }
+        check(inWorld, "«События» — раздел паузы в группе «мир»");
+        rig.sys.openScreen(ui::Screen::PauseMenu);
+        rig.sys.pauseScrolling().offset = 0.f;
+        rig.frame();
+        ui::Rect r = rig.sys.pauseLayout().entries[idx];
+        const ui::PauseLayout L = rig.sys.pauseLayout();
+        if (r.y + r.h > L.area.y + L.area.h) rig.sys.pauseScrolling().offset = (r.y + r.h) - (L.area.y + L.area.h);
+        r.y -= rig.sys.pauseScrolling().offset;
+        rig.tap([&] { return r; });
+        check(rig.sys.screen == ui::Screen::EventLog, "касание раздела открывает историю");
+        rig.frame();
+        check(rig.sys.eventLogShown() >= 5, "в окне истории на 1280x720 видно не меньше пяти строк целиком");
+        rig.sys.onBackPressed();
+        check(rig.sys.screen == ui::Screen::PauseMenu, "«назад» — в паузу");
+    }
+
+    // ---- 6. Предел: старое уходит, новое остаётся; длинная история листается ----
+    for (u32 i = 0; i < ui::UiSystem::JOURNAL_HISTORY_MAX + 20; ++i) {
+        char t[48];
+        std::snprintf(t, sizeof(t), "flood %u", i);
+        rig.sys.notify(t);
+    }
+    {
+        const auto& h = rig.sys.journalHistory();
+        char last[48];
+        std::snprintf(last, sizeof(last), "flood %u", ui::UiSystem::JOURNAL_HISTORY_MAX + 19);
+        check(h.size() == ui::UiSystem::JOURNAL_HISTORY_MAX && h.back().text == last && h.front().text == "flood 20",
+              "история — последние JOURNAL_HISTORY_MAX событий");
+        const struct { i32 w, h, dpi; const char* name; } sizes[] = {
+            { 2400, 1080, 420, "2400x1080" }, { 1280, 720, 320, "1280x720" },
+            { 960, 540, 240, "960x540" }, { 640, 360, 160, "640x360" }, { 2560, 1600, 280, "2560x1600" },
+        };
+        for (const auto& sz : sizes) {
+            UiRig r2(sz.w, sz.h, sz.dpi);
+            r2.sys.enterGame();
+            for (u32 i = 0; i < 30; ++i) {
+                char t[96];
+                std::snprintf(t, sizeof(t), "Lost %u gold and 12 XP - the gold waits where you fell", i);
+                r2.sys.notify(t, ui::theme::NoticeKind::Danger);
+            }
+            r2.sys.openScreen(ui::Screen::EventLog);
+            r2.frame();
+            const ui::Rect v = r2.sys.eventLogView();
+            char m[160];
+            std::snprintf(m, sizeof(m), "%s: окно истории — в экране, строки видны, остальное листается", sz.name);
+            check(v.w > 0.f && v.x >= -0.5f && v.x + v.w <= (f32)sz.w + 0.5f && v.y + v.h <= (f32)sz.h + 0.5f &&
+                  r2.sys.eventLogShown() >= 1 && r2.sys.eventScrolling().maxOffset > 0.f, m);
+        }
+    }
+
+    // ---- 7. Другой мир — другая история; пустая — говорит об этом ----
+    rig.sys.clearJournalHistory();
+    rig.sys.openScreen(ui::Screen::EventLog);
+    rig.frame();
+    check(rig.sys.journalHistory().empty() && rig.sys.eventLogShown() == 0, "новый мир — история пуста");
+    {
+        const std::string mainSrc = readSource("app/src/main/cpp/src/main.cpp");
+        usize n = 0;
+        for (usize p = mainSrc.find("make_unique<game::WorldSession>()"); p != std::string::npos;
+             p = mainSrc.find("make_unique<game::WorldSession>()", p + 1))
+            if (mainSrc.find("clearJournalHistory()", p) - p < 160) ++n;
+        check(n == 2, "смена мира в игре чистит историю (оба места, где сеанс создаётся заново)");
+    }
+
+    // ---- 8. Одноразовая подсказка — ещё и в «Записках путника» ----
+    {
+        const std::string books = readSource("app/src/main/data/content/books.toml");
+        const usize guide = books.find("[guide]");
+        check(guide != std::string::npos && books.find("you parry", guide) != std::string::npos,
+              "о парировании (подсказка, которую дают один раз) написано в «Записках путника»");
+        check(books.find("Events in the pause menu", guide) != std::string::npos,
+              "и там же — где перечитать сказанное журналом");
+    }
 }
 
 // ------------------------------------------------------------
@@ -12156,6 +12291,7 @@ const std::vector<TextShot>& textShots() {
         { ui::Screen::ButtonLayout, -1, "раскладка кнопок" },
         // Новые экраны (аудит новых экранов, Н8): полка с двумя книгами,
         // открытая книга, карта и клавиши.
+        { ui::Screen::EventLog,   -1, "события" },
         { ui::Screen::Bookshelf,  -1, "полка книг" },
         { ui::Screen::Book,       -1, "книга" },
         { ui::Screen::Map,        -1, "карта" },

@@ -93,6 +93,9 @@ enum class Screen {
     /// миникарте, большим окном, север вверху. Клавиша M, на телефоне —
     /// касание миникарты мимо меток.
     Map,
+    /// История журнала событий: раздел «События» в паузе (аудит
+    /// AA-готовности, UXF-001; ответ автора 11 ноября 2026).
+    EventLog,
 };
 
 /// Файл уведомлений сторонних лицензий в ассетах: сборка кладёт его из
@@ -1265,6 +1268,34 @@ public:
     /// Сколько строк журнала стоит (без уходящих).
     u32 journalStaying() const;
 
+    // ---- История журнала (аудит AA-готовности, UXF-001) ----
+    //
+    // Строка журнала живёт секунды, и сказанное в драке или под окном
+    // второго шанса не имело: цена смерти, где лежит узелок, подсказка,
+    // которую дают один раз. Ответ автора 11 ноября 2026: история —
+    // разделом «События» в паузе, HUD прежний. Всё, что прошло через
+    // notify, остаётся здесь — последние JOURNAL_HISTORY_MAX событий
+    // мира, пока он открыт; в запись мира не идёт.
+    struct PastNotice {
+        std::string       text;
+        theme::NoticeKind kind = theme::NoticeKind::Info;
+        u32 atSec = 0;   ///< время в мире (worldPlaytimeSec), когда сказано
+        u32 times = 1;   ///< подряд одно и то же — одна строка со счётом
+    };
+    static constexpr u32 JOURNAL_HISTORY_MAX = 64;
+    /// От старых к новым.
+    const std::vector<PastNotice>& journalHistory() const { return history_; }
+    /// Другой мир — другая история.
+    void clearJournalHistory() { history_.clear(); eventScroll.offset = 0.f; }
+    /// Строка истории не шире этого — и по середине (как у «Правовой
+    /// информации»: строка во весь монитор не читается).
+    static constexpr f32 EVENTS_MAX_W_DP = 640.f;
+    /// Где история легла в последнем кадре и сколько её строк видно
+    /// целиком — для проверок.
+    Rect eventLogView() const { return eventLogView_; }
+    u32  eventLogShown() const { return eventLogShown_; }
+    Scroll& eventScrolling() { return eventScroll; }
+
     /// Автонастройка сама сменила графику: коротко сказать игроку, что
     /// картинка стала проще (delta > 0) или вернулась ближе к выбранной
     /// (delta < 0) — не сама по себе. Одно направление — не чаще раза в
@@ -2010,6 +2041,11 @@ private:
     /// Подробности выбранного задания: цель, прогресс, награда.
     void drawQuestDetails(player::Player& player);
     void drawReputationScreen(player::Player& player);
+    void drawEventLogScreen();
+    /// Метка вида события у края строки журнала: тоном и формой (§9,
+    /// UXF-005) — рядовое тонкой полосой, хорошее двойной, опасное
+    /// вдвое толще. Одна у журнала на HUD и у его истории.
+    void drawNoticeMark(f32 x, f32 y, f32 w, f32 h, theme::NoticeKind kind, u8 alpha, bool right);
 
     void drawSaveLoadScreen(player::Player& player);
     void drawWorldsScreen();
@@ -2453,6 +2489,10 @@ private:
 
     /// Строки журнала событий сверху вниз (Notice); общий таймер — ниже.
     std::vector<Notice> notices_;
+    std::vector<PastNotice> history_;
+    Scroll eventScroll;
+    Rect eventLogView_{};
+    u32  eventLogShown_ = 0;
     f32 journalTimer_ = 0.f;
     /// Высота строки журнала на экране: текст с переносом и поля.
     f32 journalEntryH(const std::string& text) const;
