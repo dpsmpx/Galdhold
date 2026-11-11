@@ -831,7 +831,7 @@ void testStoryItems() {
     world::ChunkManager wd(0x51A87ULL, 2);
     const bool built = spellWorldReady(wd);
     check(built, "мир для удара построен");
-    const f32 air = built ? (f32)wd.generator().surfaceHeight(8, 8) + 20.f : 64.f;
+    const f32 air = built ? (f32)wd.generator().reliefHeight(8, 8) + 20.f : 64.f;
     struct Strike { f32 dealt = 0.f; bool ambush = false; };
     auto strike = [&](u16 weapon, ecs::AIAgent::State state, int warm = 0) {
         Strike s;
@@ -1369,7 +1369,7 @@ void testBossesAndDaylightMonsters() {
                 }
         check(tree.exists, "дерево с подземельем нашлось");
         if (tree.exists) {
-            const i32 ground = mgr.generator().surfaceHeight(tree.center.x,
+            const i32 ground = mgr.generator().reliefHeight(tree.center.x,
                                                              tree.center.z);
             const glm::vec3 at{ (f32)tree.center.x + 0.5f, (f32)ground + 2.f,
                                 (f32)tree.center.z + 0.5f };
@@ -1666,12 +1666,12 @@ void testMobPlacesAreLiving() {
             for (i32 dx = -3; dx <= 3 && clean; ++dx) {
                 const i32 x = c.x + dx * world::CHUNK_SIZE, z = c.y + dz * world::CHUNK_SIZE;
                 clean = !world::lairCovering(x, z, SEED, &gen).exists && gen.biomeAt(x, z) != world::Blight &&
-                        gen.surfaceHeight(x, z) > world::TerrainGenerator::SEA_LEVEL + 2;
+                        gen.reliefHeight(x, z) > world::TerrainGenerator::SEA_LEVEL + 2;
             }
         if (clean) at = c;
     }
     check(clean, "место без логова, Чёрного леса и моря в кольце появления нашлось");
-    const glm::vec3 P{ (f32)at.x + 0.5f, (f32)gen.surfaceHeight(at.x, at.y) + 1.f, (f32)at.y + 0.5f };
+    const glm::vec3 P{ (f32)at.x + 0.5f, (f32)gen.reliefHeight(at.x, at.y) + 1.f, (f32)at.y + 0.5f };
     auto build = [&](const glm::vec3& where) {
         bool ready = loadUntilReady(world, where, (i32)where.x, (i32)where.z);
         return ready;
@@ -1792,7 +1792,7 @@ void testDartFliesAndHits() {
     bool ready = loadUntilReady(world, { 8.f, 70.f, 8.f }, 8, 8);
     check(ready, "мир построен");
     if (!ready) { jobs::gJobs.stop(); return; }
-    const f32 air = (f32)world.generator().surfaceHeight(8, 8) + 20.f;
+    const f32 air = (f32)world.generator().reliefHeight(8, 8) + 20.f;
 
     ecs::Registry reg;
     player::Player pl;
@@ -1945,7 +1945,7 @@ void testTreeSpells() {
         jobs::gJobs.stop();
         return;
     }
-    const f32 air = (f32)world.generator().surfaceHeight(8, 8) + 20.f;
+    const f32 air = (f32)world.generator().reliefHeight(8, 8) + 20.f;
 
     ecs::Registry reg;
     // Огонь мира — у сеанса, сервисом реестра (RC-01): здесь свой.
@@ -2099,7 +2099,7 @@ void testTreeSpells() {
     {
         fire.reset();
         const i32 gx = 8, gz = 8;
-        const i32 gy = world.generator().surfaceHeight(gx, gz);
+        const i32 gy = world.generator().reliefHeight(gx, gz);
         // Верхний твёрдый блок колонки: на нём и разведём.
         i32 top = gy + 8;
         while (top > 0 && !world::blocks().get(world.getVoxel(gx, top, gz)).isSolid) --top;
@@ -2244,7 +2244,7 @@ void testResonanceOneGainPerVolley() {
         jobs::gJobs.stop();
         return;
     }
-    const f32 air = (f32)world.generator().surfaceHeight(8, 8) + 20.f;
+    const f32 air = (f32)world.generator().reliefHeight(8, 8) + 20.f;
 
     ecs::Registry reg;
     player::Player pl;
@@ -2385,7 +2385,7 @@ void testLavaBurns() {
         jobs::gJobs.stop();
         return;
     }
-    const f32 air = (f32)world.generator().surfaceHeight(8, 8) + 20.f;
+    const f32 air = (f32)world.generator().reliefHeight(8, 8) + 20.f;
     ecs::Registry reg;
 
     // ---- 1. Ноги в лаве — ожог и горение ----
@@ -2449,7 +2449,7 @@ void testLavaBurns() {
         // Твёрдое дно, на нём — лава по колено: без правила поиск пути
         // считал бы клетку полом.
         const i32 gx = 12, gz = 12;
-        const i32 gy = world.generator().surfaceHeight(gx, gz) + 30;
+        const i32 gy = world.generator().reliefHeight(gx, gz) + 30;
         world.setVoxel(gx, gy - 1, gz, world::STONE);
         for (i32 y = gy; y < gy + 3; ++y) world.setVoxel(gx, y, gz, world::AIR);
         world::VoxelReader rd(world);
@@ -2647,7 +2647,7 @@ void testAttacksAnnounceThemselves() {
         check(ready, "мир построен");
         if (!ready) { jobs::gJobs.stop(); return; }
 
-        const i32 F = world.generator().surfaceHeight(8, 8) + 6;
+        const i32 F = world.generator().reliefHeight(8, 8) + 6;
         for (i32 z = -40; z <= 40; ++z)
             for (i32 x = -40; x <= 40; ++x) {
                 world.setVoxel(x, F - 1, z, world::STONE);
@@ -3067,7 +3067,7 @@ void testHitsHaveWeight() {
         check(src.find("taken / maxHp") != std::string::npos,
               "и меряется долей полосы, а не перечнем источников");
         const std::string mn = readSource("app/src/main/cpp/src/main.cpp");
-        check(mn.find("cam.addShake(player->takeCameraShake());")
+        check(mn.find("cam.addShake(player->takeCameraShake() * cfg::settingsConst().cameraShake);")
                   != std::string::npos,
               "накопленное доходит до камеры");
         // Загрузку на сеанс кладёт WorldSession::applyLoaded.
@@ -3440,7 +3440,7 @@ void testHitsLeaveAMark() {
         check(ready, "мир построен");
         if (!ready) { jobs::gJobs.stop(); return; }
 
-        const i32 ground = mgr.generator().surfaceHeight(8, 8);
+        const i32 ground = mgr.generator().reliefHeight(8, 8);
         const glm::vec3 eye{ 8.5f, (f32)ground + 1.6f, 8.5f };
 
         Particles p;
@@ -4093,7 +4093,7 @@ void testGuardBlocksParriesAndBreaks() {
         check(ready, "мир построен");
         if (!ready) { jobs::gJobs.stop(); return; }
 
-        const i32 F = world.generator().surfaceHeight(8, 8) + 6;
+        const i32 F = world.generator().reliefHeight(8, 8) + 6;
         for (i32 z = -40; z <= 40; ++z)
             for (i32 x = -40; x <= 40; ++x) {
                 world.setVoxel(x, F - 1, z, world::STONE);
@@ -4458,7 +4458,7 @@ void testFollowUpThroughMelee() {
         jobs::gJobs.stop();
         return;
     }
-    const f32 air = (f32)wd.generator().surfaceHeight(8, 8) + 20.f;
+    const f32 air = (f32)wd.generator().reliefHeight(8, 8) + 20.f;
 
     struct Out {
         f32 dealt = 0.f; f32 parryGain = 0.f; bool slowed = false; bool slain = false; u64 xp = 0;
@@ -4594,7 +4594,7 @@ void testFollowUpThroughProjectile() {
         jobs::gJobs.stop();
         return;
     }
-    const f32 air = (f32)wd.generator().surfaceHeight(8, 8) + 20.f;
+    const f32 air = (f32)wd.generator().reliefHeight(8, 8) + 20.f;
 
     struct Out { f32 dealt = 0.f; f32 parryGain = 0.f; bool slowed = false; bool poisoned = false; };
     // Одна стрела по одной твари со свежим реестром; защита — поднята в
@@ -4832,7 +4832,7 @@ void testFinisherFormsByWeapon() {
         bool ready = loadUntilReady(world, { 8.f, 70.f, 8.f }, 8, 8);
         check(ready, "мир построен");
         if (ready) {
-            const i32 surf = world.generator().surfaceHeight(8, 8) + 4;
+            const i32 surf = world.generator().reliefHeight(8, 8) + 4;
             for (i32 z = -8; z <= 24; ++z)
                 for (i32 x = -4; x <= 14; ++x) {
                     world.setVoxel(x, surf - 1, z, world::STONE);
@@ -4936,7 +4936,7 @@ void testFinisherAndTalkSameTick() {
         bool ready = loadUntilReady(world, { 8.f, 70.f, 8.f }, 8, 8);
         check(ready, "мир построен");
         if (ready) {
-            const i32 surf = world.generator().surfaceHeight(8, 8) + 4;
+            const i32 surf = world.generator().reliefHeight(8, 8) + 4;
             for (i32 z = -4; z <= 14; ++z)
                 for (i32 x = -4; x <= 14; ++x) {
                     world.setVoxel(x, surf - 1, z, world::STONE);
@@ -5192,7 +5192,7 @@ void testDangerByPlace() {
     bool ready = loadUntilReady(world, { 8.f, 70.f, 8.f }, 8, 8);
     check(ready, "мир построен");
     if (!ready) { jobs::gJobs.stop(); return; }
-    const i32 F = world.generator().surfaceHeight(8, 8) + 6;
+    const i32 F = world.generator().reliefHeight(8, 8) + 6;
     for (i32 z = -12; z <= 28; ++z)
         for (i32 x = -12; x <= 28; ++x) {
             world.setVoxel(x, F - 1, z, world::STONE);
@@ -5283,7 +5283,7 @@ void testLoseUnseenTarget() {
     bool ready = loadUntilReady(world, { 8.f, 70.f, 8.f }, 8, 8);
     check(ready, "мир построен");
     if (!ready) { jobs::gJobs.stop(); return; }
-    const i32 F = world.generator().surfaceHeight(8, 8) + 6;
+    const i32 F = world.generator().reliefHeight(8, 8) + 6;
     for (i32 z = -16; z <= 32; ++z)
         for (i32 x = -16; x <= 32; ++x) {
             world.setVoxel(x, F - 1, z, world::STONE);

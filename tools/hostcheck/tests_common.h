@@ -891,7 +891,7 @@ u32 frontCount(const render::VoxelModel& m, u32 color) {
 /// Площадка: ровный камень, над ним воздух.
 bool flatArena(world::ChunkManager& wd, i32& floorY) {
     if (!loadUntilReady(wd, { 8.f, 70.f, 8.f }, 8, 8)) return false;
-    floorY = wd.generator().surfaceHeight(8, 8) + 4;
+    floorY = wd.generator().reliefHeight(8, 8) + 4;
     for (i32 z = -12; z <= 28; ++z)
         for (i32 x = -12; x <= 28; ++x) {
             wd.setVoxel(x, floorY - 1, z, world::STONE);

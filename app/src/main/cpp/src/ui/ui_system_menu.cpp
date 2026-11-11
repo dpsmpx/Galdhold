@@ -32,6 +32,47 @@ u32 saveCardCols(const HudLayout& L, const Rect& area) {
     while (cols > 1 && (area.w - gap * (f32)(cols - 1)) / (f32)cols < minW) --cols;
     return cols;
 }
+
+/// Путь файла — строками не шире maxW: перенос после «/» или «\», а
+/// кусок без них шире строки — по буквам, не разрывая букву UTF-8.
+/// Путь печатался одной строкой и на телефоне в сотню знаков вылезал из
+/// колонки (аудит AA-готовности, GAP-UI §7.3). Перенос по словам
+/// (wrappedLines) рвал бы его где придётся: в пути нет пробелов, и он —
+/// одно «слово»; здесь — по папкам.
+std::vector<std::string> pathLines(const UiContext& ui, const std::string& path, f32 maxW, f32 scale) {
+    std::vector<std::string> out;
+    std::string line;
+    usize i = 0;
+    while (i < path.size()) {
+        usize j = path.find_first_of("/\\", i);
+        j = j == std::string::npos ? path.size() : j + 1;
+        std::string piece = path.substr(i, j - i);
+        i = j;
+        if (!line.empty() && ui.textWidth(line + piece, scale) > maxW) {
+            out.push_back(line);
+            line.clear();
+        }
+        // Кусок шире строки — по буквам: начало буквы UTF-8 — байт не
+        // вида 10xxxxxx.
+        while (line.empty() && piece.size() > 1 && ui.textWidth(piece, scale) > maxW) {
+            usize cut = 0;
+            for (usize k = 1; k <= piece.size(); ++k) {
+                if (k < piece.size() && ((u8)piece[k] & 0xC0u) == 0x80u) continue;
+                if (ui.textWidth(piece.substr(0, k), scale) > maxW) break;
+                cut = k;
+            }
+            if (cut == 0) {   // и одна буква не влезает — она одна в строке
+                cut = 1;
+                while (cut < piece.size() && ((u8)piece[cut] & 0xC0u) == 0x80u) ++cut;
+            }
+            out.push_back(piece.substr(0, cut));
+            piece.erase(0, cut);
+        }
+        line += piece;
+    }
+    if (!line.empty()) out.push_back(line);
+    return out;
+}
 } // namespace
 
 void UiSystem::drawSaveLoadScreen(player::Player& player) {
@@ -1220,9 +1261,11 @@ void UiSystem::drawIsoSnapshotScreen() {
             std::snprintf(buf, sizeof(buf), "%ux%u", iso.outW, iso.outH);
             ui_.text(buf, leftX, y, theme::TEXT_CAPTION, theme::TextSecondary);
             y += ui_.textHeightBound(theme::TEXT_CAPTION) + layout_.dp(theme::SPACE_XS_DP);
-            ui_.text(iso.savedPath, leftX, y, theme::TEXT_CAPTION,
-                     theme::TextSecondary);
-            y += ui_.textHeightBound(theme::TEXT_CAPTION) + gap;
+            for (const std::string& line : pathLines(ui_, iso.savedPath, leftW, theme::TEXT_CAPTION)) {
+                ui_.text(line, leftX, y, theme::TEXT_CAPTION, theme::TextSecondary);
+                y += ui_.textHeightBound(theme::TEXT_CAPTION);
+            }
+            y += gap;
         }
     }
 

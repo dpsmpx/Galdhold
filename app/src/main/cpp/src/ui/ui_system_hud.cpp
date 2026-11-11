@@ -66,10 +66,22 @@ void UiSystem::drawHud(player::Player& player,
                        [this]() { openScreen(Screen::PauseMenu); });
         drawMenuButton(layout_.navButton(1), ControlIcon::Bag, 1,
                        [this]() { openInventory(); });
+        // Полная сумка, а рядом добытое (UXF-009): знак в углу кнопки —
+        // ромб «опасно» в тёмной кайме, видно и без цвета, пока так.
+        if (bagFull_) {
+            const Rect b = layout_.navButton(1);
+            const f32 h = std::max(layout_.dp(5.f), b.w * 0.14f), rim = layout_.dp(2.f);
+            const f32 cx = b.x + b.w - h * 0.6f, cy = b.y + h * 0.6f;
+            auto diamond = [&](f32 r, UiColor c) { ui_.quad(cx, cy - r, cx + r, cy, cx, cy + r, cx - r, cy, c); };
+            diamond(h + rim * 1.4f, hudTint(theme::Ink));
+            diamond(h, hudTint(theme::Danger));
+        }
     }
 
     drawXpBar(player);
-    drawTargetBar();
+    // Мёртвому целиться не во что: полоса цели, прицел и отметки ударов
+    // уходят на время кадра смерти (UXF-002) — по центру его слова.
+    if (!player.dead) drawTargetBar();
     drawHudResources(player);
     drawResonanceBar(player);
     drawStatusIcons(player);
@@ -96,9 +108,9 @@ void UiSystem::drawHud(player::Player& player,
     }
 
     // Прицел — только на чистом HUD: под меню целиться не во что.
-    if (screen == Screen::Hud) drawCrosshair(player);
+    if (screen == Screen::Hud && !player.dead) drawCrosshair(player);
 
-    drawHurtMarks(player);
+    if (!player.dead) drawHurtMarks(player);
     drawLostGoldMark(player);
 
     // Строка задания — только на чистом HUD: под меню её место
@@ -562,6 +574,12 @@ void UiSystem::drawInteractPrompt() {
     const bool altar   = nearbyAltar;
     const bool talk    = !station && !altar && !lookTalk.empty();
     const bool gather  = !station && !altar && !talk && !lookGather.empty();
+    // Житель не станет говорить (UXF-008) — его имя и причина, без
+    // нажатия: «Поговорить» у того, кто не станет, читалось поломкой.
+    if (!station && !altar && !talk && !gather && !lookTalkRefused.empty()) {
+        drawPromptCaption(lookTalkName.c_str(), lookTalkRefused);
+        return;
+    }
     // Указатель у дороги — подпись без нажатия (3.3.4, шаг 7.1).
     if (!station && !altar && !talk && !gather && !lookSign.empty()) { drawSignCaption(); return; }
     if (!station && !altar && !talk && !gather) return;
@@ -643,6 +661,87 @@ void UiSystem::drawXpBar(player::Player& player) {
     }
     ui_.text(lv, x, y, sc, theme::TextPrimary);
     ui_.text(xpText, x + lw + gap, y, sc, theme::TextSecondary);
+}
+
+std::vector<std::string> UiSystem::deathLines(const player::DeathNote& n) {
+    std::vector<std::string> out;
+    out.emplace_back(T(StrKey::Notif_Died));
+    using C = player::DeathNote::Cause;
+    const char* what = nullptr;
+    switch (n.cause) {
+        case C::Creature:  break;
+        case C::Fall:      what = cfg::tr("a fall"); break;
+        case C::Drowning:  what = cfg::tr("drowning"); break;
+        case C::Fire:      what = cfg::tr("fire"); break;
+        case C::Frost:     what = cfg::tr("frost"); break;
+        case C::Lightning: what = cfg::tr("lightning"); break;
+        case C::Poison:    what = cfg::tr("poison"); break;
+        case C::Arcane:    what = cfg::tr("magic"); break;
+        case C::Unknown:   break;
+    }
+    if (n.cause == C::Creature && !n.who.empty()) what = n.who.c_str();
+    if (what) out.push_back(cfg::trf("Cause: %s", what));
+    // Цена — те же слова, что в журнале: молча отнятое читается
+    // поломкой, а не правилом игры.
+    const auto gold = (unsigned long long)n.gold, xp = (unsigned long long)n.xp;
+    if (gold > 0 && xp > 0)
+        out.push_back(cfg::trf("Lost %llu gold and %llu XP — the gold waits where you fell", gold, xp));
+    else if (gold > 0)
+        out.push_back(cfg::trf("Lost %llu gold — it waits where you fell", gold));
+    else if (xp > 0)
+        out.push_back(cfg::trf("Lost %llu XP", xp));
+    else
+        out.emplace_back(cfg::tr("Nothing lost"));
+    if (n.burned > 0)
+        out.push_back(cfg::trf("The %llu gold left at your last death is gone", (unsigned long long)n.burned));
+    // Куда вернёт — по точке возвращения, а не всегда «колодец» (UXF-004).
+    out.emplace_back(n.back == world::ReturnPlace::StartCairn ? cfg::tr("You will return to the cairn where the path began")
+                     : n.back == world::ReturnPlace::StartWell ? cfg::tr("You will return to the well where the path began")
+                                                               : cfg::tr("You will return to the well"));
+    return out;
+}
+
+std::string UiSystem::talkRefusalText(npc::TalkRefusal r, factions::ReputationTier tier) {
+    switch (r) {
+        case npc::TalkRefusal::Relation:
+        case npc::TalkRefusal::Attacks:
+            return cfg::trf("Won't talk: %s", factions::tierName(tier));
+        case npc::TalkRefusal::Assault:
+            return cfg::tr("Won't talk today: a villager here was struck by you");
+        case npc::TalkRefusal::None:
+            break;
+    }
+    return {};
+}
+
+void UiSystem::drawDeathLayer(const player::Player& player) {
+    if (!player.dead) return;
+    // Проявляется за ANIM_TOAST_IN_S от смерти, а не вспыхивает, — но
+    // виден с первого кадра (приёмка UXF-002: без слоя — ни одного).
+    const f32 since = player::DEATH_DELAY - player.deathTimer;
+    const f32 k = std::clamp(0.3f + since / std::max(0.01f, theme::ANIM_TOAST_IN_S), 0.f, 1.f);
+    const u8 a = (u8)(255.f * k);
+    const f32 sw = (f32)screenW_, sh = (f32)screenH_;
+    // Затемнение — во весь экран, но не чёрное: мир идёт, и его видно.
+    ui_.rect(0.f, 0.f, sw, sh, withAlpha(theme::Ink, (u8)(160.f * k)));
+
+    const std::vector<std::string> lines = deathLines(player.deathNote);
+    const f32 maxW = sw * 0.8f;
+    const f32 gap = layout_.dp(theme::SPACE_S_DP);
+    // Высота блока — заголовок, промежуток и строки: по центру экрана,
+    // чуть выше середины (свободный центр открыт временному, §6).
+    f32 total = ui_.textHeight(theme::TEXT_TITLE) + gap * 2.f;
+    for (usize i = 1; i < lines.size(); ++i) total += ui_.textHeight(theme::TEXT_BODY) + gap;
+    f32 y = std::max(gap, sh * 0.42f - total * 0.5f);
+    for (usize i = 0; i < lines.size(); ++i) {
+        const bool title = i == 0;
+        const f32 scale = title ? theme::TEXT_TITLE : theme::TEXT_BODY;
+        const std::string s = fitText(lines[i], maxW, scale);
+        const f32 x = (sw - ui_.textWidth(s, scale)) * 0.5f;
+        const UiColor c = title ? theme::Danger : (i + 1 == lines.size() ? theme::TextPrimary : theme::TextSecondary);
+        ui_.text(s, x, y, scale, withAlpha(c, a));
+        y += ui_.textHeight(scale) + (title ? gap * 2.f : gap);
+    }
 }
 
 void UiSystem::drawTargetBar() {
@@ -1270,17 +1369,37 @@ void UiSystem::drawQuestTracker(player::Player& player) {
 void UiSystem::drawSignCaption() {
     // Тем же местом, что подсказка, но без нажатия: указатель читают,
     // с ним ничего не делают, и касание идёт в игру (3.3.4, шаг 7.1).
+    drawPromptCaption(cfg::tr("Signpost"), lookSign);
+}
+
+void UiSystem::drawPromptCaption(const char* head, const std::string& body) {
     const Rect r = layout_.interactPrompt();
     ui_.cutRect(r.x, r.y, r.w, r.h, layout_.dp(theme::CHAMFER_CELL_DP),
                 withAlpha(theme::Panel, theme::ALPHA_HUD));
-    const char* head = cfg::tr("Signpost");
-    const f32 lw = ui_.textWidth(head, theme::TEXT_LABEL);
+    const f32 hs = ui_.fitScale(head, r.w - layout_.dp(theme::SPACE_S_DP) * 2.f, theme::TEXT_LABEL);
+    const f32 lw = ui_.textWidth(head, hs);
     ui_.text(head, r.x + (r.w - lw) * 0.5f, r.y + layout_.dp(theme::SPACE_S_DP),
-             theme::TEXT_LABEL, theme::TextSecondary);
-    const f32 ns = ui_.fitScale(lookSign, r.w - layout_.dp(theme::SPACE_S_DP) * 2.f, theme::TEXT_BODY);
-    const f32 nw = ui_.textWidth(lookSign, ns);
-    ui_.text(lookSign, r.x + (r.w - nw) * 0.5f,
-             r.y + r.h - layout_.dp(theme::SPACE_S_DP) - ui_.textHeight(ns), ns, theme::TextPrimary);
+             hs, theme::TextSecondary);
+    // Влезает основным кеглем — одной строкой; нет — переносом кеглем
+    // Label, не мельче (§9: что обязан прочесть — не мельче Label):
+    // причина отказа длиннее названия указателя.
+    const f32 avail = r.w - layout_.dp(theme::SPACE_S_DP) * 2.f;
+    const f32 bottom = r.y + r.h - layout_.dp(theme::SPACE_S_DP);
+    if (ui_.textWidth(body, theme::TEXT_BODY) <= avail) {
+        const f32 nw = ui_.textWidth(body, theme::TEXT_BODY);
+        ui_.text(body, r.x + (r.w - nw) * 0.5f, bottom - ui_.textHeight(theme::TEXT_BODY), theme::TEXT_BODY,
+                 theme::TextPrimary);
+        return;
+    }
+    std::vector<std::string> lines = ui_.wrappedLines(body, avail, theme::TEXT_LABEL);
+    if (lines.size() > 2) lines.resize(2);
+    const f32 step = ui_.textHeight(theme::TEXT_LABEL) + layout_.dp(2.f);
+    f32 y = bottom - step * (f32)lines.size() + layout_.dp(2.f);
+    for (const std::string& l : lines) {
+        const f32 lw2 = ui_.textWidth(l, theme::TEXT_LABEL);
+        ui_.text(l, r.x + (r.w - lw2) * 0.5f, y, theme::TEXT_LABEL, theme::TextPrimary);
+        y += step;
+    }
 }
 
 std::string UiSystem::questTrackerLine(player::Player& player, const quests::Quest& q) const {

@@ -101,4 +101,11 @@ constexpr f32 START_HINT_DIST = 8.f;
 /// подсказка; нашёл колодец деревни или тронул полевой — None.
 StartHint startHintFor(const StartMarker& marker, const glm::vec3& respawn, const glm::vec3& feet);
 
+/// Куда смерть вернёт игрока с точкой возвращения `respawn`: к меже
+/// начала пути, к колодцу у начала пути (полевому) или к колодцу
+/// деревни. Экран смерти и строка возвращения называют место по нему, а
+/// не всегда «колодец» (аудит AA-готовности, UXF-002, UXF-004).
+enum class ReturnPlace : u8 { Well = 0, StartCairn, StartWell };
+ReturnPlace returnPlaceFor(const StartMarker& marker, const glm::vec3& respawn);
+
 } // namespace world

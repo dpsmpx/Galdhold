@@ -305,6 +305,23 @@ struct Opts {
     std::string under;
     /// Превью мира для карточек на экране миров (PNG из isocheck).
     std::string preview;
+    /// Экран изометрии после сохранения (--screen iso): путь готового
+    /// снимка, как его печатает экран (GAP-UI §7.3: путь на телефоне —
+    /// сотня знаков). Пусто — снимка ещё нет.
+    std::string isoSaved;
+    /// Снимок в оттенках серого (по светлоте, Rec. 709): различимы ли
+    /// виды строк журнала, метки и признаки без цвета (UXF-005, §7.8).
+    bool gray = false;
+    /// Кадр смерти (UXF-002): тело мёртвое, причина — `wolf` (убит
+    /// волком), `fall`, `drown`, `fire`; с ценой и возвращением к меже.
+    std::string dead;
+    /// Знак полной сумки у её кнопки (UXF-009).
+    bool bagFull = false;
+    /// Житель под прицелом не станет говорить (UXF-008): его имя.
+    std::string talkRefused;
+    /// Отношение всех фракций к герою, очки (UXF-008): −600 —
+    /// «Враждебны», −300 — «Недоверчивы». 0 — как есть.
+    i32 relation = 0;
     /// Вкладка настроек: 0 управление … 4 графика.
     int settingsTab = 0;
     /// Меню с геймпада (--nav pad) или клавишами (--nav keys): фокус на
@@ -559,6 +576,12 @@ int main(int argc, char** argv) {
         else if (k == "--out")    o.out = next();
         else if (k == "--under")  o.under = next();
         else if (k == "--preview") o.preview = next();
+        else if (k == "--iso-saved") o.isoSaved = next();
+        else if (k == "--gray")   o.gray = true;
+        else if (k == "--dead")   o.dead = next();
+        else if (k == "--bag-full") o.bagFull = true;
+        else if (k == "--talk-refused") o.talkRefused = next();
+        else if (k == "--relation") o.relation = std::atoi(next());
         else if (k == "--tab")    o.settingsTab = std::atoi(next());
         else if (k == "--load")   o.debugLoad = (f32)std::atof(next());
         else if (k == "--tune")   o.tuneDepth = std::atoi(next());
@@ -584,6 +607,22 @@ int main(int argc, char** argv) {
     pl.init(reg, { 0.f, 40.f, 0.f });
     if (o.hp >= 0.f)
         if (auto* h = reg.get<ecs::Health>(pl.entity())) h->current = h->max * std::min(o.hp, 1.f);
+    // Кадр смерти — проявившийся целиком: тело мёртвое, лежать осталось 0.
+    if (!o.dead.empty()) {
+        if (auto* h = reg.get<ecs::Health>(pl.entity())) h->current = 0.f;
+        pl.dead = true;
+        pl.deathTimer = 0.f;
+        player::DeathNote n;
+        using C = player::DeathNote::Cause;
+        n.cause = o.dead == "fall" ? C::Fall : o.dead == "drown" ? C::Drowning : o.dead == "fire" ? C::Fire
+                                                                               : C::Creature;
+        if (n.cause == C::Creature) n.who = config::tr("Wolf");
+        n.gold = 37;
+        n.xp = 12;
+        n.burned = o.dead == "fall" ? 20 : 0;
+        n.back = world::ReturnPlace::StartCairn;
+        pl.deathNote = n;
+    }
     constexpr u64 WORLD_SEED = 0x5150Bull;
     world::ChunkManager wd(WORLD_SEED, 1);
 
@@ -615,7 +654,16 @@ int main(int argc, char** argv) {
     sys.setScreenSize(o.w, o.h);
     sys.setSafeInsets({ (f32)o.cutout[0], (f32)o.cutout[1], (f32)o.cutout[2], (f32)o.cutout[3] });
     sys.screen = o.screen;
+    sys.setBagFull(o.bagFull);
     sys.settingsTab = (ui::SettingsTab)std::clamp(o.settingsTab, 0, (int)ui::SettingsTab::Count - 1);
+    // Снимок изометрии сохранён: готово, размер и путь — как после «Готово».
+    if (!o.isoSaved.empty()) {
+        sys.iso.stage = 4;
+        sys.iso.progress = 1.f;
+        sys.iso.outW = 4096;
+        sys.iso.outH = 2304;
+        sys.iso.savedPath = o.isoSaved;
+    }
     // Уведомления лицензий — с диска, из того каталога, который сборка
     // кладёт в ассеты APK.
     sys.loadLegalNotices(platform::DirAssets({ "app/src/main/legal" }));
@@ -858,6 +906,14 @@ int main(int argc, char** argv) {
     if (o.quest >= 0) sys.selectedQuest = o.quest;
     if (o.station > 0) sys.nearbyStation = (crafting::StationType)o.station;
     if (!o.talk.empty()) sys.lookTalk = o.talk;
+    if (!o.talkRefused.empty()) {
+        sys.lookTalkName = o.talkRefused;
+        sys.lookTalkRefused = ui::UiSystem::talkRefusalText(npc::TalkRefusal::Relation,
+                                                            factions::ReputationTier::Hostile);
+    }
+    if (o.relation != 0)
+        if (auto* rp = reg.get<factions::Reputation>(pl.entity()))
+            for (auto& v : rp->values) v = o.relation;
     if (o.shelf) {
         if (!reg.get<books::Library>(pl.entity())) reg.add(pl.entity(), books::Library{});
         reg.get<books::Library>(pl.entity())->add(o.book);
@@ -1262,14 +1318,20 @@ int main(int argc, char** argv) {
             u8* px = &rgb[((usize)y * (usize)o.w + (usize)x) * 3];
             for (int k = 0; k < 3; ++k) px[k] = (u8)(px[k] / 4);
         }
+    if (o.gray)
+        for (usize i = 0; i + 2 < rgb.size(); i += 3) {
+            const u32 l = (2126u * rgb[i] + 7152u * rgb[i + 1] + 722u * rgb[i + 2] + 5000u) / 10000u;
+            rgb[i] = rgb[i + 1] = rgb[i + 2] = (u8)std::min(255u, l);
+        }
     if (!render::writePngFile(o.out.c_str(), rgb.data(), (u32)o.w, (u32)o.h)) {
         std::printf("uishot: не записался %s\n", o.out.c_str());
         return 1;
     }
-    std::printf("uishot: %dx%d @%d%s%s%s -> %s (треугольников %u)\n",
+    std::printf("uishot: %dx%d @%d%s%s%s%s -> %s (треугольников %u)\n",
                 o.w, o.h, o.dpi, o.mirror ? ", левша" : "",
                 o.target ? ", с полосой цели" : "",
                 o.screen == ui::Screen::QuestLog ? ", журнал заданий" : "",
+                o.gray ? ", в сером" : "",
                 o.out.c_str(), (u32)(v.size() / 3));
     return 0;
 }

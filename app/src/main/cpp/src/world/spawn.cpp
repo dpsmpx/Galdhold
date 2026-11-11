@@ -73,7 +73,7 @@ SpawnReject spawnPointCheck(const TerrainGenerator& terrain, u64 worldSeed,
     // почти все отказы разрешаются по ней одной. Перебор структур —
     // девять супер-чанков — достаётся единицам точек.
 
-    // surfaceHeight — первый воздушный блок; вода наливается от него
+    // reliefHeight — первый воздушный блок; вода наливается от него
     // и до уровня моря, поэтому суша начинается на блок выше.
     if (surf <= TerrainGenerator::SEA_LEVEL + 1) return SpawnReject::UnderWater;
     if (!habitable(col.climate.biome))           return SpawnReject::BadBiome;
@@ -90,7 +90,7 @@ SpawnReject spawnPointCheck(const TerrainGenerator& terrain, u64 worldSeed,
     for (i32 i = 0; i < 4; ++i) {
         static const i32 dx[4] = { SPAWN_STEP, -SPAWN_STEP, 0, 0 };
         static const i32 dz[4] = { 0, 0, SPAWN_STEP, -SPAWN_STEP };
-        const i32 h = terrain.surfaceHeight(wx + dx[i], wz + dz[i]);
+        const i32 h = terrain.reliefHeight(wx + dx[i], wz + dz[i]);
         if (std::abs(h - surf) > MAX_SLOPE) return SpawnReject::Steep;
     }
 

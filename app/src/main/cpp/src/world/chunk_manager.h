@@ -25,7 +25,9 @@ public:
     void generate(Chunk& c) const override;
     void models(const Chunk& c, const ChunkNeighbors& nb,
                 std::vector<FloraInstance>& out) const override;
-    i32  surfaceHeight(i32 wx, i32 wz) const override { return gen_.surfaceHeight(wx, wz); }
+    /// Поверхность мира для движка — рельеф генератора до рек
+    /// (reliefHeight): её же кладёт в Chunk::surfaceY генерация чанка.
+    i32  surfaceHeight(i32 wx, i32 wz) const override { return gen_.reliefHeight(wx, wz); }
     u16  boundaryBlock() const override { return BEDROCK; }
     void prefetch(const glm::vec3& focus, i32 viewDistance,
                   std::vector<std::function<void()>>& tasks) override;
@@ -83,7 +85,7 @@ public:
     static constexpr i32 TREE_HALL_REACH = 13;
     bool insideHallBuilding(const glm::vec3& feet) const;
     /// Под землёй ли он: перекрытие над головой, а ноги ниже поверхности
-    /// мира (с площадками построек, generator().surfaceHeight) хотя бы на
+    /// мира (с площадками построек, generator().reliefHeight) хотя бы на
     /// UNDERGROUND_DEPTH блоков. Крыша дома стоит над поверхностью: в
     /// доме под соломой — не подземелье (аудит связности: там играла
     /// музыка подземелья). Дерево-данж и замок стоят над землёй — для

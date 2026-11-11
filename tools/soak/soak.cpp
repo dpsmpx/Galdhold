@@ -198,7 +198,7 @@ int runBench() {
         }
         if (!ready) { std::printf("стенд такта: мир вокруг не построился\n"); jobs::gJobs.stop(); return 1; }
         auto ground = [&](f32 x, f32 z) {
-            return glm::vec3(x, (f32)world.generator().surfaceHeight((i32)std::floor(x), (i32)std::floor(z)) + 1.f, z);
+            return glm::vec3(x, (f32)world.generator().reliefHeight((i32)std::floor(x), (i32)std::floor(z)) + 1.f, z);
         };
         constexpr f32 GOLDEN = 2.39996323f;
         static const u16 KINDS[4] = { mobs::MOB_WOLF, mobs::MOB_SKELETON, mobs::MOB_GOBLIN, mobs::MOB_BOAR };
@@ -392,7 +392,7 @@ int main(int argc, char** argv) {
             // Ноги — на рельеф, где он уже построен: герой идёт по земле,
             // а не висит над ней и не падает каждый кадр.
             if (world.isReadyAt((i32)std::floor(pos.x), (i32)std::floor(pos.z)))
-                pos.y = (f32)world.generator().surfaceHeight((i32)std::floor(pos.x),
+                pos.y = (f32)world.generator().reliefHeight((i32)std::floor(pos.x),
                                                              (i32)std::floor(pos.z)) + 1.05f;
 
             const auto fr0 = Clock::now();
@@ -463,7 +463,7 @@ int main(int argc, char** argv) {
             // setVoxel -> перестройка своего чанка и соседей.
             if (f % 60 == 0 && world.isReadyAt((i32)pos.x, (i32)pos.z)) {
                 p0 = Clock::now();
-                const i32 y = world.generator().surfaceHeight((i32)pos.x, (i32)pos.z);
+                const i32 y = world.generator().reliefHeight((i32)pos.x, (i32)pos.z);
                 const u16 was = world.getVoxel((i32)pos.x, y, (i32)pos.z);
                 world.setVoxel((i32)pos.x, y, (i32)pos.z, world::AIR);
                 // Правка — в хранилище сеанса, как у добычи игрока: она

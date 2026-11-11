@@ -850,7 +850,7 @@ void testSecretTreasureAndItsQuest() {
               "и фонарь, иначе камера — чёрный куб");
 
         // Клад лежит ГЛУБОКО: сверху земля, а не воздух.
-        const i32 top = gen.surfaceHeight(CX, CZ);
+        const i32 top = gen.reliefHeight(CX, CZ);
         char dm[120];
         std::snprintf(dm, sizeof(dm), "поверхность на %d, камера на %d", top, CY);
         check(true, dm);
@@ -971,7 +971,7 @@ void testQuestOfferPerParticipant() {
     if (!jobs::gJobs.running()) jobs::gJobs.start(2);
     world::ChunkManager world(SEED, 2);
     const auto& gen = world.generator();
-    const glm::vec3 at{ 0.5f, (f32)gen.surfaceHeight(0, 0) + 1.f, 0.5f };
+    const glm::vec3 at{ 0.5f, (f32)gen.reliefHeight(0, 0) + 1.f, 0.5f };
     // Первый знает всё вокруг — ему разведки нет; второй не знает ничего.
     map::KnownMap all;
     for (i32 sz = -7; sz <= 7; ++sz)
@@ -1043,7 +1043,7 @@ void testExploreLeadsToARealPlace() {
     jobs::gJobs.start(2);
     world::ChunkManager world(SEED, 2);
     const auto& gen = world.generator();
-    const glm::ivec3 giver{ 0, gen.surfaceHeight(0, 0), 0 };
+    const glm::ivec3 giver{ 0, gen.reliefHeight(0, 0), 0 };
 
     auto generate = [&](u64 s, const map::KnownMap* known, ecs::Registry& reg) {
         quests::QuestGenOptions opts{};

@@ -29,10 +29,10 @@ void testTerrain() {
     world::TerrainGenerator gen(0xC0FFEE);
 
     bool inRange = true, varies = false;
-    const i32 first = gen.surfaceHeight(0, 0);
+    const i32 first = gen.reliefHeight(0, 0);
     for (i32 x = -200; x <= 200; x += 7) {
         for (i32 z = -200; z <= 200; z += 11) {
-            const i32 h = gen.surfaceHeight(x, z);
+            const i32 h = gen.reliefHeight(x, z);
             if (h < 1 || h > 127) inRange = false;
             if (h != first) varies = true;
         }
@@ -63,11 +63,11 @@ void testTerrain() {
         check(oceanCols > 0 && lowest >= world::TerrainGenerator::SEA_FLOOR_MIN, om);
     }
 
-    check(gen.surfaceHeight(42, -17) == gen.surfaceHeight(42, -17),
+    check(gen.reliefHeight(42, -17) == gen.reliefHeight(42, -17),
           "высота детерминирована");
 
     world::TerrainGenerator same(0xC0FFEE);
-    check(same.surfaceHeight(42, -17) == gen.surfaceHeight(42, -17),
+    check(same.reliefHeight(42, -17) == gen.reliefHeight(42, -17),
           "тот же seed — тот же мир");
 
     std::set<int> biomes;
@@ -903,7 +903,7 @@ void testSliceAroundStartVillage() {
         i32 land = 0, probes = 0;
         for (i32 z = -512; z < 768; z += 32)
             for (i32 x = -512; x < 768; x += 32, ++probes)
-                land += gen.surfaceHeight(x + 16, z + 16) >= world::TerrainGenerator::SEA_LEVEL + 2;
+                land += gen.reliefHeight(x + 16, z + 16) >= world::TerrainGenerator::SEA_LEVEL + 2;
         if (p.complete()) ++complete;
         else if (land * 5 < probes) ++islands;
 
@@ -1051,7 +1051,7 @@ void testSliceAroundStartVillage() {
                 // Сам колодец — начало дороги, а не преграда на ней.
                 if (dist2({ x, 0, z }, a) < 16 || dist2({ x, 0, z }, b) < 16) continue;
                 ++points;
-                const i32 s = gen.surfaceHeight(x, z);
+                const i32 s = gen.reliefHeight(x, z);
                 // Доска над водой — настил моста (3.3.4, шаг 7.3): это
                 // дорога, а не постройка поперёк неё.
                 auto deck = [&](i32 y) {
@@ -1126,7 +1126,7 @@ void testSliceAroundStartVillage() {
         const auto d = world::dungeonAt(p.at(SliceRole::Dungeon).cell.x,
                                         p.at(SliceRole::Dungeon).cell.y, seed, gen);
         const glm::ivec2 door = world::dungeonEntrance(d.center, d.seed);
-        const i32 g = gen.surfaceHeight(door.x, door.y);
+        const i32 g = gen.reliefHeight(door.x, door.y);
         const glm::ivec3 mid{ (door.x + d.center.x) / 2, 0, (door.y + d.center.z) / 2 };
         // С крыльца сторожки — в зал босса.
         if (walk(v, { door.x + 7, g - 1, door.y - 3 },
@@ -1317,7 +1317,7 @@ void testChunkStreamingIsBudgeted() {
 // ------------------------------------------------------------
 // Высота поверхности берётся из чанка, а не считается заново
 //
-// TerrainGenerator::surfaceHeight — это полный расчёт колонки: все
+// TerrainGenerator::reliefHeight — это полный расчёт колонки: все
 // шумовые поля биома плюс три октавы рельефа. Замер: полмикросекунды
 // на колонку. Миникарта звала его шестнадцать тысяч раз за проход
 // (7.8 мс из 7.85 мс всего прохода), трава — шестьсот раз за
@@ -1348,7 +1348,7 @@ void testSurfaceHeightCacheMatchesGenerator() {
             for (i32 wz = 0; wz < world::CHUNK_SIZE + 8; ++wz)
                 for (i32 wx = 0; wx < world::CHUNK_SIZE + 8; ++wx) {
                     const i32 got  = rd.surfaceAt(wx, wz);
-                    const i32 want = mgr.generator().surfaceHeight(wx, wz);
+                    const i32 want = mgr.generator().reliefHeight(wx, wz);
                     ++checked;
                     if (got != want) {
                         if (!mismatch) {
@@ -1371,7 +1371,7 @@ void testSurfaceHeightCacheMatchesGenerator() {
             usize negMismatch = 0;
             for (i32 wz = -40; wz < -8; ++wz)
                 for (i32 wx = -40; wx < -8; ++wx)
-                    if (rd.surfaceAt(wx, wz) != mgr.generator().surfaceHeight(wx, wz))
+                    if (rd.surfaceAt(wx, wz) != mgr.generator().reliefHeight(wx, wz))
                         ++negMismatch;
             check(negMismatch == 0,
                   "и на отрицательных координатах тоже");
@@ -1382,7 +1382,7 @@ void testSurfaceHeightCacheMatchesGenerator() {
             check(mgr.findChunk(farX >> 5, farZ >> 5) == nullptr,
                   "дальний чанк и правда не загружен");
             check(rd.surfaceAt(farX, farZ) ==
-                      mgr.generator().surfaceHeight(farX, farZ),
+                      mgr.generator().reliefHeight(farX, farZ),
                   "для незагруженного чанка считает генератор");
         }
     }
@@ -1944,10 +1944,10 @@ void measureRoad(u64 SEED, int& sampledOut, int& pavedOut, int& woodedOut,
         return c->at(lx, wy, lz);
     };
     // Блок полотна — тот, на который putOnGround кладёт камень:
-    // surfaceHeight − 1. Искать «первый сверху» нельзя, над дорогой
+    // reliefHeight − 1. Искать «первый сверху» нельзя, над дорогой
     // свисают кроны.
     auto surfaceBlock = [&](i32 wx, i32 wz) -> u16 {
-        const i32 y = mgr.generator().surfaceHeight(wx, wz) - 1;
+        const i32 y = mgr.generator().reliefHeight(wx, wz) - 1;
         if (y < 1) return world::AIR;
         return blockAt(wx, y, wz);
     };
@@ -1968,7 +1968,7 @@ void measureRoad(u64 SEED, int& sampledOut, int& pavedOut, int& woodedOut,
         // Высоту полотна спрашиваем у рельефа, а не ищем сверху:
         // «первый блок сверху» над дорогой — это крона соседнего
         // дуба, и по ней о дороге судить нельзя.
-        const i32 roadY = mgr.generator().surfaceHeight(x, z) - 1;
+        const i32 roadY = mgr.generator().reliefHeight(x, z) - 1;
         if (roadY < 1) continue;
         if (blockAt(x, roadY, z) == world::STONE) ++paved;
         // Дерево на полотне дорогу не украшает, а обрывает: по стволу
@@ -2074,7 +2074,7 @@ void testFallsTrapsAndAmbushes() {
         //
         // Урона от падения не было вовсе: с любой высоты игрок
         // приземлялся целым, и пропасть работала лифтом вниз.
-        const i32 surf = world.generator().surfaceHeight(8, 8) + 4;
+        const i32 surf = world.generator().reliefHeight(8, 8) + 4;
         for (i32 z = -6; z <= 10; ++z)
             for (i32 x = -6; x <= 10; ++x) {
                 world.setVoxel(x, surf - 1, z, world::STONE);
@@ -2416,7 +2416,7 @@ void testBodyWaitsForNeighbourChunk() {
     ecs::Registry reg;
     const ecs::Entity w = reg.create();
     ecs::Transform tf;
-    tf.position = { (f32)border - 0.15f, (f32)world.generator().surfaceHeight(border - 1, 16) + 1.f, 16.5f };
+    tf.position = { (f32)border - 0.15f, (f32)world.generator().reliefHeight(border - 1, 16) + 1.f, 16.5f };
     reg.add(w, tf);
     reg.add(w, ecs::Velocity{});
     reg.add(w, ecs::Health{ def.maxHealth, def.maxHealth, 0.f, 0.f });
@@ -2492,7 +2492,7 @@ void testSwampsAndWitches() {
             for (i32 lz = 0; lz < world::CHUNK_SIZE; ++lz)
                 for (i32 lx = 0; lx < world::CHUNK_SIZE; ++lx) {
                     ++surface;
-                    const i32 top = gen.surfaceHeight(cx * world::CHUNK_SIZE + lx,
+                    const i32 top = gen.reliefHeight(cx * world::CHUNK_SIZE + lx,
                                                       cz * world::CHUNK_SIZE + lz);
                     if (top < 1 || top >= world::CHUNK_SIZE_Y) continue;
                     if (ch.at(lx, top - 1, lz) == world::WATER) ++water;
@@ -2752,7 +2752,7 @@ void testSpawnSearchFindsGoodGround() {
             for (i32 i = 0; i < 4; ++i) {
                 static const i32 dx[4] = { 4, -4, 0, 0 };
                 static const i32 dz[4] = { 0, 0, 4, -4 };
-                const i32 h = gen.surfaceHeight(s.point.x + dx[i], s.point.z + dz[i]);
+                const i32 h = gen.reliefHeight(s.point.x + dx[i], s.point.z + dz[i]);
                 check(std::abs(h - s.point.y) <= 4, "вокруг не обрыв");
             }
 
@@ -2813,7 +2813,7 @@ void testSpawnSearchFindsGoodGround() {
                 // нечего. Океан признаётся океаном только самим
                 // перебором — «на глаз, через каждые тридцать два
                 // блока» оставляет между пробами островок.
-                if (gen.surfaceHeight(x, z) > world::TerrainGenerator::SEA_LEVEL)
+                if (gen.reliefHeight(x, z) > world::TerrainGenerator::SEA_LEVEL)
                     continue;
                 const world::SpawnSearch t = world::findSpawn(gen, sd, x, z);
                 if (t.found) continue;
@@ -2908,7 +2908,7 @@ void testSpawnSearchFindsGoodGround() {
             world::TerrainGenerator gen(sd);
             for (i32 z = -2000; z <= 2000; z += 64)
                 for (i32 x = -2000; x <= 2000; x += 64)
-                    highest = std::max(highest, gen.surfaceHeight(x, z));
+                    highest = std::max(highest, gen.reliefHeight(x, z));
         }
         char m[140];
         std::snprintf(m, sizeof(m),
@@ -3485,7 +3485,7 @@ void testRainAndSnowParticles() {
         // Земля — по вокселям, а не по высоте генератора: река
         // врезает долину, и там генератор отвечает выше настоящей
         // земли. Глаз, поставленный на ту высоту, висел бы над склоном.
-        i32 ground = mgr.generator().surfaceHeight(8, 8);
+        i32 ground = mgr.generator().reliefHeight(8, 8);
         while (ground > 1 && !world::blocks().isSolid(mgr.getVoxel(8, ground - 1, 8)))
             --ground;
         const glm::vec3 eye{ 8.5f, (f32)ground + 1.6f, 8.5f };
@@ -4785,7 +4785,7 @@ void testTreeDungeonIsClimbable() {
     {
         std::vector<i32> heights;
         for (const auto& t : trees) {
-            const i32 h = t.center.y - gen.surfaceHeight(t.center.x, t.center.z);
+            const i32 h = t.center.y - gen.reliefHeight(t.center.x, t.center.z);
             if (std::find(heights.begin(), heights.end(), h) == heights.end()) heights.push_back(h);
         }
         char m[120];
@@ -4798,7 +4798,7 @@ void testTreeDungeonIsClimbable() {
     // трёх деревьев, а не у одного: облик у каждого свой.
     auto climbTree = [&](const world::DungeonSite& site) {
         const i32 cx = site.center.x, cz = site.center.z;
-        const i32 ground = gen.surfaceHeight(cx, cz);
+        const i32 ground = gen.reliefHeight(cx, cz);
 
         // ---- Строим все задетые чанки ----
         //
@@ -5342,7 +5342,7 @@ void testRegionRoads() {
                         const i64 da = dist2({ x, 0, z }, a), db = dist2({ x, 0, z }, b);
                         if (da < 16 || db < 16) continue;
                         ++points;
-                        const i32 s = gen.surfaceHeight(x, z);
+                        const i32 s = gen.reliefHeight(x, z);
                         bool here = false;
                         for (i32 y = s - 8; y <= s + 12 && !here; ++y) {
                             switch (v.at(x, y, z)) {
@@ -5391,7 +5391,7 @@ void testRegionRoads() {
                     for (u32 i = 0; i < n && signs < 16; ++i) {
                         ++signs;
                         const glm::ivec2 p = s[i].post, b = p + s[i].step;
-                        const i32 g = gen.surfaceHeight(p.x, p.y);
+                        const i32 g = gen.reliefHeight(p.x, p.y);
                         // В воде и у самой воды указатель не ставится
                         // (FeatureContext::groundAt: русло, берег, коса).
                         const auto hc = gen.hydrology().column(p.x, p.y, gen.column(p.x, p.y).surface);
@@ -5527,7 +5527,7 @@ void testRegionRoads() {
                 for (i32 x = l.center.x - R; x <= l.center.x + R; ++x)
                     for (i32 z = l.center.z - R; z <= l.center.z + R; ++z) {
                         if (!world::inLairCore(l, x, z)) continue;
-                        const i32 g0 = gen.surfaceHeight(x, z);
+                        const i32 g0 = gen.reliefHeight(x, z);
                         for (i32 y = g0 + 6; y >= g0 - 8; --y) {
                             const u16 b = v.at(x, y, z);
                             if (b == world::AIR || b == world::PROP_BONES) {
@@ -5810,7 +5810,7 @@ std::map<std::tuple<i32, i32, i32>, u16> planBlocks(const world::BuildingPlan& p
         for (i32 z = op.lo.z; z <= op.hi.z; ++z)
             for (i32 x = op.lo.x; x <= op.hi.x; ++x) {
                 if (op.kind == world::PlanOp::Kind::Level) {
-                    const i32 sh = gen.surfaceHeight(x, z);
+                    const i32 sh = gen.reliefHeight(x, z);
                     for (i32 y = op.lo.y; y < sh; ++y) whole[{ x, y, z }] = world::AIR;
                     for (i32 y = sh; y < op.lo.y; ++y) whole[{ x, y, z }] = world::DIRT;
                 } else if (op.kind == world::PlanOp::Kind::FillAir) {
@@ -5952,7 +5952,7 @@ void testStructurePlans() {
     // в следе постройки (halfOf: до него доходит чанк, где оно лежит).
     {
         const auto whole = planBlocks(cases[0].a, gen);
-        const i32 g = gen.surfaceHeight(cx, cz);
+        const i32 g = gen.reliefHeight(cx, cz);
         const i32 top = g + world::WATCHTOWER_HEIGHT - 1;
         check(blockOf(whole, cx, top + 2, cz) == world::LANTERN, "у башни фонарь над площадкой");
         bool door = true;
@@ -6018,7 +6018,7 @@ void testRuinResonanceSign() {
             if (kv.second != world::GOLD_ORE) continue;
             const auto [x, y, z] = kv.first;
             for (i32 dx = -world::RUIN_SIGN_HALF; dx <= world::RUIN_SIGN_HALF; ++dx) {
-                aboveGround = aboveGround && y - world::RUIN_SIGN_HALF >= gen.surfaceHeight(x + dx, z);
+                aboveGround = aboveGround && y - world::RUIN_SIGN_HALF >= gen.reliefHeight(x + dx, z);
                 for (i32 yy = y + world::RUIN_SIGN_HALF + 1; yy <= y + world::RUIN_SIGN_HALF + 6; ++yy)
                     clearAbove = clearAbove && blockOf(signed_, x + dx, yy, z) == world::AIR;
             }
@@ -6037,7 +6037,7 @@ void testRuinResonanceSign() {
             for (i32 tx = 0; tx < 4096 && !found; tx += 7) {
                 i32 lo = 1 << 20, hi = -(1 << 20);
                 for (i32 dx = -world::RUIN_SIGN_HALF; dx <= world::RUIN_SIGN_HALF; ++dx) {
-                    const i32 hgt = gen.surfaceHeight(tx + dx, cz + hz);
+                    const i32 hgt = gen.reliefHeight(tx + dx, cz + hz);
                     lo = std::min(lo, hgt);
                     hi = std::max(hi, hgt);
                 }
@@ -6053,7 +6053,7 @@ void testRuinResonanceSign() {
                 const auto [x, y, z] = kv.first;
                 ok = ok && z == cz + hz;
                 for (i32 dx = -world::RUIN_SIGN_HALF; dx <= world::RUIN_SIGN_HALF; ++dx) {
-                    ok = ok && y - world::RUIN_SIGN_HALF >= gen.surfaceHeight(x + dx, z);
+                    ok = ok && y - world::RUIN_SIGN_HALF >= gen.reliefHeight(x + dx, z);
                     for (i32 yy = y + world::RUIN_SIGN_HALF + 1; yy <= y + world::RUIN_SIGN_HALF + 6; ++yy)
                         ok = ok && blockOf(m, x + dx, yy, z) == world::AIR;
                 }
@@ -6257,7 +6257,7 @@ bool solidIn(const std::map<std::tuple<i32, i32, i32>, u16>& m, const world::Ter
              i32 x, i32 y, i32 z) {
     const auto it = m.find({ x, y, z });
     if (it != m.end()) return world::blocks().isSolid(it->second);
-    return y < gen.surfaceHeight(x, z);
+    return y < gen.reliefHeight(x, z);
 }
 // Можно ли стоять: под ногами твёрдое, тело — два блока воздуха.
 bool standIn(const std::map<std::tuple<i32, i32, i32>, u16>& m, const world::TerrainGenerator& gen,
@@ -6530,7 +6530,8 @@ void testYardsByRole() {
     constexpr u64 SEED = 4242;
     TerrainGenerator gen(SEED);
     const FeatureContext fc{ &gen, SEED };
-    i32 yards = 0, matched = 0, racks = 0, rails = 0;
+    i32 yards = 0, matched = 0, racks = 0, rails = 0, grounded = 0, standing = 0;
+    i32 valleyYards = 0, valleyMatched = 0;
     std::unordered_map<u64, std::unique_ptr<Chunk>> chunks;
     std::vector<TerrainGenerator::Column> cols;
     auto blockAt = [&](i32 x, i32 y, i32 z) -> u16 {
@@ -6575,13 +6576,18 @@ void testYardsByRole() {
                     // Первая вещь двора — по своему признаку в вокселях.
                     const YardPiece& y = k.pieces[0];
                     const i32 wx = bx + y.u, wz = bz + y.v;
-                    const i32 g = gen.surfaceHeight(wx, wz);
+                    // Земля — после рек, как её видит генерация двора
+                    // (WSTR-002): у дома на дне долины утварь — там же, а
+                    // не на высоте до рек.
+                    bool wet = false, lava = false;
+                    const i32 g = fc.groundAt(-1, -1, wx, wz, &wet, &lava);
+                    if (wet || lava) { --yards; continue; }   // у воды утвари нет
                     bool ok = false;
                     switch (y.item) {
                         case YardItem::Garden:
                             for (i32 a = 0; a < 3 && !ok; ++a)
                                 for (i32 b = 0; b < 3 && !ok; ++b) {
-                                    const i32 gg = gen.surfaceHeight(wx + a, wz + b);
+                                    const i32 gg = fc.groundAt(-1, -1, wx + a, wz + b);
                                     ok = blockAt(wx + a, gg - 1, wz + b) == DIRT && blockAt(wx + a, gg, wz + b) == LEAVES;
                                 }
                             break;
@@ -6598,11 +6604,26 @@ void testYardsByRole() {
                         case YardItem::Fence: ok = true; break;   // изгородь ставится не на всякой земле
                     }
                     matched += ok;
+                    // Двор в речной долине (земля после рек ниже рельефа
+                    // больше чем на блок): утварь — там, на земле. Прежде она
+                    // вставала на высоту до рек и висела; допуск в десятую
+                    // часть дворов её прятал.
+                    if (y.item != YardItem::Fence && gen.reliefHeight(wx, wz) - g > 1) {
+                        ++valleyYards;
+                        valleyMatched += ok ? 1 : 0;
+                    }
+                    // Стоит на твёрдом, а не висит: под ней не воздух и не вода.
+                    if (ok && y.item != YardItem::Fence) {
+                        const u16 under = blockAt(wx, g - 1, wz);
+                        grounded += under != AIR && under != WATER ? 1 : 0;
+                        ++standing;
+                    }
                 }
             }
-    std::snprintf(m, sizeof(m), "дворов %d: первая вещь двора стоит в мире у %d (сушилен %d, коновязей %d)",
-                  yards, matched, racks, rails);
-    check(yards > 10 && matched * 10 >= yards * 9, m);
+    std::snprintf(m, sizeof(m), "дворов %d: первая вещь двора стоит в мире у %d (сушилен %d, коновязей %d), "
+                  "на твёрдом %d из %d; в речной долине %d из %d", yards, matched, racks, rails, grounded, standing,
+                  valleyMatched, valleyYards);
+    check(yards > 10 && matched * 10 >= yards * 9 && grounded == standing && valleyMatched == valleyYards, m);
 }
 
 void testVillageHousesAreBuildings() {
@@ -6641,7 +6662,7 @@ void testVillageHousesAreBuildings() {
                 if (!v.exists) continue;
                 ++villages;
                 const i32 minLand = world::TerrainGenerator::SEA_LEVEL + 2;
-                if (mgr.generator().surfaceHeight(v.center.x, v.center.z) < minLand) {
+                if (mgr.generator().reliefHeight(v.center.x, v.center.z) < minLand) {
                     ++drowned;
                     continue;
                 }
@@ -6654,7 +6675,7 @@ void testVillageHousesAreBuildings() {
                     { 26, 26 }, { 26, -26 }, { -26, 26 }, { -26, -26 },
                 };
                 for (const auto& q : probe)
-                    if (mgr.generator().surfaceHeight(v.center.x + q[0],
+                    if (mgr.generator().reliefHeight(v.center.x + q[0],
                                                       v.center.z + q[1]) < minLand)
                         ++wet;
                 if (wet > 2) ++drowned;
@@ -7436,14 +7457,18 @@ void testRivers() {
                         if ((chunk->waterFlow[k] >> 3) & 7) ++moving;
                     }
                     // Вода выливается на сушу: рядом на той же высоте
-                    // пусто, а под пустотой — твёрдая земля.
+                    // пусто, а под пустотой — твёрдая земля. Лёд — не
+                    // суша, а зеркало той же реки, замёрзшее блоком ниже:
+                    // уступ воды над ним — тот же порог, что над водой
+                    // (прежде заделка берега клала на такой лёд землю —
+                    // sealCavesAtWater над землёй не строит, WGEN-004).
                     const i32 dx[4] = { 1, -1, 0, 0 }, dz[4] = { 0, 0, 1, -1 };
                     for (i32 d = 0; d < 4; ++d) {
                         const i32 nx = x + dx[d], nz = z + dz[d];
                         if ((u32)nx >= 32u || (u32)nz >= 32u) continue;
                         if (chunk->atIndex(world::chunkIndex(nx, top, nz)) != world::AIR) continue;
                         const u16 below = chunk->atIndex(world::chunkIndex(nx, top - 1, nz));
-                        if (below != world::AIR && below != world::WATER) ++leaks;
+                        if (below != world::AIR && below != world::WATER && below != world::ICE) ++leaks;
                     }
                 }
         }
@@ -7946,7 +7971,7 @@ void testStoryItemPlaces() {
     check(lair.exists, "логово среза стоит");
     if (!lair.exists) return;
     if (!jobs::gJobs.running()) jobs::gJobs.start(2);
-    const glm::vec3 mid{ (f32)lair.center.x + 0.5f, (f32)gen.surfaceHeight(lair.center.x, lair.center.z),
+    const glm::vec3 mid{ (f32)lair.center.x + 0.5f, (f32)gen.reliefHeight(lair.center.x, lair.center.z),
                          (f32)lair.center.z + 0.5f };
     bool ready = loadUntilReady(mgr, mid, lair.center.x, lair.center.z);
     check(ready, "логово построено");
@@ -9131,7 +9156,7 @@ void testSitePadsFitTheLand() {
                 const i32 flat = SITE_PAD_HALF - SITE_PAD_CORNER;
                 for (i32 dz = -flat; dz <= flat; ++dz)
                     for (i32 dx = -flat; dx <= flat; ++dx)
-                        if (gen.surfaceHeight(cx + dx, cz + dz) != level) bump = true;
+                        if (gen.reliefHeight(cx + dx, cz + dz) != level) bump = true;
                 bumpy += bump;
                 bool tooSteep = false;
                 for (i32 k = 0; k < 16; ++k) {
@@ -9141,7 +9166,7 @@ void testSitePadsFitTheLand() {
                     for (i32 r = SITE_PAD_HALF - 1; r <= SITE_PAD_HALF + SITE_PAD_BELT + 4; ++r) {
                         const i32 x = cx + (i32)std::lround(ux * (f32)r);
                         const i32 z = cz + (i32)std::lround(uz * (f32)r);
-                        const i32 sh = gen.surfaceHeight(x, z), n = gen.naturalSurfaceHeight(x, z);
+                        const i32 sh = gen.reliefHeight(x, z), n = gen.naturalSurfaceHeight(x, z);
                         if (r > SITE_PAD_HALF - 1) {
                             const i32 step = std::abs(sh - prevS), nat = std::abs(n - prevN);
                             worstExcess = std::max(worstExcess, step - nat);
@@ -9183,7 +9208,7 @@ void testVillagePadFitsTheLand() {
                         const i32 inner = PAD_HALF - PAD_CORNER;
                         const i32 ox = std::max(std::abs(dx) - inner, 0), oz = std::max(std::abs(dz) - inner, 0);
                         if (ox * ox + oz * oz >= (PAD_CORNER - 1) * (PAD_CORNER - 1)) continue;
-                        if (gen.surfaceHeight(cx + dx, cz + dz) != level) bump = true;
+                        if (gen.reliefHeight(cx + dx, cz + dz) != level) bump = true;
                         if (((dx | dz) & 3) == 0)
                             drop = std::max(drop, std::abs(gen.naturalSurfaceHeight(cx + dx, cz + dz) - level));
                     }
@@ -9204,7 +9229,7 @@ void testVillagePadFitsTheLand() {
                     for (i32 r = 30; r <= PAD_REACH + 8; ++r) {
                         const i32 x = cx + (i32)std::lround(ux * (f32)r);
                         const i32 z = cz + (i32)std::lround(uz * (f32)r);
-                        const i32 s = gen.surfaceHeight(x, z), n = gen.naturalSurfaceHeight(x, z);
+                        const i32 s = gen.reliefHeight(x, z), n = gen.naturalSurfaceHeight(x, z);
                         if (r > 30) {
                             const i32 step = std::abs(s - prevS), nat = std::abs(n - prevN);
                             worstStep = std::max(worstStep, step);
@@ -9257,7 +9282,7 @@ void testVillagePadFitsTheLand() {
                     for (i32 lz = CHUNK_SIZE - 1; lz >= 0; --lz)
                         for (i32 lx = CHUNK_SIZE - 1; lx >= 0; --lx) {
                             const i32 x = chx * CHUNK_SIZE + lx, z = chz * CHUNK_SIZE + lz;
-                            if (cols[(usize)lx * CHUNK_SIZE + lz].surface != fresh.surfaceHeight(x, z)) same = false;
+                            if (cols[(usize)lx * CHUNK_SIZE + lz].surface != fresh.reliefHeight(x, z)) same = false;
                         }
                 }
                 seamless += same;
@@ -9507,7 +9532,7 @@ void testKnownMap() {
                     ++places;
                     // Площадка деревни или замка срезает склон на несколько
                     // блоков; зал подземелья и камера клада — много ниже.
-                    if (p.at.y < gen.surfaceHeight(p.at.x, p.at.z) - 12) surfaceOnly = false;
+                    if (p.at.y < gen.reliefHeight(p.at.x, p.at.z) - 12) surfaceOnly = false;
                     if (p.kind == map::PlaceKind::Ruin) {
                         ++ruins;
                         // Метка — у развалин на поверхности; клад, если
@@ -10051,6 +10076,73 @@ void testPlacesStandOnLand() {
     std::snprintf(m, sizeof(m), "руин в 21×21 ячейках: %u, на суше %u", ruins, dryRuins);
     check(ruins > 0 && dryRuins == ruins, m);
 
+    // Долина, которую река срезала ниже природной земли (WSTR-001): не
+    // суша для строения, хоть воды в ней и нет. Прежде строение вставало
+    // на прежнюю высоту над врезкой — стены висели над склоном.
+    u32 valley = 0, valleyRuin = 0, valleyAltar = 0, valleyTower = 0;
+    for (i32 r = 0; r <= 300 && valley < 24; ++r)
+        for (i32 dz = -r; dz <= r && valley < 24; ++dz)
+            for (i32 dx = -r; dx <= r && valley < 24; ++dx) {
+                if (std::max(std::abs(dx), std::abs(dz)) != r) continue;
+                const i32 x = dx * 16, z = dz * 16;
+                const i32 g = gen.naturalSurfaceHeight(x, z);
+                if (g < SEA + 2) continue;
+                const auto w = hydro.column(x, z, g);
+                if (w.waterTop >= 0 || w.surface >= g - 1) continue;
+                ++valley;
+                valleyRuin  += world::ruinGroundFits(gen, x, z) ? 1u : 0u;
+                valleyAltar += world::altarGroundFits(gen, x, z) ? 1u : 0u;
+                valleyTower += world::watchtowerGroundFits(gen, x, z) ? 1u : 0u;
+            }
+    std::snprintf(m, sizeof(m), "долина без воды: точек %u, руина встала бы на %u, алтарь — на %u, башня — на %u",
+                  valley, valleyRuin, valleyAltar, valleyTower);
+    check(valley >= 8 && valleyRuin == 0 && valleyAltar == 0 && valleyTower == 0, m);
+
+    // Строения вне деревень трёх зёрен: под серединой и углами земля
+    // после рек — та же, что у плана (высота до рек, не дальше блока), и
+    // сухая. Земля после рек — тот же точечный ответ, что у генерации
+    // (FeatureContext::groundAt).
+    {
+        u32 stood = 0, off = 0;
+        char where[96] = "";
+        constexpr i32 WALL_R = 4;   // полуширина башни и сторожки (dungeon::WALL_R, features.cpp)
+        for (const u64 seed : { SEED, u64{ 0x5EED1 }, u64{ 0x1234ABCD } }) {
+            world::TerrainGenerator g2(seed);
+            auto fits = [&](const char* what, i32 x, i32 z, i32 reach) {
+                static const i32 C[5][2] = { { 0, 0 }, { 1, 1 }, { 1, -1 }, { -1, 1 }, { -1, -1 } };
+                for (const auto& q : C) {
+                    const i32 px = x + q[0] * reach, pz = z + q[1] * reach;
+                    const auto col = g2.column(px, pz);
+                    const auto w = g2.hydrology().column(px, pz, col.surface);
+                    const i32 after = w.kind == world::hydro::ColumnWater::None ? col.surface : w.surface;
+                    if (col.lavaTop > 0) continue;
+                    if (w.waterTop >= 0 || std::abs(after - col.surface) > 1) {
+                        if (off++ == 0)
+                            std::snprintf(where, sizeof(where), "%s у (%d, %d), зерно %llx", what, px, pz,
+                                          (unsigned long long)seed);
+                        return;
+                    }
+                }
+                ++stood;
+            };
+            for (i32 sz = -6; sz <= 6; ++sz)
+                for (i32 sx = -6; sx <= 6; ++sx) {
+                    if (const auto t = world::watchtowerAt(sx, sz, seed, &g2); t.exists)
+                        fits("башня", t.center.x, t.center.z, WALL_R);
+                    if (const auto r = world::ruinAt(sx, sz, seed, &g2); r.exists) fits("руина", r.center.x, r.center.z, 7);
+                    if (const auto d = world::dungeonAt(sx, sz, seed, g2); d.exists) {
+                        const glm::ivec2 door = world::dungeonEntrance(d.center, d.seed);
+                        fits("вход подземелья", door.x, door.y, WALL_R);
+                    }
+                    if (const auto d = world::treeDungeonAt(sx, sz, seed, &g2); d.exists)
+                        fits("дерево-подземелье", d.center.x, d.center.z, 7);
+                }
+        }
+        std::snprintf(m, sizeof(m), "строений вне деревень трёх зёрен: на земле после рек %u, над долиной или в воде "
+                      "%u%s%s", stood, off, off ? " — первое: " : "", where);
+        check(stood > 0 && off == 0, m);
+    }
+
     // Утварь двора — не на дорожке: след каждой вещи.
     using world::YardItem;
     const std::vector<glm::ivec2> walk{ { 2, 0 }, { 0, 4 } };
@@ -10061,6 +10153,131 @@ void testPlacesStandOnLand() {
           world::yardOnWalk({ YardItem::Garden, 0, 0, true }, 0, 2, walk) &&
           world::yardOnWalk({ YardItem::Fence, 0, 0, true }, 0, 0, walk),
           "след утвари на дорожке узнаётся: поленница, коновязь, грядка, забор — да, мимо — нет");
+}
+
+// ------------------------------------------------------------
+// Места угодий и жителей — на земле после рек (аудит AA-готовности,
+// WGEN-002). Высота до рек (reliefHeight) не знает долин: угодье у
+// реки висело над долиной, житель появлялся в воздухе и падал на дно,
+// а дом и работа оставались точками в воздухе. Теперь — groundHeight,
+// а мокрое место сдвигается: угодье — на другую сторону, житель — к
+// колодцу.
+// ------------------------------------------------------------
+void testVillagePlacesOnGround() {
+    group("деревня: места угодий и жителей — на земле после рек и не в воде (WGEN-002)");
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+    // Каждое место — не мокрое по генератору; места у врезки реки (земля
+    // после рек ниже рельефа больше чем на блок) — ещё и по вокселям: на
+    // твёрдом и не в воде. Прежде точка там стояла на высоте до рек — в
+    // воздухе над долиной. Деревни — пока таких мест не наберётся.
+    u32 points = 0, wet = 0, hanging = 0, cut = 0, villages = 0;
+    char first[160] = "";
+    for (const u64 seed : { 0x71A6Eull, 0xC0FFEEull, 0x5EED1ull }) {
+        world::TerrainGenerator gen(seed);
+        slicecheck::Voxels v{ gen, seed, {}, {} };
+        u32 here = 0;
+        for (i32 r = 0; r <= 8 && here < 40 && (here < 6 || cut < 3); ++r)
+            for (i32 sz = -r; sz <= r && here < 40 && (here < 6 || cut < 3); ++sz)
+                for (i32 sx = -r; sx <= r && here < 40 && (here < 6 || cut < 3); ++sx) {
+                    if (std::max(std::abs(sx), std::abs(sz)) != r) continue;
+                    settlement::Settlement s;
+                    if (!settlement::baseline(gen, sx, sz, seed, s)) continue;
+                    ++here;
+                    auto probe = [&](const glm::vec3& p, const char* what) {
+                        ++points;
+                        const i32 x = (i32)std::floor(p.x), y = (i32)std::floor(p.y), z = (i32)std::floor(p.z);
+                        bool w = false;
+                        const i32 g = gen.groundHeight(x, z, &w);
+                        bool bad = w || y != g;
+                        bool air = false;
+                        if (gen.reliefHeight(x, z) - g > 1) {
+                            ++cut;
+                            bad = bad || v.at(x, y, z) == world::WATER;
+                            air = !bad && !v.solid(x, y - 1, z);
+                        }
+                        wet += bad ? 1u : 0u;
+                        hanging += air ? 1u : 0u;
+                        if ((bad || air) && !first[0])
+                            std::snprintf(first, sizeof(first), " — первое: %s у (%d, %d, %d), зерно %llx, %s", what,
+                                          x, y, z, (unsigned long long)seed, bad ? "мокро" : "под ногами пусто");
+                    };
+                    for (const settlement::Site& st : s.sites) probe(st.at, "угодье");
+                    for (const settlement::Resident& rs : s.residents) probe(rs.home, "житель");
+                }
+        villages += here;
+    }
+    char m[320];
+    std::snprintf(m, sizeof(m), "деревень %u, мест %u (у врезки реки %u): мокрых %u, над пустотой %u%s",
+                  villages, points, cut, wet, hanging, first);
+    check(villages >= 12 && points > 100 && cut > 0 && wet == 0 && hanging == 0, m);
+}
+
+// ------------------------------------------------------------
+// Вода не стоит стенкой в пещеру (аудит AA-готовности, WGEN-004).
+// Пещеры выгрызены раньше воды: зал под сушей у моря и ход, вышедший к
+// руслу, оставляли рядом с водой пустоту — вода стояла вертикальной
+// стенкой и не текла никогда. Прежняя проверка смотрела только уровень
+// зеркала, пустоту над твёрдым и свой чанк — ровно то, что чинила
+// заделка. Здесь — каждая клетка воды у берегов и рек, на всех высотах
+// и через шов чанка: сбоку от неё нет пустоты ниже земли соседа.
+// ------------------------------------------------------------
+void testWaterNoWallsIntoCaves() {
+    group("вода не стоит стенкой в пещеру: у моря и у рек, на всех высотах и через шов (WGEN-004)");
+    world::blocks();
+    constexpr i32 SEA = world::TerrainGenerator::SEA_LEVEL;
+    u32 coastChunks = 0, riverChunks = 0, faces = 0, walls = 0;
+    char first[160] = "";
+    for (const u64 seed : { 0xC0FFEEull, 0x5EED1ull, 0x71A6Eull }) {
+        world::TerrainGenerator gen(seed);
+        slicecheck::Voxels v{ gen, seed, {}, {} };
+        u32 coast = 0, river = 0;
+        for (i32 r = 0; r <= 48 && (coast < 16 || river < 16); ++r)
+            for (i32 cz = -r; cz <= r && (coast < 16 || river < 16); ++cz)
+                for (i32 cx = -r; cx <= r && (coast < 16 || river < 16); ++cx) {
+                    if (std::max(std::abs(cx), std::abs(cz)) != r || ((cx + cz) & 3) != 0) continue;
+                    // Чанк у берега моря или у реки — по колонкам в узлах
+                    // через 8 блоков.
+                    bool land = false, sea = false, wet = false;
+                    for (i32 a = 0; a < 32; a += 8)
+                        for (i32 b = 0; b < 32; b += 8) {
+                            const i32 x = cx * 32 + a, z = cz * 32 + b;
+                            const i32 s = gen.reliefHeight(x, z);
+                            (s <= SEA ? sea : land) = true;
+                            if (s > SEA && gen.hydrology().column(x, z, s).waterTop >= 0) wet = true;
+                        }
+                    const bool isCoast = land && sea && coast < 16;
+                    const bool isRiver = !isCoast && wet && river < 16;
+                    if (!isCoast && !isRiver) continue;
+                    (isCoast ? coast : river) += 1;
+                    v.at(cx * 32, 1, cz * 32);   // чанк построен
+                    const world::Chunk& ch = *v.chunks[{ cx, cz }];
+                    for (i32 x = 0; x < 32; ++x)
+                        for (i32 z = 0; z < 32; ++z) {
+                            const i32 wx = cx * 32 + x, wz = cz * 32 + z;
+                            for (i32 y = 2; y < world::CHUNK_SIZE_Y - 2; ++y) {
+                                if (ch.at(x, y, z) != world::WATER) continue;
+                                static const i32 D[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+                                for (const auto& d : D) {
+                                    const i32 nx = wx + d[0], nz = wz + d[1];
+                                    if (v.at(nx, y, nz) != world::AIR) continue;
+                                    ++faces;
+                                    if (y >= gen.groundHeight(nx, nz)) continue;   // над землёй — уступ, не пещера
+                                    if (walls++ == 0)
+                                        std::snprintf(first, sizeof(first), " — первая: (%d, %d, %d) у (%d, %d), зерно %llx",
+                                                      wx, y, wz, nx, nz, (unsigned long long)seed);
+                                }
+                            }
+                        }
+                }
+        coastChunks += coast;
+        riverChunks += river;
+    }
+    char m[320];
+    std::snprintf(m, sizeof(m), "чанков у моря %u, у рек %u: граней воды у пустоты %u, из них в пещеру %u%s",
+                  coastChunks, riverChunks, faces, walls, first);
+    check(coastChunks >= 24 && riverChunks >= 24 && walls == 0, m);
 }
 
 // ------------------------------------------------------------

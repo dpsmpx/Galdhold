@@ -231,6 +231,10 @@ i32 FeatureContext::groundAt(i32 lx, i32 lz, i32 wx, i32 wz, bool* wetOut, bool*
         if (wetOut) *wetOut = wet && wet[k] != 0;
         return ground[k];
     }
+    // Чужая колонка — точечным запросом, по тем же правилам, что карта
+    // applyRivers: «мокро» здесь — вода гидросети, коса и берег; море
+    // генерация знает своим уровнем. Для всего мира тот же вопрос с
+    // морем — TerrainGenerator::groundHeight.
     const TerrainGenerator::Column col = columnAt(lx, lz, wx, wz);
     const i32 raw = col.surface;
     if (lavaOut) *lavaOut = col.lavaTop > 0;
@@ -262,7 +266,11 @@ void applyRivers(Chunk& chunk, const FeatureContext& ctx,
 
     static thread_local hydro::ChunkView view;
     ctx.terrain->hydrology().chunkView(chunk.coord.x, chunk.coord.z, view);
-    if (view.empty()) return;
+    // Без рек — всё равно море: зал под сушей у берега.
+    if (view.empty()) {
+        sealCavesAtWater(chunk, ctx, groundOut);
+        return;
+    }
 
     const BiomeField& field = ctx.terrain->field();
 
@@ -377,25 +385,98 @@ void applyRivers(Chunk& chunk, const FeatureContext& ctx,
             wetOut[k] = 1;
         }
 
-    // Берег у пещеры. Пещеры выгрызены раньше рек, и ход, вышедший к
-    // руслу, оставлял у воды пустоту на её же уровне: стенка воды
-    // стояла над провалом. Заделываем такую пустоту землёй — только в
-    // своём чанке, и решение зависит только от его же вокселей.
+    sealCavesAtWater(chunk, ctx, groundOut);
+}
+
+namespace {
+
+/// Вода в колонке (wx, wz) на высоте y по правилам генерации — для
+/// колонки соседнего чанка, которой здесь нет в вокселях: море
+/// (applyLiquids — от поверхности до уровня моря) и русло или озеро
+/// гидросети (applyRivers — от дна до зеркала). Тот же точечный ответ
+/// получает генерация любого чанка: решение у шва — одно.
+struct WaterSpan {
+    i32 lo = 1, hi = 0;          ///< вода — в [lo, hi]; пусто, если hi < lo
+};
+WaterSpan waterSpanAt(const TerrainGenerator& terrain, i32 wx, i32 wz) {
+    WaterSpan w;
+    const TerrainGenerator::Column col = terrain.column(wx, wz);
+    if (col.lavaTop > 0) return w;
+    const i32 raw = col.surface;
+    const hydro::ColumnWater r = terrain.hydrology().column(wx, wz, raw);
+    constexpr i32 SEA = TerrainGenerator::SEA_LEVEL;
+    if (r.kind == hydro::ColumnWater::Channel || r.kind == hydro::ColumnWater::Lake) {
+        const i32 top = std::clamp(r.waterTop, 2, CHUNK_SIZE_Y - 3);
+        const i32 bed = std::clamp(r.surface, 1, top);
+        w.lo = bed;
+        w.hi = r.frozen ? top - 1 : top;
+        // Над руслом в низине — море, налитое раньше рек.
+        if (raw <= SEA && SEA > w.hi) w.hi = SEA;
+        return w;
+    }
+    if (raw > SEA) return w;
+    // Море; подсыпанный рекой берег (Ground) закрывает его низ.
+    w.lo = r.kind == hydro::ColumnWater::Ground ? std::max(raw, r.surface) : raw;
+    w.hi = SEA;
+    return w;
+}
+
+} // namespace
+
+void sealCavesAtWater(Chunk& chunk, const FeatureContext& ctx, const i16* ground) {
+    // Вода не граничит сбоку с пустотой пещеры (аудит AA-готовности,
+    // WGEN-004). Пещеры выгрызены раньше воды: ход, вышедший к руслу,
+    // и зал под сушей у моря оставляли у воды пустоту — вода стояла
+    // вертикальной стенкой над провалом и не текла никогда. Такую
+    // пустоту — ниже земли своей колонки, рядом с водой на той же высоте,
+    // на любой высоте и через шов чанка — заделываем: ниже уровня моря
+    // камнем, выше — землёй. Решает чанк, которому принадлежит пустота; воду соседа
+    // за швом он узнаёт точечным ответом генерации (waterSpanAt) — тем
+    // же, что видит соседний чанк. Пустота над землёй — не пещера: у
+    // водопада и порога вода и должна стоять уступом.
+    if (!ctx.terrain) return;
+    Chunk::Draft& vox = chunk.draft();
+    const i32 bx0 = chunk.coord.x * CHUNK_SIZE;
+    const i32 bz0 = chunk.coord.z * CHUNK_SIZE;
+    // Вода соседей за швом — сторона за стороной (точечный ответ
+    // гидросети держит вид одного чанка), колонка у каждой клетки края, —
+    // и только та сторона, у края которой есть пустота ниже земли: чанк
+    // вдали от пещер и воды не платит ни одного точечного вопроса.
+    WaterSpan edge[4][CHUNK_SIZE];
+    bool edgeReady[4] = { false, false, false, false };
+    auto edgeSpan = [&](i32 d, i32 i) -> const WaterSpan& {
+        if (!edgeReady[d]) {
+            edgeReady[d] = true;
+            for (i32 k = 0; k < CHUNK_SIZE; ++k)
+                edge[d][k] = d == 0 ? waterSpanAt(*ctx.terrain, bx0 + CHUNK_SIZE, bz0 + k)   // +x
+                           : d == 1 ? waterSpanAt(*ctx.terrain, bx0 - 1, bz0 + k)            // −x
+                           : d == 2 ? waterSpanAt(*ctx.terrain, bx0 + k, bz0 + CHUNK_SIZE)   // +z
+                                    : waterSpanAt(*ctx.terrain, bx0 + k, bz0 - 1);           // −z
+        }
+        return edge[d][i];
+    };
+    static const i32 DX[4] = { 1, -1, 0, 0 }, DZ[4] = { 0, 0, 1, -1 };
     for (i32 lx = 0; lx < CHUNK_SIZE; ++lx)
         for (i32 lz = 0; lz < CHUNK_SIZE; ++lz) {
-            const usize k = (usize)lx * CHUNK_SIZE + lz;
-            if (!wetOut[k] || chunk.waterFlowY[k] == 0) continue;
-            const i32 top = (i32)chunk.waterFlowY[k] - 1;
-            if (top < 2 || top >= CHUNK_SIZE_Y - 1) continue;
-            if (vox[chunkIndex(lx, top, lz)] != WATER) continue;
-            static const i32 DX[4] = { 1, -1, 0, 0 }, DZ[4] = { 0, 0, 1, -1 };
-            for (i32 d = 0; d < 4; ++d) {
-                const i32 nx = lx + DX[d], nz = lz + DZ[d];
-                if ((u32)nx >= (u32)CHUNK_SIZE || (u32)nz >= (u32)CHUNK_SIZE) continue;
-                if (vox[chunkIndex(nx, top, nz)] != AIR) continue;
-                const u16 below = vox[chunkIndex(nx, top - 1, nz)];
-                if (below == AIR || below == WATER) continue;
-                vox[chunkIndex(nx, top, nz)] = DIRT;
+            const i32 g = std::min<i32>(ground[(usize)lx * CHUNK_SIZE + lz], CHUNK_SIZE_Y - 1);
+            for (i32 y = 1; y < g; ++y) {
+                u16& here = vox[chunkIndex(lx, y, lz)];
+                if (here != AIR) continue;
+                for (i32 d = 0; d < 4; ++d) {
+                    const i32 nx = lx + DX[d], nz = lz + DZ[d];
+                    bool water = false;
+                    if ((u32)nx < (u32)CHUNK_SIZE && (u32)nz < (u32)CHUNK_SIZE) {
+                        water = vox[chunkIndex(nx, y, nz)] == WATER;
+                    } else {
+                        const WaterSpan& w = edgeSpan(d, d < 2 ? lz : lx);
+                        water = y >= w.lo && y <= w.hi;
+                    }
+                    if (!water) continue;
+                    // Ниже уровня моря — камень, выше — земля: материал по
+                    // высоте, и у шва он тот же с обеих сторон.
+                    here = y <= TerrainGenerator::SEA_LEVEL ? STONE : DIRT;
+                    break;
+                }
             }
         }
 }
@@ -763,9 +844,9 @@ using HouseKit = VillageMaterials;
 /// сами дома. Поэтому пишем только туда, где сейчас земля или трава:
 /// иначе дорожка прорежет стену, а стог встанет в комнате.
 void putOnGround(Chunk& c, const FeatureContext& ctx, i32 wx, i32 wz, u16 block) {
-    // surfaceHeight — первый ВОЗДУШНЫЙ блок над землёй: на нём стоят,
+    // reliefHeight — первый ВОЗДУШНЫЙ блок над землёй: на нём стоят,
     // а сама земля лежит на блок ниже. Дорожка, положенная на
-    // surfaceHeight, висела бы над травой.
+    // reliefHeight, висела бы над травой.
     //
     // Чужие колонки отбрасываем сразу: писать туда всё равно нельзя,
     // а высота стоила бы запроса к рельефу. Своя берётся после рек:
@@ -873,9 +954,28 @@ bool gradePath(const FeatureContext& ctx, const VillagePlot& p, i32 floorY, OnSt
     return true;
 }
 
+/// Земля под утварью двора, фонарём и вывеской — после рек, как у дома
+/// и дорожки (stampGradedCell): по высоте до рек у дома на дне речной
+/// долины стог, поленница и фонарь висели в воздухе, а на береговом
+/// валу уходили в землю (аудит AA-готовности, WSTR-002). Точечный
+/// ответ — тот же, что у соседнего чанка; своя колонка — из карты
+/// чанка (applyRivers), чужая — точечным. false — сыро, лава или вещь
+/// дальше своего размера от чанка: утварь всей деревни штампуется в
+/// каждом её чанке, и за той, что сюда не дотянется, гидросеть не
+/// спрашивают.
+bool yardGround(const Chunk& c, const FeatureContext& ctx, i32 wx, i32 wz, i32& base) {
+    constexpr i32 REACH = 4;   // самая длинная утварь — коновязь в четыре клетки
+    const i32 lx = wx - c.coord.x * CHUNK_SIZE, lz = wz - c.coord.z * CHUNK_SIZE;
+    if (lx < -REACH || lz < -REACH || lx >= CHUNK_SIZE + REACH || lz >= CHUNK_SIZE + REACH) return false;
+    bool wet = false, lava = false;
+    base = ctx.groundAt(lx, lz, wx, wz, &wet, &lava);
+    return !wet && !lava;
+}
+
 /// Поленница: дрова вдоль стены.
 void stampWoodpile(Chunk& c, const FeatureContext& ctx, i32 wx, i32 wz, bool alongX) {
-    const i32 base = ctx.terrain->surfaceHeight(wx, wz);
+    i32 base = 0;
+    if (!yardGround(c, ctx, wx, wz, base)) return;
     for (i32 i = 0; i < 3; ++i) {
         const i32 x = wx + (alongX ? i : 0);
         const i32 z = wz + (alongX ? 0 : i);
@@ -886,7 +986,8 @@ void stampWoodpile(Chunk& c, const FeatureContext& ctx, i32 wx, i32 wz, bool alo
 
 /// Стог соломы.
 void stampHaystack(Chunk& c, const FeatureContext& ctx, i32 wx, i32 wz) {
-    const i32 base = ctx.terrain->surfaceHeight(wx, wz);
+    i32 base = 0;
+    if (!yardGround(c, ctx, wx, wz, base)) return;
     for (i32 dx = 0; dx < 2; ++dx)
         for (i32 dz = 0; dz < 2; ++dz)
             for (i32 y = 0; y < 2; ++y)
@@ -899,7 +1000,9 @@ void stampGarden(Chunk& c, const FeatureContext& ctx, i32 wx, i32 wz, u32 rng) {
     for (i32 dx = 0; dx < 3; ++dx)
         for (i32 dz = 0; dz < 3; ++dz) {
             const i32 x = wx + dx, z = wz + dz;
-            const i32 ground = ctx.terrain->surfaceHeight(x, z) - 1;
+            i32 air = 0;
+            if (!yardGround(c, ctx, x, z, air)) continue;
+            const i32 ground = air - 1;
             if (ground < 1) continue;
             const u16 cur = getWorld(c, x, ground, z);
             if (cur != GRASS && cur != DIRT && cur != SAND) continue;
@@ -914,7 +1017,8 @@ void stampGarden(Chunk& c, const FeatureContext& ctx, i32 wx, i32 wz, u32 rng) {
 void stampDryingRack(Chunk& c, const FeatureContext& ctx, i32 wx, i32 wz, bool alongX) {
     for (i32 i = 0; i < 3; ++i) {
         const i32 x = wx + (alongX ? i : 0), z = wz + (alongX ? 0 : i);
-        const i32 base = ctx.terrain->surfaceHeight(x, z);
+        i32 base = 0;
+        if (!yardGround(c, ctx, x, z, base)) continue;
         if (i != 1) for (i32 y = 0; y < 2; ++y) putWorld(c, x, base + y, z, WOOD, true);
         putWorld(c, x, base + 2, z, PLANK, true);
     }
@@ -925,7 +1029,8 @@ void stampDryingRack(Chunk& c, const FeatureContext& ctx, i32 wx, i32 wz, bool a
 void stampHitchingRail(Chunk& c, const FeatureContext& ctx, i32 wx, i32 wz, bool alongX) {
     for (i32 i = 0; i < 4; ++i) {
         const i32 x = wx + (alongX ? i : 0), z = wz + (alongX ? 0 : i);
-        const i32 base = ctx.terrain->surfaceHeight(x, z);
+        i32 base = 0;
+        if (!yardGround(c, ctx, x, z, base)) continue;
         if (i == 0 || i == 3) putWorld(c, x, base, z, WOOD, true);
         putWorld(c, x, base + 1, z, i == 0 || i == 3 ? WOOD : PLANK, true);
     }
@@ -942,12 +1047,14 @@ void stampSignPostAt(Chunk& c, i32 wx, i32 base, i32 wz, i32 ax, i32 az) {
 /// Вывеска: столб и доска на кронштейне в сторону (ax, az) — видно с
 /// улицы, что в доме лавка или таверна.
 void stampSignPost(Chunk& c, const FeatureContext& ctx, i32 wx, i32 wz, i32 ax, i32 az) {
-    stampSignPostAt(c, wx, ctx.terrain->surfaceHeight(wx, wz), wz, ax, az);
+    i32 base = 0;
+    if (yardGround(c, ctx, wx, wz, base)) stampSignPostAt(c, wx, base, wz, ax, az);
 }
 
 /// Фонарный столб.
 void stampLampPost(Chunk& c, const FeatureContext& ctx, i32 wx, i32 wz) {
-    const i32 base = ctx.terrain->surfaceHeight(wx, wz);
+    i32 base = 0;
+    if (!yardGround(c, ctx, wx, wz, base)) return;
     for (i32 y = 0; y < 3; ++y)
         putWorld(c, wx, base + y, wz, WOOD, true);
     putWorld(c, wx, base + 3, wz, LANTERN, true);
@@ -963,7 +1070,8 @@ void stampFence(Chunk& c, const FeatureContext& ctx,
     for (i32 i = 0; i <= steps; ++i) {
         const i32 x = x0 + dx * i / steps;
         const i32 z = z0 + dz * i / steps;
-        const i32 base = ctx.terrain->surfaceHeight(x, z);
+        i32 base = 0;
+        if (!yardGround(c, ctx, x, z, base)) continue;
         const u16 ground = getWorld(c, x, base - 1, z);
         if (ground != GRASS && ground != DIRT && ground != SAND) continue;
         // Столб стоит НА земле, а не висит над ней.
@@ -1191,7 +1299,7 @@ void stampGradedStreet(Chunk& c, const FeatureContext& ctx, i32 cx, i32 cz, cons
 void stampVillage(Chunk& c, const FeatureContext& ctx, const structs::Layout& L) {
     const i32 cx = (L.minBlock.x + L.maxBlock.x) / 2;
     const i32 cz = (L.minBlock.z + L.maxBlock.z) / 2;
-    const i32 wy = ctx.terrain->surfaceHeight(cx, cz);
+    const i32 wy = ctx.terrain->reliefHeight(cx, cz);
 
     const u32 h = L.seed;
 
@@ -1919,11 +2027,17 @@ static bool approachFits(const TerrainGenerator& terrain, i32 x, i32 z, i32 g) {
 }
 
 namespace {
-/// Суша: выше моря и не в озере и не в русле гидросети — та же вода,
-/// что не пускает деревню (villagePadFit). Только по уровню моря озёра
-/// и реки выше него проходили бы за сушу.
+/// Суша: выше моря, не в озере и не в русле гидросети и не в долине,
+/// которую река срезала ниже природной земли больше чем на блок, — то
+/// же, что не пускает ядро деревни (villagePadFit). Только по уровню
+/// моря озёра и реки выше него проходили бы за сушу, а без долины
+/// строение вставало на прежнюю высоту над врезкой (аудит
+/// AA-готовности, WSTR-001): стены висели над склоном, камера клада
+/// торчала из него коробом. `g` — природная высота (naturalSurfaceHeight).
 bool dryGround(const TerrainGenerator& terrain, i32 x, i32 z, i32 g) {
-    return g >= TerrainGenerator::SEA_LEVEL + 2 && terrain.hydrology().column(x, z, g).waterTop < 0;
+    if (g < TerrainGenerator::SEA_LEVEL + 2) return false;
+    const hydro::ColumnWater w = terrain.hydrology().column(x, z, g);
+    return w.waterTop < 0 && w.surface >= g - 1;
 }
 } // namespace
 
@@ -1951,6 +2065,12 @@ bool ruinGroundFits(const TerrainGenerator& terrain, i32 x, i32 z) {
         const i32 h = terrain.naturalSurfaceHeight(x + q[0], z + q[1]);
         if (std::abs(h - g) > SLOPE || !dryGround(terrain, x + q[0], z + q[1], h)) return false;
     }
+    // Углы — тоже не в воде и не над долиной (WSTR-001): русло, прошедшее
+    // наискось мимо середин сторон, оставляло угол руины над врезкой.
+    // Уклон по углам не меряется — руина и на склоне руина.
+    static const i32 D[4][2] = { { REACH, REACH }, { REACH, -REACH }, { -REACH, REACH }, { -REACH, -REACH } };
+    for (const auto& q : D)
+        if (!dryGround(terrain, x + q[0], z + q[1], terrain.naturalSurfaceHeight(x + q[0], z + q[1]))) return false;
     return true;
 }
 
@@ -1965,13 +2085,17 @@ bool altarGroundFits(const TerrainGenerator& terrain, i32 x, i32 z) {
 
 bool watchtowerGroundFits(const TerrainGenerator& terrain, i32 x, i32 z) {
     const i32 g = terrain.naturalSurfaceHeight(x, z);
-    if (g < TerrainGenerator::SEA_LEVEL + 2) return false;
+    // Суша, не русло и не долина — как у руины и алтаря (WSTR-001):
+    // без этого башня вставала в реку или над врезкой.
+    if (!dryGround(terrain, x, z, g)) return false;
     if (g + WATCHTOWER_HEIGHT + 4 >= CHUNK_SIZE_Y) return false;
     using dungeon::WALL_R;
     static const i32 C[4][2] = { { WALL_R, WALL_R }, { WALL_R, -WALL_R },
                                  { -WALL_R, WALL_R }, { -WALL_R, -WALL_R } };
-    for (const auto& q : C)
-        if (std::abs(terrain.naturalSurfaceHeight(x + q[0], z + q[1]) - g) > 2) return false;
+    for (const auto& q : C) {
+        const i32 h = terrain.naturalSurfaceHeight(x + q[0], z + q[1]);
+        if (std::abs(h - g) > 2 || !dryGround(terrain, x + q[0], z + q[1], h)) return false;
+    }
     return approachFits(terrain, x, z, g) && sitePadGroundFits(terrain, x, z, g);
 }
 
@@ -1983,7 +2107,7 @@ WatchtowerSite watchtowerAt(i32 superX, i32 superZ, u64 worldSeed,
     site.exists = true;
     const i32 cx = (L.minBlock.x + L.maxBlock.x) / 2;
     const i32 cz = (L.minBlock.z + L.maxBlock.z) / 2;
-    site.center = { cx, terrain ? terrain->surfaceHeight(cx, cz) : 0, cz };
+    site.center = { cx, terrain ? terrain->reliefHeight(cx, cz) : 0, cz };
     return site;
 }
 
@@ -2186,7 +2310,9 @@ inline bool groundFits(i32 ground) {
 /// стоял бы на вырезанной полке, а проём двери упирался в склон.
 inline bool siteFits(const TerrainGenerator& terrain, i32 x, i32 z) {
     const i32 g = terrain.naturalSurfaceHeight(x, z);
-    if (!groundFits(g) || g < TerrainGenerator::SEA_LEVEL + 2) return false;
+    // Суша, не русло и не долина (dryGround, WSTR-001): ствол над врезкой
+    // висел бы корнями в воздухе.
+    if (!groundFits(g) || !dryGround(terrain, x, z, g)) return false;
     static const i32 D[8][2] = { { 1, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 },
                                  { -1, 0 }, { -1, -1 }, { 0, -1 }, { 1, -1 } };
     for (const auto& d : D) {
@@ -2197,7 +2323,9 @@ inline bool siteFits(const TerrainGenerator& terrain, i32 x, i32 z) {
         const bool diag = d[0] != 0 && d[1] != 0;
         const i32 near = diag ? 7 : SITE_PAD_HALF;
         const i32 far = diag ? 17 : SITE_PAD_HALF + SITE_PAD_BELT + 2;
-        if (std::abs(terrain.naturalSurfaceHeight(x + d[0] * near, z + d[1] * near) - g) > 3) return false;
+        const i32 nx = x + d[0] * near, nz = z + d[1] * near;
+        const i32 hn = terrain.naturalSurfaceHeight(nx, nz);
+        if (std::abs(hn - g) > 3 || !dryGround(terrain, nx, nz, hn)) return false;
         if (std::abs(terrain.naturalSurfaceHeight(x + d[0] * far, z + d[1] * far) - g) > 6) return false;
     }
     return sitePadGroundFits(terrain, x, z, g);
@@ -2211,7 +2339,7 @@ void stampTreeDungeon(Chunk& c, const FeatureContext& ctx, const structs::Layout
     const i32 cx = (L.minBlock.x + L.maxBlock.x) / 2;
     const i32 cz = (L.minBlock.z + L.maxBlock.z) / 2;
     if (!siteFits(*ctx.terrain, cx, cz)) return;
-    const i32 g = ctx.terrain->surfaceHeight(cx, cz);
+    const i32 g = ctx.terrain->reliefHeight(cx, cz);
     const Shape sh = shapeOf(L.seed);
     const i32 H = sh.height, topDy = topFloorDy(sh);
 
@@ -2273,7 +2401,7 @@ void stampTreeDungeon(Chunk& c, const FeatureContext& ctx, const structs::Layout
             const f32 px = (f32)cx + 0.5f + rr * dmath::cos(a), pz = (f32)cz + 0.5f + rr * dmath::sin(a);
             // По земле: на спуске пояса корень ложится на склон, а не
             // висит над ним.
-            const i32 land = ctx.terrain->surfaceHeight((i32)std::floor(px), (i32)std::floor(pz));
+            const i32 land = ctx.terrain->reliefHeight((i32)std::floor(px), (i32)std::floor(pz));
             const f32 py = std::min((f32)g + 1.5f - k * 3.5f, (f32)land + 0.5f);
             woodBall(px, py, pz, 1.6f - 0.8f * k, true);
         }
@@ -2286,7 +2414,7 @@ void stampTreeDungeon(Chunk& c, const FeatureContext& ctx, const structs::Layout
             const f32 d2 = (f32)(dx * dx + dz * dz);
             const f32 ang = angleOf(dx, dz);
             // Под стволом — до своей земли: на склоне он не висит.
-            const i32 local = ctx.terrain->surfaceHeight(wx, wz);
+            const i32 local = ctx.terrain->reliefHeight(wx, wz);
             for (i32 y = std::min(local, g) - 1; y <= g + H; ++y) {
                 const i32 dy = y - g;
                 const f32 ro = outerR(sh, dy, ang);
@@ -2323,7 +2451,7 @@ void stampTreeDungeon(Chunk& c, const FeatureContext& ctx, const structs::Layout
         i32 floor = g;   // первый воздух дорожки
         for (i32 t = 0; t <= TRUNK_R + 12; ++t) {
             if (t > TRUNK_R + 1) {
-                const i32 land = ctx.terrain->surfaceHeight(cx + dd.x * t, cz + dd.y * t);
+                const i32 land = ctx.terrain->reliefHeight(cx + dd.x * t, cz + dd.y * t);
                 if (land == floor) break;
                 floor += land > floor ? 1 : -1;
             }
@@ -2640,7 +2768,7 @@ BuildingPlan watchtowerPlan(const TerrainGenerator& terrain, i32 cx, i32 cz) {
     using dungeon::WALL_R;
     using dungeon::STAIR_R;
     BuildingPlan p;
-    const i32 g = terrain.surfaceHeight(cx, cz);             // первый воздух
+    const i32 g = terrain.reliefHeight(cx, cz);             // первый воздух
     const i32 top = g + WATCHTOWER_HEIGHT - 1;               // пол площадки
     p.floorY = g;
     if (top + 4 >= CHUNK_SIZE_Y) return p;
@@ -2711,12 +2839,12 @@ BuildingPlan ruinPlan(const TerrainGenerator& terrain, i32 cx, i32 cz, u32 seed,
     // одинаковы.
     const bool wide = (h >> 3) & 1u;
     const i32 hx = wide ? 5 : 4, hz = wide ? 4 : 5;
-    p.floorY = terrain.surfaceHeight(cx, cz);
+    p.floorY = terrain.reliefHeight(cx, cz);
     for (i32 dx = -hx - 3; dx <= hx + 3; ++dx)
         for (i32 dz = -hz - 3; dz <= hz + 3; ++dz) {
             const i32 wx = cx + dx, wz = cz + dz;
             const u32 r = hashXYZ(wx, 0, wz, h);
-            const i32 s = terrain.surfaceHeight(wx, wz);
+            const i32 s = terrain.reliefHeight(wx, wz);
             const bool inside = std::abs(dx) < hx && std::abs(dz) < hz;
             const bool wall = !inside && std::abs(dx) <= hx && std::abs(dz) <= hz;
             if (wall) {
@@ -2745,12 +2873,12 @@ BuildingPlan ruinPlan(const TerrainGenerator& terrain, i32 cx, i32 cz, u32 seed,
         // столбцам: от самой высокой земли под ним, чтобы ни один ряд не
         // ушёл в грунт, а прежняя стена (до четырёх блоков над своей
         // землёй) не торчала над знаком; где земля ниже — под ним кладка.
-        i32 s0 = terrain.surfaceHeight(cx, cz + hz);
-        for (i32 dx = -R; dx <= R; ++dx) s0 = std::max(s0, terrain.surfaceHeight(cx + dx, cz + hz));
+        i32 s0 = terrain.reliefHeight(cx, cz + hz);
+        for (i32 dx = -R; dx <= R; ++dx) s0 = std::max(s0, terrain.reliefHeight(cx + dx, cz + hz));
         for (i32 dx = -R; dx <= R; ++dx) {
             const i32 wx = cx + dx, wz = cz + hz;
             const i32 s = s0;
-            for (i32 y = terrain.surfaceHeight(wx, wz); y < s0; ++y) p.put({ wx, y, wz }, BRICK);
+            for (i32 y = terrain.reliefHeight(wx, wz); y < s0; ++y) p.put({ wx, y, wz }, BRICK);
             for (i32 y = 0; y <= 2 * R; ++y) {
                 const i32 dy = y - R;
                 u16 b = BRICK;
@@ -2766,7 +2894,7 @@ BuildingPlan ruinPlan(const TerrainGenerator& terrain, i32 cx, i32 cz, u32 seed,
 // Алтарь: каменная площадка 3x3, колонна и «кристалл» над ней.
 BuildingPlan altarPlan(const TerrainGenerator& terrain, i32 cx, i32 cz) {
     BuildingPlan p;
-    const i32 wy = terrain.surfaceHeight(cx, cz);
+    const i32 wy = terrain.reliefHeight(cx, cz);
     p.floorY = wy;
     p.fill({ cx - 1, wy, cz - 1 }, { cx + 1, wy, cz + 1 }, STONE);
     p.fill({ cx - 1, wy + 1, cz - 1 }, { cx + 1, wy + 2, cz + 1 }, AIR);
@@ -2799,7 +2927,7 @@ BuildingPlan dungeonPlan(const TerrainGenerator& terrain, i32 cx, i32 cz, u32 se
     if (!dungeonEntranceFits(terrain, door.x, door.y)) return p;
     using dungeon::WALL_R;
     using dungeon::STAIR_R;
-    const i32 g = terrain.surfaceHeight(door.x, door.y);   // первый воздух
+    const i32 g = terrain.reliefHeight(door.x, door.y);   // первый воздух
     const i32 ex = door.x, ez = door.y;
     // Площадка внизу: открыта во всю ширину колодца, к ней выходит
     // коридор.
@@ -2894,7 +3022,7 @@ DungeonSite treeDungeonAt(i32 superX, i32 superZ, u64 worldSeed,
     // значит и зала нет. Две копии условия разошлись бы молча, поэтому
     // условие — одно (treeDungeonSiteFits).
     if (!treeDungeonSiteFits(*terrain, cx, cz)) return site;
-    const i32 ground = terrain->surfaceHeight(cx, cz);
+    const i32 ground = terrain->reliefHeight(cx, cz);
 
     site.exists = true;
     // Пол зала лежит блоком НИЖЕ отметки: стоят на нём, а не в нём.
@@ -3253,7 +3381,7 @@ TreasureSite treasureAt(i32 superX, i32 superZ, u64 worldSeed,
     const i32 cz = (L.minBlock.z + L.maxBlock.z) / 2;
     // Только под стоящей руиной: без неё клад лежал бы в чистом поле.
     if (!ruinGroundFits(*terrain, cx, cz)) return site;
-    const i32 top = terrain->surfaceHeight(cx, cz);
+    const i32 top = terrain->reliefHeight(cx, cz);
     if (!treasureGroundFits(top)) return site;
 
     site.exists = true;
@@ -3274,7 +3402,7 @@ RuinSite ruinAt(i32 superX, i32 superZ, u64 worldSeed,
     const i32 cz = (L.minBlock.z + L.maxBlock.z) / 2;
     if (!ruinGroundFits(*terrain, cx, cz)) return site;
     site.exists = true;
-    site.center = { cx, terrain->surfaceHeight(cx, cz), cz };
+    site.center = { cx, terrain->reliefHeight(cx, cz), cz };
     return site;
 }
 
@@ -3398,7 +3526,7 @@ SinkholeSite sinkholeAt(i32 superX, i32 superZ, u64 worldSeed,
     // пробежка от точки появления не должна кончаться падением.
     if (structs::isHomeCell(superX, superZ)) return site;
 
-    const i32 wy = terrain->surfaceHeight(cx, cz);
+    const i32 wy = terrain->reliefHeight(cx, cz);
     // На суше и повыше моря: провал в океане — это просто океан.
     if (wy < TerrainGenerator::SEA_LEVEL + 8) return site;
 
@@ -3698,7 +3826,7 @@ LairSite lairAt(i32 superX, i32 superZ, u64 worldSeed,
     // два логова начинают спорить за одну точку.
     const f32 radius = 40.f + (f32)((h >> 22) & 0x1F);
 
-    const i32 wy = terrain->surfaceHeight(cx, cz);
+    const i32 wy = terrain->reliefHeight(cx, cz);
     if (wy < TerrainGenerator::SEA_LEVEL + 2) return lair;
 
     lair.exists = true;
@@ -4649,10 +4777,10 @@ SurfaceSpec naturalSurface(const TerrainGenerator& terrain, i32 wx, i32 wz, u64 
     const TerrainGenerator::Column col = terrain.column(wx, wz);
     const i32 h0 = col.surface;
     const i32 slope = std::max(
-        std::max(std::abs(terrain.surfaceHeight(wx + 1, wz) - h0),
-                 std::abs(terrain.surfaceHeight(wx - 1, wz) - h0)),
-        std::max(std::abs(terrain.surfaceHeight(wx, wz + 1) - h0),
-                 std::abs(terrain.surfaceHeight(wx, wz - 1) - h0)));
+        std::max(std::abs(terrain.reliefHeight(wx + 1, wz) - h0),
+                 std::abs(terrain.reliefHeight(wx - 1, wz) - h0)),
+        std::max(std::abs(terrain.reliefHeight(wx, wz + 1) - h0),
+                 std::abs(terrain.reliefHeight(wx, wz - 1) - h0)));
     return surfaceFor(terrain.field().def(col.climate.biome), col, slope,
                       surfaceJitter(wx, wz, seed));
 }
@@ -4692,10 +4820,10 @@ void generateChunkVoxels(Chunk& chunk, const TerrainGenerator& terrain,
         for (i32 z = 0; z < CHUNK_SIZE; ++z)
             P(x, z) = (i16)columns[(usize)x * CHUNK_SIZE + z].surface;
     for (i32 i = 0; i < CHUNK_SIZE; ++i) {
-        P(-1, i)         = (i16)terrain.surfaceHeight(bx - 1, bz + i);
-        P(CHUNK_SIZE, i) = (i16)terrain.surfaceHeight(bx + CHUNK_SIZE, bz + i);
-        P(i, -1)         = (i16)terrain.surfaceHeight(bx + i, bz - 1);
-        P(i, CHUNK_SIZE) = (i16)terrain.surfaceHeight(bx + i, bz + CHUNK_SIZE);
+        P(-1, i)         = (i16)terrain.reliefHeight(bx - 1, bz + i);
+        P(CHUNK_SIZE, i) = (i16)terrain.reliefHeight(bx + CHUNK_SIZE, bz + i);
+        P(i, -1)         = (i16)terrain.reliefHeight(bx + i, bz - 1);
+        P(i, CHUNK_SIZE) = (i16)terrain.reliefHeight(bx + i, bz + CHUNK_SIZE);
     }
 
     for (i32 x = 0; x < CHUNK_SIZE; ++x) {

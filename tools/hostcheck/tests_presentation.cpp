@@ -245,7 +245,7 @@ void testPresentationEdits() {
         // четырёх блоков над столом: выше стоящий герой не заденет.
         for (i32 z = bench.z - 1; z <= bench.z + 3; ++z)
             for (i32 x = bench.x0 - 1; x <= bench.x1() + 1; ++x)
-                for (i32 y = std::max(gen.surfaceHeight(x, z), bench.y) +
+                for (i32 y = std::max(gen.reliefHeight(x, z), bench.y) +
                              (z == bench.z && x >= bench.x0 && x <= bench.x1() ? 1 : 0);
                      y <= bench.y + 4; ++y) {
                     if (!reg.isSolid(voxel(x, y, z))) continue;

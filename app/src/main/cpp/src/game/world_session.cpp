@@ -288,7 +288,10 @@ bool finiteAt(const glm::vec3& v) {
 void rescueToSurface(world::ChunkManager& w, player::Player& p, glm::vec3 pos) {
     const bool finite = finiteAt(pos);
     if (!finite) pos = p.haveFinitePos ? p.lastFinitePos : glm::vec3(0.f);
-    const i32 surf = w.generator().surfaceHeight((i32)std::floor(pos.x), (i32)std::floor(pos.z));
+    // Где тело встанет (standHeight): земля после рек — на береговом
+    // валу высота до рек внутри насыпи, — а над рекой и морем — над
+    // водой, не на дне.
+    const i32 surf = w.generator().standHeight((i32)std::floor(pos.x), (i32)std::floor(pos.z));
     const glm::vec3 rescued{ pos.x, (f32)surf + 1.5f, pos.z };
     LOGW("Игрок вне мира (%s) — возвращён на поверхность y=%.1f",
          finite ? "за высотой мира" : "место не число", (double)rescued.y);
@@ -479,9 +482,12 @@ void WorldSession::tickAround(f32 dt, std::vector<TickParticipant>& who, TickRep
     // открыт экран: мир не стоит ради одного участника. Подобранное —
     // тому, кто подобрал.
     pickedUp_.clear();
-    items::updatePickups(*world, registry, participants_, dt, &pickedUp_);
+    blockedPickups_.clear();
+    items::updatePickups(*world, registry, participants_, dt, &pickedUp_, &blockedPickups_);
     for (const items::PickedUp& pk : pickedUp_)
         if (ParticipantReport* r = reportOf(pk.by)) r->pickups.push_back(pk);
+    for (const items::PickedUp& pk : blockedPickups_)
+        if (ParticipantReport* r = reportOf(pk.by); r && r->bagFullItem == 0) r->bagFullItem = pk.itemId;
     items::updateGustSeals(registry, dt);
     lap(dbg::SimItemsMs);
 

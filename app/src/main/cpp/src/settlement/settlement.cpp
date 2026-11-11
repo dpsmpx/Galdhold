@@ -207,13 +207,23 @@ std::vector<Site> sitesOf(const world::TerrainGenerator& terrain, const world::V
     // Куда ходят работать: у каждого места своя сторона, по ключу
     // деревни; поле — за околицей, угодья — дальше всего.
     static constexpr f32 DIST[(u32)SiteKind::Count] = { 0.f, 18.f, 30.f, 26.f, 40.f };
+    static constexpr u32 SITE_SIDES = 8;
     for (Site& s : out) {
         s.amount = s.max;
-        const f32 a = sim::rangeOf(
+        const f32 a0 = sim::rangeOf(
             sim::randomKey(worldSeed, content::RAND_SITE_SPOT, id, 0, (u64)s.kind), 0.f, 6.28318f);
-        const i32 px = v.center.x + (i32)std::lround(dmath::cos(a) * DIST[(u32)s.kind]);
-        const i32 pz = v.center.z + (i32)std::lround(dmath::sin(a) * DIST[(u32)s.kind]);
-        s.at = { (f32)px + 0.5f, (f32)terrain.surfaceHeight(px, pz) + 0.5f, (f32)pz + 0.5f };
+        // Земля после рек (groundHeight, WGEN-002): угодье у реки — на дне
+        // долины, а не в воздухе над ней на высоте до врезки; в воду не
+        // ставится — сторона по ключу, а мокрая — следующая по кругу.
+        for (u32 k = 0; k < SITE_SIDES; ++k) {
+            const f32 a = a0 + (f32)k * (6.28318f / (f32)SITE_SIDES);
+            const i32 px = v.center.x + (i32)std::lround(dmath::cos(a) * DIST[(u32)s.kind]);
+            const i32 pz = v.center.z + (i32)std::lround(dmath::sin(a) * DIST[(u32)s.kind]);
+            bool wet = false, lava = false;
+            const i32 py = terrain.groundHeight(px, pz, &wet, &lava);
+            s.at = { (f32)px + 0.5f, (f32)py + 0.5f, (f32)pz + 0.5f };
+            if (!wet && !lava) break;
+        }
     }
     return out;
 }
@@ -275,9 +285,17 @@ bool baseline(const world::TerrainGenerator& terrain, i32 sx, i32 sz, u64 worldS
     // (npc::generateVillageNpcs): теперь они живут здесь, а спавнер
     // берёт их отсюда.
     auto add = [&](u16 type, Profession job, f32 ox, f32 oz) {
-        const i32 px = cx + (i32)ox;
-        const i32 pz = cz + (i32)oz;
-        const i32 py = terrain.surfaceHeight(px, pz);
+        // Земля после рек, как у угодий (WGEN-002); мокрое место — ближе
+        // к колодцу, по четверти пути: у колодца ядро деревни сухое
+        // (villagePadFit), там он и встанет, если ближе сухого нет.
+        i32 px = cx, pz = cz, py = 0;
+        for (i32 q = 4; q >= 0; --q) {
+            px = cx + (i32)(ox * (f32)q / 4.f);
+            pz = cz + (i32)(oz * (f32)q / 4.f);
+            bool wet = false, lava = false;
+            py = terrain.groundHeight(px, pz, &wet, &lava);
+            if (!wet && !lava) break;
+        }
         Resident r;
         const u32 index = (u32)out.residents.size();
         r.key     = npc::npcPersistentKey(sx, sz, index);

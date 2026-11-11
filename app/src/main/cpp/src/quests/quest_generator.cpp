@@ -299,8 +299,8 @@ glm::ivec3 pickExploreLocation(world::ChunkManager& world,
     i32 tx = giverPos.x + dx;
     i32 tz = giverPos.z + dz;
 
-    // Ищем поверхность
-    i32 ty = world.generator().surfaceHeight(tx, tz);
+    // Земля после рек: цель у реки — на дне долины, а не над ней.
+    i32 ty = world.generator().groundHeight(tx, tz);
 
     return glm::ivec3{ tx, ty, tz };
 }
@@ -553,7 +553,7 @@ bool threatErrand(ecs::Registry& reg, world::ChunkManager& world, const QuestGen
                                                           world.seed(), &gen);
             if (!a.exists || !b.exists) return false;
             glm::ivec3 mid = (a.center + b.center) / 2;
-            mid.y = gen.surfaceHeight(mid.x, mid.z);
+            mid.y = gen.groundHeight(mid.x, mid.z);
             const u16 mob = pickDefendMob(world, mid, decide(key, 0xCA3));
             if (mob == mobs::MOB_NONE) return false;
             q.tmpl.type           = QuestType::Kill;

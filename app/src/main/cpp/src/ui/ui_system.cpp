@@ -630,8 +630,14 @@ void UiSystem::buildFrame(player::Player& player,
         case Screen::Hud:
             drawHud(player, world, fps);
             drawJournal();
-            drawTouchControls();
-            drawHudHints();
+            // Мёртвый не управляет телом: вместо кнопок боя — кадр смерти
+            // (UXF-002), поверх всего HUD.
+            if (player.dead) {
+                drawDeathLayer(player);
+            } else {
+                drawTouchControls();
+                drawHudHints();
+            }
             if (loading()) drawLoadingOverlay();
             break;
         case Screen::PauseMenu:
@@ -1690,10 +1696,22 @@ void UiSystem::drawJournal() {
         if (a == 0) continue;
 
         // Подложка — прозрачностью HUD из настроек, как у всех плашек;
-        // у края — метка тона: вид события виден и боковым зрением.
+        // у края — метка тона: вид события виден и боковым зрением. И не
+        // только цветом (§9; аудит AA-готовности, UXF-005): в сером три
+        // тона сливались. Второй признак — форма метки: рядовое — тонкая
+        // полоса, хорошее — двойная, опасное — вдвое толще. Все — в
+        // отступе до текста.
         const UiColor tone = theme::noticeColor(n.kind);
         ui_.rect(x, y, w, h, hudTint(withAlpha(theme::Panel, (u8)(a * 0.88f))));
-        ui_.rect(right ? x + w - mark : x, y, mark, h, withAlpha(tone, a));
+        {
+            const f32 mw = n.kind == theme::NoticeKind::Danger ? mark * 2.f : mark;
+            ui_.rect(right ? x + w - mw : x, y, mw, h, withAlpha(tone, a));
+            if (n.kind == theme::NoticeKind::Good) {
+                // Не тоньше двух пикселей: на 160 dpi половина метки — 1,5 px.
+                const f32 thin = std::max(2.f, mark * 0.5f), off = mark + thin;
+                ui_.rect(right ? x + w - off - thin : x + off, y, thin, h, withAlpha(tone, a));
+            }
+        }
         f32 ty = y + pad + (step - ui_.textHeight(theme::TEXT_LABEL)) * 0.5f;
         const f32 tx = right ? x + pad : x + mark + pad * 2.f;
         for (const auto& l : lines) {

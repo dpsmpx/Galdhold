@@ -56,7 +56,8 @@ void updatePickups(world::ChunkManager& world,
                    ecs::Registry& reg,
                    sim::Participants who,
                    f32 dt,
-                   std::vector<PickedUp>* picked)
+                   std::vector<PickedUp>* picked,
+                   std::vector<PickedUp>* blocked)
 {
     // Кто может подбирать: участники с телом и сумкой.
     //
@@ -132,14 +133,20 @@ void updatePickups(world::ChunkManager& world,
         bool pulled = false;
         const Taker* magnetTo = nullptr;
         f32 magnetDist = MAGNET_RADIUS;
+        const Taker* fullBag = nullptr;
+        f32 fullDist = MAGNET_RADIUS;
         if (p->magnet && p->pickDelay <= 0.f) {
             for (const Taker& t : takers) {
                 const f32 d = glm::length(t.pos + glm::vec3(0.f, 0.9f, 0.f) - tf->position);
                 const bool room = p->stack.itemId == ITEM_GOLD_COIN ||
                                   t.inv->hasSpaceFor(p->stack.itemId, 1);
                 if (room && d < magnetDist) { magnetTo = &t; magnetDist = d; }
+                if (!room && d < fullDist) { fullBag = &t; fullDist = d; }
             }
         }
+        // Рядом с тем, у кого сумка полна, а взять некому, — сказать ему.
+        if (blocked && !magnetTo && fullBag)
+            blocked->push_back({ p->stack.itemId, p->stack.count, fullBag->e });
         if (magnetTo) {
             const glm::vec3 chest = magnetTo->pos + glm::vec3(0.f, 0.9f, 0.f);
             const glm::vec3 to = chest - tf->position;

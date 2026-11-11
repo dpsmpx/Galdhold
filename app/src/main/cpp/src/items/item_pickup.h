@@ -79,10 +79,16 @@ ecs::Entity spawnPickup(ecs::Registry& reg,
 /// Предмет падает и истлевает один раз, а подбирает его ближайший из
 /// участников `who`, у кого есть тело, сумка и место в ней.
 /// `picked` — куда дописать подобранное (может быть nullptr).
+/// `blocked` — что лежит в радиусе притяжения участника, но к нему не
+/// летит: в сумке нет места (аудит AA-готовности, UXF-009). По предмету
+/// — ближайшему к нему из таких участников, только если никто с местом
+/// его не тянет. Иначе полная сумка молчала: добытое лежало у ног и
+/// истлевало.
 void updatePickups(world::ChunkManager& world,
                    ecs::Registry& reg,
                    sim::Participants who,
                    f32 dt,
-                   std::vector<PickedUp>* picked = nullptr);
+                   std::vector<PickedUp>* picked = nullptr,
+                   std::vector<PickedUp>* blocked = nullptr);
 
 } // namespace items

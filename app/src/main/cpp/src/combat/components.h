@@ -120,6 +120,11 @@ struct StatusEffects {
     /// и лава с ловушками, а память удара твари (mobs::updateMobs) от
     /// них оживать не должна.
     u32 hitsBySource = 0;
+    /// Последний удар — кто (0 — никто: лава, ловушка, падение) и какого
+    /// вида. По ним экран смерти называет причину (UXF-002): бьющего —
+    /// если он был, иначе вид урона, не выдумывая бьющего.
+    u32        lastHitSource = 0;
+    DamageType lastHitType   = DamageType::Physical;
 
     bool stunned()   const { return stunTime > 0.f; }
     /// Оглушить на `seconds` — единственный путь оглушения: только цель,

@@ -3222,7 +3222,7 @@ struct Engine final : platform::App {
         // Звук и осколки такта — у того, у кого есть окно (RC-01); личные
         // звуки других участников здесь не слышны (Р3).
         game::playCues(tickReport_, player ? session_->registry.stableId(player->entity()) : 0);
-        reportTick(tickReport_);
+        reportTick(tickReport_, dt);
 
         // Нажатие достаётся одному такту: на медленном кадре их
         // несколько, и прыжок не должен выполниться дважды. Кадр без
@@ -3299,7 +3299,11 @@ struct Engine final : platform::App {
     /// Что такт сказал своему игроку (game::ParticipantReport) — словами
     /// журнала событий и звуком интерфейса. Мир этого не ждёт: такт уже
     /// прошёл.
-    void reportTick(const game::TickReport& rt) {
+    /// Сколько ещё молчать о полной сумке (UXF-009), секунд такта.
+    f32 bagFullQuiet_ = 0.f;
+    static constexpr f32 BAG_FULL_NOTICE_S = 8.f;
+
+    void reportTick(const game::TickReport& rt, f32 dt) {
         if (!player || rt.participants.empty()) return;
         if (!ui) {
             // Слова некому — но износ этого такта не должен дожить до
@@ -3343,8 +3347,12 @@ struct Engine final : platform::App {
                                ui::theme::NoticeKind::Danger);
                 player->lostGold = player->lostXp = player->burnedGold = 0;
             }
+            // Где снова — по точке возвращения: у межи начала пути
+            // колодца нет, и «снова у колодца» учило бы неверному (UXF-004).
             if (player->justRespawned)
-                ui->notify(cfg::T(cfg::StrKey::Notif_Respawned),
+                ui->notify(player->deathNote.back == world::ReturnPlace::StartCairn
+                               ? cfg::tr("Back at the cairn where the path began")
+                               : cfg::T(cfg::StrKey::Notif_Respawned),
                            ui::theme::NoticeKind::Info);
             if (player->newRespawnPoint)
                 ui->notify(cfg::T(cfg::StrKey::Notif_WellBound),
@@ -3514,6 +3522,22 @@ struct Engine final : platform::App {
         if (rep.treasure)
             ui->notify(cfg::T(cfg::StrKey::Notif_Treasure), ui::theme::NoticeKind::Good);
         for (const items::PickedUp& pk : rep.pickups) ui->notePickup(pk.itemId, pk.count);
+        // Отказ разговора — строкой с причиной (UXF-008).
+        if (player->pendingTalkRefusal != npc::TalkRefusal::None) {
+            ui->notify(ui::UiSystem::talkRefusalText(player->pendingTalkRefusal, player->refusalTier),
+                       ui::theme::NoticeKind::Danger);
+            player->pendingTalkRefusal = npc::TalkRefusal::None;
+        }
+        // Полная сумка (UXF-009): добытое лежит рядом и к игроку не летит.
+        // Строкой — не чаще раза в BAG_FULL_NOTICE_S, знаком у кнопки
+        // сумки — пока так.
+        bagFullQuiet_ = std::max(0.f, bagFullQuiet_ - dt);
+        ui->setBagFull(rep.bagFullItem != 0);
+        if (rep.bagFullItem != 0 && bagFullQuiet_ <= 0.f) {
+            ui->notify(cfg::trf("Bag full: %s lies nearby", items::items().name(rep.bagFullItem)),
+                       ui::theme::NoticeKind::Danger);
+            bagFullQuiet_ = BAG_FULL_NOTICE_S;
+        }
         for (const quests::LostQuest& lq : rep.questsLost) {
             if (lq.why == quests::LostWhy::DoneForTheDead) {
                 ui->notify(cfg::trf("%s — the one who gave it is dead, but the work is done: "
@@ -3619,6 +3643,8 @@ struct Engine final : platform::App {
                                               : crafting::StationType::None;
                 ui->nearbyAltar = blockNear && look.block.blockType == world::ENCHANT_ALTAR;
                 ui->lookTalk.clear();
+                ui->lookTalkName.clear();
+                ui->lookTalkRefused.clear();
                 ui->lookGather.clear();
                 if (with == With::Plant) {
                     const u16 item = items::plantPickItem(look.plant.kind, look.plant.variant);
@@ -3628,8 +3654,19 @@ struct Engine final : platform::App {
                     const auto* tag = session_->registry.get<npc::NpcTag>(look.entity);
                     const auto* nai = session_->registry.get<npc::NpcAI>(look.entity);
                     if (tag && nai && nai->state != npc::NpcAI::Dead &&
-                        npc::npcRegistry().get(tag->id).name)
-                        ui->lookTalk = npc::npcRegistry().name(tag->id);
+                        npc::npcRegistry().get(tag->id).name) {
+                        // Не станет говорить — не «Поговорить», а причина
+                        // (UXF-008); нападающий — без подсказки вовсе.
+                        factions::ReputationTier tier = factions::ReputationTier::Neutral;
+                        const npc::TalkRefusal no = npc::talkRefusal(
+                            session_->registry, (u32)player->entity(), (u32)look.entity, &tier);
+                        if (no == npc::TalkRefusal::None) {
+                            ui->lookTalk = npc::npcRegistry().name(tag->id);
+                        } else if (no != npc::TalkRefusal::Attacks) {
+                            ui->lookTalkName = npc::npcRegistry().name(tag->id);
+                            ui->lookTalkRefused = ui::UiSystem::talkRefusalText(no, tier);
+                        }
+                    }
                 }
                 // Указатель у дороги под прицелом — куда он и далеко ли
                 // (3.3.4, шаг 7.1): читают его издали, а не вплотную. Луч
@@ -3724,7 +3761,9 @@ struct Engine final : platform::App {
         cam.setHeadBob(player->bobPhase, player->bobAmount);
         // Отдача камеры: игрок за кадр уже узнал и о своём попадании,
         // и о своей боли — камере остаётся забрать накопленное.
-        cam.addShake(player->takeCameraShake());
+        // Сила тряски — настройка игрока (доступность, ответ автора В4):
+        // 0 — глаз не трясётся вовсе.
+        cam.addShake(player->takeCameraShake() * cfg::settingsConst().cameraShake);
         cam.tickShake(dt);
         cam.setYawPitch(cameraYawPitch.x, cameraYawPitch.y);
         cam.setSunDir(session_->dayCycle.sunDirection());
@@ -4532,7 +4571,7 @@ struct Engine final : platform::App {
                     const i32 x = (i32)std::lround(lookHome_.x + std::cos(a) * (f32)r);
                     const i32 z = (i32)std::lround(lookHome_.z + std::sin(a) * (f32)r);
                     if (terrain.biomeAt(x, z) != world::BiomeId::Forest) continue;
-                    at = { (f32)x + 0.5f, (f32)terrain.surfaceHeight(x, z) + 1.f, (f32)z + 0.5f };
+                    at = { (f32)x + 0.5f, (f32)terrain.reliefHeight(x, z) + 1.f, (f32)z + 0.5f };
                     found = true;
                 }
             if (!found) LOGW("заметность лестницы: леса у деревни нет — сцена леса у деревни");

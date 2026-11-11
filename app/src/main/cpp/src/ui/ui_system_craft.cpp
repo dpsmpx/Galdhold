@@ -12,6 +12,9 @@
 
 namespace ui {
 
+/// Сколько строк дела вещи-итога пишет панель ремесла (UIC-005).
+constexpr usize CRAFT_STAT_LINES = 2;
+
 namespace {
 /// Клетка сетки ремесла: значок вещи, которую можно сделать.
 constexpr f32 CRAFT_CELL_DP = 64.f;
@@ -353,6 +356,14 @@ void UiSystem::drawCraftingScreen(player::Player& player) {
                               (unsigned)od.maxDurability);
                 paneLine(dur, theme::TextSecondary);
             }
+            // Что вещь-итог даёт в деле — главное из строк карточки сумки
+            // (UIC-005): выбирая, что ковать, сравнивают урон и ступень, а
+            // не названия. Две первые — урон с темпом и досягаемость,
+            // ступень инструмента, что возвращает; остальное — в карточке:
+            // на 640×360 больше строк вытеснили бы «Создать».
+            const std::vector<std::string> stats = itemStatLines(od);
+            for (usize i = 0; i < stats.size() && i < CRAFT_STAT_LINES; ++i)
+                paneLine(stats[i].c_str(), theme::TextSecondary);
             py += layout_.dp(theme::SPACE_S_DP);
 
             ui_.text(T(StrKey::Craft_Ingredients), px, py, theme::TEXT_LABEL,
@@ -444,12 +455,42 @@ void UiSystem::drawTradeScreen(player::Player& player) {
         }
     }
 
-    const Rect listArea = layout_.menuBelowTabs();
+    Rect listArea = layout_.menuBelowTabs();
 
     auto* reg = player.registryHandle();
     auto* tinv = reg
         ? reg->get<trade::TradeInventory>(reg->fromId(tradeCtx.traderEntity))
         : nullptr;
+
+    // Отношение — там, где оно действует (UXF-008): наценка за неприязнь
+    // без причины читалась как «дорогой торговец». Строкой над товаром,
+    // когда цены из-за него выше.
+    if (reg) {
+        // Фракция прилавка — тем же правилом, что цена (trade::tierOf).
+        const factions::ReputationTier tier =
+            trade::tierOf(*reg, player.entity(), reg->fromId(tradeCtx.traderEntity));
+        const f32 mult = factions::modifiersFor(tier).priceMult;
+        if (mult > 1.001f) {
+            // Покупка — дороже на (mult − 1), продажа — дешевле: торговец
+            // платит base·0,5/mult, на (1 − 1/mult) меньше (trade.cpp).
+            const std::string line = tradeCtx.tab == 0
+                ? cfg::trf("Relation: %s — prices %.0f%% higher", factions::tierName(tier),
+                           (double)((mult - 1.f) * 100.f))
+                : cfg::trf("Relation: %s — pays %.0f%% less", factions::tierName(tier),
+                           (double)((1.f - 1.f / mult) * 100.f));
+            // Не мельче Label (§9): не влезает — переносом.
+            std::vector<std::string> lines = ui_.wrappedLines(line, listArea.w, theme::TEXT_LABEL);
+            if (lines.size() > 2) lines.resize(2);
+            f32 used = layout_.dp(theme::SPACE_S_DP);
+            for (const std::string& l : lines) {
+                ui_.text(l, listArea.x, listArea.y + used - layout_.dp(theme::SPACE_S_DP), theme::TEXT_LABEL,
+                         theme::Danger);
+                used += ui_.textHeight(theme::TEXT_LABEL) + layout_.dp(2.f);
+            }
+            listArea.y += used;
+            listArea.h -= used;
+        }
+    }
 
     // Одна сетка на обе вкладки.
     //

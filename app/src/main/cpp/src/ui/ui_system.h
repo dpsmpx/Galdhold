@@ -905,6 +905,10 @@ public:
     /// Житель под прицелом и в досягаемости — его имя; пусто — никого.
     /// Подсказка «Говорить» (решение автора 13 октября 2026).
     std::string lookTalk;
+    /// Житель под прицелом не станет говорить (npc::talkRefusal,
+    /// UXF-008): вместо «Поговорить» — подпись без нажатия, имя и
+    /// причина («Не станет говорить: Враждебны»). Пусто — не так.
+    std::string lookTalkName, lookTalkRefused;
     /// Растение под прицелом, которое рвут рукой, — что с него будет
     /// (ягоды, цветок, волокно); пусто — нечего. Подсказка «Сорвать»
     /// (ROADMAP 3.4.14).
@@ -1300,6 +1304,13 @@ public:
     /// Сколько видов показывается сразу.
     static constexpr u32 PICKUP_LINES_MAX = 4;
     void notePickup(u16 itemId, u32 count);
+    /// Рядом лежит добытое, а в сумке нет места (UXF-009): знак у кнопки
+    /// сумки, пока так. Ставит игра по отчёту такта.
+    void setBagFull(bool full) { bagFull_ = full; }
+    bool bagFull() const { return bagFull_; }
+private:
+    bool bagFull_ = false;
+public:
     const std::vector<PickupLine>& pickupFeed() const { return pickups_; }
     /// Где лента подобранного легла в последнем кадре (пусто — не
     /// рисовалась) и сколько строк в неё вошло.
@@ -1417,6 +1428,13 @@ public:
         std::string savedPath;
     };
     IsoUi iso;
+
+    /// Строки кадра смерти (UXF-002) — на языке игрока, сверху вниз:
+    /// заголовок, причина (если известна), цена, пропавший узелок, куда
+    /// вернёт.
+    static std::vector<std::string> deathLines(const player::DeathNote& n);
+    /// Почему житель не станет говорить — словами (UXF-008); пусто — станет.
+    static std::string talkRefusalText(npc::TalkRefusal r, factions::ReputationTier tier);
 
     /// Игрок сменил размер или сторону: пересобрать предпросмотр.
     std::function<void()> onIsoParamsChanged;
@@ -1876,8 +1894,11 @@ private:
     /// которой обрезки нет.
     void drawMapArea(f32 x, f32 y, f32 r, UiColor c, bool fill,
                      glm::vec2 clipC = glm::vec2(0.f), f32 clipR = 0.f);
-    /// Метка «✕» с тёмной обводкой; `s` — полуразмах.
-    void drawMapMark(f32 x, f32 y, f32 s, UiColor c);
+    /// Метка места с тёмной обводкой; `s` — полуразмах. Вид места — и
+    /// цветом, и формой (§9 дизайн-системы; аудит AA-готовности,
+    /// UXF-005): враждебное — «✕», цель задания — ромб, дружественное —
+    /// квадрат, ориентир — треугольник. Круг — у своих меток игрока.
+    void drawMapMark(f32 x, f32 y, f32 s, map::PlaceCategory cat);
     /// Миникарта на HUD — в своём месте раскладки (HudLayout::minimap).
     void drawMinimap(player::Player& player);
     /// Подсказка «использовать»: отпирает ремесло и зачарование.
@@ -1976,6 +1997,9 @@ private:
     void drawQuestTracker(player::Player& player);
     /// Подпись указателя под прицелом (lookSign) — без нажатия.
     void drawSignCaption();
+    /// Подпись на месте подсказки взаимодействия, без нажатия: сверху —
+    /// `head`, снизу — `body` (указатель у дороги, отказ разговора).
+    void drawPromptCaption(const char* head, const std::string& body);
     /// Строка цели на HUD после названия: счёт и сторона к месту
     /// (3.3.4, шаг 6); нечего сказать — пусто.
     std::string questTrackerLine(player::Player& player, const quests::Quest& q) const;
@@ -2536,6 +2560,11 @@ private:
     /// Края экрана темнеют при малом здоровье (UXF-003): признак не цветом
     /// полосы, а светлотой всего кадра, свободный центр не тронут.
     void drawLowHealthEdges();
+    /// Кадр смерти (аудит AA-готовности, UXF-002): пока тело мёртвое —
+    /// затемнение и по центру «смерть настигла», причина, цена и куда
+    /// вернёт (player::DeathNote). Мир идёт: слой — только слова.
+    void drawDeathLayer(const player::Player& player);
+
     f32 cachedMpPct = 1.f;
     f32 cachedSpPct = 1.f;
     /// Потолок выносливости: утомление отрезает хвост полоски.

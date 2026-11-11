@@ -1457,7 +1457,7 @@ void testStableIds() {
         bool ready = loadUntilReady(world, { 8.f, 70.f, 8.f }, 8, 8);
         check(ready, "мир построен");
         if (ready) {
-            const i32 F = world.generator().surfaceHeight(8, 8) + 6;
+            const i32 F = world.generator().reliefHeight(8, 8) + 6;
             for (i32 z = -8; z <= 24; ++z)
                 for (i32 x = -8; x <= 24; ++x) {
                     world.setVoxel(x, F - 1, z, world::STONE);
@@ -1709,7 +1709,7 @@ void testParticipants() {
 
     if (ready) {
         // Площадка вокруг второго участника: ровный камень.
-        const i32 F = world.generator().surfaceHeight((i32)B.x, (i32)B.z) + 6;
+        const i32 F = world.generator().reliefHeight((i32)B.x, (i32)B.z) + 6;
         for (i32 z = (i32)B.z - 12; z <= (i32)B.z + 12; ++z)
             for (i32 x = (i32)B.x - 12; x <= (i32)B.x + 12; ++x) {
                 world.setVoxel(x, F - 1, z, world::STONE);
@@ -1773,7 +1773,7 @@ void testParticipants() {
         const std::string ws = readSource("app/src/main/cpp/src/game/world_session.cpp");
         check(ws.find("mobs::updateMobs(*world, registry, participants_, dt)") != std::string::npos &&
               ws.find("npc::updateNpcs(*world, registry, participants_, dayCycle, dt)") != std::string::npos &&
-              ws.find("items::updatePickups(*world, registry, participants_, dt, &pickedUp_)")
+              ws.find("items::updatePickups(*world, registry, participants_, dt, &pickedUp_, &blockedPickups_)")
                   != std::string::npos &&
               src.find("world->update(participantCenters_)") != std::string::npos,
               "ИИ, подбор и подгрузка мира получают всех участников");

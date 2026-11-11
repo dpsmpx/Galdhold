@@ -18,6 +18,7 @@
 #include "../combat/guard.h"
 #include "../combat/spatial_hash.h"
 #include "../progression/progression.h"
+#include <string>
 #include "../progression/skill_tree.h"
 #include "../progression/abilities.h"
 #include "../quests/quest.h"
@@ -86,6 +87,20 @@ struct DeathCost {
     u64 xp   = 0;   ///< теряется насовсем
 };
 DeathCost deathCostFor(u64 carriedGold, u64 xpIntoLevel);
+
+/// Что сказать на кадре смерти (аудит AA-готовности, UXF-002): отчего
+/// умер, чего стоило и куда вернёт. Пишет тело на такте смерти; читает
+/// интерфейс, пока тело мёртвое. Только слова — игровая логика смерти
+/// та же.
+struct DeathNote {
+    enum class Cause : u8 { Unknown = 0, Creature, Fall, Drowning, Fire, Frost, Lightning, Poison, Arcane };
+    Cause cause = Cause::Unknown;
+    std::string who;         ///< кто убил (Cause::Creature), на языке игрока
+    u64 gold = 0;            ///< золото на месте гибели
+    u64 xp = 0;              ///< опыт, унесённый смертью
+    u64 burned = 0;          ///< золото прошлого узелка, пропавшее
+    world::ReturnPlace back = world::ReturnPlace::Well;
+};
 
 /// На каком расстоянии от колодца он становится точкой возрождения.
 ///
@@ -548,6 +563,13 @@ public:
     bool justRespawned = false;   ///< поднят на кадре возвращения
     f32  deathTimer    = 0.f;     ///< сколько лежать осталось
     bool dead          = false;
+    /// Кадр смерти: причина, цена, куда вернёт (UXF-002). Верен, пока
+    /// dead; после возвращения — прошлой смерти.
+    DeathNote deathNote;
+    /// Житель отказался говорить (UXF-008): почему и при каком
+    /// отношении — для строки журнала; main читает и снимает.
+    npc::TalkRefusal pendingTalkRefusal = npc::TalkRefusal::None;
+    factions::ReputationTier refusalTier = factions::ReputationTier::Neutral;
 
     /// Тир репутации сменился на этом такте — строкой журнала (main,
     /// 3.3.5): какая фракция, какой тир и в лучшую ли сторону.
@@ -716,6 +738,8 @@ private:
     /// Возвращение к точке возвращения с полными полосами — конец паузы
     /// смерти (tickDeath) и загрузка записи, сделанной в ней.
     void respawn(world::ChunkManager& world);
+    /// Записать кадр смерти (deathNote) на такте смерти — после цены.
+    void noteDeath();
 
     /// Как часто оглядываемся на колодцы: раз в кадр перебирать
     /// девять супер-чанков незачем, деревня на месте.

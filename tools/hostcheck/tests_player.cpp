@@ -220,6 +220,109 @@ void testDeathCostsGold() {
 }
 
 // ------------------------------------------------------------
+// Кадр смерти говорит, отчего, чего стоило и куда вернёт (аудит
+// AA-готовности, UXF-002, UXF-004): прежде — одна строка в углу, а
+// возвращение всегда звалось «колодцем», и у межи это учило неверному.
+// ------------------------------------------------------------
+void testDeathNoteSaysWhyAndWhere() {
+    group("смерть: кадр смерти — причина, цена, куда вернёт (UXF-002, UXF-004)");
+
+    world::blocks();
+    items::items();
+    mobs::mobRegistry();
+    world::ChunkManager wd(0xDEA75ull, 1);
+
+    // Падение — по флагу тела прошлого такта.
+    {
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(0.5f, 80.f, 0.5f));
+        pl.lastFallDamage = 30.f;
+        reg.get<ecs::Health>(pl.entity())->current = 0.f;
+        pl.update(wd, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+        check(pl.dead && pl.deathNote.cause == player::DeathNote::Cause::Fall, "убился о землю — причина «падение»");
+    }
+    // Удушье — тоже по флагу тела.
+    {
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(0.5f, 80.f, 0.5f));
+        pl.justDrowned = true;
+        reg.get<ecs::Health>(pl.entity())->current = 0.f;
+        pl.update(wd, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+        check(pl.dead && pl.deathNote.cause == player::DeathNote::Cause::Drowning,
+              "захлебнулся — причина «удушье»");
+    }
+    // Добил яд, а бьющего уже нет: вид урона по статусу.
+    {
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(0.5f, 80.f, 0.5f));
+        if (auto* se = reg.get<combat::StatusEffects>(pl.entity())) {
+            se->lastHitSource = 0x7FFFFFFFu;   // ушедший бьющий
+            se->poisonTime = 3.f;
+            se->poisonDps = 5.f;
+        }
+        reg.get<ecs::Health>(pl.entity())->current = 0.f;
+        pl.update(wd, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+        check(pl.dead && pl.deathNote.cause == player::DeathNote::Cause::Poison,
+              "добил яд того, кого уже нет, — причина «яд»");
+    }
+    // Тварь — по последнему бьющему, его именем.
+    {
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(0.5f, 80.f, 0.5f));
+        const ecs::Entity wolf = mobs::spawnMob(wd, reg, mobs::MOB_WOLF, glm::vec3(2.5f, 80.f, 0.5f), 0);
+        combat::DamageInstance bite;
+        bite.amount = 10000.f;
+        bite.sourceEntity = (u32)wolf;
+        combat::applyDamage(reg, pl.entity(), bite);
+        pl.update(wd, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+        const std::string name = wolf.valid() ? entity::creatureName(reg, wolf) : std::string();
+        check(pl.dead && pl.deathNote.cause == player::DeathNote::Cause::Creature && !name.empty() &&
+                  pl.deathNote.who == name,
+              "загрызла тварь — причина — она, по имени");
+        // Строки кадра: заголовок, причина с её именем, цена, возвращение.
+        const std::vector<std::string> lines = ui::UiSystem::deathLines(pl.deathNote);
+        check(lines.size() >= 4 && lines.front() == config::T(config::StrKey::Notif_Died) &&
+                  lines[1].find(name) != std::string::npos,
+              "кадр смерти: заголовок, причина по имени, цена, куда вернёт");
+    }
+    // Бьющего нет — вид урона, а не выдуманный бьющий.
+    {
+        ecs::Registry reg;
+        player::Player pl;
+        pl.init(reg, glm::vec3(0.5f, 80.f, 0.5f));
+        combat::DamageInstance burn;
+        burn.amount = 10000.f;
+        burn.type = combat::DamageType::Fire;
+        combat::applyDamage(reg, pl.entity(), burn);
+        pl.update(wd, player::PlayerInput{}, 1.f / 60.f, 0.f, 0.f);
+        check(pl.dead && pl.deathNote.cause == player::DeathNote::Cause::Fire && pl.deathNote.who.empty(),
+              "лава без бьющего — причина «огонь», бьющего нет");
+    }
+
+    // Куда вернёт — по точке возвращения у знака начала пути.
+    world::StartMarker cairn;
+    cairn.kind = world::StartMarkerKind::Cairn;
+    cairn.at = { 10, 70, 10 };
+    world::StartMarker field = cairn;
+    field.kind = world::StartMarkerKind::FieldWell;
+    const glm::vec3 near{ 12.5f, 71.f, 10.5f }, far{ 90.5f, 71.f, 10.5f };
+    check(world::returnPlaceFor(cairn, near) == world::ReturnPlace::StartCairn &&
+              world::returnPlaceFor(field, near) == world::ReturnPlace::StartWell &&
+              world::returnPlaceFor(cairn, far) == world::ReturnPlace::Well &&
+              world::returnPlaceFor(world::StartMarker{}, near) == world::ReturnPlace::Well,
+          "у межи — межа, у полевого колодца — он, колодец деревни — колодец");
+    player::DeathNote n;
+    n.back = world::ReturnPlace::StartCairn;
+    const std::vector<std::string> atCairn = ui::UiSystem::deathLines(n);
+    check(!atCairn.empty() && atCairn.back() == config::tr("You will return to the cairn where the path began"),
+          "кадр смерти у межи о колодце не говорит");
+}
+
+// ------------------------------------------------------------
 // Цена смерти целиком — в том порядке кадров, что и в игре.
 //
 // Проверка выше вела подбор из дальней точки и потому не видела
@@ -282,11 +385,11 @@ void testDeathPenalty() {
         check(ready, "мир вокруг игрока порождён");
         if (!ready) { jobs::gJobs.stop(); return; }
 
-        const f32 groundY = (f32)wd.generator().surfaceHeight(0, 0) + 1.f;
+        const f32 groundY = (f32)wd.generator().reliefHeight(0, 0) + 1.f;
         pl.controller.setPosition({ 0.5f, groundY, 0.5f });
         // Колодец — в стороне: иначе вернувшийся сразу стоит на узелке.
         if (auto* rp = reg.get<ecs::Respawn>(pl.entity())) {
-            rp->point = { 12.5f, (f32)wd.generator().surfaceHeight(12, 12) + 1.f, 12.5f };
+            rp->point = { 12.5f, (f32)wd.generator().reliefHeight(12, 12) + 1.f, 12.5f };
             rp->set = true;
         }
 
@@ -462,7 +565,7 @@ void testCoinsGoToTheWallet() {
         bool ready = loadUntilReady(wd, tf->position, (i32)tf->position.x, (i32)tf->position.z);
         check(ready, "мир вокруг игрока порождён");
         if (!ready) { jobs::gJobs.stop(); return; }
-        tf->position.y = (f32)wd.generator().surfaceHeight(
+        tf->position.y = (f32)wd.generator().reliefHeight(
                              (i32)tf->position.x, (i32)tf->position.z) + 1.f;
     }
 
@@ -484,6 +587,79 @@ void testCoinsGoToTheWallet() {
     check(inv->countOf(items::ITEM_GOLD_COIN) == bagBefore,
           "и не осело в сумке мёртвым грузом");
 
+    jobs::gJobs.stop();
+}
+
+// ------------------------------------------------------------
+// Полная сумка при добыче — вслух (аудит AA-готовности, UXF-009):
+// добытое у ног к игроку не летело, строки не было, и через пять минут
+// оно истлевало — «руда не выпала» читалось поломкой. Теперь подбор
+// отдаёт участнику признак «рядом лежит, а места нет»; игра пишет
+// строку и ставит знак на кнопку сумки.
+// ------------------------------------------------------------
+void testFullBagSaysSo() {
+    group("полная сумка: добытое рядом — признак тому, у кого нет места (UXF-009)");
+    world::blocks();
+    items::items();
+    jobs::gJobs.start(2);
+    world::ChunkManager wd(0xBA6F011ull, 1);
+    ecs::Registry reg;
+    player::Player pl;
+    pl.init(reg, glm::vec3(0.5f, 80.f, 0.5f));
+    auto* inv = pl.inventory();
+    auto* tf = reg.get<ecs::Transform>(pl.entity());
+    if (!inv || !tf || !loadUntilReady(wd, tf->position, 0, 0)) {
+        check(false, "игрок и мир вокруг готовы");
+        jobs::gJobs.stop();
+        return;
+    }
+    tf->position.y = (f32)wd.generator().standHeight(0, 0) + 1.f;
+    // Сумка и пояс — под завязку чужим.
+    for (u32 s = 0; s < items::INV_HOTBAR_OFFSET + items::INV_HOTBAR_SLOTS; ++s) {
+        inv->at(s).itemId = items::ITEM_DIRT;
+        inv->at(s).count = items::items().maxStack(items::ITEM_DIRT);
+    }
+    items::ItemStack ore{};
+    ore.itemId = items::ITEM_IRON_ORE;
+    ore.count = 1;
+    const ecs::Entity e = items::spawnPickup(reg, tf->position + glm::vec3(1.f, 0.5f, 0.f), ore);
+    if (auto* p = reg.get<items::ItemPickup>(e)) p->pickDelay = 0.f;
+
+    std::vector<items::PickedUp> picked, blocked;
+    items::updatePickups(wd, reg, sim::one({ pl.entity(), tf->position }), 1.f / 60.f, &picked, &blocked);
+    check(picked.empty() && blocked.size() == 1 && blocked[0].itemId == items::ITEM_IRON_ORE &&
+              blocked[0].by == pl.entity(),
+          "сумка полна — руда лежит, признак «нет места» — этому участнику");
+
+    // Место появилось — признака нет, руда летит в сумку.
+    inv->at(0) = items::ItemStack{};
+    bool got = false;
+    for (int i = 0; i < 60 && !got; ++i) {
+        picked.clear();
+        blocked.clear();
+        items::updatePickups(wd, reg, sim::one({ pl.entity(), tf->position }), 1.f / 60.f, &picked, &blocked);
+        if (!blocked.empty()) break;
+        for (const auto& pk : picked) got = got || pk.itemId == items::ITEM_IRON_ORE;
+    }
+    check(got && blocked.empty() && inv->countOf(items::ITEM_IRON_ORE) == 1,
+          "место есть — признака нет, руда в сумке");
+
+    // Р3: рядом второй участник с местом — берёт он, признака «нет места»
+    // первому нет (говорить не о чем: добытое не пропадёт).
+    {
+        player::Player other;
+        other.init(reg, tf->position + glm::vec3(0.5f, 0.f, 0.f));
+        inv->at(0).itemId = items::ITEM_DIRT;
+        inv->at(0).count = items::items().maxStack(items::ITEM_DIRT);
+        const ecs::Entity e2 = items::spawnPickup(reg, tf->position + glm::vec3(1.f, 0.5f, 0.f), ore);
+        if (auto* p = reg.get<items::ItemPickup>(e2)) p->pickDelay = 0.f;
+        picked.clear();
+        blocked.clear();
+        const sim::ParticipantView two[2] = { { pl.entity(), tf->position },
+                                              { other.entity(), tf->position + glm::vec3(0.5f, 0.f, 0.f) } };
+        items::updatePickups(wd, reg, sim::Participants(two, 2), 1.f / 60.f, &picked, &blocked);
+        check(blocked.empty(), "второй участник с местом рядом — первому «нет места» не говорят");
+    }
     jobs::gJobs.stop();
 }
 
@@ -586,7 +762,7 @@ void testBlockEconomy() {
         if (ready) {
             ecs::Registry reg;
             player::Player pl;
-            const i32 surf = mgr.generator().surfaceHeight(8, 8);
+            const i32 surf = mgr.generator().reliefHeight(8, 8);
             pl.init(reg, glm::vec3(8.5f, (f32)surf + 4.f, 8.5f));
 
             // Прицел по умолчанию смотрит на север (0,0,-1). Ставим
@@ -1730,7 +1906,7 @@ void testSoftLandings() {
         if (!ready) { jobs::gJobs.stop(); return; }
 
         // Площадка: камень под ногами, над ним — чистый воздух.
-        const i32 surf = world.generator().surfaceHeight(8, 8) + 4;
+        const i32 surf = world.generator().reliefHeight(8, 8) + 4;
         auto clear = [&]() {
             for (i32 z = -2; z <= 10; ++z)
                 for (i32 x = -2; x <= 10; ++x) {
@@ -1986,7 +2162,7 @@ void testDashMovesForward() {
         if (!ready) { jobs::gJobs.stop(); return; }
 
         // Ровная площадка: рельеф не должен решать, докуда дорвёшь.
-        const i32 surf = world.generator().surfaceHeight(8, 8) + 4;
+        const i32 surf = world.generator().reliefHeight(8, 8) + 4;
         for (i32 z = -4; z <= 24; ++z)
             for (i32 x = -4; x <= 12; ++x) {
                 world.setVoxel(x, surf - 1, z, world::STONE);
@@ -2229,7 +2405,7 @@ void testSwimmingAndDiving() {
         if (!ready) { jobs::gJobs.stop(); return; }
 
         // Озеро: каменная чаша, двенадцать блоков воды, над ней воздух.
-        const i32 floorY = world.generator().surfaceHeight(8, 8) + 4;
+        const i32 floorY = world.generator().reliefHeight(8, 8) + 4;
         const i32 topY   = floorY + 12;
         for (i32 z = -8; z <= 12; ++z)
             for (i32 x = -8; x <= 12; ++x) {
@@ -2577,7 +2753,7 @@ void testRunningAndFightingTire() {
         // склона и не упираться в холм — иначе «бежит ли он» решал бы
         // рельеф. Восемь блоков воздуха над ней: трёх не хватало, и
         // на первом же пригорке бегун вставал.
-        const i32 surf = world.generator().surfaceHeight(8, 8) + 4;
+        const i32 surf = world.generator().reliefHeight(8, 8) + 4;
         for (i32 z = -8; z <= 56; ++z)
             for (i32 x = -8; x <= 24; ++x) {
                 world.setVoxel(x, surf - 1, z, world::STONE);
@@ -4343,7 +4519,7 @@ void testMiningTakesTime() {
 
         ecs::Registry reg;
         player::Player pl;
-        const i32 surf = mgr.generator().surfaceHeight(8, 8);
+        const i32 surf = mgr.generator().reliefHeight(8, 8);
         pl.init(reg, glm::vec3(8.5f, (f32)surf + 4.f, 8.5f));
         pl.cameraMode = player::CameraMode::FirstPerson;
         const glm::vec3 eye = pl.aimOrigin();
@@ -4476,7 +4652,7 @@ void testBranchesByHand() {
 
         ecs::Registry reg;
         player::Player pl;
-        const i32 surf = mgr.generator().surfaceHeight(8, 8);
+        const i32 surf = mgr.generator().reliefHeight(8, 8);
         pl.init(reg, glm::vec3(8.5f, (f32)surf + 4.f, 8.5f));
         pl.cameraMode = player::CameraMode::FirstPerson;
         const glm::vec3 eye = pl.aimOrigin();
@@ -5425,7 +5601,7 @@ void testAbilitiesAreEarned() {
         bool ready = loadUntilReady(world, { 8.f, 70.f, 8.f }, 8, 8);
         check(ready, "мир построен");
         if (!ready) { jobs::gJobs.stop(); return; }
-        const i32 surf = world.generator().surfaceHeight(8, 8) + 4;
+        const i32 surf = world.generator().reliefHeight(8, 8) + 4;
         for (i32 z = -4; z <= 24; ++z)
             for (i32 x = -4; x <= 12; ++x) {
                 world.setVoxel(x, surf - 1, z, world::STONE);
@@ -5717,7 +5893,7 @@ void testThirdPersonCrosshairRaised() {
     bool ready = loadUntilReady(world, { 8.f, 70.f, 8.f }, 8, 8);
     check(ready, "чанк сгенерирован");
     if (!ready) { jobs::gJobs.stop(); return; }
-    const f32 top = (f32)world.generator().surfaceHeight(8, 8) + 30.f;
+    const f32 top = (f32)world.generator().reliefHeight(8, 8) + 30.f;
     {
         ecs::Registry reg;
         player::Player pl;

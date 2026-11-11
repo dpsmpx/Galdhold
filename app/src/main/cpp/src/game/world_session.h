@@ -83,6 +83,9 @@ struct ParticipantReport {
     /// Докопался до тайника.
     bool                                treasure = false;
     std::vector<items::PickedUp>        pickups;
+    /// Лежит рядом, а в сумке нет места (UXF-009): первый такой предмет
+    /// такта; 0 — нет.
+    u16                                 bagFullItem = 0;
     /// Поручения, ушедшие из журнала без сдачи: проваленные — погиб
     /// раздатчик (INTEG-001), получатель или работник; засчитанные сами
     /// — раздатчик погиб, а дело сделано (LostWhy::DoneForTheDead).
@@ -230,6 +233,7 @@ private:
     std::vector<sim::ParticipantView>   bodies_;
     std::vector<hazards::TreasureFind>  treasureFinds_;
     std::vector<items::PickedUp>        pickedUp_;
+    std::vector<items::PickedUp>        blockedPickups_;
     std::vector<hazards::WebTear>       webTears_;
 };
 

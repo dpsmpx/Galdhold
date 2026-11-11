@@ -61,7 +61,7 @@ bool ChunkManager::insideHallBuilding(const glm::vec3& feet) const {
 bool ChunkManager::underground(const glm::vec3& feet) const {
     const i32 x = (i32)std::floor(feet.x);
     const i32 z = (i32)std::floor(feet.z);
-    if ((i32)std::floor(feet.y) > generator().surfaceHeight(x, z) - UNDERGROUND_DEPTH) return false;
+    if ((i32)std::floor(feet.y) > generator().reliefHeight(x, z) - UNDERGROUND_DEPTH) return false;
     return roofed(feet);
 }
 

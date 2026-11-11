@@ -367,19 +367,52 @@ void UiSystem::drawMapTerrain(const map::KnownMap& km, const MapView& v,
     }
 }
 
-void UiSystem::drawMapMark(f32 x, f32 y, f32 s, UiColor c) {
-    // Перекрестие — двумя косыми полосами; под ним — такое же, темнее и
-    // шире: светлая метка читается и на снегу, и на траве.
-    auto bars = [&](f32 h, f32 t, UiColor col) {
-        const f32 k = t * 0.7071f;
-        ui_.quad(x - h - k, y - h + k, x - h + k, y - h - k,
-                 x + h + k, y + h - k, x + h - k, y + h + k, col);
-        ui_.quad(x + h - k, y - h - k, x + h + k, y - h + k,
-                 x - h + k, y + h + k, x - h - k, y + h - k, col);
-    };
-    const f32 t = std::max(layout_.dp(1.5f), s * 0.42f);
-    bars(s + t * 0.45f, t + layout_.dp(2.f), hudTint(theme::Ink));
-    bars(s, t, hudTint(c));
+void UiSystem::drawMapMark(f32 x, f32 y, f32 s, map::PlaceCategory cat) {
+    // Под каждой фигурой — такая же, темнее и шире: светлая метка
+    // читается и на снегу, и на траве. Фигура — по категории, не только
+    // цвет: в сером и при неразличении цветов вид места виден (UXF-005).
+    const UiColor c = mapMarkColor(cat);
+    const f32 rim = layout_.dp(2.f);
+    switch (cat) {
+        case map::PlaceCategory::Hostile: {
+            // Перекрестие — двумя косыми полосами.
+            auto bars = [&](f32 h, f32 t, UiColor col) {
+                const f32 k = t * 0.7071f;
+                ui_.quad(x - h - k, y - h + k, x - h + k, y - h - k,
+                         x + h + k, y + h - k, x + h - k, y + h + k, col);
+                ui_.quad(x + h - k, y - h - k, x + h + k, y - h + k,
+                         x - h + k, y + h + k, x - h - k, y + h - k, col);
+            };
+            const f32 t = std::max(layout_.dp(1.5f), s * 0.42f);
+            bars(s + t * 0.45f, t + rim, hudTint(theme::Ink));
+            bars(s, t, hudTint(c));
+            break;
+        }
+        case map::PlaceCategory::Quest: {
+            // Ромб — крупнее прочих: к нему и идут.
+            auto diamond = [&](f32 h, UiColor col) { ui_.quad(x, y - h, x + h, y, x, y + h, x - h, y, col); };
+            const f32 h = s * 1.3f;
+            diamond(h + rim * 1.4f, hudTint(theme::Ink));
+            diamond(h, hudTint(c));
+            break;
+        }
+        case map::PlaceCategory::Friendly: {
+            const f32 h = s * 0.85f;
+            ui_.rect(x - h - rim, y - h - rim, (h + rim) * 2.f, (h + rim) * 2.f, hudTint(theme::Ink));
+            ui_.rect(x - h, y - h, h * 2.f, h * 2.f, hudTint(c));
+            break;
+        }
+        case map::PlaceCategory::Landmark:
+        case map::PlaceCategory::Count: {
+            // Треугольник вершиной вверх: середина фигуры — на месте.
+            auto tri = [&](f32 h, UiColor col) {
+                ui_.quad(x, y - h * 1.1f, x + h, y + h * 0.75f, x - h, y + h * 0.75f, x - h, y + h * 0.75f, col);
+            };
+            tri(s * 1.1f + rim * 1.6f, hudTint(theme::Ink));
+            tri(s * 1.1f, hudTint(c));
+            break;
+        }
+    }
 }
 
 void UiSystem::drawMapArea(f32 x, f32 y, f32 r, UiColor c, bool fill, glm::vec2 clipC, f32 clipR) {
@@ -483,7 +516,7 @@ void UiSystem::drawMinimap(player::Player& player) {
                 d *= inner / dist;
             }
             const glm::vec2 at = v.toScreen(v.origin.x + d.x, v.origin.y + d.y);
-            drawMapMark(at.x, at.y, ms, mapMarkColor(cat));
+            drawMapMark(at.x, at.y, ms, cat);
             minimapMarks_.push_back({ k.place, k.how, quest, at, ms * 2.f, false, k.toldBy });
         }
     }
@@ -744,7 +777,7 @@ void UiSystem::drawMapScreen(player::Player& player) {
                 bigMapMarks_.push_back({ k.place, k.how, quest, at, ar, true, k.toldBy });
                 continue;
             }
-            drawMapMark(at.x, at.y, ms, mapMarkColor(cat));
+            drawMapMark(at.x, at.y, ms, cat);
             bigMapMarks_.push_back({ k.place, k.how, quest, at, ms * 2.f, false, k.toldBy });
         }
     }

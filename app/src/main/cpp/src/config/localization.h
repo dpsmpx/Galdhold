@@ -91,7 +91,7 @@ enum class StrKey : u16 {
     Settings_ShowCoordinates, Settings_ShowTargetOutline, Settings_Fullscreen,
     Settings_Master, Settings_Music, Settings_Sfx,
     Settings_Language, Settings_Autosave, Settings_AutosaveInterval,
-    Settings_Logging,
+    Settings_Logging, Settings_CameraShake,
     Settings_ViewDistance,
 
     // --- Раздел «Графика» (config/graphics.h) ---
