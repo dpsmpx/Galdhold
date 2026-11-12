@@ -34,8 +34,8 @@ text = [
 ]
 
 # Записки путника — книга-гайд, она же справка (ROADMAP 3.3.5, решение
-# автора 17 октября 2026): в сумке каждого нового участника, кнопкой
-# «Справка» — из паузы. Сначала — с чего начать и кто ты в мире,
+# автора 17 октября 2026): в сумке каждого нового участника, с полки
+# — кнопкой «Книги» в паузе (ROADMAP 3.3.9). Сначала — с чего начать и кто ты в мире,
 # дальше — по механикам. Пишется по коду: книга не обещает того, чего
 # в игре нет; кнопки — как они подписаны на экране.
 [guide]
@@ -47,7 +47,7 @@ title = "The road begins here"
 text = [
     "You are a traveller at the edge of the settled lands. A few villages and the roads between them are near; beyond them the land grows wild, and under its hills sleep old ruins, lairs and dungeons.",
     "Further still lies the Black Forest, where the land itself has gone wrong. What waits there, the road will show.",
-    "These notes tell how to live on the road. Once read, the book leaves your bag; the Help button in the pause menu opens it any time.",
+    "These notes tell how to live on the road. Once read, the book leaves your bag for the shelf: the Books button in the pause menu opens it any time.",
 ]
 
 [[guide.chapter]]
@@ -66,6 +66,8 @@ text = [
     "Some buttons appear only when they are needed: Finisher once you have earned it, Guard and Dash when you learn them, Place block and Use item when your hand holds something to place or use. Holding a button shows its name.",
     "Look at a villager, a workbench or a plant and press Interact: to talk, to work at a station, to pick berries.",
     "The belt is the lower row of the bag: what lies there is at hand. In the settings the buttons can be moved and the stick put on the right; on a computer, keys and mouse buttons are set there too, on the Keys and buttons screen.",
+    "The round map shows only the land you have walked and the places you have found. Touch a mark for its name, touch it again for more; touch the map elsewhere to open it large, where a finger drags it and a pinch zooms. On a computer M opens the large map, the wheel zooms and the mouse drags it; hold Tab to point at the marks of the small one. It can be turned off on the UI tab of the settings.",
+    "With a gamepad the left stick moves you and the right one turns the view. In play the cross pad steps along the belt with left and right, opens the bag with down and the large map with up; in a menu it moves between buttons. On the large map the left stick moves it and the right one zooms. Start opens the pause menu, where the bag, the quest log and the map are too. In play Select switches between your own eyes and the view from behind; hold it and push the right stick up or down to bring the view closer or farther. In the bag the card of a thing can move it or split the stack: pick the cell where it goes and press A. If the gamepad switches off in play, the game pauses.",
 ]
 
 [[guide.chapter]]
@@ -75,6 +77,7 @@ text = [
     "Food heals: [item:bread] bread, an [item:apple] apple, [item:berry_red] berries, cooked meat. A [item:potion_health_small] health potion heals more, and other potions bring back mana and stamina.",
     "Touch a well, in a village or in the field, and death returns you there; until then it returns you to where you began. You come back with full bars.",
     "Death costs half the [item:gold_coin] gold you carry: it stays where you fell, as a pouch to pick up. A pouch from an earlier death is lost. You also lose a fifth of the experience gained on this level, but never the level itself.",
+    "What the corner of the screen told you and took away - the price of a death, where the pouch lies, a hint given once - stays under Events in the pause menu.",
 ]
 
 [[guide.chapter]]
@@ -112,7 +115,8 @@ title = "Combat and Resonance"
 text = [
     "Strike with Attack. Hold Guard to take blows on your weapon; under guard you walk slowly, and no guard covers your back. Once a guard has taught you, raise it right as a blow comes, and you parry: the attacker is stunned.",
     "Hits in a row build Resonance: five steps, and each makes you stronger and quicker. Three seconds without a hit, and it fades.",
-    "At full Resonance the Finisher is ready: a great blow shaped by the weapon in hand — a sweep of the sword, a crash of the axe, a long thrust of the spear.",
+    "Once a blacksmith has shown you how, at full Resonance the Finisher is ready: a great blow shaped by the weapon in hand — a sweep of the sword, a crash of the axe, a long thrust of the spear.",
+    "Strike it with the Finisher button on the screen; on a computer, with the middle mouse button; on a gamepad, with R3, a press of the right stick. While it is ready, the words above the Resonance bar name the button. Each can be changed on the Keys and buttons screen.",
     "The dash is learned on the road: a short burst that carries you out of harm's way.",
 ]
 

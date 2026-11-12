@@ -11,7 +11,7 @@
 #   name*          английское имя, оно же ключ словаря перевода
 #   role*          villager | quest_giver | trader | blacksmith | guard |
 #                  healer | courier
-#   faction*       none | villagers | traders | mages | bandits | wildlings
+#   faction*       none | villagers | traders | mages
 #   max_health*    здоровье
 #   move_speed*    шаг, блоков в секунду
 #   attack_damage  урон голыми руками (у вооружённого решает оружие)

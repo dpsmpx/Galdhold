@@ -14,8 +14,9 @@
 #   text*      что говорит игрок; %u в тексте заменит код (цена
 #              лечения — npc::HEAL_COST)
 #   action     что делает выбор: none | accept_quest | complete_quest |
-#              open_trade | open_craft | heal | end | reputation_check |
-#              gift_weapon | teach_parry (по умолчанию none)
+#              open_trade | open_craft | heal | end | gift_weapon |
+#              teach_parry | learn_resonance | ask_around (по умолчанию
+#              none)
 #   next       к какому узлу перейти; нет — разговор на этом узле
 #              заканчивается
 
@@ -59,8 +60,15 @@ id = 1
 text = "Fine wares, friend. Interested?"
 choices = [
     { text = "Show me your wares.", action = "open_trade" },
+    { text = "Any work for me?", next = 2 },
     { text = "Just looking.", action = "end" },
 ]
+
+# Поручение от гильдии (SETL-001): задания торговца поднимают
+# репутацию «Торговцев». Узел заполняет предложение (npc::fillOfferNode).
+[[trader.node]]
+id = 2
+text = "The guild always has errands. Nothing for you just now."
 
 [blacksmith]
 [[blacksmith.node]]
@@ -135,8 +143,30 @@ text = "Wounds of body and mind. I can tend to both."
 choices = [
     { text = "Heal me (%u gold).", action = "heal" },
     { text = "Show me your herbs.", action = "open_trade" },
+    { text = "Can I help you?", next = 2 },
     { text = "Not now.", action = "end" },
 ]
+
+# Поручение лекаря (SETL-001): поднимает репутацию «Магов».
+[[healer.node]]
+id = 2
+text = "Not today. Come back when the herbs run low."
+
+# Раздатчик при «Враждебны» (SETL-001; решение автора 30 октября 2026):
+# не торгует и не лечит, но даёт задание-искупление — у репутации есть
+# путь вверх. Узел 2 — предложение (npc::fillOfferNode).
+[redemption]
+[[redemption.node]]
+id = 1
+text = "You are no friend of ours. If you want to be heard again — make it right."
+choices = [
+    { text = "What must I do?", next = 2 },
+    { text = "Leave.", action = "end" },
+]
+
+[[redemption.node]]
+id = 2
+text = "There is nothing I would trust you with today."
 
 # Что житель помнит (settlement/memory.h): реплика заменяет приветствие
 # его диалога (npc::startDialogue). Номер узла — вид воспоминания и
@@ -204,6 +234,15 @@ text = "The old diggings are empty now. Some of us have nothing to do."
 id = 14
 text = "They say someone went down to the old hall, and the thing at the bottom is gone. For the first time in years, the night was quiet."
 
+# Житель принял дело погибшего (SETL-004): сам — и о том, кто принял.
+[[memories.node]]
+id = 15
+text = "It fell to me now. I never asked for it, but someone has to keep the village going."
+
+[[memories.node]]
+id = 16
+text = "We lost a good one. Someone else has taken up the work — it is not the same, but we go on."
+
 # Что жителю видно в деревне сейчас (settlement::situationOf; ROADMAP,
 # «Уникальность мест и встреч», шаг 3): реплика заменяет приветствие,
 # если вспомнить о себе ему нечего (раздел memories). Номер узла —
@@ -252,6 +291,32 @@ text = "I have little to sell. We barely have enough ourselves."
 id = 10
 text = "Our stores are full this year. Nobody here goes to bed hungry."
 
+# Деревня освобождена (С3, решение автора 18 октября 2026): после главы,
+# что её освобождает, жители говорят о победе (npc::victoryNode). Реплика
+# заменяет приветствие, если вспомнить о своём горе жителю нечего
+# (раздел memories). 1 и 5 — жители (у соседей разные), 2 — стража: она
+# ушла с околицы, 3 — торговец, 4 — раздатчик заданий.
+[victory]
+[[victory.node]]
+id = 1
+text = "Nobody fears the night any more. The children play outside until dark again."
+
+[[victory.node]]
+id = 2
+text = "No more standing at the edge of the village all night. Now I keep watch by my own door."
+
+[[victory.node]]
+id = 3
+text = "The roads are calm, and people come to buy again. Good for trade, good for all of us."
+
+[[victory.node]]
+id = 4
+text = "Look at the fires by the well. Every one of them is for what you have done for us."
+
+[[victory.node]]
+id = 5
+text = "We sing at the well again, like in the old days. It is your doing, and everyone knows it."
+
 # Вещи с историей, которые житель узнаёт у героя (ROADMAP 3.2.11;
 # npc::keepsakeNode): реплика заменяет любое приветствие. 1 — нож
 # пропавшего охотника: узнают в стартовой деревне — он был отсюда.
@@ -273,7 +338,7 @@ text = "That knife... it was our hunter's. He went to the den after the beasts a
 [blacksmith_resonance]
 [[blacksmith_resonance.node]]
 id = 1
-text = "Your blade rang just now, and nobody struck it. I heard it over the hammer."
+text = "Your blade rings on its own, and nobody strikes it. I hear it over the hammer."
 choices = [
     { text = "What was that?", next = 2 },
     { text = "Not now.", action = "end" },
@@ -288,7 +353,7 @@ choices = [
 
 [[blacksmith_resonance.node]]
 id = 3
-text = "Then let it out, and the steel answers in its own way: a sword sweeps wide, an axe breaks the ground, a spear drives far, a dagger bites three times, a bow or a staff bursts all around."
+text = "Then let it out, and the steel answers in its own way: a sword sweeps wide, an axe breaks the ground, a spear drives far, a dagger bites three times, a bow or a staff bursts all around. Fill it to the brim, let it go, and come tell me how it answered."
 choices = [
     { text = "I'll try it.", action = "learn_resonance" },
 ]

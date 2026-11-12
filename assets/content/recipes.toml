@@ -18,6 +18,22 @@
 #                  тратится, а изнашивается на единицу за изделие
 #   tool_tier      ступень инструмента не ниже этой: 1 кремень,
 #                  2 камень, 3 железо
+#   work           что делают руками — так и звучит (только без
+#                  станка; у станка слышен станок): knap — оббить
+#                  кремень или камень (по умолчанию) | hew — тесать
+#                  дерево | roast — жарить | bind — вязать
+#
+# Каждый [[repair]] — чем чинят изнашивающийся предмет (в конце файла):
+#   item*          что чинят: ключ предмета с износом
+#   with*          чем: ключ материала
+#   cost*          сколько уходит на совсем сломанный (1–64); за
+#                  частичный износ — доля, с округлением вверх
+#   station        где: none | workbench | anvil | alchemy (по
+#                  умолчанию none)
+#   work           как латают — так и звучит: whet — точить сталь (по
+#                  умолчанию) | stitch — шить кожу | plane — строгать
+#                  дерево | knap — оббить кремень или камень
+#   Без записи предмет не чинится.
 
 # ============ None (крафт на ходу) ============
 #
@@ -38,6 +54,7 @@
 # мастерской нужен ровный запас.
 [[recipe]]
 name = "Sticks"
+work = "hew"
 inputs = { wood = 1 }
 output = "stick"
 count = 4
@@ -47,6 +64,7 @@ tool_tier = 1
 # Доски тешут топором: из полена — две.
 [[recipe]]
 name = "Planks"
+work = "hew"
 inputs = { wood = 1 }
 output = "plank"
 count = 2
@@ -68,6 +86,7 @@ output = "flint_pickaxe"
 # Лопату вытёсывают из доски.
 [[recipe]]
 name = "Wooden Shovel"
+work = "hew"
 inputs = { plank = 1, stick = 1 }
 output = "wooden_shovel"
 tool = "axe"
@@ -95,6 +114,7 @@ output = "stone_shovel"
 # в деревне.
 [[recipe]]
 name = "Torches"
+work = "hew"
 inputs = { wood = 1 }
 output = "torch"
 count = 4
@@ -106,6 +126,7 @@ tool_tier = 1
 # алхимия собираются уже на нём (раздел Workbench ниже).
 [[recipe]]
 name = "Workbench"
+work = "hew"
 inputs = { plank = 6, stick = 2 }
 output = "workbench"
 tool = "axe"
@@ -115,6 +136,7 @@ tool_tier = 1
 # Мясо на костре. Полено — дрова.
 [[recipe]]
 name = "Cooked Meat"
+work = "roast"
 inputs = { meat_raw = 1, wood = 1 }
 output = "meat_cooked"
 
@@ -122,6 +144,7 @@ output = "meat_cooked"
 # и не оттуда, откуда кожа.
 [[recipe]]
 name = "Cloth Strips"
+work = "bind"
 inputs = { leather = 1 }
 output = "cloth"
 count = 2
@@ -166,6 +189,18 @@ output = "heavy_crossbow"
 name = "Anvil and Forge"
 station = "workbench"
 inputs = { stone = 12, iron_ore = 3, wood = 2 }
+output = "anvil"
+tool = "pickaxe"
+tool_tier = 2
+
+# Тот же горн из кирпича (решение автора 22 октября 2026): дешевле
+# камня — кто нашёл кирпич у каменщиков или выломал кладку подземелья
+# (тёмная и мшистая идут за кирпич). Каменный рецепт остаётся: дорога
+# к железу без покупок не ломается.
+[[recipe]]
+name = "Anvil and Brick Forge"
+station = "workbench"
+inputs = { brick = 8, iron_ore = 3, wood = 2 }
 output = "anvil"
 tool = "pickaxe"
 tool_tier = 2
@@ -445,6 +480,7 @@ output = "elixir_oblivion"
 # Бечёвку вьют на ходу — из волокна с травы и папоротника.
 [[recipe]]
 name = "Twine"
+work = "bind"
 inputs = { fiber = 3 }
 output = "twine"
 
@@ -458,6 +494,7 @@ output = "cloth"
 # Повязка — на ходу: варить её не нужно.
 [[recipe]]
 name = "Bandage"
+work = "bind"
 inputs = { twine = 1, flower_white = 1 }
 output = "bandage"
 count = 2
@@ -483,3 +520,184 @@ station = "alchemy"
 level = 2
 inputs = { flower_yellow = 2, berry_yellow = 2 }
 output = "potion_stamina"
+
+# ============ Починка ============
+#
+# Износ без починки делал бы железо расходником, а оно дорогое: руда,
+# горн, наковальня. Чинят тем же, из чего сделано, и там же, где
+# сделано: кремень — кремнём в поле, железо — слитком у наковальни.
+# Дешевле нового: полная починка — примерно половина металла изделия.
+
+# ---- Первые инструменты: в поле ----
+[[repair]]
+item = "flint_hatchet"
+work = "knap"
+with = "flint"
+cost = 1
+
+[[repair]]
+item = "flint_pickaxe"
+work = "knap"
+with = "flint"
+cost = 1
+
+[[repair]]
+item = "wooden_shovel"
+work = "plane"
+with = "plank"
+cost = 1
+
+[[repair]]
+item = "stone_pickaxe"
+work = "knap"
+with = "stone"
+cost = 2
+
+[[repair]]
+item = "stone_axe"
+work = "knap"
+with = "stone"
+cost = 2
+
+[[repair]]
+item = "stone_shovel"
+work = "knap"
+with = "stone"
+cost = 1
+
+# ---- Железо — у наковальни ----
+[[repair]]
+item = "iron_pickaxe"
+with = "iron_ingot"
+cost = 2
+station = "anvil"
+
+[[repair]]
+item = "iron_shovel"
+with = "iron_ingot"
+cost = 1
+station = "anvil"
+
+[[repair]]
+item = "iron_sword"
+with = "iron_ingot"
+cost = 2
+station = "anvil"
+
+[[repair]]
+item = "iron_axe"
+with = "iron_ingot"
+cost = 2
+station = "anvil"
+
+[[repair]]
+item = "iron_spear"
+with = "iron_ingot"
+cost = 1
+station = "anvil"
+
+[[repair]]
+item = "iron_dagger"
+with = "iron_ingot"
+cost = 1
+station = "anvil"
+
+[[repair]]
+item = "throwing_knife"
+with = "iron_ingot"
+cost = 1
+station = "anvil"
+
+# Нож охотника — один на мир (3.2.11): сломанный без починки пропал бы
+# вместе с засадой.
+[[repair]]
+item = "hunter_knife"
+with = "iron_ingot"
+cost = 1
+station = "anvil"
+
+# ---- Стрелковое — на верстаке ----
+[[repair]]
+item = "hunting_bow"
+work = "plane"
+with = "wood"
+cost = 1
+station = "workbench"
+
+[[repair]]
+item = "heavy_crossbow"
+with = "iron_ingot"
+cost = 2
+station = "workbench"
+
+# ---- Магия — золотом у наковальни ----
+[[repair]]
+item = "fire_staff"
+with = "gold_ingot"
+cost = 2
+station = "anvil"
+
+[[repair]]
+item = "frost_wand"
+with = "gold_ingot"
+cost = 2
+station = "anvil"
+
+[[repair]]
+item = "arcane_bracer"
+with = "gold_ingot"
+cost = 3
+station = "anvil"
+
+# ---- Броня: кожу латают кожей на верстаке, железо — у наковальни ----
+[[repair]]
+item = "leather_cap"
+work = "stitch"
+with = "leather"
+cost = 1
+station = "workbench"
+
+[[repair]]
+item = "leather_tunic"
+work = "stitch"
+with = "leather"
+cost = 3
+station = "workbench"
+
+[[repair]]
+item = "leather_pants"
+work = "stitch"
+with = "leather"
+cost = 2
+station = "workbench"
+
+[[repair]]
+item = "leather_boots"
+work = "stitch"
+with = "leather"
+cost = 1
+station = "workbench"
+
+[[repair]]
+item = "iron_helmet"
+with = "iron_ingot"
+cost = 1
+station = "anvil"
+
+[[repair]]
+item = "iron_chestplate"
+with = "iron_ingot"
+cost = 3
+station = "anvil"
+
+[[repair]]
+item = "iron_greaves"
+with = "iron_ingot"
+cost = 2
+station = "anvil"
+
+[[repair]]
+item = "iron_boots"
+with = "iron_ingot"
+cost = 1
+station = "anvil"

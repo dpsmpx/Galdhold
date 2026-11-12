@@ -19,9 +19,24 @@
 #              (или none) — в мастерской, из склада
 #   inputs     что берёт со склада за рабочий день, тем же списком
 #   outputs    что приносит на склад за рабочий день
+#   also       запасные работы — что ещё профессия делает на том же месте
+#              или из склада: [[<профессия>.also]] с inputs и outputs*,
+#              в конце раздела. За день — одна работа: та, чей выход
+#              складу нужнее или чьего сырья в излишке (при равной —
+#              раньше записанная, основная первой); запасная — пока
+#              склад по её выходу ниже нормы или всего её несъедобного
+#              сырья больше нормы. Не вышла —
+#              следующая (SETL-003, решение автора 31 октября 2026:
+#              каждый товар прилавка кто-то делает, а скупаемое кто-то
+#              тратит). Входы — как в рецептах игрока (recipes.toml),
+#              палки — деревом.
 #   deals      прилавок (trade::TradeInventory): ключи предметов, которые
 #              житель продаёт со склада деревни и скупает на него
 #   buys       что только скупает
+#   uses       что житель тратит в деле: ключи предметов; по штуке каждого
+#              в сутки со склада, пока там больше нормы, — готовое не
+#              копится до ёмкости, и скупка у игрока снова открыта
+#              (SETL-003, решение автора 31 октября 2026)
 #   wares      товар на складе в начале мира: у каждого жителя этой
 #              профессии один из списка по весу —
 #              { item = ключ, count = штук, weight = вес }
@@ -57,6 +72,8 @@ reserve = [
     { item = "gold_coin", count = 20 },
 ]
 personal = [ { item = "cloth", count = 1 } ]
+# Ткань — на одежду жителям: староста раздаёт её сверх нормы.
+uses     = [ "cloth" ]
 
 [trader]
 name    = "Trader"
@@ -70,6 +87,8 @@ deals = [ "bread", "apple", "meat_raw", "leather", "iron_ingot", "wood", "stone"
           "plank", "cloth", "potion_health_small", "potion_mana_small",
           "iron_sword", "hunting_bow", "stone_pickaxe", "iron_pickaxe", "gold_ingot" ]
 buys  = [ "iron_ore" ]
+# Золото уходит с торговцем в дальние края — слитки сверх нормы.
+uses  = [ "gold_ingot" ]
 # Инструмент — чаще оружия: деревне нужнее кирка, чем меч.
 wares = [
     { item = "iron_sword",          count = 1, weight = 18 },
@@ -92,6 +111,16 @@ personal = [ { item = "iron_ingot", count = 1 }, { item = "iron_ore", count = 2 
 inputs  = [ { item = "iron_ore", count = 2 } ]
 outputs = [ { item = "iron_ingot", count = 1 } ]
 deals   = [ "iron_ingot", "iron_ore", "stone", "wood" ]
+# Из слитков — оружие и кирки прилавка, золото — из руды рудокопа.
+[[smith.also]]
+inputs  = [ { item = "iron_ingot", count = 3 }, { item = "wood", count = 1 } ]
+outputs = [ { item = "iron_sword", count = 1 } ]
+[[smith.also]]
+inputs  = [ { item = "iron_ingot", count = 3 }, { item = "wood", count = 1 } ]
+outputs = [ { item = "iron_pickaxe", count = 1 } ]
+[[smith.also]]
+inputs  = [ { item = "gold_ore", count = 2 }, { item = "wood", count = 1 } ]
+outputs = [ { item = "gold_ingot", count = 1 } ]
 
 [healer]
 name    = "Healer"
@@ -107,12 +136,28 @@ outputs = [ { item = "potion_health_small", count = 1 } ]
 # его отваров, повязки — его работа.
 deals   = [ "potion_health_small", "bandage", "flower_red", "flower_yellow",
             "flower_white", "flower_violet" ]
+# Зелье маны — на свои отвары и лечение.
+uses    = [ "potion_mana_small" ]
 wares   = [
     { item = "bandage",       count = 3, weight = 40 },
     { item = "flower_red",    count = 3, weight = 20 },
     { item = "flower_white",  count = 3, weight = 20 },
     { item = "flower_violet", count = 2, weight = 20 },
 ]
+# Цветы, что рвут жители и приносит игрок, — в дело: зелье маны,
+# повязки на бечёвке мастера, настой здоровья.
+[[healer.also]]
+inputs  = [ { item = "flower_violet", count = 2 }, { item = "flower_white", count = 1 } ]
+outputs = [ { item = "potion_mana_small", count = 1 } ]
+[[healer.also]]
+inputs  = [ { item = "twine", count = 1 }, { item = "flower_white", count = 1 } ]
+outputs = [ { item = "bandage", count = 2 } ]
+[[healer.also]]
+inputs  = [ { item = "flower_red", count = 3 } ]
+outputs = [ { item = "potion_health_small", count = 1 } ]
+[[healer.also]]
+inputs  = [ { item = "flower_yellow", count = 3 } ]
+outputs = [ { item = "potion_health_small", count = 1 } ]
 
 [guard]
 name    = "Guard"
@@ -120,6 +165,8 @@ reserve = [
     { item = "bread", count = 3 },
 ]
 personal = [ { item = "bandage", count = 1 } ]
+# Стража тратит оружие, повязки и зелья.
+uses    = [ "iron_sword", "bandage", "potion_health_small" ]
 
 [farmer]
 name    = "Farmer"
@@ -132,6 +179,7 @@ site    = "field"
 # Земледелец кормит восьмерых: хлебная деревня живёт хлебом, остальные
 # держат земледельцев столько, чтобы не голодать (settlement::baseline).
 outputs = [ { item = "bread", count = 6 }, { item = "apple", count = 2 } ]
+uses    = [ "stone_shovel", "wooden_shovel" ]
 
 [woodcutter]
 name    = "Woodcutter"
@@ -143,6 +191,7 @@ reserve = [
 personal = [ { item = "wood", count = 4 }, { item = "stick", count = 4 } ]
 site    = "forest"
 outputs = [ { item = "wood", count = 4 } ]
+uses    = [ "stone_axe" ]
 
 [miner]
 name    = "Miner"
@@ -153,7 +202,10 @@ reserve = [
 ]
 personal = [ { item = "stone", count = 4 }, { item = "iron_ore", count = 1 } ]
 site    = "mine"
-outputs = [ { item = "stone", count = 4 }, { item = "iron_ore", count = 2 } ]
+# Золото — в том же руднике, реже железа: кузнецу на слитки (SETL-003).
+outputs = [ { item = "stone", count = 4 }, { item = "iron_ore", count = 2 },
+            { item = "gold_ore", count = 1 } ]
+uses    = [ "stone_pickaxe", "iron_pickaxe" ]
 
 [hunter]
 name    = "Hunter"
@@ -165,6 +217,7 @@ reserve = [
 personal = [ { item = "leather", count = 1 }, { item = "meat_raw", count = 2 } ]
 site    = "hunt"
 outputs = [ { item = "meat_raw", count = 3 }, { item = "leather", count = 1 } ]
+uses    = [ "hunting_bow" ]
 
 # Хозяева общих построек (3.2.6, решение автора 13 октября 2026):
 # работают у себя — в таверне и в мастерской, из склада.
@@ -210,3 +263,27 @@ wares   = [
     { item = "wooden_shovel", count = 1, weight = 20 },
     { item = "stone_pickaxe", count = 1, weight = 20 },
 ]
+# Прочее, что мастерская продаёт, и то, что из её рук берут другие:
+# доски, орудия, лук, ткань из кожи охотника, бечёвка из волокна,
+# что жители собирают, — знахарю на повязки.
+[[master.also]]
+inputs  = [ { item = "wood", count = 1 } ]
+outputs = [ { item = "plank", count = 2 } ]
+[[master.also]]
+inputs  = [ { item = "wood", count = 1 }, { item = "stone", count = 3 } ]
+outputs = [ { item = "stone_axe", count = 1 } ]
+[[master.also]]
+inputs  = [ { item = "wood", count = 1 }, { item = "stone", count = 1 } ]
+outputs = [ { item = "stone_shovel", count = 1 } ]
+[[master.also]]
+inputs  = [ { item = "plank", count = 1 }, { item = "wood", count = 1 } ]
+outputs = [ { item = "wooden_shovel", count = 1 } ]
+[[master.also]]
+inputs  = [ { item = "wood", count = 2 }, { item = "leather", count = 2 } ]
+outputs = [ { item = "hunting_bow", count = 1 } ]
+[[master.also]]
+inputs  = [ { item = "leather", count = 1 } ]
+outputs = [ { item = "cloth", count = 2 } ]
+[[master.also]]
+inputs  = [ { item = "fiber", count = 3 } ]
+outputs = [ { item = "twine", count = 1 } ]
