@@ -20,7 +20,11 @@ namespace {
 /// меряют другое — цикл догона, ход голода, помощь соседей: смерть от
 /// зверей у двух сравниваемых путей своя и путала бы счёт. Сами угрозы —
 /// testThreatsInVillageDay.
-void withoutThreats(settlement::Settlement& s) { s.founders = ~0u; }
+/// Логова — тоже мимо: без них спокойны и дороги (roadToll, SIM-004).
+void withoutThreats(settlement::Settlement& s) { s.founders = ~0u; s.lairs.clear(); }
+/// Только дороги спокойны: логов рядом нет, угрозы суток деревни — набег —
+/// остаются.
+[[maybe_unused]] void calmRoads(std::vector<settlement::Settlement>& v) { for (auto& s : v) s.lairs.clear(); }
 void withoutThreats(std::vector<settlement::Settlement>& v) { for (auto& s : v) withoutThreats(s); }
 } // namespace
 
@@ -310,7 +314,11 @@ void testCourierWalksTheRoad() {
         check(had && tf && lag0 > 0.7f * behind && lag < std::max(1.5f, 0.2f * lag0), m);
     }
 
-    // ---- Убит — груз на землю, каравана больше нет ----
+    // ---- Убит участником — груз на землю, каравана больше нет ----
+    const ecs::Entity hero = reg.create();
+    reg.add<ecs::PlayerTag>(hero, {});
+    if (!reg.get<combat::StatusEffects>(driver)) reg.add<combat::StatusEffects>(driver, {});
+    if (auto* se = reg.get<combat::StatusEffects>(driver)) se->lastAttacker = hero.id;
     if (auto* hp = reg.get<ecs::Health>(driver)) hp->current = 0.f;
     spawner.update(world, reg, sim::one({ ecs::Entity{}, playerPos }), SEED);
     u32 bread = 0;
@@ -327,6 +335,40 @@ void testCourierWalksTheRoad() {
     for (const auto& e : from->journal) lost = lost || e.type == settlement::EventType::CaravanLost;
     check(lost && from->touched, "у отправителя — событие «караван пропал в пути», регион тронут");
     check(settlements.robCaravan(from->id, key, 0).empty(), "второй раз его не отнять");
+
+    // ---- Убит тварью или миром — гибель видна, караван цел (SIM-004) ----
+    //
+    // Исход каравана пишет угроза дороге суток (settlement::roadToll),
+    // одинаково на глазах и вне: груз не падает, запись идёт дальше, а
+    // караванщика до конца пути в мир не ставят.
+    reg.destroy(driver);
+    from->outgoing.push_back(cv);
+    driver = ecs::Entity{};
+    for (int i = 0; i < 60 * 5 && !driver.valid(); ++i) {
+        spawner.update(world, reg, sim::one({ ecs::Entity{}, playerPos }), SEED);
+        driver = findCaravan();
+    }
+    check(driver.valid(), "новый караван вышел в мир");
+    if (driver.valid()) {
+        if (auto* hp = reg.get<ecs::Health>(driver)) hp->current = 0.f;
+        spawner.update(world, reg, sim::one({ ecs::Entity{}, playerPos }), SEED);
+        u32 bread2 = 0, losses = 0;
+        auto& pool = reg.pool<items::ItemPickup>();
+        for (usize i = 0; i < pool.size(); ++i)
+            if (const auto* pk = pool.get(pool.entityAt((u32)i)); pk && pk->stack.itemId == items::ITEM_BREAD)
+                bread2 += pk->stack.count;
+        for (const auto& e : from->journal) losses += e.type == settlement::EventType::CaravanLost ? 1u : 0u;
+        check(bread2 == bread && losses == 1 && settlements.caravanOnRoad(from->id, key) &&
+                  from->outgoing.size() == 1,
+              "убит не участником — груз не упал, караван в записи идёт, события нет");
+        reg.destroy(driver);
+        bool again = false;
+        for (int i = 0; i < 60 * 5 && !again; ++i) {
+            spawner.update(world, reg, sim::one({ ecs::Entity{}, playerPos }), SEED);
+            again = findCaravan().valid();
+        }
+        check(!again, "павшего караванщика до конца пути в мир не ставят");
+    }
 
     jobs::gJobs.stop();
 }
@@ -2367,6 +2409,11 @@ void testRegionsLiveTogether() {
 }
 
 // ------------------------------------------------------------
+// Угроза дороге — событие по ключу суток (SIM-004; ответы автора 11 ноября 2026)
+// ------------------------------------------------------------
+//
+
+// ------------------------------------------------------------
 // Караваны (этап 4, шаг 4.4)
 // ------------------------------------------------------------
 //
@@ -2420,6 +2467,161 @@ bool sameCaravans(const settlement::Settlement& a, const settlement::Settlement&
 }
 
 } // namespace caravancheck
+
+// Дороги были опасны только рядом с участником: тварь убивала
+// караванщика, груз ложился под ноги, а вне экрана караван не терялся
+// никогда. Теперь караван и путника уносят звери невычищенного логова
+// у отправителя или получателя — по ключу суток пути, одинаково на
+// глазах и вне; без логова дорога спокойна. Груз пропал, плата — у
+// отправителя, у него же событие «караван пропал».
+void testRoadThreatByDayKey() {
+    group("поселение: угроза дороге — по ключу суток, одна на глазах и вне (SIM-004)");
+    using namespace caravancheck;
+
+    world::blocks();
+    items::items();
+    npc::npcRegistry();
+
+    constexpr u64 SEED = 0x71A6E;
+    constexpr f64 DAY = (f64)world::DayCycle::DAY_LENGTH_SEC;
+    world::TerrainGenerator gen(SEED);
+    char m[220];
+
+    struct R { i32 rx, rz; };
+    std::vector<R> regions;
+    for (i32 rz = -3; rz <= 3; ++rz)
+        for (i32 rx = -3; rx <= 3; ++rx) {
+            const auto v = regionOf(gen, rx, rz, SEED);
+            bool lair = false;
+            for (const auto& s : v) lair = lair || (!s.lairs.empty() && !s.links.empty());
+            if (v.size() >= 2 && lair) regions.push_back({ rx, rz });
+        }
+    check(!regions.empty(), "регионы с дорогой у логова нашлись");
+    if (regions.empty()) return;
+
+    // ---- 1. Правило: только у логова, раз в BEAST_DAYS суток пути ----
+    {
+        const auto v = regionOf(gen, regions[0].rx, regions[0].rz, SEED);
+        const settlement::Settlement* at = nullptr;
+        for (const auto& s : v) if (!at && !s.lairs.empty() && !s.links.empty()) at = &s;
+        u32 hits = 0, named = 0, calm = 0, again = 0;
+        settlement::Settlement quiet = *at;
+        quiet.lairs.clear();
+        constexpr u32 DAYS = 4000;
+        for (u64 d = 1; d <= DAYS; ++d) {
+            const settlement::RoadToll t = settlement::roadToll(*at, nullptr, d, at->links.front().to);
+            const settlement::RoadToll t2 = settlement::roadToll(*at, nullptr, d, at->links.front().to);
+            hits += t.lost ? 1u : 0u;
+            named += t.lost && t.lair == at->lairs.front() ? 1u : 0u;
+            again += t.lost == t2.lost && t.lair == t2.lair ? 1u : 0u;
+            calm += settlement::roadToll(quiet, nullptr, d, at->links.front().to).lost ? 1u : 0u;
+        }
+        std::snprintf(m, sizeof(m), "у логова за %u суток пути пропаж %u (ждали около %u), без логова — %u",
+                      DAYS, hits, DAYS / settlement::BEAST_DAYS, calm);
+        check(hits > DAYS / settlement::BEAST_DAYS / 2 && hits < DAYS / settlement::BEAST_DAYS * 2 && calm == 0, m);
+        check(named == hits && again == DAYS, "уносят звери названного логова; те же сутки — тот же ответ");
+    }
+
+    // ---- 2. Регион: одним вызовом = по суткам; груз в счёте; плата остаётся ----
+    {
+        bool same = true, conserved = true, paidStays = true, sourced = true;
+        u64 losses = 0, lostItems = 0;
+        for (usize k = 0; k < regions.size() && k < 4; ++k) {
+            auto a = regionOf(gen, regions[k].rx, regions[k].rz, SEED), b = a;
+            const auto before = holdings(a);
+            settlement::advance(ptrs(a), 300.0 * DAY + 2.0);
+            std::map<u16, i64> flow;
+            u64 paid = 0, earned = 0;
+            for (i32 d = 1; d <= 300; ++d) {
+                const auto reps = settlement::advance(ptrs(b), (f64)d * DAY + 2.0);
+                for (usize i = 0; i < reps.size(); ++i) {
+                    paid += reps[i].paid;
+                    earned += reps[i].earned;
+                    for (const auto& f : reps[i].items) {
+                        flow[f.itemId] += (i64)f.produced - (i64)f.consumed - (i64)f.lost;
+                        lostItems += f.lost;
+                    }
+                    for (const auto& e : reps[i].events) {
+                        if (e.type != settlement::EventType::CaravanLost) continue;
+                        ++losses;
+                        // Источник — логово отправителя или получателя.
+                        bool known = false;
+                        for (const auto& s : b)
+                            if (s.id == e.where || s.id == e.target)
+                                for (const auto l : s.lairs) known = known || l == e.source;
+                        sourced = sourced && known;
+                    }
+                }
+            }
+            for (usize i = 0; i < a.size(); ++i)
+                same = same && sameSettlement(a[i], b[i]) && sameCaravans(a[i], b[i]);
+            const auto after = holdings(b);
+            std::map<u16, i64> expect = before;
+            for (const auto& [id, n] : flow) expect[id] += n;
+            for (const auto& [id, n] : expect) conserved = conserved && (after.count(id) ? after.at(id) : 0) == n;
+            for (const auto& [id, n] : after) conserved = conserved && (expect.count(id) ? expect.at(id) : 0) == n;
+            paidStays = paidStays && paid == earned;
+        }
+        std::snprintf(m, sizeof(m), "триста суток у логов: караванов пропало %llu, предметов в них %llu",
+                      (unsigned long long)losses, (unsigned long long)lostItems);
+        check(losses > 0 && lostItems > 0, m);
+        check(same, "одним вызовом догона и по суткам — один и тот же регион: исход не зависит от того, как прожито");
+        check(conserved, "склады и груз в пути = начало + принесено − съедено − пропало в пути");
+        check(paidStays && sourced, "плата остаётся у отправителя; источник события — логово у дороги");
+    }
+
+    // ---- 3. Логова вычищены — дороги спокойны ----
+    {
+        u64 losses = 0;
+        for (usize k = 0; k < regions.size() && k < 4; ++k) {
+            auto v = regionOf(gen, regions[k].rx, regions[k].rz, SEED);
+            calmRoads(v);
+            const auto reps = settlement::advance(ptrs(v), 300.0 * DAY + 2.0);
+            for (const auto& rp : reps)
+                for (const auto& e : rp.events) losses += e.type == settlement::EventType::CaravanLost ? 1u : 0u;
+        }
+        check(losses == 0, "без логова за триста суток не пропал ни один караван");
+    }
+
+    // ---- 4. Путник: не дошёл — событие дома, его нет ни дома, ни у соседа, ни в пути ----
+    {
+        bool tried = false, gone = false, marked = false, counted = false;
+        for (usize k = 0; k < regions.size() && !tried; ++k) {
+            auto v = regionOf(gen, regions[k].rx, regions[k].rz, SEED);
+            usize i = 0;
+            while (i < v.size() && (v[i].lairs.empty() || v[i].links.empty())) ++i;
+            if (i == v.size()) continue;
+            usize w = v[i].residents.size();
+            for (usize q = 0; q < v[i].residents.size(); ++q)
+                if (v[i].residents[q].alive && v[i].residents[q].job != settlement::Profession::Elder) w = q;
+            if (w == v[i].residents.size()) continue;
+            tried = true;
+            settlement::Migrant mg;
+            mg.who = v[i].residents[w];
+            mg.to = v[i].links.front().to;
+            mg.arrives = 400;   // долгая дорога: за неё звери придут наверняка
+            const u64 key = mg.who.key;
+            v[i].residents.erase(v[i].residents.begin() + (std::ptrdiff_t)w);
+            v[i].departed.insert(std::lower_bound(v[i].departed.begin(), v[i].departed.end(), key), key);
+            v[i].leaving.push_back(mg);
+            u64 perished = 0;
+            const auto reps = settlement::advance(ptrs(v), 399.0 * DAY + 2.0);
+            for (const auto& rp : reps) perished += rp.perished;
+            gone = true;
+            for (const auto& s : v) {
+                gone = gone && s.resident(key) == nullptr;
+                for (const auto& l : s.leaving) gone = gone && l.who.key != key;
+            }
+            for (const auto& e : v[i].journal)
+                marked = marked || (e.type == settlement::EventType::TakenByBeasts && e.target == key &&
+                                    e.source == v[i].lairs.front());
+            counted = perished >= 1;
+        }
+        check(tried, "деревня у логова с дорогой и жителем нашлась");
+        check(gone && marked && counted,
+              "путника унесли звери: событие дома с логовом-источником, в отчёте — не дошёл, нигде его нет");
+    }
+}
 
 void testCaravans() {
     group("караваны: избыток едет туда, где не хватает, — настоящим грузом по дороге региона");
@@ -2476,12 +2678,15 @@ void testCaravans() {
             const auto before = holdings(v);
             const auto reps = settlement::advance(ptrs(v), 1000.0 * DAY + 1.0);
             std::map<u16, i64> flow;
-            i64 sent = 0, received = 0, transit = 0;
+            i64 sent = 0, received = 0, transit = 0, lost = 0;
             for (const auto& rep : reps)
                 for (const auto& f : rep.items) {
-                    flow[f.itemId] += (i64)f.produced - (i64)f.consumed;
+                    // Пропавшее на дороге (угроза дороге, SIM-004) — в
+                    // счёте: отправлено и не дошло.
+                    flow[f.itemId] += (i64)f.produced - (i64)f.consumed - (i64)f.lost;
                     sent += (i64)f.sent;
                     received += (i64)f.received;
+                    lost += (i64)f.lost;
                 }
             for (const auto& s : v)
                 for (const auto& c : s.outgoing)
@@ -2491,14 +2696,14 @@ void testCaravans() {
             for (const auto& [id, n] : flow) expect[id] += n;
             for (const auto& [id, n] : expect) conserved = conserved && (after.count(id) ? after.at(id) : 0) == n;
             for (const auto& [id, n] : after) conserved = conserved && (expect.count(id) ? expect.at(id) : 0) == n;
-            balanced = balanced && sent - received == transit;
+            balanced = balanced && sent - received - lost == transit;
             if (sent > 0) ++trading;
         }
-        char m[200];
+        char m[256];
         std::snprintf(m, sizeof(m), "тысяча суток %zu регионов: склады и груз в пути = начало + "
-                      "принесено − съедено; караваны ходят в %d", regions.size(), trading);
+                      "принесено − съедено − пропало в пути; караваны ходят в %d", regions.size(), trading);
         check(conserved && trading > 0, m);
-        check(balanced, "ушло караванами − пришло = то, что в пути");
+        check(balanced, "ушло караванами − пришло − пропало = то, что в пути");
     }
 
     // ---- 3. Уходит только избыток ----
@@ -3242,6 +3447,10 @@ void testMigration() {
             for (usize j = 0; j < a.size(); ++j)
                 same = same && sameSettlement(a[j], b[j]) && sameSettlement(a[j], c[j]) &&
                        sameFolk(a[j], b[j]) && sameFolk(a[j], c[j]);
+            // Цикл — у региона со спокойными дорогами: пока логово
+            // рядом не вычищено, караваны пропадают событиями суток, и
+            // такие сутки проживаются по одним (SIM-004).
+            calmRoads(d);
             const auto reps = settlement::advance(ptrs(d), 100000.0 * DAY + 2.0);
             for (const auto& rp : reps) {
                 cycle = cycle && !rp.truncated;
@@ -3258,6 +3467,7 @@ void testMigration() {
             const R& r = regions[k];
             auto v = regionOf(gen, r.rx, r.rz, SEED);
             if (v[0].links.empty()) continue;
+            calmRoads(v);   // путник дойдёт: угроза дороге — testRoadThreatByDayKey
             settlement::advance(ptrs(v), 2000.0 * DAY + 2.0);
             usize w = v[0].residents.size();
             for (usize q = 0; q < v[0].residents.size(); ++q)

@@ -10,6 +10,7 @@
 #include "../settlement/settlement.h"
 #include "../content/living_range.h"
 #include "gather_world.h"
+#include <unordered_set>
 #include <vector>
 
 namespace npc {
@@ -165,6 +166,10 @@ private:
     /// (settlement::travelPace, SIM-005), секунд.
     static constexpr f32 PACE_EVERY = 1.f;
     f32 paceTimer_ = 0.f;
+    /// Караванщики и путники, убитые на глазах тварью или миром
+    /// (SIM-004): до конца их пути в записи в мир не ставятся. Память
+    /// сеанса: после загрузки путь виден снова.
+    std::unordered_set<u64> fallenOnRoad_;
     f32 spawnTimer_ = 0.f;
     f32 despawnTimer_ = 0.f;
     u32 activeCount_ = 0;
